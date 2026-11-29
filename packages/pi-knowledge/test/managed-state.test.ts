@@ -38,6 +38,16 @@ const binding = {
 	subagentPolicy: "none" as const,
 	updatedAt: "2026-10-28",
 };
+/** The flow's search slot in its full shape; publication counts only `hits`. */
+const searchHit = {
+	query: "q",
+	wikiOnly: false,
+	hits: 1,
+	complete: true,
+	coverage: null,
+	revision: 1,
+	previews: [],
+};
 
 it("uses topic storage without a synthetic OS directory and refuses corrupt persisted state", async () => {
 	const { state, values } = stateStore();
@@ -100,7 +110,7 @@ it("awaits metrics persistence and serializes two sessions without losing a coun
 		second = { sessionId: "second" };
 	for (const context of [first, second]) {
 		ui.beginKnowledgeFlow(context, binding);
-		ui.updateKnowledgeFlow(context, { search: { hits: 1 } });
+		ui.updateKnowledgeFlow(context, { search: searchHit });
 	}
 	await Promise.all([
 		ui.publicationKnowledgeFlow(first, { status: "released" }),
@@ -123,7 +133,7 @@ it("does not mark or double-count an answer when the authorized metrics write fa
 	});
 	const context = { sessionId: "failed" };
 	ui.beginKnowledgeFlow(context, binding);
-	ui.updateKnowledgeFlow(context, { search: { hits: 1 } });
+	ui.updateKnowledgeFlow(context, { search: searchHit });
 	await expect(ui.publicationKnowledgeFlow(context, { status: "released" })).rejects.toThrow("write denied");
 	expect(await state.read("answer-metrics.json")).toBeNull();
 	denied = false;

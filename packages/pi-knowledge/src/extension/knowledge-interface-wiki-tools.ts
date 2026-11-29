@@ -24,7 +24,8 @@ interface ArchiveExplainerParameters {
 	summary?: string;
 	source_paths: string[];
 }
-type SpecialistAnswer = Awaited<ReturnType<Session["specialists"]["run"]>>;
+/** Callers hand over only completed answers (delegateKnowledge returns early otherwise). */
+type SpecialistAnswer = Extract<Awaited<ReturnType<Session["specialists"]["run"]>>, { status: "completed" }>;
 
 /** A fresh schema per tool, as each registration owned its own literal before T633. */
 const sourcePaths = () => ({

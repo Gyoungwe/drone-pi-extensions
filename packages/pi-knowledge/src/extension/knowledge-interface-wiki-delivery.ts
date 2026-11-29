@@ -92,7 +92,8 @@ async function editCandidate(s: Session, ctx: Context, candidate: TopicCandidate
 		targetPath: candidate.input.path,
 	});
 	if (edited.status === "completed") {
-		candidate.input.markdown = edited.data.markdown;
+		// The wiki role's submit schema requires markdown (specialistSubmitSchema).
+		candidate.input.markdown = edited.data.markdown as string;
 		candidate.input.source_paths = edited.data.source_paths;
 		candidate.input.rationale =
 			"Drafted by the isolated knowledge-wiki-editor from bounded current source readings. Requires human review; not scientific verification.";

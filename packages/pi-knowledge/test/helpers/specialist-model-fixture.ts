@@ -279,7 +279,11 @@ export function reviewerFixture() {
 		model,
 		call,
 		request,
-		run: () => host.knowledgeSpecialistHost({ sessionId: "synthetic-reviewer" })(request),
+		run: () => {
+			const run = host.knowledgeSpecialistHost({ sessionId: "synthetic-reviewer" });
+			if (!run) throw new TypeError("synthetic-reviewer specialist host is not registered");
+			return run(request);
+		},
 		close: () => {
 			unregister();
 			host.dispose();

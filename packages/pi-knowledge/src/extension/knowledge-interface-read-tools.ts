@@ -175,7 +175,7 @@ function searchTool(s: Session) {
 		ensureTurn: (ctx: Context, query?: string) => ensureTurn(s, ctx, query),
 		toolBudget: s.toolBudget,
 		// createKnowledgeSearchTool calls this only after requiring workflow and host_id.
-		searchExperiences: async (ctx, input: KnowledgeSearchParameters & { host_id: string }) => {
+		searchExperiences: async (ctx: Context, input: KnowledgeSearchParameters & { host_id: string }) => {
 			const scope = await requireTopicTurn(s, ctx);
 			return searchExperiences({
 				binding: scope.binding,
@@ -280,7 +280,7 @@ export function registerReadTools(s: Session) {
 			observer: {
 				updateFlow: api.updateKnowledgeFlow,
 				noteRead: api.noteKnowledgeRead,
-				recordRead: (id, ctx, c, page, p) => recordRecoverableRead(s, id, ctx, c, page, p),
+				recordRead: (id, ctx: Context, c, page, p) => recordRecoverableRead(s, id, ctx, c, page, p),
 			},
 		}),
 	);

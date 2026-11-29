@@ -1,6 +1,3 @@
-// @ts-nocheck -- The public KnowledgeService surface stays as untyped as 0.3.x (callers and
-// read-tools mocks rely on loose worker payloads); typed logic lives in service-*.ts (T633).
-import { createHash } from "node:crypto";
 import type { KnowledgeBinding } from "./config.js";
 import * as compatibilityConfig from "./config.js";
 import * as compatibilityReviewPolicy from "./review-policy.js";
@@ -11,7 +8,7 @@ import {
 	type ProcessEventEmitter,
 } from "./runtime-host.js";
 import { embedTexts, validateSemanticConfig } from "./semantic-provider.js";
-import type { SemanticSettingsApi } from "./semantic-settings.js";
+import type { SemanticConfig, SemanticSettingsApi } from "./semantic-settings.js";
 import * as compatibilitySemanticSettings from "./semantic-settings.js";
 import { validateAnswerForService } from "./service-answer.js";
 import {
@@ -30,6 +27,7 @@ import {
 	notifyPoolKnowledgeChange,
 	SERVICE_EVENT,
 } from "./service-pool.js";
+import { recordReadReceipt } from "./service-read-receipt.js";
 import {
 	checkKnowledgeTicket,
 	citationCandidates,
@@ -40,7 +38,7 @@ import {
 	probeKnowledgeTopic,
 } from "./service-reads.js";
 import { searchKnowledgeNotes } from "./service-search.js";
-import type { KnowledgeServiceTransportFactory } from "./service-transport.js";
+import type { KnowledgeServiceTransport, KnowledgeServiceTransportFactory } from "./service-transport.js";
 import type {
 	KnowledgeCheckedTicket,
 	KnowledgeDeliveryReceipt,
@@ -49,11 +47,13 @@ import type {
 	KnowledgeSemanticCandidateProvider,
 	KnowledgeServiceConfig,
 	KnowledgeServiceDependencies,
+	KnowledgeServiceHost,
 	KnowledgeServiceOptions,
 	KnowledgeServicePoolRecord,
 	KnowledgeTicketState,
 } from "./service-types.js";
 import { assertCurrentBinding } from "./service-types.js";
+import type { KnowledgeWorkerResponse } from "./service-worker-responses.js";
 import * as compatibilityUi from "./ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "./worker-transport.js";
 
@@ -63,13 +63,15 @@ class KnowledgeServiceImpl {
 	readonly binding: KnowledgeBinding;
 	readonly semanticCandidateProvider: KnowledgeSemanticCandidateProvider | null;
 	readonly tickets = new Map<string, KnowledgeTicketState>();
-	// The owner bundle and worker transport stay untyped here: worker payloads cross this
-	// public boundary as loosely as before T633, and service-*.ts narrows them.
-	readonly deps;
-	readonly transport;
+	readonly deps: KnowledgeServiceDependencies;
+	readonly transport: KnowledgeServiceTransport;
 	closePromise: Promise<void> | null = null;
 
-	constructor(binding: KnowledgeBinding, options: KnowledgeServiceOptions = {}, deps?) {
+	constructor(
+		binding: KnowledgeBinding,
+		options: KnowledgeServiceOptions = {},
+		deps?: KnowledgeServiceDependencies,
+	) {
 		if (!deps) throw new Error("KnowledgeService requires an owner dependency bundle");
 		this.deps = deps;
 		this.binding = binding;
@@ -105,8 +107,9 @@ class KnowledgeServiceImpl {
 		await this.waitUntilReady();
 		return this.request("status");
 	}
-	request(op, args = {}) {
-		return this.transport.request(op, args);
+	request<Op extends string>(op: Op, args: Record<string, unknown> = {}) {
+		// The worker transport hands payloads over as unknown; the map follows service-types' overloads.
+		return this.transport.request(op, args) as Promise<KnowledgeWorkerResponse<Op>>;
 	}
 	prepare(input: { cwd: string; project?: string | null; query?: string }) {
 		return prepareKnowledgeTurn(this, this.deps, input);
@@ -115,7 +118,8 @@ class KnowledgeServiceImpl {
 		const state: KnowledgeTicketState = await checkKnowledgeTicket(this, this.deps, ticket, cwd);
 		return state as KnowledgeCheckedTicket;
 	}
-	async read(ticket, cwd, { path, startLine = 1, maxChars = 5000, expectedHash = null }) {
+	async read(ticket: string, cwd: string, options: Parameters<KnowledgeServiceHost["read"]>[2]) {
+		const { path, startLine = 1, maxChars = 5000, expectedHash = null } = options;
 		const state = await this.check(ticket, cwd);
 		const page = await this.request("read", {
 			path,
@@ -125,26 +129,7 @@ class KnowledgeServiceImpl {
 		});
 		if (expectedHash && page.hash !== expectedHash)
 			throw new Error("source-version-changed: recovery did not create a new read receipt");
-		// Only returned, non-empty content earns a receipt; title hits and empty ranges do not.
-		if (!page.missing && page.text?.trim() && page.endLine >= page.startLine) {
-			const receipt = {
-				path,
-				paperDois: [
-					...new Set([
-						...(page.text.match(/10\.\d{4,9}\/[^\s<>"\]]+/gi) || []),
-						...(state.reads.get(path)?.hash === page.hash ? state.reads.get(path).paperDois || [] : []),
-					]),
-				],
-				hash: page.hash,
-				startLine: page.startLine,
-				endLine: page.endLine,
-				excerptHash: createHash("sha256").update(page.text).digest("hex"),
-			};
-			state.reads.delete(path);
-			state.reads.set(path, receipt);
-			while (state.reads.size > 128) state.reads.delete(state.reads.keys().next().value);
-			if (state.linkedWiki.includes(path)) state.readWiki.set(path, receipt);
-		}
+		recordReadReceipt(state, path, page);
 		return page;
 	}
 	ensureCurrentWikiRead(ticket: string, cwd: string, state: KnowledgeTicketState, query: string) {
@@ -165,7 +150,8 @@ class KnowledgeServiceImpl {
 	relatedForMemory(options: { query: string; project?: string; limit?: number }) {
 		return relatedForMemory(this, this.deps, options);
 	}
-	search(ticket: string, cwd: string, options: KnowledgeSearchOptions = {}) {
+	// The 0.3.x default stays: an omitted options bag reaches searchKnowledgeNotes without a query.
+	search(ticket: string, cwd: string, options = {} as KnowledgeSearchOptions) {
 		return searchKnowledgeNotes(this, this.deps, ticket, cwd, options);
 	}
 	semanticStatus(options: { project?: string | null } = {}) {
@@ -174,7 +160,11 @@ class KnowledgeServiceImpl {
 	getSemanticSettings() {
 		return getSemanticSettingsForService(this, this.deps);
 	}
-	async saveSemanticSettings(input, expectedBindingRevision, expectedSettingsRevision) {
+	async saveSemanticSettings(
+		input: Partial<SemanticConfig>,
+		expectedBindingRevision: number,
+		expectedSettingsRevision: number,
+	) {
 		const { runtime, config, semantic } = this.deps;
 		return runtime.runRuntimeExclusive("semantic-lock", this.binding.vaultId, async () => {
 			await assertCurrentBinding(config, this.binding);
@@ -190,7 +180,11 @@ class KnowledgeServiceImpl {
 			return { ...value, credentialEnv: value.credentialEnv };
 		});
 	}
-	async testSemanticProvider(input, expectedBindingRevision, options = {}) {
+	async testSemanticProvider(
+		input: Partial<SemanticConfig>,
+		expectedBindingRevision: number,
+		options: { signal?: AbortSignal } = {},
+	) {
 		await assertCurrentBinding(this.deps.config, this.binding);
 		if (expectedBindingRevision !== this.binding.revision)
 			throw new Error("Semantic provider binding revision is stale");
@@ -223,7 +217,7 @@ class KnowledgeServiceImpl {
 		if (!this.closePromise)
 			this.closePromise = this.transport
 				.close()
-				.catch((error) => {
+				.catch((error: unknown) => {
 					// Resource close can finish after a caller is revoked. The adapter
 					// retains the actual receipt; a subsequent caller must be able to await it.
 					this.closePromise = null;
@@ -278,11 +272,12 @@ function createKnowledgeServicePoolApi(
 			},
 		});
 	});
-	const BoundKnowledgeService: KnowledgeServiceConstructor = new Proxy(KnowledgeServiceImpl, {
+	// The proxy supplies `deps`; a legacy string `options` reads as no options.
+	const BoundKnowledgeService = new Proxy(KnowledgeServiceImpl, {
 		construct(target, args, newTarget) {
 			return Reflect.construct(target, [args[0], args[1], deps], newTarget);
 		},
-	});
+	}) as KnowledgeServiceConstructor;
 	const receiveCompatibilityEvent = createPoolCompatibilityHandler(pool, serviceModule, deps);
 	function getKnowledgeService(binding: KnowledgeBinding | null = null): Promise<KnowledgeServiceImpl> {
 		if (pool.disposed) return Promise.reject(new Error("Knowledge service pool has been disposed"));
