@@ -1,7 +1,22 @@
-// @ts-nocheck -- Pi tool payloads are untyped SDK data; split from internal-knowledge-extension (T633), which carried the same directive.
 import { result } from "../core/extension-helpers.js";
 import { runNavigationMaintenance } from "../core/maintenance.js";
+import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
+import type { KnowledgeHookContext as Context } from "./knowledge-interface-shared.js";
 import { requireTopicTurn, requireTurn, topicMemoryFor } from "./knowledge-interface-turn.js";
+
+/** Tool parameters as Pi validated them against the schemas below; topic-memory checks the rest. */
+interface UpdateTopicParameters {
+	id: string;
+	expected_revision: number;
+	title?: string;
+	summary?: string;
+	aliases?: string[];
+	entities?: string[];
+	unresolvedQuestions?: string[];
+	// Not in the schema; forwarded as before so topic-memory decides.
+	keyFindings?: unknown;
+	claims?: Record<string, unknown>[];
+}
 
 /** Fresh schemas per registration, as each tool owned its own literal before T633. */
 const claimSchema = () => ({
@@ -45,7 +60,7 @@ const updateTopicParameters = () => ({
 	required: ["id", "expected_revision"],
 });
 
-async function updateTopic(s, p, ctx) {
+async function updateTopic(s: Session, p: UpdateTopicParameters, ctx: Context) {
 	const c = await requireTopicTurn(s, ctx);
 	if (!Number.isSafeInteger(p.expected_revision)) throw new Error("expected_revision is required");
 	const memory = topicMemoryFor(s, c);
@@ -58,7 +73,7 @@ async function updateTopic(s, p, ctx) {
 	return result({ status: "updated", revision: updated.revision, topic: s.activeTopic });
 }
 
-function updateTopicTool(s) {
+function updateTopicTool(s: Session) {
 	return {
 		name: "research_update_topic",
 		drone: { capabilities: ["research", "knowledge"], subagent: "exclude" },
@@ -66,11 +81,12 @@ function updateTopicTool(s) {
 		description:
 			"Update bounded topic metadata with an explicit expected revision. This never edits Vault notes or evidence.",
 		parameters: updateTopicParameters(),
-		execute: async (_id, p, _s, _u, ctx) => updateTopic(s, p, ctx),
+		execute: async (_id: string, p: UpdateTopicParameters, _s: unknown, _u: unknown, ctx: Context) =>
+			updateTopic(s, p, ctx),
 	};
 }
 
-function archiveTopicTool(s) {
+function archiveTopicTool(s: Session) {
 	return {
 		name: "research_archive_topic",
 		drone: {
@@ -86,7 +102,13 @@ function archiveTopicTool(s) {
 			properties: { id: { type: "string" }, expected_revision: { type: "integer", minimum: 0 } },
 			required: ["id", "expected_revision"],
 		},
-		execute: async (_id, p, _s, _u, ctx) => {
+		execute: async (
+			_id: string,
+			p: { id: string; expected_revision: number },
+			_s: unknown,
+			_u: unknown,
+			ctx: Context,
+		) => {
 			const c = await requireTopicTurn(s, ctx);
 			if (!Number.isSafeInteger(p.expected_revision)) throw new Error("expected_revision is required");
 			const updated = await topicMemoryFor(s, c).archive(p.id, p.expected_revision);
@@ -96,7 +118,7 @@ function archiveTopicTool(s) {
 	};
 }
 
-function maintainKnowledgeTool(s) {
+function maintainKnowledgeTool(s: Session) {
 	return {
 		name: "research_maintain_knowledge",
 		drone: {
@@ -115,7 +137,13 @@ function maintainKnowledgeTool(s) {
 			},
 			required: ["action"],
 		},
-		execute: async (_id, p, _s, _u, ctx) => {
+		execute: async (
+			_id: string,
+			p: { action: "reconcile" | "refresh-navigation"; limit?: number },
+			_s: unknown,
+			_u: unknown,
+			ctx: Context,
+		) => {
 			const c = requireTurn(s, ctx);
 			return result(
 				await s.api.withKnowledgeBinding(c.binding, async () =>
@@ -129,7 +157,7 @@ function maintainKnowledgeTool(s) {
 }
 
 /** Topic-memory writes and explicit maintenance; registered only for writable sessions. */
-export function registerTopicWriteTools(s) {
+export function registerTopicWriteTools(s: Session) {
 	s.api.registerTool(s.pi, updateTopicTool(s));
 	s.api.registerTool(s.pi, archiveTopicTool(s));
 	s.api.registerTool(s.pi, maintainKnowledgeTool(s));

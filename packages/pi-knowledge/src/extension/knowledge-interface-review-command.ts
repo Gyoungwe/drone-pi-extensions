@@ -1,21 +1,23 @@
-// @ts-nocheck -- Pi command contexts are untyped SDK data; split from internal-knowledge-extension (T633), which carried the same directive.
+import type { KnowledgeBinding } from "../core/config.js";
+import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
+import type { KnowledgeHookContext as Context, KnowledgeServicePort } from "./knowledge-interface-shared.js";
 
 const APPLY = "确认应用此候选";
 const REJECT = "拒绝此候选";
 const CANCEL = "取消";
 
 /** Managed sessions answer through their ports; legacy sessions post an obsidian-review message. */
-async function reply(s, ctx, content) {
+async function reply(s: Session, ctx: Context, content: string) {
 	if (s.api.session) await s.api.session.notify(content, ctx);
 	else s.pi.sendMessage({ customType: "obsidian-review", display: true, content });
 }
 
-function select(s, ctx, title, options) {
+function select(s: Session, ctx: Context, title: string, options: string[]) {
 	return s.api.session ? s.api.session.select(title, options, ctx) : ctx.ui.select(title, options);
 }
 
 /** The legacy interactive UI owns review when it can; returns true once the request was handed off. */
-function handOffToUi(s, args, ctx) {
+function handOffToUi(s: Session, args: string, ctx: Context) {
 	const { api } = s;
 	if (api.session) return false;
 	if (!ctx.hasUI) throw new Error("Wiki review requires an interactive UI");
@@ -24,13 +26,13 @@ function handOffToUi(s, args, ctx) {
 	api.notifyKnowledgeUi(
 		"请在 Wiki 审核弹窗中确认或拒绝候选。对话可以继续。",
 		"info",
-		ctx.sessionManager.getSessionId(),
+		ctx.sessionManager.getSessionId?.(),
 	);
 	return true;
 }
 
 /** Returns the chosen proposal id, or null when nothing is pending or the user cancelled. */
-async function chooseProposal(s, ctx, service, project) {
+async function chooseProposal(s: Session, ctx: Context, service: KnowledgeServicePort, project: string) {
 	const pending = await s.api.listWikiProposals(service, project);
 	if (!pending.items.length) {
 		await reply(s, ctx, JSON.stringify(pending));
@@ -41,7 +43,10 @@ async function chooseProposal(s, ctx, service, project) {
 	return selected ? selected.split(" · ")[0] : null;
 }
 
-function reviewText(binding, preview) {
+function reviewText(
+	binding: KnowledgeBinding,
+	preview: { path: string; rationale: string; before: string; after: string },
+) {
 	return [
 		`Vault：${binding.vault}`,
 		`页面：${preview.path}`,
@@ -55,7 +60,7 @@ function reviewText(binding, preview) {
 	].join("\n\n");
 }
 
-async function reviewWikiProposal(s, args, ctx) {
+async function reviewWikiProposal(s: Session, args: string, ctx: Context) {
 	const { api } = s;
 	if (handOffToUi(s, args, ctx)) return;
 	const binding = await api.readKnowledgeBinding();
@@ -84,9 +89,9 @@ async function reviewWikiProposal(s, args, ctx) {
 }
 
 /** The /obsidian-review command; registered only for writable sessions. */
-export function registerReviewCommand(s) {
+export function registerReviewCommand(s: Session) {
 	s.pi.registerCommand("obsidian-review", {
 		description: "Obsidian MCP · 审核 Wiki 修改候选（research-vault skill）",
-		handler: (args, ctx) => reviewWikiProposal(s, args, ctx),
+		handler: (args: string, ctx: Context) => reviewWikiProposal(s, args, ctx),
 	});
 }
