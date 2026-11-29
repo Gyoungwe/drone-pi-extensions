@@ -1,13 +1,17 @@
 import type { KnowledgeBinding } from "../core/config.js";
 import { result } from "../core/extension-helpers.js";
 import type { KnowledgeService } from "../core/service.js";
+import type { KnowledgeNoteLinksResponse } from "../core/service-types.js";
 import type { ToolBudget } from "../core/tool-budget.js";
 
 export interface KnowledgeReadContext {
 	cwd: string;
 }
 export interface KnowledgeReadTurn {
-	service: Pick<KnowledgeService, "read" | "search" | "request">;
+	/** Only the `noteLinks` worker request is used here; the service's generic `request` satisfies it. */
+	service: Pick<KnowledgeService, "read" | "search"> & {
+		request(op: "noteLinks", args: Record<string, unknown>): Promise<KnowledgeNoteLinksResponse>;
+	};
 	ticket: Parameters<KnowledgeService["read"]>[0];
 	binding: KnowledgeBinding;
 	project: string | null;

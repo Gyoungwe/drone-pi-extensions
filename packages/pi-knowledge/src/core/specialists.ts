@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import type { KnowledgeConfigApi } from "./config.js";
@@ -11,6 +10,26 @@ import {
 } from "./orchestration-policy.js";
 import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
 import * as compatibilitySpecialists from "./specialist-host.js";
+import type { SpecialistCapability, SpecialistRequest } from "./specialist-model-loop.js";
+import {
+	accumulateUsage,
+	briefPage as brief,
+	compactSpecialistOutcome,
+	derivedPresentationPath as derived,
+	SPECIALIST_PROFILES as profiles,
+	type SpecialistCompletion,
+	type SpecialistOutcome,
+	type SpecialistPi,
+	type SpecialistRunContext,
+	type SpecialistRunInput,
+	type SpecialistSearchSummary,
+	type SpecialistSkip,
+	type SpecialistTurn,
+	type SpecialistUsageTotals,
+	specialistReadSchema,
+	specialistSearchSchema,
+	visibleUsage,
+} from "./specialist-run-support.js";
 import type { createKnowledgeUi } from "./ui-state.js";
 import * as compatibilityUi from "./ui-state.js";
 
@@ -28,48 +47,16 @@ export function createKnowledgeSpecialistTools(
 	const { knowledgeSpecialistHost, specialistQueueSnapshot, specialistSettings, withSpecialistSlot } =
 		specialists;
 	const { noteKnowledgeSpecialist } = ui;
-	const profiles = {
-		navigator: ["knowledge-navigator", "知识导航员"],
-		evidence: ["knowledge-evidence-curator", "证据整理员"],
-		wiki: ["knowledge-wiki-editor", "Wiki 修订员"],
-		explainer: ["knowledge-explainer", "Show Me 讲解员"],
-	};
-	const derived = (path) => /(?:^|\/)(?:Explainers|Runs)\//i.test(path);
-	const brief = (page) => ({
-		path: page.path,
-		hash: page.hash,
-		startLine: page.startLine,
-		endLine: page.endLine,
-		text: page.text,
-		humanReview: page.humanReview,
-		truncated: page.truncated,
-		missing: page.missing,
-	});
-	const readSchema = {
-		type: "object",
-		properties: {
-			path: { type: "string", maxLength: 512 },
-			start_line: { type: "integer", minimum: 1 },
-			startLine: { type: "integer", minimum: 1, description: "Compatibility alias; prefer start_line" },
-		},
-		required: ["path"],
-		additionalProperties: false,
-	};
-	const searchSchema = {
-		type: "object",
-		properties: { query: { type: "string", minLength: 1, maxLength: 1000 }, wiki_only: { type: "boolean" } },
-		required: ["query"],
-		additionalProperties: false,
-	};
-	/** @param {Record<string, any>} [options] */
-	function knowledgeReadStart({ start_line, startLine } = {}) {
+	const readSchema = specialistReadSchema();
+	const searchSchema = specialistSearchSchema();
+	function knowledgeReadStart({ start_line, startLine }: { start_line?: number; startLine?: number } = {}) {
 		if (start_line !== undefined && startLine !== undefined && start_line !== startLine)
 			throw new Error("Conflicting read ranges");
 		const value = start_line ?? startLine ?? 1;
 		if (!Number.isInteger(value) || value < 1) throw new Error("Invalid read start line");
 		return value;
 	}
-	function shouldOrientKnowledge(prompt) {
+	function shouldOrientKnowledge(prompt: unknown) {
 		const text = String(prompt || "").trim();
 		if (!text || text.startsWith("/") || /初始化|取消任务|停止任务/.test(text)) return false;
 		if (
@@ -87,15 +74,21 @@ export function createKnowledgeSpecialistTools(
 			)
 		);
 	}
-	function createKnowledgeSpecialists(pi, { getCurrent, readOnly = false }) {
+	function createKnowledgeSpecialists(
+		pi: SpecialistPi,
+		{
+			getCurrent,
+			readOnly = false,
+		}: { getCurrent(ctx: SpecialistRunContext): SpecialistTurn; readOnly?: boolean },
+	) {
 		let epoch = 0,
 			goal = "",
 			oriented = false,
-			handoffs = [],
-			used = new Set(),
-			controllers = new Set(),
-			decisions = [],
-			budget = createSpecialistBudget();
+			handoffs: ReturnType<typeof compact>[] = [],
+			used = new Set<string>(),
+			controllers = new Set<AbortController>(),
+			decisions: Record<string, unknown>[] = [];
+		const budget = createSpecialistBudget();
 		function begin(prompt = "") {
 			for (const c of controllers) c.abort();
 			controllers = new Set();
@@ -120,17 +113,12 @@ export function createKnowledgeSpecialistTools(
 			return { text: await readFile(path, "utf8"), name: entry.name.slice(6) };
 		}
 		async function run(
-			ctx,
-			role,
-			{
-				task = goal,
-				sourcePaths = [],
-				sourceHashes = [],
-				summary = "",
-				automatic = false,
-				targetPath = null,
-			} = {},
-		) {
+			ctx: SpecialistRunContext,
+			role: string,
+			input: SpecialistRunInput = {},
+		): Promise<SpecialistOutcome> {
+			const { task = goal, sourcePaths = [], sourceHashes = [], summary = "", automatic = false } = input;
+			const { targetPath = null } = input;
 			if (!profiles[role]) throw new Error("Unknown knowledge specialist role");
 			const generation = epoch,
 				reservations = used,
@@ -148,7 +136,7 @@ export function createKnowledgeSpecialistTools(
 				summary,
 				targetPath,
 			});
-			const remember = (value) => {
+			const remember = (value: Record<string, unknown>) => {
 				decisions.push({ role, ...value, at: Date.now() });
 				if (decisions.length > 32) decisions.splice(0, decisions.length - 32);
 				return value;
@@ -175,7 +163,12 @@ export function createKnowledgeSpecialistTools(
 				summary,
 				sourceHashes,
 			});
-			const skip = (reason, status = "skipped", requestedDecision = null, record = true) => {
+			const skip = (
+				reason: string,
+				status: SpecialistSkip["status"] = "skipped",
+				requestedDecision: string | null = null,
+				record = true,
+			): SpecialistSkip => {
 				const publicDecision = requestedDecision || (status === "waiting" ? "ask-user" : "skip");
 				if (record) remember({ decision: publicDecision, reasonCode: reason });
 				return {
@@ -226,7 +219,7 @@ export function createKnowledgeSpecialistTools(
 			remember({ decision: "run", reasonCode: decision.reasonCode });
 			reservations.add(role); // Reserve before asynchronous skill loading: one role per turn even under parallel tool calls.
 			let skillText = "",
-				skillName = null;
+				skillName: string | null = null;
 			try {
 				if (role === "explainer") {
 					const skill = await showMeSkill();
@@ -262,7 +255,7 @@ export function createKnowledgeSpecialistTools(
 			const deadline = setTimeout(abort, settings.timeoutMs);
 			const [name, label] = profiles[role],
 				id = randomUUID();
-			let progress = {
+			let progress: Record<string, unknown> & { startedAt: number } = {
 				id,
 				role,
 				name,
@@ -273,15 +266,14 @@ export function createKnowledgeSpecialistTools(
 				reasonCode: decision.reasonCode,
 				budget: budget.snapshot,
 			};
-			const publish = (patch) => {
+			const publish = (patch: Record<string, unknown>) => {
 				progress = { ...progress, ...patch };
 				if (generation === epoch) noteKnowledgeSpecialist(ctx, progress);
 			};
 			publish({});
-			/** @type {any} */
-			let prepared;
+			let prepared: Awaited<ReturnType<SpecialistTurn["service"]["prepare"]>> | undefined;
 			let committed = false;
-			let resultUsage = null;
+			let resultUsage: SpecialistUsageTotals | null = null;
 			const check = async () => {
 				controller.signal.throwIfAborted();
 				const currentBudget = budget.snapshot;
@@ -313,14 +305,16 @@ export function createKnowledgeSpecialistTools(
 						if (!committed) throw new Error("Parent knowledge turn changed");
 						await check();
 						publish({ status: "running", action: "navigation" });
-						prepared = await c.service.prepare({ cwd: ctx.cwd, project: c.project, query: task });
+						// `ready` is the same ticketed turn; the closures below read it after narrowing.
+						const ready = await c.service.prepare({ cwd: ctx.cwd, project: c.project, query: task });
+						prepared = ready;
 						// Discoverable navigation paths remain readable; they are not mandatory evidence.
 						const allowed = new Set([...prepared.linkedWiki, ...(prepared.navigationLinks || [])]),
-							readPages = new Map();
+							readPages = new Map<string, Awaited<ReturnType<SpecialistTurn["service"]["read"]>>>();
 						for (const page of prepared.navigation || []) if (page?.path) allowed.add(page.path);
 						let readCount = 0,
 							searchCount = 0,
-							lastSearch = null;
+							lastSearch: SpecialistSearchSummary | null = null;
 						for (const path of sourcePaths) {
 							validateNote(path);
 							if (!canRead(path, c.project) || derived(path))
@@ -333,8 +327,7 @@ export function createKnowledgeSpecialistTools(
 								throw new Error("Wiki target is outside the permitted scope");
 							allowed.add(targetPath);
 						}
-						/** @param {Record<string, any>} options */
-						const read = async (options) => {
+						const read = async (options: { path: string; start_line?: number; startLine?: number }) => {
 							const { path, start_line, startLine } = options;
 							const firstLine = knowledgeReadStart({ start_line, startLine });
 							await check();
@@ -343,7 +336,7 @@ export function createKnowledgeSpecialistTools(
 							validateNote(path);
 							if (!allowed.has(path) || !canRead(path, c.project))
 								throw new Error("Knowledge specialist may read only supplied or discovered paths");
-							const page = await c.service.read(prepared.ticket, ctx.cwd, {
+							const page = await c.service.read(ready.ticket, ctx.cwd, {
 								path,
 								startLine: firstLine,
 								maxChars: 3000,
@@ -360,11 +353,10 @@ export function createKnowledgeSpecialistTools(
 								}
 							return brief(page);
 						};
-						const sources = [];
+						const sources: ReturnType<typeof brief>[] = [];
 						if (role !== "navigator") for (const path of sourcePaths) sources.push(await read({ path }));
 						const target = targetPath ? await read({ path: targetPath }) : null;
-						/** @type {any[]} */
-						const capabilities = [
+						const capabilities: SpecialistCapability[] = [
 							{
 								name: "knowledge_read",
 								description: "Read an allowed Wiki or evidence note range. No arbitrary filesystem access.",
@@ -378,11 +370,11 @@ export function createKnowledgeSpecialistTools(
 								description:
 									"Search current shared/project knowledge after reading linked Wiki; at most two bounded queries.",
 								parameters: searchSchema,
-								execute: async ({ query, wiki_only = false }) => {
+								execute: async ({ query, wiki_only = false }: { query: string; wiki_only?: boolean }) => {
 									await check();
 									if (!budget.addToolOperation() || ++searchCount > 2)
 										throw new Error("Specialist search budget exhausted");
-									const found = await c.service.search(prepared.ticket, ctx.cwd, {
+									const found = await c.service.search(ready.ticket, ctx.cwd, {
 										query,
 										wikiOnly: wiki_only,
 										limit: 4,
@@ -416,8 +408,10 @@ export function createKnowledgeSpecialistTools(
 							summary,
 							warning: `Read-only data. Draft outputs are unverified. ${prepared.warning}`,
 						});
-						const result = await host({
-							role,
+						// The child runner also receives the parent model selection, beyond SpecialistRequest.
+						const request: SpecialistRequest & { parentModel?: unknown } = {
+							// `profiles[role]` was checked on entry, which admits only the profile roles.
+							role: role as SpecialistRequest["role"],
 							task: String(task).slice(0, 4000),
 							packet,
 							skillText,
@@ -426,32 +420,9 @@ export function createKnowledgeSpecialistTools(
 							signal: controller.signal,
 							timeoutMs: settings.timeoutMs,
 							onUsage: (usage) => {
-								resultUsage = resultUsage || {
-									inputTokens: 0,
-									outputTokens: 0,
-									cacheReadTokens: 0,
-									cacheWriteTokens: 0,
-									reasoningTokens: 0,
-									totalTokens: 0,
-									cost: 0,
-									reported: false,
-									reportedFields: [],
-								};
-								for (const key of [
-									"inputTokens",
-									"outputTokens",
-									"cacheReadTokens",
-									"cacheWriteTokens",
-									"reasoningTokens",
-									"totalTokens",
-									"cost",
-								])
-									resultUsage[key] += usage[key] || 0;
-								resultUsage.reported = resultUsage.reported || usage.reported;
-								resultUsage.reportedFields = [
-									...new Set([...(resultUsage.reportedFields || []), ...(usage.reportedFields || [])]),
-								];
-								return budget.updateUsage(
+								resultUsage = accumulateUsage(resultUsage, usage);
+								// The runner awaits onUsage and discards its value; only a budget throw matters.
+								budget.updateUsage(
 									{
 										totalTokens: usage.reportedFields?.includes("totalTokens")
 											? usage.totalTokens
@@ -463,7 +434,8 @@ export function createKnowledgeSpecialistTools(
 							},
 							check,
 							progress: (value) => publish({ ...value, status: "running" }),
-						});
+						};
+						const result = await host(request);
 						await check();
 						const data = result.data;
 						if (
@@ -485,6 +457,8 @@ export function createKnowledgeSpecialistTools(
 							await c.service.evidenceReceipts(prepared.ticket, ctx.cwd, data.source_paths);
 						const refs = data.source_paths.map((path) => {
 							const page = readPages.get(path);
+							// Every cited path passed the readPages.has() check above.
+							if (!page) throw new TypeError(`Unread specialist source ${path}`);
 							return {
 								path,
 								hash: page.hash,
@@ -514,8 +488,9 @@ export function createKnowledgeSpecialistTools(
 					elapsedMs: Math.max(0, Date.now() - progress.startedAt),
 					budget: budget.snapshot,
 				});
-				return { status: "completed", role, id, skillName, ...answer };
-			} catch (error) {
+				return { status: "completed", role, id, skillName, ...answer } satisfies SpecialistCompletion;
+			} catch (caught) {
+				const error = caught as Error; // read as before: a thrown non-Error reports "undefined"
 				const cancelled = controller.signal.aborted || generation !== epoch;
 				publish({
 					status: cancelled ? "cancelled" : "failed",
@@ -543,53 +518,10 @@ export function createKnowledgeSpecialistTools(
 				parentSignal?.removeEventListener("abort", abort);
 			}
 		}
-		function visibleUsage(usage) {
-			if (!usage) return {};
-			const visible = { usageReported: usage.reported === true, reportedFields: usage.reportedFields || [] };
-			for (const key of usage.reportedFields || [])
-				if (
-					[
-						"inputTokens",
-						"outputTokens",
-						"cacheReadTokens",
-						"cacheWriteTokens",
-						"reasoningTokens",
-						"totalTokens",
-						"cost",
-					].includes(key)
-				)
-					visible[key] = usage[key];
-			return visible;
+		function compact(result: SpecialistOutcome) {
+			return compactSpecialistOutcome(result, budget);
 		}
-		function compact(result) {
-			if (result.status !== "completed")
-				return {
-					role: result.role,
-					status: result.status,
-					reason: result.reason,
-					reasonCode: result.reasonCode || result.reason,
-					decision: result.decision || (result.status === "cancelled" ? "skip" : "run"),
-					nextAction:
-						result.status === "waiting" || result.decision === "ask-user"
-							? "Start a new session or use human settings to reset/extend the specialist budget."
-							: "Read sources or adjust the task before retrying.",
-				};
-			return {
-				role: result.role,
-				status: result.status,
-				decision: "run",
-				summary: result.data.summary.slice(0, 1100),
-				cautions: result.data.cautions,
-				refs: result.refs.slice(0, 4).map((ref) => ({ ...ref, excerpt: ref.excerpt.slice(0, 280) })),
-				search: result.search,
-				usageReported: result.usage?.reported === true,
-				elapsedMs: result.elapsedMs,
-				budget: budget.snapshot,
-				warning:
-					"Unverified specialist handoff; this does NOT grant the parent evidence/read/search receipts. Read cited originals and complete native publication checks.",
-			};
-		}
-		async function orient(ctx) {
+		async function orient(ctx: SpecialistRunContext) {
 			if (oriented || readOnly) return handoffs;
 			oriented = true;
 			const generation = epoch;
@@ -610,7 +542,7 @@ export function createKnowledgeSpecialistTools(
 				if (paths.length >= 2) {
 					const evidence = await run(ctx, "evidence", {
 						sourcePaths: paths,
-						sourceHashes: nav.refs.map((r) => r.hash).filter(Boolean),
+						sourceHashes: nav.refs.map((r) => r.hash).filter((hash): hash is string => Boolean(hash)),
 						automatic: true,
 					});
 					if (generation !== epoch) return [];

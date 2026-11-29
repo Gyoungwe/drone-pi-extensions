@@ -1,11 +1,46 @@
-// @ts-nocheck
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { KnowledgeConfigApi } from "./config.js";
+import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import * as compatibilityConfig from "./config.js";
-import { failureCard, flowCard } from "./flow-cards.js";
+import type { SessionIdentityContext } from "./extension-helpers.js";
+import { type FlowCard, type FlowEvent, failureCard } from "./flow-cards.js";
 import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import {
+	deriveStages,
+	knowledgeExcerpt as flowExcerpt,
+	flowSearchView,
+	isAnswerStats,
+	type KnowledgeFlow,
+	type KnowledgeFlowPage,
+	type KnowledgeFlowProof,
+	type KnowledgeFlowRead,
+	type KnowledgeFlowSearchResult,
+	type LocalAnswerStats,
+	mergeCard,
+	publicationPhase,
+	specialistView,
+	validCard,
+} from "./ui-flow-model.js";
+
+export type { KnowledgeFlow } from "./ui-flow-model.js";
+
+/** Hook and tool contexts; flows key on the session identity when the context carries one. */
+type UiContext = SessionIdentityContext & { cwd?: string };
+type UiEvent = { kind: string; flow?: KnowledgeFlow; sequence?: number; [field: string]: unknown };
+type UiListener = (event: UiEvent) => void;
+/** A finished tool call; `details.cards` and builders hand over open JSON. */
+type ToolOperation = FlowEvent & {
+	toolName?: string;
+	isError?: boolean;
+};
+interface UiState {
+	listeners: Set<UiListener>;
+	flows: Map<string | null, KnowledgeFlow>;
+	seq: number;
+	localAnswerStats: LocalAnswerStats;
+	localAnswerStatsLoaded?: boolean;
+}
 
 export interface AnswerMetricsStorage {
 	read(): Promise<{ value: unknown; version: string } | null>;
@@ -20,7 +55,7 @@ export function createKnowledgeUi(
 ) {
 	const { runtimeSlot, emitProcessEvent, flowCardBuilder, toolMeta } = runtime;
 	const knowledgeDirectory = () => config?.knowledgeDirectory() ?? null;
-	const state = runtimeSlot("knowledge", "ui", () => ({
+	const state = runtimeSlot<UiState>("knowledge", "ui", () => ({
 		listeners: new Set(),
 		flows: new Map(),
 		seq: 0,
@@ -31,10 +66,10 @@ export function createKnowledgeUi(
 	// event so the backend copy can observe the extension copy.
 	const UI_EVENT = "drone:knowledge-ui/v1";
 	const uiModule = {};
-	function deliverKnowledgeUi(value) {
+	function deliverKnowledgeUi(value: UiEvent) {
 		if (value.kind === "flow" && value.flow?.sessionId) {
 			state.flows.set(value.flow.sessionId, structuredClone(value.flow));
-			while (state.flows.size > MAX_SESSIONS) state.flows.delete(state.flows.keys().next().value);
+			trimFlows();
 		}
 		state.seq = Number(value.sequence) || state.seq + 1;
 		for (const fn of state.listeners) {
@@ -45,24 +80,29 @@ export function createKnowledgeUi(
 			}
 		}
 	}
-	function receiveCompatibilityEvent(payload) {
+	function receiveCompatibilityEvent(payload: { origin?: unknown; event?: UiEvent } | null | undefined) {
 		if (!payload || payload.origin === uiModule || !payload.event) return;
 		deliverKnowledgeUi(payload.event);
 	}
 	const MAX_SESSIONS = 64,
 		MAX_RECORDS = 40;
-	const sessionId = (ctx) => ctx?.sessionManager?.getSessionId?.() || ctx?.sessionId || null;
-	function subscribeKnowledgeUi(listener) {
+	const sessionId = (ctx: UiContext | null | undefined) =>
+		ctx?.sessionManager?.getSessionId?.() || ctx?.sessionId || null;
+	// The loop runs only while the map holds entries, so the first key exists.
+	const trimFlows = () => {
+		while (state.flows.size > MAX_SESSIONS) state.flows.delete(state.flows.keys().next().value ?? null);
+	};
+	function subscribeKnowledgeUi(listener: UiListener) {
 		state.listeners.add(listener);
 		return () => state.listeners.delete(listener);
 	}
-	function emitKnowledgeUi(event) {
-		const value = { ...event, sequence: ++state.seq };
+	function emitKnowledgeUi(event: UiEvent) {
+		const value: UiEvent = { ...event, sequence: ++state.seq };
 		deliverKnowledgeUi(value);
 		emitProcessEvent(UI_EVENT, { event: value, origin: uiModule });
 		return value;
 	}
-	function flowFor(id) {
+	function flowFor(id: string | null) {
 		const flow = state.flows.get(id);
 		return flow ? structuredClone(flow) : null;
 	}
@@ -114,10 +154,10 @@ export function createKnowledgeUi(
 		loadAnswerStats();
 		return structuredClone(state.localAnswerStats);
 	}
-	function beginKnowledgeFlow(ctx, binding) {
+	function beginKnowledgeFlow(ctx: UiContext, binding: KnowledgeBinding | null) {
 		const id = sessionId(ctx);
 		if (!id) return;
-		const flow = {
+		const flow: KnowledgeFlow = {
 			sessionId: id,
 			turnId: randomUUID(),
 			vaultId: binding?.vaultId || null,
@@ -136,41 +176,29 @@ export function createKnowledgeUi(
 		};
 		state.flows.delete(id);
 		state.flows.set(id, flow);
-		while (state.flows.size > MAX_SESSIONS) state.flows.delete(state.flows.keys().next().value);
+		trimFlows();
 		updateKnowledgeFlow(ctx, {});
 	}
-	function updateKnowledgeFlow(ctx, patch) {
+	function updateKnowledgeFlow(ctx: UiContext, patch: Partial<KnowledgeFlow>) {
 		const id = sessionId(ctx),
 			old = state.flows.get(id);
 		if (!old) return;
-		const next = { ...old, ...patch, updatedAt: Date.now() };
+		const next: KnowledgeFlow = { ...old, ...patch, updatedAt: Date.now() };
 		next.stages = deriveStages(next);
 		state.flows.set(id, next);
 		emitKnowledgeUi({ kind: "flow", flow: next });
 	}
-	/**
-	 * 门控四阶段进度的**单一派生点**（导航/Wiki/检索/发布）：从权威 flow 数据算出布尔，
-	 * 随 flow 一并下发。渲染端只读展示、不再自行重算——同一份判定，不会 UI 与后端各说各话。
-	 */
-	function deriveStages(flow) {
-		return {
-			navigation: (flow.navigation || []).some((p) => !p.missing),
-			wiki: (flow.reads || []).some((p) => p.kind === "wiki" && !p.missing && p.endLine >= p.startLine),
-			search: !!flow.search && !flow.search.wikiOnly,
-			publication: ["released", "no-hits"].includes(flow.publication?.status || ""),
-		};
-	}
-	function noteKnowledgeRead(ctx, page) {
+	function noteKnowledgeRead(ctx: UiContext, page: KnowledgeFlowPage) {
 		const id = sessionId(ctx),
 			old = state.flows.get(id);
 		if (!old) return;
-		const row = {
+		const row: KnowledgeFlowRead = {
 			path: page.path,
 			hash: page.hash || null,
 			startLine: page.startLine || 0,
 			endLine: page.endLine || 0,
 			title: String(page.title || page.path).slice(0, 200),
-			excerpt: knowledgeExcerpt(page.text),
+			excerpt: flowExcerpt(page.text),
 			missing: !!page.missing,
 			truncated: !!page.truncated,
 			kind: /(?:^|\/)Wiki\//.test(page.path) ? "wiki" : "evidence",
@@ -178,11 +206,11 @@ export function createKnowledgeUi(
 		const reads = [...old.reads.filter((x) => x.path !== row.path), row].slice(-MAX_RECORDS);
 		updateKnowledgeFlow(ctx, { reads, phase: row.kind === "wiki" ? "reading-wiki" : "reading-evidence" });
 	}
-	async function updatePublicationFlow(ctx, proof) {
+	async function updatePublicationFlow(ctx: UiContext, proof: KnowledgeFlowProof) {
 		const id = sessionId(ctx);
-		if (!state.flows.has(id)) return;
 		const current = state.flows.get(id);
-		const completed = ["released", "no-hits"].includes(proof.status);
+		if (!current) return;
+		const completed = ["released", "no-hits"].includes(proof.status ?? "");
 		// A released answer with a current knowledge search is a host-observed local
 		// answer. Count each turn once; the metric is deliberately bounded to the
 		// current host process and never inferred from model text.
@@ -194,15 +222,7 @@ export function createKnowledgeUi(
 				if (saved === null) state.localAnswerStats = { answered: 0, total: 0, rate: null, updatedAt: null };
 				else {
 					const value = saved.value;
-					if (
-						!value ||
-						typeof value !== "object" ||
-						!Number.isSafeInteger(value.answered) ||
-						!Number.isSafeInteger(value.total) ||
-						value.answered < 0 ||
-						value.total < value.answered
-					)
-						throw new Error("Invalid knowledge answer metrics");
+					if (!isAnswerStats(value)) throw new Error("Invalid knowledge answer metrics");
 					state.localAnswerStats = { ...value, rate: value.total ? value.answered / value.total : null };
 				}
 			} else loadAnswerStats();
@@ -218,23 +238,10 @@ export function createKnowledgeUi(
 			if (!metrics) saveAnswerStats();
 			current.localAnswerRecorded = true;
 		}
-		const phase =
-			proof.status === "setup-complete"
-				? "setup-complete"
-				: proof.status === "released"
-					? "released"
-					: proof.status === "no-hits"
-						? "no-hits"
-						: proof.status === "blocked"
-							? "blocked"
-							: proof.status === "evidence-only"
-								? "evidence-only"
-								: proof.status === "unconfigured"
-									? "unconfigured"
-									: "checking";
+		const phase = publicationPhase(proof.status);
 		updateKnowledgeFlow(ctx, {
 			phase,
-			localAnswer: completed && current.search?.hits > 0,
+			localAnswer: completed && (current.search?.hits ?? 0) > 0,
 			localAnswerRate: { ...state.localAnswerStats },
 			publication: {
 				status: proof.status,
@@ -245,13 +252,13 @@ export function createKnowledgeUi(
 			},
 		});
 	}
-	function requestWikiReviewUi(ctx, id = "") {
+	function requestWikiReviewUi(ctx: UiContext, id: unknown = "") {
 		const sid = sessionId(ctx);
 		if (!sid) return false;
 		emitKnowledgeUi({ kind: "open-review", sessionId: sid, id: String(id || "") });
 		return state.listeners.size > 0;
 	}
-	function notifyKnowledgeUi(text, severity = "info", id: string | null = null) {
+	function notifyKnowledgeUi(text: unknown, severity = "info", id: string | null = null) {
 		if (typeof text !== "string" || !text.trim()) return;
 		emitKnowledgeUi({
 			kind: "notice",
@@ -264,99 +271,35 @@ export function createKnowledgeUi(
 	function invalidateKnowledgeUi() {
 		emitKnowledgeUi({ kind: "invalidate" });
 	}
-	function clearKnowledgeFlow(id) {
+	function clearKnowledgeFlow(id: string | null) {
 		state.flows.delete(id);
 	}
 
-	// Whitelisted tool facts only: never expose assistant thoughts or unchecked answer drafts.
-	function knowledgeExcerpt(text, limit = 320) {
-		return String(text || "")
-			.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-			.replace(/<!--[\s\S]*?-->/g, "")
-			.replace(/\s+/g, " ")
-			.trim()
-			.slice(0, limit);
-	}
-	function noteKnowledgeSearch(ctx, found, wikiOnly = false) {
+	function noteKnowledgeSearch(ctx: UiContext, found: KnowledgeFlowSearchResult, wikiOnly = false) {
 		updateKnowledgeFlow(ctx, {
 			phase: wikiOnly ? "reading-wiki" : "reading-evidence",
-			search: {
-				query: String(found.query || "").slice(0, 2000),
-				wikiOnly,
-				hits: found.hits.length,
-				complete: found.complete,
-				coverage: found.coverage,
-				revision: found.revision,
-				previews: found.hits.slice(0, 6).map((p) => ({
-					path: p.path,
-					title: String(p.title || p.path).slice(0, 200),
-					excerpt: knowledgeExcerpt(p.text),
-					hash: p.hash,
-					startLine: p.startLine,
-					endLine: p.endLine,
-					kind: p.kind,
-				})),
-			},
+			search: flowSearchView(found, wikiOnly),
 		});
 	}
 	const MAX_CARDS = 32;
-	const empty = (value) => value === null || value === undefined || value === "" || value === "unknown";
-	/** 同键合并：新卡覆盖旧卡，但空值 / unknown 不抹掉已知事实（例如后来的核对不会丢掉已知笔记路径）。 */
-	function mergeCard(previous, next) {
-		if (!previous) return next;
-		const fields = [...(previous.fields || [])];
-		for (const field of next.fields || []) {
-			const at = fields.findIndex((f) => f.label === field.label);
-			if (at < 0) {
-				fields.push(field);
-				continue;
-			}
-			const old = fields[at];
-			fields[at] = {
-				...old,
-				...field,
-				value: empty(field.value) ? old.value : field.value,
-				tone: empty(field.value) ? old.tone : field.tone,
-				code: empty(field.code) ? (old.code ?? null) : field.code,
-				note: empty(field.note) ? (old.note ?? null) : field.note,
-			};
-		}
-		const links = [...(previous.links || [])];
-		for (const link of next.links || [])
-			if (!links.some((l) => l.kind === link.kind && l.target === link.target)) links.push(link);
-		return {
-			...previous,
-			...next,
-			title:
-				next.provisionalTitle && previous.title && !previous.provisionalTitle ? previous.title : next.title,
-			provisionalTitle: !!next.provisionalTitle && previous.provisionalTitle !== false,
-			subtitle: next.subtitle ?? previous.subtitle ?? null,
-			detail: next.detail ?? previous.detail ?? null,
-			path: next.path ?? previous.path ?? null,
-			fields,
-			links,
-		};
-	}
-	function validCard(card) {
-		if (!card || typeof card !== "object" || typeof card.key !== "string" || !card.key) return null;
-		return flowCard({ ...card, fields: card.fields, links: card.links });
-	}
 	/**
 	 * 挂钩 3 单一入口：工具结束后把它贡献的回执卡合并进 flow.cards。
 	 * 卡片来源：① 工具结果 `details.cards[]`；② 工具元数据 `drone.flowCards(event)`；
 	 * ③ 声明了 `drone.flow` 的工具出错时的失败卡。核心不再按工具名分支。
 	 */
-	function noteKnowledgeOperation(ctx, event) {
+	function noteKnowledgeOperation(ctx: UiContext, event: ToolOperation | null | undefined) {
 		const id = sessionId(ctx),
 			old = state.flows.get(id);
 		if (!old || !event?.toolName) return;
-		const meta = toolMeta(event.toolName);
-		const builder = flowCardBuilder(event.toolName);
-		const produced = [];
+		// Host metadata is open JSON; a non-function builder still fails inside the try below.
+		const meta = toolMeta(event.toolName) as { flow?: unknown } | null | undefined;
+		const builder = flowCardBuilder(event.toolName) as ((event: ToolOperation) => unknown) | null | undefined;
+		const produced: unknown[] = [];
 		if (event.isError) {
 			if (meta?.flow || builder) produced.push(failureCard(event));
 		} else {
-			const declared = event.result?.details?.cards;
+			// Tool details are open JSON; `cards` is the only field read here.
+			const declared = (event.result?.details as { cards?: unknown } | null | undefined)?.cards;
 			if (Array.isArray(declared)) produced.push(...declared);
 			if (builder) {
 				try {
@@ -368,7 +311,7 @@ export function createKnowledgeUi(
 				}
 			}
 		}
-		const cards = produced.map(validCard).filter(Boolean);
+		const cards = produced.map(validCard).filter((card): card is FlowCard => Boolean(card));
 		if (!cards.length) return;
 		const next = [...(old.cards || [])];
 		for (const card of cards) {
@@ -380,62 +323,18 @@ export function createKnowledgeUi(
 		updateKnowledgeFlow(ctx, { cards: next.slice(-MAX_CARDS) });
 	}
 
-	// Compact specialist status; never copy its raw model/chain/tool transcript into the parent UI.
-	function noteKnowledgeSpecialist(ctx, run) {
+	function noteKnowledgeSpecialist(ctx: UiContext, run: Record<string, unknown>) {
 		const id = sessionId(ctx),
 			old = state.flows.get(id);
 		if (!old) return;
-		const allowed = [
-			"id",
-			"role",
-			"name",
-			"label",
-			"status",
-			"decision",
-			"reasonCode",
-			"action",
-			"model",
-			"startedAt",
-			"endedAt",
-			"inputTokens",
-			"outputTokens",
-			"cacheReadTokens",
-			"cacheWriteTokens",
-			"reasoningTokens",
-			"totalTokens",
-			"cost",
-			"usageReported",
-			"reportedFields",
-			"sourceCount",
-			"summary",
-			"error",
-			"elapsedMs",
-			"budget",
-			"nextAction",
-		];
-		const safe = Object.fromEntries(
-			allowed
-				.filter((k) => run[k] !== undefined)
-				.map((k) => [k, typeof run[k] === "string" ? run[k].slice(0, k === "summary" ? 500 : 300) : run[k]]),
-		);
-		if (Array.isArray(run.sources))
-			safe.sources = run.sources
-				.slice(0, 6)
-				.filter((ref) => typeof ref.path === "string")
-				.map((ref) => ({
-					path: ref.path.slice(0, 512),
-					hash: String(ref.hash || "").slice(0, 64),
-					startLine: Number(ref.startLine) || 0,
-					endLine: Number(ref.endLine) || 0,
-					excerpt: String(ref.excerpt || "").slice(0, 280),
-				}));
+		const safe = specialistView(run);
 		const specialists = [...(old.specialists || [])],
 			at = specialists.findIndex((x) => x.id === safe.id);
 		if (at < 0) specialists.push(safe);
 		else specialists[at] = safe;
 		updateKnowledgeFlow(ctx, { specialists: specialists.slice(-8) });
 	}
-	function publicationKnowledgeFlow(ctx, proof) {
+	function publicationKnowledgeFlow(ctx: UiContext, proof: KnowledgeFlowProof) {
 		return metrics
 			? runtime.runRuntimeExclusive("knowledge-ui", "answer-metrics", () => updatePublicationFlow(ctx, proof))
 			: updatePublicationFlow(ctx, proof);
@@ -458,7 +357,7 @@ export function createKnowledgeUi(
 		notifyKnowledgeUi,
 		invalidateKnowledgeUi,
 		clearKnowledgeFlow,
-		knowledgeExcerpt,
+		knowledgeExcerpt: flowExcerpt,
 		noteKnowledgeSearch,
 		noteKnowledgeOperation,
 		noteKnowledgeSpecialist,

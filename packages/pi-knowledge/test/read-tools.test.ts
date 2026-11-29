@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
+import type { KnowledgeNoteLinksResponse } from "../src/core/service-types.js";
 import { createKnowledgeReadTool, createKnowledgeSearchTool } from "../src/extension/read-tools.js";
 
-function setup(requestResult: unknown = { outgoing: [], incoming: [] }) {
+function setup(requestResult: KnowledgeNoteLinksResponse = { outgoing: [], incoming: [] }) {
 	const request = vi.fn(async (operation: string, input: unknown) => {
 		if (operation !== "noteLinks") throw new Error(`Unexpected operation ${operation}`);
 		return requestResult;
@@ -48,7 +49,10 @@ it("passes the active project when reading links", async () => {
 		cwd: "/workspace",
 	});
 	expect(request).toHaveBeenCalledWith("noteLinks", { path: "Library/alpha.md", project: "project-alpha" });
-	expect(result.details.links).toEqual({ outgoing: [{ path: "Library/b.md", title: "B" }], backlinks: [] });
+	expect("links" in result.details ? result.details.links : undefined).toEqual({
+		outgoing: [{ path: "Library/b.md", title: "B" }],
+		backlinks: [],
+	});
 });
 
 it("surfaces link read failure instead of silently hiding a partial receipt", async () => {

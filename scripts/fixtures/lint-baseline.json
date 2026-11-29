@@ -282,7 +282,6 @@
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/index-runtime.ts": 6,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/maintenance-topic.ts": 1,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/publication.ts": 5,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/specialists.ts": 1,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/topic-memory.ts": 1,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/ui-service.ts": 3,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/wiki-review-reader.ts": 2,

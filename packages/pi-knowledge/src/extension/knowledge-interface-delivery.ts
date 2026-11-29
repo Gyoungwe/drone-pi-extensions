@@ -269,7 +269,7 @@ async function archiveAutoExplainer(
 	event: SavedSummaryEvent,
 	ctx: Context,
 	args: KnowledgeToolArgs,
-	answer: SpecialistAnswer,
+	answer: Extract<SpecialistAnswer, { status: "completed" }>,
 ) {
 	try {
 		const runDir = join(event.result.details.run, "..");

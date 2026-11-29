@@ -1,7 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
-import { createKnowledgeSpecialistHost } from "../src/core/specialist-host.js";
+import { createKnowledgeSpecialistHost, type KnowledgeSpecialistRun } from "../src/core/specialist-host.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 
 function latch() {
@@ -61,8 +61,8 @@ it("keeps matching session IDs and UI events separate without registering proces
 		a.ui.beginKnowledgeFlow(ctx, null);
 		b.ui.beginKnowledgeFlow(ctx, null);
 		a.ui.updateKnowledgeFlow(ctx, { phase: "searching" });
-		expect(a.ui.flowFor(ctx.sessionId).phase).toBe("searching");
-		expect(b.ui.flowFor(ctx.sessionId).phase).toBe("unconfigured");
+		expect(a.ui.flowFor(ctx.sessionId)?.phase).toBe("searching");
+		expect(b.ui.flowFor(ctx.sessionId)?.phase).toBe("unconfigured");
 		expect(eventsA).toHaveLength(2);
 		expect(eventsB).toHaveLength(1);
 	} finally {
@@ -74,8 +74,9 @@ it("keeps matching session IDs and UI events separate without registering proces
 it("isolates specialist registrations and occupied concurrency slots", async () => {
 	const a = owner();
 	const b = owner();
-	const runA = () => "a";
-	const runB = () => "b";
+	// Registration identity is under test; neither runner is invoked.
+	const runA = vi.fn<KnowledgeSpecialistRun>();
+	const runB = vi.fn<KnowledgeSpecialistRun>();
 	const removeA = a.specialists.registerKnowledgeSpecialistHost("same-session", runA);
 	const removeB = b.specialists.registerKnowledgeSpecialistHost("same-session", runB);
 	const held = latch();

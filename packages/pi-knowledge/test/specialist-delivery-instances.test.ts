@@ -9,7 +9,7 @@ import { createSpecialistDelivery } from "../src/core/specialist-delivery.js";
 let root: string;
 const html = "<html><body><h1>Evidence explanation</h1></body></html>";
 const answer = {
-	status: "completed",
+	status: "completed" as const,
 	data: {
 		html,
 		title: "Explanation",
@@ -56,7 +56,7 @@ async function owner(name: string) {
 	const context = {
 		binding,
 		project: "project",
-		ticket: { owner: name },
+		ticket: `ticket-${name}`,
 		service: { evidenceReceipts },
 	};
 	return {
