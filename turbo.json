@@ -1,0 +1,94 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"cacheDir": ".turbo/cache",
+	"envMode": "loose",
+	"tasks": {
+		"build": {
+			"dependsOn": ["^build"],
+			"outputs": ["dist/**", "lib/**"]
+		},
+		"check": {
+			"dependsOn": ["^check"],
+			"cache": false
+		},
+		"@gyoungwe/research-suite#build:check": {
+			"dependsOn": ["^check"],
+			"cache": false
+		},
+		"@gyoungwe/research-suite#smoke:install": {
+			"dependsOn": ["build:check"],
+			"cache": false
+		},
+		"@gyoungwe/research-suite#test": {
+			"dependsOn": ["build:check"],
+			"cache": false
+		},
+		"@gyoungwe/research-suite#test:pdf": {
+			"dependsOn": ["build:check"],
+			"cache": false
+		},
+		"//#lint": {
+			"cache": false
+		},
+		"//#typecheck": {
+			"cache": false
+		},
+		"//#packages:checked": {
+			"dependsOn": [
+				"@gyoungwe/pi-core#check",
+				"@gyoungwe/pi-knowledge#check",
+				"@gyoungwe/pi-research#check",
+				"@gyoungwe/pi-inquiry#check",
+				"@gyoungwe/pi-analysis#check",
+				"@gyoungwe/pi-evidence#check",
+				"@gyoungwe/pi-discovery#check"
+			],
+			"cache": false
+		},
+		"//#check:manifests": {
+			"dependsOn": ["//#packages:checked"],
+			"cache": false
+		},
+		"//#test:scripts": {
+			"dependsOn": ["//#packages:checked"],
+			"cache": false
+		},
+		"//#smoke:install": {
+			"dependsOn": ["//#packages:checked"],
+			"cache": false
+		},
+		"//#smoke:pi-research": {
+			"dependsOn": ["@gyoungwe/pi-research#check"],
+			"cache": false
+		},
+		"//#check:pi-format": {
+			"dependsOn": ["//#packages:checked"],
+			"cache": false
+		},
+		"//#pack:check": {
+			"dependsOn": ["//#packages:checked"],
+			"cache": false
+		},
+		"//#repo:checked": {
+			"dependsOn": [
+				"//#lint",
+				"//#typecheck",
+				"//#check:manifests",
+				"//#test:scripts",
+				"//#smoke:install",
+				"//#smoke:pi-research",
+				"//#check:pi-format",
+				"//#pack:check"
+			],
+			"cache": false
+		},
+		"check:turbo": {
+			"dependsOn": ["check", "//#repo:checked"],
+			"cache": false
+		},
+		"@gyoungwe/research-suite#check:turbo": {
+			"dependsOn": ["check", "//#repo:checked", "smoke:install", "test", "test:pdf"],
+			"cache": false
+		}
+	}
+}
