@@ -28,7 +28,7 @@ export interface ExplainerAnswer {
 	data: Pick<SpecialistAnswer, "html" | "title" | "summary" | "source_paths">;
 	skillName?: string | null;
 }
-interface ExplainerInput<A> {
+export interface ExplainerInput<A> {
 	runDir?: string;
 	topicId?: string;
 	answer: A;
