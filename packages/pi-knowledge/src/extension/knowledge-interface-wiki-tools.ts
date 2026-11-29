@@ -1,7 +1,30 @@
-// @ts-nocheck -- Pi tool payloads are untyped SDK data; split from internal-knowledge-extension (T633), which carried the same directive.
 import { explainerTopicId, result } from "../core/extension-helpers.js";
-import { explainerCard, wikiProposalCard } from "./knowledge-interface-shared.js";
+import type { KnowledgeTurn, KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
+import {
+	type KnowledgeHookContext as Context,
+	explainerCard,
+	type WikiProposalInput,
+	wikiProposalCard,
+} from "./knowledge-interface-shared.js";
 import { appendFooter, requireTurn } from "./knowledge-interface-turn.js";
+
+/** Tool parameters as Pi validated them against the schemas below. */
+interface DelegateParameters {
+	role: string;
+	task: string;
+	source_paths?: string[];
+	run_dir?: string;
+	topic_id?: string;
+	target_path?: string;
+}
+interface ArchiveExplainerParameters {
+	result_file: string;
+	topic_id?: string;
+	title: string;
+	summary?: string;
+	source_paths: string[];
+}
+type SpecialistAnswer = Awaited<ReturnType<Session["specialists"]["run"]>>;
 
 /** A fresh schema per tool, as each registration owned its own literal before T633. */
 const sourcePaths = () => ({
@@ -13,7 +36,14 @@ const sourcePaths = () => ({
 	maxItems: 12,
 });
 
-async function delegatedWiki(s, id, p, ctx, c, answer) {
+async function delegatedWiki(
+	s: Session,
+	id: string,
+	p: DelegateParameters,
+	ctx: Context,
+	c: KnowledgeTurn,
+	answer: SpecialistAnswer,
+) {
 	const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, {
 		path: p.target_path,
 		title: answer.data.title,
@@ -41,7 +71,14 @@ async function delegatedWiki(s, id, p, ctx, c, answer) {
 	});
 }
 
-async function delegatedExplainer(s, id, p, ctx, c, answer) {
+async function delegatedExplainer(
+	s: Session,
+	id: string,
+	p: DelegateParameters,
+	ctx: Context,
+	c: KnowledgeTurn,
+	answer: SpecialistAnswer,
+) {
 	const archived = await s.api.saveSpecialistExplainer(c, ctx, {
 		runDir: p.run_dir,
 		topicId: p.topic_id,
@@ -62,7 +99,7 @@ async function delegatedExplainer(s, id, p, ctx, c, answer) {
 	});
 }
 
-async function delegateKnowledge(s, id, p, ctx) {
+async function delegateKnowledge(s: Session, id: string, p: DelegateParameters, ctx: Context) {
 	const c = requireTurn(s, ctx);
 	if (p.role === "wiki" && !p.target_path) throw new Error("Wiki delegation requires target_path");
 	if (p.role === "explainer" && (!p.run_dir || !p.topic_id))
@@ -83,7 +120,7 @@ async function delegateKnowledge(s, id, p, ctx) {
 	return result(s.specialists.compact(answer));
 }
 
-function delegateTool(s) {
+function delegateTool(s: Session) {
 	return {
 		name: "research_delegate_knowledge",
 		drone: { capabilities: ["research", "knowledge"], subagent: "exclude" },
@@ -102,11 +139,12 @@ function delegateTool(s) {
 			},
 			required: ["role", "task"],
 		},
-		execute: async (id, p, _signal, _update, ctx) => delegateKnowledge(s, id, p, ctx),
+		execute: async (id: string, p: DelegateParameters, _signal: unknown, _update: unknown, ctx: Context) =>
+			delegateKnowledge(s, id, p, ctx),
 	};
 }
 
-function archiveExplainerTool(s) {
+function archiveExplainerTool(s: Session) {
 	return {
 		name: "research_archive_explainer",
 		drone: {
@@ -130,7 +168,13 @@ function archiveExplainerTool(s) {
 			},
 			required: ["result_file", "title", "source_paths"],
 		},
-		execute: async (_id, p, _signal, _update, ctx) => {
+		execute: async (
+			_id: string,
+			p: ArchiveExplainerParameters,
+			_signal: unknown,
+			_update: unknown,
+			ctx: Context,
+		) => {
 			const c = requireTurn(s, ctx);
 			const receipts = await c.service.evidenceReceipts(c.ticket, ctx.cwd, p.source_paths);
 			const data = await s.api.publishExplainer({
@@ -147,7 +191,7 @@ function archiveExplainerTool(s) {
 	};
 }
 
-function proposeWikiTool(s) {
+function proposeWikiTool(s: Session) {
 	return {
 		name: "research_propose_wiki_update",
 		drone: {
@@ -174,7 +218,7 @@ function proposeWikiTool(s) {
 			},
 			required: ["path", "title", "markdown", "rationale", "source_paths"],
 		},
-		execute: async (_id, p, _signal, _update, ctx) => {
+		execute: async (_id: string, p: WikiProposalInput, _signal: unknown, _update: unknown, ctx: Context) => {
 			const c = requireTurn(s, ctx);
 			const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, p);
 			if (staged.status === "pending") s.api.requestWikiReviewUi(ctx, staged.id);
@@ -183,7 +227,7 @@ function proposeWikiTool(s) {
 	};
 }
 
-function wikiReviewStatusTool(s) {
+function wikiReviewStatusTool(s: Session) {
 	return {
 		name: "research_wiki_review_status",
 		drone: { readOnly: true, capabilities: ["research", "knowledge"] },
@@ -191,7 +235,7 @@ function wikiReviewStatusTool(s) {
 		description:
 			"List or preview staged Wiki updates; this tool cannot approve or publish them. A pending candidate is not searchable knowledge or verified evidence.",
 		parameters: { type: "object", properties: { id: { type: "string" } } },
-		execute: async (_id, p, _s, _u, ctx) => {
+		execute: async (_id: string, p: { id?: string }, _s: unknown, _u: unknown, ctx: Context) => {
 			const c = requireTurn(s, ctx);
 			return result(
 				p.id
@@ -203,7 +247,7 @@ function wikiReviewStatusTool(s) {
 }
 
 /** Delegation, explainer archive and Wiki proposal tools; registered only for writable sessions. */
-export function registerWikiTools(s) {
+export function registerWikiTools(s: Session) {
 	s.api.registerTool(s.pi, delegateTool(s));
 	s.api.registerTool(s.pi, archiveExplainerTool(s));
 	s.api.registerTool(s.pi, proposeWikiTool(s));

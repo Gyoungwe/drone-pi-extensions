@@ -1,30 +1,53 @@
-// @ts-nocheck -- Pi tool events are untyped SDK data; split from internal-knowledge-extension (T633), which carried the same directive.
-import { autoTopicCandidate } from "../core/topic-candidate.js";
+import type { KnowledgeService } from "../core/service.js";
+import type { TaskFeedbackEvent } from "../core/task-feedback.js";
+import { autoTopicCandidate, type TopicCandidate } from "../core/topic-candidate.js";
+import type { KnowledgeTurn, KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
+import type { KnowledgeHookContext as Context, KnowledgeToolArgs } from "./knowledge-interface-shared.js";
 import { appendBootstrap, appendFooter } from "./knowledge-interface-turn.js";
+
+/**
+ * A session whose summary delivery checked `current`. Reads of `s.current` stay live, so a
+ * turn reset during delivery still fails inside the caller's catch exactly as before.
+ */
+export type DeliverySession = Session & { current: KnowledgeTurn };
+
+/** Current read evidence, narrowed by delivery to the summary's own delivery receipt. */
+export type ReadEvidence = Awaited<ReturnType<KnowledgeService["currentReadEvidence"]>>;
+// core/wiki-review.ts (still type-unchecked) types the merge result `unknown`; fields from its return literal.
+type MergedProposal = Record<string, unknown> & { id: string; sources: unknown[] };
 
 const CONFLICT_MESSAGE =
 	"主题存在同条件相反的结构化观察；旧来源与新来源均已保留，未自动生成或覆盖 Wiki。请先比较条件并选择合并、并列保留或标记旧结论过时。";
 
 /** The run directory's parent name doubles as the result slug when the tool omitted one. */
-export function runSlug(args) {
+export function runSlug(args: KnowledgeToolArgs) {
 	return String(args.run_dir || "")
 		.split(/[\\/]/)
 		.slice(-2, -1)[0];
 }
 
 /** Records a host-performed operation in both the UI flow and the task feedback ledger. */
-export async function observeOperation(s, ctx, toolName, toolCallId, details) {
+export async function observeOperation(
+	s: Session,
+	ctx: Context,
+	toolName: string,
+	toolCallId: string,
+	details: TaskFeedbackEvent["details"],
+) {
 	s.api.noteKnowledgeOperation(ctx, { toolName, toolCallId, result: { details }, isError: false });
 	await s.feedback.observe({ toolName, toolCallId, details, content: [], isError: false }, ctx);
 }
 
-function hostStatus(s, ctx, footer, message, level) {
+function hostStatus(s: Session, ctx: Context, footer: string, message: string, level: "info" | "warning") {
 	appendFooter(s, footer);
 	s.api.notifyKnowledgeUi(message, level, ctx.sessionId || null);
 }
 
 /** After a delivered summary: stage (or merge into) one topic Wiki candidate unless already proposed. */
-export async function autoWikiCandidate(s, { ctx, args, evidence }) {
+export async function autoWikiCandidate(
+	s: DeliverySession,
+	{ ctx, args, evidence }: { ctx: Context; args: KnowledgeToolArgs; evidence: ReadEvidence },
+) {
 	if (s.explicitTopicProposal) return;
 	if (s.activeTopic?.status === "conflict-candidate") {
 		hostStatus(s, ctx, `主题知识：${CONFLICT_MESSAGE}`, CONFLICT_MESSAGE, "warning");
@@ -57,7 +80,7 @@ export async function autoWikiCandidate(s, { ctx, args, evidence }) {
 	else await stageCandidate(s, ctx, candidate);
 }
 
-async function editCandidate(s, ctx, candidate, evidence) {
+async function editCandidate(s: Session, ctx: Context, candidate: TopicCandidate, evidence: ReadEvidence) {
 	const edited = await s.specialists.run(ctx, "wiki", {
 		automatic: true,
 		sourcePaths: candidate.input.source_paths.slice(0, 4),
@@ -77,13 +100,18 @@ async function editCandidate(s, ctx, candidate, evidence) {
 		appendFooter(s, "Wiki 修订员未完成；保留原研究摘要候选作为待审草稿，未自动批准。");
 }
 
-async function mergeIntoExisting(s, ctx, candidate, existing) {
-	const merged = await s.api.mergeWikiProposal(s.current.service, s.current.ticket, ctx.cwd, existing.id, {
+async function mergeIntoExisting(
+	s: DeliverySession,
+	ctx: Context,
+	candidate: TopicCandidate,
+	existing: { id: string; title: string; path: string },
+) {
+	const merged = (await s.api.mergeWikiProposal(s.current.service, s.current.ticket, ctx.cwd, existing.id, {
 		markdown: candidate.input.markdown,
 		rationale:
 			"Accumulated from another completed evidence-gated research round on the same exact topic path.",
 		source_paths: candidate.input.source_paths,
-	});
+	})) as MergedProposal;
 	s.explicitTopicProposal = true;
 	await observeOperation(s, ctx, "research_propose_wiki_update", `auto-topic-merge:${merged.id}`, merged);
 	hostStatus(
@@ -99,7 +127,7 @@ async function mergeIntoExisting(s, ctx, candidate, existing) {
 	);
 }
 
-async function stageCandidate(s, ctx, candidate) {
+async function stageCandidate(s: DeliverySession, ctx: Context, candidate: TopicCandidate) {
 	const staged = await s.api.stageWikiUpdate(s.current.service, s.current.ticket, ctx.cwd, candidate.input);
 	if (staged.status === "pending") s.api.requestWikiReviewUi(ctx, staged.id);
 	if (s.topicMemory && s.activeTopic?.id)
