@@ -2,8 +2,8 @@
  * Bounded semantic embedding client. The host owns credentials, consent and
  * runtime scheduling; this package owns provider validation and response shape.
  */
-// @ts-nocheck
 import { URL } from "node:url";
+import type { SemanticConfig } from "./semantic-settings.js";
 
 const MAX_BATCH = 32;
 const MAX_CHARS = 120_000;
@@ -23,14 +23,11 @@ const CONFIG_KEYS = new Set([
 	"minSimilarity",
 ]);
 
-function loopback(hostname) {
+function loopback(hostname: string) {
 	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
 
-/**
- * @param {Record<string, any>} [input]
- */
-export function validateSemanticConfig(input = {}) {
+export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): SemanticConfig {
 	if (!input || typeof input !== "object" || Array.isArray(input))
 		throw new Error("Semantic settings must be an object");
 	for (const key of Object.keys(input))
@@ -127,7 +124,7 @@ export function validateSemanticConfig(input = {}) {
 	};
 }
 
-function endpoint(config) {
+function endpoint(config: { provider: string; baseUrl: string }) {
 	const suffix = config.provider === "ollama" ? ["api/embed", "api"] : ["v1/embeddings", "v1"];
 	const base = config.baseUrl.replace(/\/+$/, "");
 	if (base.endsWith(`/${suffix[0]}`)) return base;
@@ -135,7 +132,7 @@ function endpoint(config) {
 	return `${base}/${suffix[0]}`;
 }
 
-async function readBounded(response) {
+async function readBounded(response: Response) {
 	const length = Number(response.headers.get("content-length"));
 	if (Number.isFinite(length) && length > MAX_RESPONSE)
 		throw new Error("Semantic provider response is too large");
@@ -145,7 +142,7 @@ async function readBounded(response) {
 		if (Buffer.byteLength(text) > MAX_RESPONSE) throw new Error("Semantic provider response is too large");
 		return text;
 	}
-	const chunks = [];
+	const chunks: Uint8Array[] = [];
 	let total = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
@@ -160,7 +157,7 @@ async function readBounded(response) {
 	return Buffer.concat(chunks).toString("utf8");
 }
 
-function vectors(value, expected) {
+function vectors(value: unknown, expected: number) {
 	if (!Array.isArray(value) || value.length !== expected)
 		throw new Error("Semantic provider returned an invalid vector count");
 	let dimension = 0;
@@ -187,12 +184,11 @@ function vectors(value, expected) {
 	return { vectors: out, dimension };
 }
 
-/**
- * @param {Record<string, any>} rawConfig
- * @param {string[]} texts
- * @param {{ signal?: AbortSignal }} [options]
- */
-export async function embedTexts(rawConfig, texts, { signal } = {}) {
+export async function embedTexts(
+	rawConfig: Partial<SemanticConfig>,
+	texts: string[],
+	{ signal }: { signal?: AbortSignal } = {},
+) {
 	const config = validateSemanticConfig(rawConfig);
 	if (!config.enabled) throw new Error("Semantic embeddings are disabled");
 	if (
@@ -203,7 +199,7 @@ export async function embedTexts(rawConfig, texts, { signal } = {}) {
 		texts.join("\n").length > MAX_CHARS
 	)
 		throw new Error("Semantic embedding batch is outside bounded limits");
-	const headers = { "content-type": "application/json", accept: "application/json" };
+	const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
 	if (config.credentialEnv) {
 		const token = process.env[config.credentialEnv];
 		if (!token) throw new Error(`Credential environment variable ${config.credentialEnv} is not set`);
@@ -215,7 +211,7 @@ export async function embedTexts(rawConfig, texts, { signal } = {}) {
 			: { model: config.model, input: texts, encoding_format: "float" };
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new Error("Semantic provider timeout")), config.timeoutMs);
-	const onAbort = () => controller.abort(signal.reason);
+	const onAbort = () => controller.abort(signal?.reason);
 	if (signal) {
 		if (signal.aborted) controller.abort(signal.reason);
 		else signal.addEventListener("abort", onAbort, { once: true });
