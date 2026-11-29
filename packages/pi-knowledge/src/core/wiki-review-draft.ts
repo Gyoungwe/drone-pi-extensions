@@ -3,7 +3,7 @@ import type { KnowledgeBinding } from "./config.js";
 import { type ReadNoteResult, validateNote } from "./files.js";
 import * as policy from "./wiki-policy.js";
 
-interface DraftSource {
+export interface DraftSource {
 	path: string;
 	startLine: number;
 	endLine: number;

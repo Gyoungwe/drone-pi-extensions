@@ -25,8 +25,8 @@ export function createKnowledgeModelReviewModel(
 			project: string | null,
 			call: PluginRuntimeContext,
 		): Promise<KnowledgeModelReviewInfo> {
-			return bound(input.revision, project, async (service) => {
-				const preview = await owner.wiki.previewWikiProposal(service, input.id, project);
+			return bound(input.revision, project, async (service, scopedProject) => {
+				const preview = await owner.wiki.previewWikiProposal(service, input.id, scopedProject);
 				if (preview.proposalHash !== input.expectedProposalHash)
 					throw new Error("Wiki proposal changed; refresh before model review");
 				return {

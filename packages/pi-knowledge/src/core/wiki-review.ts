@@ -1,7 +1,5 @@
-// @ts-nocheck
 import type { KnowledgeConfigApi } from "./config.js";
 import * as compatibilityConfig from "./config.js";
-import { canRead, validateNote } from "./files.js";
 import * as compatibilityReviewPolicy from "./review-policy.js";
 import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
 import type { createKnowledgeUi } from "./ui-state.js";
@@ -11,6 +9,20 @@ import * as drafts from "./wiki-review-draft.js";
 import { createLocalWikiReviewPorts, renameWithRetry as renameLocalWikiFile } from "./wiki-review-node.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 import { createWikiReviewReader } from "./wiki-review-reader.js";
+import {
+	type BoundService,
+	checkReviewAuthority,
+	errorCode,
+	errorMessage,
+	type IndexedService,
+	requireTicketProject,
+	type StagingService,
+	verifyProposalSources,
+	type WikiHistoryItem,
+	type WikiMergeInput,
+	type WikiReviewAuthority,
+	type WikiStageInput,
+} from "./wiki-review-support.js";
 
 export function createKnowledgeWikiReview(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
@@ -24,28 +36,38 @@ export function createKnowledgeWikiReview(
 	const { readReviewMode } = reviewPolicy;
 	const { invalidateKnowledgeUi } = ui;
 	const AUTOMATIC_AUTHORITY = Symbol("host-automatic-wiki");
-	async function exclusive(key, operation) {
+	async function exclusive<T>(key: string, operation: () => Promise<T>) {
 		return runRuntimeExclusive("wiki-review", key, operation);
 	}
-	function rootFor(service) {
+	function rootFor(service: BoundService) {
 		return `${service.binding.vaultId}/wiki-review`;
 	}
-	async function atomicJson(path, value) {
+	async function atomicJson(path: string, value: unknown) {
 		const current = await io.state.read(path);
 		await io.state.write(path, value, current?.version ?? null);
 	}
-	const currentNote = (service, path) => io.files.read(service.binding, path);
+	const currentNote = (service: BoundService, path: string) => io.files.read(service.binding, path);
 	const reader = createWikiReviewReader(
-		{ read: async (path) => (await io.state.read(path))?.value, list: (path) => io.state.list(path) },
+		{
+			read: async (path: string) => (await io.state.read(path))?.value,
+			list: (path: string) => io.state.list(path),
+		},
 		currentNote,
 	);
 	const loadProposal = reader.loadProposal;
-	async function stageWikiProposal(service, ticket, cwd, input) {
+	async function stageWikiProposal(
+		service: StagingService,
+		ticket: string,
+		cwd: string,
+		input: WikiStageInput,
+	) {
 		drafts.validateWikiSourcePaths(input.source_paths);
+		const sourcePaths = input.source_paths as string[]; // validated as note paths on the line above
 		return withKnowledgeBinding(service.binding, async () => {
 			if (service.binding.depositMode === "run-only")
 				throw new Error("Wiki proposals are disabled by run-only mode");
-			const { project, sources } = await service.evidenceReceipts(ticket, cwd, input.source_paths);
+			const { project, sources } = await service.evidenceReceipts(ticket, cwd, sourcePaths);
+			requireTicketProject(project);
 			const path = wikiPolicy.targetWikiPath(input.path, project);
 			const draft = drafts.readWikiDraft(input, sources, path);
 			const original = await currentNote(service, path);
@@ -56,11 +78,11 @@ export function createKnowledgeWikiReview(
 			const root = rootFor(service);
 			await exclusive(root, async () => {
 				const directory = `${root}/pending`;
-				let names;
+				let names: string[];
 				try {
 					names = await io.state.list(directory);
 				} catch (error) {
-					if (error.code !== "ENOENT") throw error;
+					if (errorCode(error) !== "ENOENT") throw error;
 					names = [];
 				}
 				if (names.filter((name) => name.endsWith(".json")).length >= wikiPolicy.MAX_PENDING_WIKI_PROPOSALS)
@@ -85,12 +107,20 @@ export function createKnowledgeWikiReview(
 	// Host-only accumulation for repeated research rounds on the exact same topic.
 	// It keeps one pending candidate, revalidates all earlier source versions, and
 	// invalidates any stale UI preview by changing the proposal hash.
-	/** @param {any} service @param {any} ticket @param {string} cwd @param {string} id @param {Record<string, any>} [input] */
-	async function mergeWikiProposal(service, ticket, cwd, id, { markdown, rationale, source_paths } = {}) {
+	async function mergeWikiProposal(
+		service: StagingService & IndexedService,
+		ticket: string,
+		cwd: string,
+		id: string,
+		{ markdown, rationale, source_paths }: WikiMergeInput = {},
+	) {
 		wikiPolicy.checkWikiProposalId(id);
 		return exclusive(`${rootFor(service)}:${id}`, () =>
 			withKnowledgeBinding(service.binding, async () => {
-				const { project, sources: newSources } = await service.evidenceReceipts(ticket, cwd, source_paths);
+				// evidenceReceipts itself rejects a missing list and validates every entry.
+				const receipts = await service.evidenceReceipts(ticket, cwd, source_paths as string[]);
+				const { project, sources: newSources } = receipts;
+				requireTicketProject(project);
 				const p = await loadProposal(service, id, project);
 				if (p.status !== "pending")
 					throw new Error("Only a pending Wiki candidate can accumulate another research round");
@@ -126,20 +156,18 @@ export function createKnowledgeWikiReview(
 		);
 	}
 
-	const previewWikiProposal = (service, id, project) =>
+	const previewWikiProposal = (service: BoundService, id: string, project: string) =>
 		withKnowledgeBinding(service.binding, () => reader.previewWikiProposal(service, id, project));
-	const listWikiProposals = (service, project) =>
+	const listWikiProposals = (service: BoundService, project: string) =>
 		withKnowledgeBinding(service.binding, () => reader.listWikiProposals(service, project));
-	async function verifySources(service, p) {
-		for (const source of p.sources) {
-			validateNote(source.path);
-			if (!canRead(source.path, p.project)) throw new Error("Source is outside proposal scope");
-			const current = await currentNote(service, source.path);
-			if (!current || current.hash !== source.hash)
-				throw new Error(`Source changed since proposal: ${source.path}`);
-		}
-	}
-	async function finish(service, p, status, review = { actor: "human" }) {
+	const verifySources = (service: BoundService, p: Parameters<typeof verifyProposalSources>[2]) =>
+		verifyProposalSources(currentNote, service, p);
+	async function finish(
+		service: BoundService,
+		p: { id: string; proposalHash: string },
+		status: string,
+		review: WikiReviewAuthority = { actor: "human" },
+	) {
 		const updated = {
 			...p,
 			status,
@@ -153,7 +181,8 @@ export function createKnowledgeWikiReview(
 		const pendingPath = `${rootFor(service)}/pending/${p.id}.json`;
 		const pending = await io.state.read(pendingPath);
 		if (pending) {
-			if (pending.value.proposalHash !== p.proposalHash)
+			// Pending records are untrusted JSON; a missing hash fails the comparison as before.
+			if ((pending.value as { proposalHash?: unknown }).proposalHash !== p.proposalHash)
 				throw new Error("Wiki proposal changed before recording review");
 			await io.state.remove(pendingPath, pending.version);
 		}
@@ -162,21 +191,15 @@ export function createKnowledgeWikiReview(
 	// This is a host API. It is deliberately not exposed as a model tool with approved:true.
 	// The UI command passes the exact preview hash after a fresh native user choice.
 	async function decideWikiProposal(
-		service,
-		id,
-		project,
-		expectedHash,
-		decision,
-		review = { actor: "human" },
+		service: IndexedService,
+		id: string,
+		project: string,
+		expectedHash: string,
+		decision: string,
+		review: WikiReviewAuthority = { actor: "human" },
 	): Promise<any> {
 		wikiPolicy.checkWikiProposalId(id);
-		if (
-			!["human", "model", "automatic"].includes(review.actor) ||
-			(review.actor === "automatic" && review.authority !== AUTOMATIC_AUTHORITY) ||
-			(review.actor === "model" &&
-				(!review.auditId || review.verdict !== "approve" || typeof review.checkCurrent !== "function"))
-		)
-			throw new Error("Invalid model-review authority");
+		checkReviewAuthority(review, AUTOMATIC_AUTHORITY);
 		return exclusive(`${rootFor(service)}:${id}`, () =>
 			withKnowledgeBinding(service.binding, async () => {
 				await review.checkCurrent?.();
@@ -217,20 +240,20 @@ export function createKnowledgeWikiReview(
 						});
 					}
 					let reviewRecorded = true,
-						recordError = null,
+						recordError: string | null = null,
 						indexed = true,
-						indexError = null;
+						indexError: string | null = null;
 					try {
 						await finish(service, p, "applied", review);
 					} catch (error) {
 						reviewRecorded = false;
-						recordError = error.message;
+						recordError = errorMessage(error);
 					}
 					try {
 						await service.request("changed", { paths: [p.path] });
 					} catch (error) {
 						indexed = false;
-						indexError = error.message;
+						indexError = errorMessage(error);
 					}
 					return {
 						id,
@@ -255,9 +278,13 @@ export function createKnowledgeWikiReview(
 	/**
 	 * 自动审核模式下由宿主直接应用候选：新页面或此前由 Agent 生成且未被人工改过的页面直接写入；
 	 * 已有人工内容、冲突或严格审核模式则保持 pending，返回原因，交给 Wiki 审核页。
-	 * @param {any} service @param {string} id @param {string} project @param {string} expectedHash
 	 */
-	async function autoApplyWikiProposal(service, id, project, expectedHash) {
+	async function autoApplyWikiProposal(
+		service: IndexedService,
+		id: string,
+		project: string,
+		expectedHash: string,
+	) {
 		if ((await readReviewMode()) !== "automatic") return { id, status: "pending", reason: "strict-review" };
 		try {
 			return await decideWikiProposal(service, id, project, expectedHash, "apply", {
@@ -268,28 +295,29 @@ export function createKnowledgeWikiReview(
 			return {
 				id,
 				status: "pending",
-				reason: String(error?.message || error).slice(0, 300),
+				reason: String((error as { message?: unknown } | null)?.message || error).slice(0, 300),
 			};
 		}
 	}
 
 	// History contains exact before/after content; ownership is proven by a prior applied hash,
 	// not by a marker a human may have typed into a page.
-	async function wikiHistory(service, project) {
+	async function wikiHistory(service: BoundService, project: string) {
 		return withKnowledgeBinding(service.binding, async () => {
-			let names;
+			let names: string[];
 			try {
 				names = await io.state.list(`${rootFor(service)}/reviewed`);
 			} catch (error) {
-				if (error.code === "ENOENT") return [];
+				if (errorCode(error) === "ENOENT") return [];
 				throw error;
 			}
-			const items = [];
+			const items: WikiHistoryItem[] = [];
 			for (const name of names.filter((n) => /^[0-9a-f-]{36}\.json$/.test(n))) {
 				const record = await io.state.read(`${rootFor(service)}/reviewed/${name}`);
 				// Other projects share this directory; corrupt records and revoked
 				// reads must remain visible rather than becoming an empty history.
-				if (record && typeof record.value?.project === "string" && record.value.project !== project) continue;
+				const stored = record?.value as { project?: unknown } | null | undefined; // untrusted JSON
+				if (record && typeof stored?.project === "string" && stored.project !== project) continue;
 				const p = await loadProposal(service, name.slice(0, -5), project);
 				if (p.status !== "applied") continue;
 				items.push({
@@ -303,15 +331,15 @@ export function createKnowledgeWikiReview(
 			return items.sort((a, b) => b.reviewedAt - a.reviewedAt);
 		});
 	}
-	async function knownGeneratedPage(service, project, path, hash) {
+	async function knownGeneratedPage(service: BoundService, project: string, path: string, hash: string) {
 		return (await wikiHistory(service, project)).some((p) => p.path === path && p.afterHash === hash);
 	}
 	// Host UI only; compare-and-swap protects edits made after the saved version.
 	async function undoWikiUpdate(
-		service,
-		project,
-		id,
-		expectedHash,
+		service: IndexedService,
+		project: string,
+		id: string,
+		expectedHash: string,
 	): Promise<{ status: "reverted"; path: string }> {
 		wikiPolicy.checkWikiProposalId(id);
 		return exclusive(`${rootFor(service)}:${id}`, () =>
@@ -328,7 +356,7 @@ export function createKnowledgeWikiReview(
 					else await io.files.write(service.binding, p.path, p.before, p.afterHash, check);
 					await finish(service, p, "reverted");
 					await service.request("changed", { paths: [p.path] });
-					return { status: "reverted", path: p.path };
+					return { status: "reverted" as const, path: p.path };
 				});
 			}),
 		);

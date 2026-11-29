@@ -1,0 +1,71 @@
+// Structural ports, record shapes and checks moved verbatim out of wiki-review.ts.
+import type { KnowledgeBinding } from "./config.js";
+import { canRead, validateNote } from "./files.js";
+import type { KnowledgeService } from "./service.js";
+
+export type BoundService = { binding: KnowledgeBinding };
+/** Accepts the knowledge service and the desktop review service alike. */
+export type IndexedService = BoundService & {
+	request(operation: "changed", input: { paths: string[] }): Promise<unknown>;
+};
+export type StagingService = BoundService & Pick<KnowledgeService, "evidenceReceipts">;
+/** Tool input as the model supplied it; `source_paths` is validated before use. */
+export type WikiStageInput = {
+	path?: unknown;
+	title?: unknown;
+	markdown?: unknown;
+	rationale?: unknown;
+	source_paths?: unknown;
+};
+export interface WikiReviewAuthority {
+	actor: string;
+	authority?: symbol;
+	auditId?: unknown;
+	verdict?: unknown;
+	checkCurrent?: () => Promise<unknown>;
+}
+export const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code; // fs-style rejections
+export const errorMessage = (error: unknown) => (error as Error).message; // read as before for every thrown value
+
+export interface WikiHistoryItem {
+	id: string;
+	path: string;
+	afterHash: string;
+	reviewedAt: number;
+	reviewMethod: string;
+}
+export interface WikiMergeInput {
+	markdown?: unknown;
+	rationale?: unknown;
+	source_paths?: unknown;
+}
+/**
+ * Unreachable guard: every prepare caller passes a string project (extension
+ * knowledge-interface-turn.ts:104 currentProject(), ui-service knowledgeMaintenanceWiki
+ * requireProject(), specialists.ts:309 c.project), so evidence tickets always carry one.
+ */
+export function requireTicketProject(project: string | null | undefined): asserts project is string {
+	if (typeof project !== "string") throw new TypeError("Evidence ticket has no project");
+}
+export function checkReviewAuthority(review: WikiReviewAuthority, automaticAuthority: symbol) {
+	if (
+		!["human", "model", "automatic"].includes(review.actor) ||
+		(review.actor === "automatic" && review.authority !== automaticAuthority) ||
+		(review.actor === "model" &&
+			(!review.auditId || review.verdict !== "approve" || typeof review.checkCurrent !== "function"))
+	)
+		throw new Error("Invalid model-review authority");
+}
+export async function verifyProposalSources(
+	currentNote: (service: BoundService, path: string) => Promise<{ hash: string } | null>,
+	service: BoundService,
+	p: { sources: { path: string; hash: string }[]; project: string },
+) {
+	for (const source of p.sources) {
+		validateNote(source.path);
+		if (!canRead(source.path, p.project)) throw new Error("Source is outside proposal scope");
+		const current = await currentNote(service, source.path);
+		if (!current || current.hash !== source.hash)
+			throw new Error(`Source changed since proposal: ${source.path}`);
+	}
+}

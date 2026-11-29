@@ -39,9 +39,9 @@ it("registers one authoritative finalizer and runs the existing publication algo
 		},
 	});
 	expect(checked.message.knowledgePublication.status).toBe("unconfigured");
-	expect(publication.projection.event(checked).message.content).toEqual(event.message.content);
+	expect(publication.projection.event(checked)?.message?.content).toEqual(event.message.content);
 	const copied = structuredClone(checked);
-	expect(publication.projection.event(copied).message.knowledgePublication.status).toBe("blocked");
+	expect(publication.projection.event(copied)?.message?.knowledgePublication?.status).toBe("blocked");
 });
 
 it("allows genuine historical object identity for display without minting a live proof, and rejects identical strangers", () => {
@@ -59,7 +59,7 @@ it("allows genuine historical object identity for display without minting a live
 	expect(publication.projection.snapshot([history], [history])[0]).toBe(history);
 	expect(publication.projection.snapshot([copy], [history])[0].content).not.toEqual(copy.content);
 	const original = structuredClone(history.content);
-	expect(publication.projection.event({ type: "message_end", message: history }).message.content).not.toEqual(
-		original,
-	);
+	const projected = publication.projection.event({ type: "message_end", message: history })?.message;
+	if (!projected) throw new Error("expected a projected message_end message");
+	expect(projected.content).not.toEqual(original);
 });

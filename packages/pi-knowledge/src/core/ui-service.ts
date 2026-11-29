@@ -1,10 +1,8 @@
-// @ts-nocheck
 // Human-facing host API; no model calls, no new approval tool.
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { knowledgeDirectory, projectIdentity, readKnowledgeBinding, withKnowledgeBinding } from "./config.js";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { knowledgeDirectory, readKnowledgeBinding, withKnowledgeBinding } from "./config.js";
 import { collectRecentNotes, DAILY_DISCOVERY_LIMITS, ideaNoteMarkdown } from "./daily-discovery.js";
 import { safeNotePath } from "./files.js";
 import { runNavigationMaintenance } from "./maintenance.js";
@@ -14,14 +12,48 @@ import {
 	inspectObsidianSetup,
 	inspectSetupDirectory,
 	LAYOUT,
-	loadWorkspaceConfig,
 	researchSetupOptions,
 	resolveSetupVault,
 	runtimeSlot,
 } from "./runtime-host.js";
 import { getKnowledgeService } from "./service.js";
-import { normalizeSourceLinks } from "./source-links.js";
+import type {
+	KnowledgeRecentNote,
+	KnowledgeSearchResponse,
+	KnowledgeStatusResponse,
+} from "./service-types.js";
 import { setSpecialistSettings, specialistSettings } from "./specialist-host.js";
+import {
+	bound,
+	type DiscoveryIdeaInput,
+	errorMessage,
+	explainerLinksForDisplay,
+	linkLegacySources,
+	type MemoryInput,
+	optionalErrorCode,
+	pathCwd,
+	projectAt,
+	type ReviewPreviewEntry,
+	requireProject,
+	type SemanticInput,
+	type SemanticJob,
+	type SetupProfile,
+	safeInteger,
+	type TopicInput,
+	type UiKnowledgeDecideReviewInput,
+	type UiKnowledgeGraphInput,
+	type UiKnowledgeJobsInput,
+	type UiKnowledgeMaintenanceInput,
+	type UiKnowledgeMaintenanceWikiInput,
+	type UiKnowledgeOpenTargetInput,
+	type UiKnowledgeOverviewInput,
+	type UiKnowledgePreviewReviewInput,
+	type UiKnowledgeReadNoteInput,
+	type UiKnowledgeReviewsInput,
+	type UiKnowledgeSetupPreviewInput,
+	type UiSearchKnowledgeInput,
+	type UiSemanticSettingsInput,
+} from "./ui-service-support.js";
 import { flowFor, invalidateKnowledgeUi, knowledgeAnswerRate } from "./ui-state.js";
 import {
 	decideWikiProposal,
@@ -34,10 +66,11 @@ import {
 
 export { knowledgeMaintenanceTopic } from "./maintenance-topic.js";
 
+type UiCwd = string | null | undefined;
 const runtimeState = runtimeSlot("knowledge", "uiService", () => ({
-	previews: new Map(),
-	maintenance: new Set(),
-	semanticJobs: new Map(),
+	previews: new Map<string, ReviewPreviewEntry>(),
+	maintenance: new Set<string>(),
+	semanticJobs: new Map<string, SemanticJob>(),
 	dispose() {
 		this.previews.clear();
 		this.maintenance.clear();
@@ -45,71 +78,7 @@ const runtimeState = runtimeSlot("knowledge", "uiService", () => ({
 	},
 }));
 const MAX_PREVIEWS = 64;
-function pathCwd(cwd) {
-	if (cwd !== null && cwd !== undefined && (typeof cwd !== "string" || !isAbsolute(cwd)))
-		throw new Error("Workspace must be an absolute path");
-	return cwd ? resolve(cwd) : null;
-}
-async function projectAt(cwd) {
-	cwd = pathCwd(cwd);
-	if (!cwd) return { cwd: null, project: null, legacyProjectVault: null };
-	let raw = {};
-	try {
-		raw = JSON.parse(await readFile(join(cwd, ".pi/research-workspace.json"), "utf8"));
-	} catch (error) {
-		if (error.code !== "ENOENT")
-			return {
-				cwd,
-				project: projectIdentity(cwd),
-				legacyProjectVault: null,
-				projectError: "Project configuration could not be read",
-			};
-	}
-	return {
-		cwd,
-		project: projectIdentity(cwd, raw.knowledgeProjectId),
-		legacyProjectVault: typeof raw.obsidianVault === "string" ? raw.obsidianVault : null,
-	};
-}
-async function bound(revision) {
-	const binding = await readKnowledgeBinding({ fresh: true });
-	if (!binding) throw new Error("No application knowledge Vault is bound");
-	if (revision !== undefined && revision !== binding.revision)
-		throw new Error("Knowledge binding changed; refresh this panel before acting");
-	return { binding, service: await getKnowledgeService(binding) };
-}
-async function explainerLinksForDisplay(binding, notePath, text) {
-	if (!notePath.startsWith("Library/Explainers/") || typeof text !== "string") return null;
-	let root;
-	try {
-		root = await realpath(join(binding.vault, "Attachments", "Explainers"));
-	} catch {
-		return null;
-	}
-	const base = dirname(join(binding.vault, notePath));
-	let output = text,
-		count = 0;
-	const matches = [
-		...text.matchAll(
-			/\]\((\.\.\/\.\.\/Attachments\/Explainers\/[a-z0-9-]+\/[A-Za-z0-9._-]+\.(?:html?|md))\)/g,
-		),
-	].slice(0, 20);
-	for (const match of matches) {
-		try {
-			const actual = await realpath(resolve(base, match[1])),
-				rel = relative(root, actual),
-				info = await lstat(actual);
-			if (!info.isFile() || info.isSymbolicLink() || isAbsolute(rel) || rel === ".." || rel.startsWith("../"))
-				continue;
-			output = output.replace(`](${match[1]})`, `](${pathToFileURL(actual).href})`);
-			count++;
-		} catch {
-			/* missing/stale attachment remains a relative link */
-		}
-	}
-	return count ? output : null;
-}
-export async function knowledgeOverview({ cwd = null, sessionId = null } = {}) {
+export async function knowledgeOverview({ cwd = null, sessionId = null }: UiKnowledgeOverviewInput = {}) {
 	const project = await projectAt(cwd);
 	if (!knowledgeDirectory())
 		return { enabled: false, bound: false, scope: "application", ...project, flow: null };
@@ -122,10 +91,10 @@ export async function knowledgeOverview({ cwd = null, sessionId = null } = {}) {
 			...project,
 			flow: sessionId ? flowFor(sessionId) : null,
 		};
-	let index = null,
-		error = null,
-		recentNotes = [],
-		recentByCategory = null;
+	let index: KnowledgeStatusResponse | null = null,
+		error: string | null = null,
+		recentNotes: Record<string, unknown>[] = [],
+		recentByCategory: Record<string, KnowledgeRecentNote[]> | null = null;
 	try {
 		if (!(await stat(binding.vault)).isDirectory()) throw new Error("Vault is not a directory");
 		const service = await getKnowledgeService(binding);
@@ -140,13 +109,13 @@ export async function knowledgeOverview({ cwd = null, sessionId = null } = {}) {
 		}
 		index = await service.request("status", { flushPending: true });
 	} catch (e) {
-		error = String(e.message).slice(0, 500);
+		error = String(errorMessage(e)).slice(0, 500);
 	}
-	let settings, settingsError;
+	let settings: Awaited<ReturnType<typeof specialistSettings>> | undefined, settingsError: string | undefined;
 	try {
 		settings = await specialistSettings();
 	} catch (e) {
-		settingsError = String(e.message).slice(0, 300);
+		settingsError = String(errorMessage(e)).slice(0, 300);
 	}
 	return {
 		enabled: true,
@@ -169,7 +138,7 @@ export async function knowledgeOverview({ cwd = null, sessionId = null } = {}) {
 		flow: sessionId ? flowFor(sessionId) : null,
 	};
 }
-export async function knowledgeSetupPreview({ cwd = null, path = null } = {}) {
+export async function knowledgeSetupPreview({ cwd = null, path = null }: UiKnowledgeSetupPreviewInput = {}) {
 	const workspace = pathCwd(cwd),
 		binding = await readKnowledgeBinding();
 	const supplied = typeof path === "string" ? path.trim() : "";
@@ -177,7 +146,8 @@ export async function knowledgeSetupPreview({ cwd = null, path = null } = {}) {
 	const context = workspace
 		? await inspectObsidianSetup({ cwd: workspace, vault })
 		: { workspace: null, vault: vault ? await inspectSetupDirectory(vault) : null };
-	const options = researchSetupOptions();
+	// The host's setup options are untyped at the runtime-host seam.
+	const options = researchSetupOptions() as { profiles: SetupProfile[] };
 	const profiles = options.profiles.map((profile) => ({
 		...profile,
 		directories: [
@@ -208,14 +178,17 @@ export async function knowledgeSetupPreview({ cwd = null, path = null } = {}) {
 			"Read-only preview. Project folders are created for confirmed projects, not automatically for every open directory. Setup still requires the skill interview and a separate write confirmation.",
 	};
 }
-/** @param {Record<string, any>} options */
-export async function knowledgeJobs({ cwd = null, offset = 0, limit = 20, revision } = {}) {
+export async function knowledgeJobs({
+	cwd = null,
+	offset = 0,
+	limit = 20,
+	revision,
+}: UiKnowledgeJobsInput = {}) {
 	const { service } = await bound(revision),
 		{ project } = await projectAt(cwd);
 	return service.request("uiJobs", { project, offset, limit });
 }
-/** @param {Record<string, any>} options */
-export async function knowledgeReviews({ cwd, offset = 0, limit = 15, revision }) {
+export async function knowledgeReviews({ cwd, offset = 0, limit = 15, revision }: UiKnowledgeReviewsInput) {
 	const { service } = await bound(revision),
 		{ project } = await projectAt(cwd);
 	if (!project) return { items: [], problems: [], total: 0, offset: 0, nextOffset: null };
@@ -238,10 +211,9 @@ export async function knowledgeReviews({ cwd, offset = 0, limit = 15, revision }
 		nextOffset: offset + items.length < all.items.length ? offset + items.length : null,
 	};
 }
-/** @param {Record<string, any>} options */
-export async function knowledgePreviewReview({ cwd, id, revision }) {
+export async function knowledgePreviewReview({ cwd, id, revision }: UiKnowledgePreviewReviewInput) {
 	const { binding, service } = await bound(revision),
-		{ project } = await projectAt(cwd);
+		{ project, cwd: workspace } = await projectAt(cwd);
 	if (!project) throw new Error("Choose the originating project to review its proposal");
 	const preview = await previewWikiProposal(service, id, project),
 		token = randomUUID();
@@ -250,13 +222,13 @@ export async function knowledgePreviewReview({ cwd, id, revision }) {
 		binding,
 		service,
 		project,
-		cwd: resolve(cwd),
+		cwd: workspace,
 		id,
 		hash: preview.proposalHash,
 		expires,
 	});
 	while (runtimeState.previews.size > MAX_PREVIEWS)
-		runtimeState.previews.delete(runtimeState.previews.keys().next().value);
+		runtimeState.previews.delete(runtimeState.previews.keys().next().value as string); // size > MAX_PREVIEWS
 	const { lastWikiModelReview } = await import("./wiki-model-review.js");
 	return {
 		...preview,
@@ -267,7 +239,7 @@ export async function knowledgePreviewReview({ cwd, id, revision }) {
 		bindingRevision: binding.revision,
 	};
 }
-export function consumeKnowledgeReviewPreview(cwd, token) {
+export function consumeKnowledgeReviewPreview(cwd: UiCwd, token: string) {
 	const entry = runtimeState.previews.get(token);
 	if (!entry || entry.cwd !== pathCwd(cwd) || entry.expires < Date.now())
 		throw new Error("Review expired; open the exact preview again");
@@ -276,16 +248,19 @@ export function consumeKnowledgeReviewPreview(cwd, token) {
 }
 /** Host adapter seam for the UI preview registry; distinct from the runtime host callback. */
 export const consumeKnowledgeReviewPreviewEntry = consumeKnowledgeReviewPreview;
-/** @param {Record<string, any>} options */
-export async function knowledgeDecideReview({ cwd, token, decision }) {
+export async function knowledgeDecideReview({ cwd, token, decision }: UiKnowledgeDecideReviewInput) {
 	if (!["apply", "reject"].includes(decision)) throw new Error("Invalid Wiki decision");
 	const entry = consumeKnowledgeReviewPreview(cwd, token);
 	const result = await decideWikiProposal(entry.service, entry.id, entry.project, entry.hash, decision);
 	invalidateKnowledgeUi();
 	return result;
 }
-/** @param {Record<string, any>} options */
-export async function knowledgeReadNote({ cwd = null, path, startLine = 1, revision }) {
+export async function knowledgeReadNote({
+	cwd = null,
+	path,
+	startLine = 1,
+	revision,
+}: UiKnowledgeReadNoteInput) {
 	const { binding, service } = await bound(revision),
 		{ project } = await projectAt(cwd);
 	if (!Number.isSafeInteger(startLine) || startLine < 1) throw new Error("Invalid start line");
@@ -302,44 +277,19 @@ export async function knowledgeReadNote({ cwd = null, path, startLine = 1, revis
 	const owner = page.text?.match(/^project:\s*["']?([a-z0-9-]+)/m)?.[1];
 	const displayText = await explainerLinksForDisplay(binding, path, page.text);
 	if (cwd && owner === project && startLine === 1) {
-		const config = await loadWorkspaceConfig(cwd),
-			lines = (displayText || page.text).split("\n");
-		let inSources = false,
-			fence = null,
-			linked = 0;
-		for (let i = 0; i < lines.length && linked < 20; i++) {
-			const line = lines[i],
-				mark = line.trim().match(/^(`{3,}|~{3,})/)?.[1];
-			if (mark) {
-				if (!fence) fence = mark[0];
-				else if (mark[0] === fence) fence = null;
-				continue;
-			}
-			if (fence) continue;
-			if (/^## /u.test(line)) {
-				inSources = /^## Sources\s*$/iu.test(line);
-				continue;
-			}
-			const raw = inSources ? line.match(/^- (results\/[^\r\n]+)$/)?.[1] : null;
-			if (!raw) continue;
-			const result = await normalizeSourceLinks([raw], {
-				cwd,
-				vault: binding.vault,
-				resultsRoot: config.resultsRoot,
-				project,
-			});
-			if (!result.unresolved.length) {
-				lines[i] = `- ${result.links[0]}`;
-				linked++;
-			}
-		}
-		if (linked) return { ...page, displayText: lines.join("\n"), displayLinkBase: cwd };
+		const linked = await linkLegacySources(displayText || page.text, cwd, binding, project);
+		if (linked) return { ...page, displayText: linked, displayLinkBase: cwd };
 	}
 	if (displayText) return { ...page, displayText, displayLinkBase: binding.vault };
 	return page;
 }
-/** @param {Record<string, any>} options */
-export async function knowledgeMaintenance({ cwd = null, action, revision, id, expectedHash }) {
+export async function knowledgeMaintenance({
+	cwd = null,
+	action,
+	revision,
+	id,
+	expectedHash,
+}: UiKnowledgeMaintenanceInput) {
 	const { binding, service } = await bound(revision),
 		{ project } = await projectAt(cwd);
 	if (!Number.isSafeInteger(revision) || revision < 1)
@@ -377,10 +327,10 @@ export async function knowledgeMaintenanceWiki({
 	markdown,
 	rationale,
 	revision = null,
-}) {
+}: UiKnowledgeMaintenanceWikiInput) {
 	const binding = await readKnowledgeBinding({ fresh: true });
 	if (!binding) throw new Error("No application knowledge Vault is bound");
-	if (!Number.isSafeInteger(revision) || revision < 1 || binding.revision !== revision)
+	if (!safeInteger(revision) || revision < 1 || binding.revision !== revision)
 		throw new Error("Knowledge binding changed; refresh maintenance before review");
 	const project = requireProject(await projectAt(cwd));
 	return withKnowledgeBinding(binding, async () => {
@@ -402,8 +352,7 @@ export async function knowledgeMaintenanceWiki({
 		});
 	});
 }
-/** @param {Record<string, any>} options */
-export async function knowledgeOpenTarget({ cwd = null, path = null, revision }) {
+export async function knowledgeOpenTarget({ cwd = null, path = null, revision }: UiKnowledgeOpenTargetInput) {
 	const { binding } = await bound(revision);
 	const { project } = await projectAt(cwd);
 	if (path) {
@@ -416,29 +365,20 @@ export async function knowledgeOpenTarget({ cwd = null, path = null, revision })
 	return { path: binding.vault, kind: "vault" };
 }
 
-export const knowledgeSpecialistSettings = (input) => setSpecialistSettings(input);
+export const knowledgeSpecialistSettings = (input: Parameters<typeof setSpecialistSettings>[0]) =>
+	setSpecialistSettings(input);
 
-function requireProject(projectInfo) {
-	if (projectInfo.projectError) throw new Error(projectInfo.projectError);
-	if (!projectInfo.project) throw new Error("Choose a project workspace first");
-	return projectInfo.project;
-}
-
-/** @param {Record<string, any>} options */
-export async function knowledgeSemanticStatus({ cwd = null, bindingRevision } = {}) {
+export async function knowledgeSemanticStatus({ cwd = null, bindingRevision }: SemanticInput = {}) {
 	const { service } = await bound(bindingRevision),
 		{ project, projectError } = await projectAt(cwd);
 	if (projectError) throw new Error(projectError);
 	return service.semanticStatus({ project: project || undefined });
 }
 
-/** @param {Record<string, any>} options */
-export async function saveKnowledgeSemanticSettings({
-	config,
-	bindingRevision,
-	expectedSettingsRevision,
-} = {}) {
-	if (!Number.isSafeInteger(bindingRevision) || !Number.isSafeInteger(expectedSettingsRevision))
+export async function saveKnowledgeSemanticSettings(
+	{ config, bindingRevision, expectedSettingsRevision }: UiSemanticSettingsInput = { config: {} },
+) {
+	if (!safeInteger(bindingRevision) || !safeInteger(expectedSettingsRevision))
 		throw new Error("Binding and settings revisions are required");
 	const { binding, service } = await bound(bindingRevision);
 	return withKnowledgeBinding(binding, () =>
@@ -446,22 +386,24 @@ export async function saveKnowledgeSemanticSettings({
 	);
 }
 
-/** @param {Record<string, any>} options */
-export async function testKnowledgeSemanticProvider({ config, bindingRevision } = {}) {
-	if (!Number.isSafeInteger(bindingRevision)) throw new Error("Binding revision is required");
+export async function testKnowledgeSemanticProvider({ config, bindingRevision }: SemanticInput = {}) {
+	if (!safeInteger(bindingRevision)) throw new Error("Binding revision is required");
 	const { binding, service } = await bound(bindingRevision);
 	if (!config?.enabled || config.provider === "none")
 		return { ok: true, provider: "none", model: config?.model || "", dimension: 0 };
 	return withKnowledgeBinding(binding, () => service.testSemanticProvider(config, bindingRevision, {}));
 }
 
-/** @param {Record<string, any>} options */
-export async function indexKnowledgeSemantic({ cwd, bindingRevision, requestId, limit = 8 } = {}) {
+export async function indexKnowledgeSemantic({
+	cwd,
+	bindingRevision,
+	requestId,
+	limit = 8,
+}: SemanticInput = {}) {
 	if (typeof cwd !== "string" || !cwd) throw new Error("Project cwd is required for semantic indexing");
 	if (typeof requestId !== "string" || !requestId) throw new Error("Index request id is required");
-	if (!Number.isSafeInteger(bindingRevision)) throw new Error("Binding revision is required");
-	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 16)
-		throw new Error("Semantic index limit must be 1–16");
+	if (!safeInteger(bindingRevision)) throw new Error("Binding revision is required");
+	if (!safeInteger(limit) || limit < 1 || limit > 16) throw new Error("Semantic index limit must be 1–16");
 	const { binding, service } = await bound(bindingRevision),
 		projectInfo = await projectAt(cwd),
 		project = requireProject(projectInfo),
@@ -484,8 +426,7 @@ export async function indexKnowledgeSemantic({ cwd, bindingRevision, requestId, 
 	}
 }
 
-/** @param {Record<string, any>} options */
-export async function cancelKnowledgeSemanticIndex({ cwd, bindingRevision, requestId } = {}) {
+export async function cancelKnowledgeSemanticIndex({ cwd, bindingRevision, requestId }: SemanticInput = {}) {
 	if (typeof cwd !== "string" || !cwd) throw new Error("Project cwd is required for semantic indexing");
 	if (!Number.isSafeInteger(bindingRevision)) throw new Error("Binding revision is required");
 	const { binding } = await bound(bindingRevision),
@@ -496,8 +437,7 @@ export async function cancelKnowledgeSemanticIndex({ cwd, bindingRevision, reque
 	job.controller.abort();
 }
 
-/** @param {Record<string, any>} options */
-export async function getKnowledgeTopics({ cwd, bindingRevision, query = "" } = {}) {
+export async function getKnowledgeTopics({ cwd, bindingRevision, query = "" }: TopicInput = {}) {
 	if (typeof cwd !== "string" || !cwd) throw new Error("Project cwd is required for topics");
 	if (!Number.isSafeInteger(bindingRevision)) throw new Error("Binding revision is required");
 	const { binding } = await bound(bindingRevision),
@@ -509,10 +449,9 @@ export async function getKnowledgeTopics({ cwd, bindingRevision, query = "" } = 
 	);
 }
 
-/** @param {Record<string, any>} options */
-export async function archiveKnowledgeTopic({ cwd, bindingRevision, id, expectedRevision } = {}) {
+export async function archiveKnowledgeTopic({ cwd, bindingRevision, id, expectedRevision }: TopicInput = {}) {
 	if (typeof cwd !== "string" || !cwd) throw new Error("Project cwd is required for topics");
-	if (!Number.isSafeInteger(bindingRevision) || !Number.isSafeInteger(expectedRevision))
+	if (!safeInteger(bindingRevision) || !safeInteger(expectedRevision))
 		throw new Error("Binding and topic revisions are required");
 	if (typeof id !== "string" || !id) throw new Error("Topic id is required");
 	const { binding } = await bound(bindingRevision),
@@ -524,9 +463,13 @@ export async function archiveKnowledgeTopic({ cwd, bindingRevision, id, expected
 
 /**
  * 知识库视图的搜索框：只读、不需要会话 ticket；范围 = 共享知识 + 当前项目（无项目时只查共享）。
- * @param {Record<string, any>} options
  */
-export async function searchKnowledge({ cwd = null, bindingRevision, query, limit = 12 } = {}) {
+export async function searchKnowledge({
+	cwd = null,
+	bindingRevision,
+	query,
+	limit = 12,
+}: UiSearchKnowledgeInput = {}) {
 	if (typeof query !== "string" || !query.trim()) throw new Error("Search query is required");
 	if (!Number.isSafeInteger(bindingRevision)) throw new Error("Binding revision is required");
 	const { binding, service } = await bound(bindingRevision);
@@ -553,9 +496,8 @@ export async function searchKnowledge({ cwd = null, bindingRevision, query, limi
 
 /**
  * 一篇笔记的双向链接（出链 + 反链），供笔记查看器显示。
- * @param {Record<string, any>} options
  */
-export async function knowledgeNoteLinks({ path, revision } = {}) {
+export async function knowledgeNoteLinks({ path, revision }: { path?: string; revision?: number } = {}) {
 	if (typeof path !== "string" || !path) throw new Error("Note path is required");
 	const { binding, service } = await bound(revision);
 	return withKnowledgeBinding(binding, () => service.request("noteLinks", { path }));
@@ -563,9 +505,13 @@ export async function knowledgeNoteLinks({ path, revision } = {}) {
 
 /**
  * 知识网络：笔记与 [[链接]] 组成的图（按连接数取前 limit 个节点）。
- * @param {Record<string, any>} options
  */
-export async function knowledgeGraph({ revision, limit = 200, view = "semantic", mergeMirrors = true } = {}) {
+export async function knowledgeGraph({
+	revision,
+	limit = 200,
+	view = "semantic",
+	mergeMirrors = true,
+}: UiKnowledgeGraphInput = {}) {
 	const { binding, service } = await bound(revision);
 	return withKnowledgeBinding(binding, () => service.request("graph", { limit, view, mergeMirrors }));
 }
@@ -573,20 +519,19 @@ export async function knowledgeGraph({ revision, limit = 200, view = "semantic",
 /**
  * 每日发现的输入：上次运行后更新的笔记（NEW）+ 用它们的标题在本地检索到的相关旧笔记（OLD）。
  * 只读；没有绑定 Vault 或没有新笔记时返回空。
- * @param {Record<string, any>} options
  */
-export async function dailyDiscoveryContext({ sinceMs = 0 } = {}) {
+export async function dailyDiscoveryContext({ sinceMs = 0 }: { sinceMs?: unknown } = {}) {
 	const binding = await readKnowledgeBinding({ fresh: true });
 	if (!binding) return { bound: false, fresh: [], related: [] };
 	const fresh = await collectRecentNotes(binding.vault, Number(sinceMs) || 0);
 	if (!fresh.length) return { bound: true, fresh, related: [] };
 	const service = await getKnowledgeService(binding);
 	const seen = new Set(fresh.map((note) => note.path));
-	const related = [];
+	const related: { path: string; title?: string; text: string; mtime: number }[] = [];
 	await withKnowledgeBinding(binding, async () => {
 		for (const note of fresh) {
 			if (related.length >= DAILY_DISCOVERY_LIMITS.maxRelatedNotes) break;
-			let found;
+			let found: KnowledgeSearchResponse;
 			try {
 				found = await service.request("search", { query: note.title.slice(0, 120), limit: 4, project: "" });
 			} catch {
@@ -610,9 +555,8 @@ export async function dailyDiscoveryContext({ sinceMs = 0 } = {}) {
 
 /**
  * 用户认可的想法存为 Library/Ideas 下的新笔记（只新建、不覆盖），并通知索引。
- * @param {Record<string, any>} options
  */
-export async function saveDiscoveryIdea({ idea } = {}) {
+export async function saveDiscoveryIdea({ idea }: { idea?: DiscoveryIdeaInput } = {}) {
 	if (!idea || typeof idea.title !== "string" || !idea.title.trim())
 		throw new Error("Idea title is required");
 	const binding = await readKnowledgeBinding({ fresh: true });
@@ -630,7 +574,9 @@ export async function saveDiscoveryIdea({ idea } = {}) {
 		{
 			title: idea.title.trim().slice(0, 160),
 			idea: String(idea.idea || ""),
-			basis: Array.isArray(idea.basis) ? idea.basis.filter((path) => typeof path === "string") : [],
+			basis: Array.isArray(idea.basis)
+				? idea.basis.filter((path: unknown): path is string => typeof path === "string")
+				: [],
 			test: String(idea.test || ""),
 			whyOverlooked: String(idea.whyOverlooked || ""),
 		},
@@ -646,7 +592,7 @@ export async function saveDiscoveryIdea({ idea } = {}) {
 			invalidateKnowledgeUi();
 			return { path };
 		} catch (error) {
-			if (error?.code !== "EEXIST") throw error;
+			if (optionalErrorCode(error) !== "EEXIST") throw error;
 		}
 	}
 	throw new Error("Could not find a free file name for this idea");
@@ -654,9 +600,8 @@ export async function saveDiscoveryIdea({ idea } = {}) {
 
 /**
  * 记忆注入用：本项目 + 共享知识里与提问相关的条目（复用知识库索引与语义向量）。没有绑定 Vault 时返回空。
- * @param {Record<string, any>} options
  */
-export async function memoryRelatedKnowledge({ cwd = null, query = "", limit = 4 } = {}) {
+export async function memoryRelatedKnowledge({ cwd = null, query = "", limit = 4 }: MemoryInput = {}) {
 	const binding = await readKnowledgeBinding({ fresh: true });
 	if (!binding) return [];
 	const info = await projectAt(cwd);
@@ -669,9 +614,8 @@ export async function memoryRelatedKnowledge({ cwd = null, query = "", limit = 4
 /**
  * 观察记忆沉淀为本项目知识库「记忆」分类下的笔记（Projects/<项目>/Memory/，type: memory）。
  * 只新建；附上按标题检索到的相关笔记链接，知识网络据此把记忆节点连到相关条目。
- * @param {Record<string, any>} options
  */
-export async function saveMemoryNote({ cwd, memory } = {}) {
+export async function saveMemoryNote({ cwd, memory }: MemoryInput = {}) {
 	if (!memory || typeof memory.title !== "string" || !memory.title.trim())
 		throw new Error("Memory title is required");
 	const binding = await readKnowledgeBinding({ fresh: true });
@@ -679,7 +623,7 @@ export async function saveMemoryNote({ cwd, memory } = {}) {
 	const info = await projectAt(cwd);
 	const project = info.project || "shared";
 	const service = await getKnowledgeService(binding);
-	let related = [];
+	let related: string[] = [];
 	await withKnowledgeBinding(binding, async () => {
 		try {
 			const found = await service.request("search", {
@@ -705,7 +649,7 @@ export async function saveMemoryNote({ cwd, memory } = {}) {
 			invalidateKnowledgeUi();
 			return { path };
 		} catch (error) {
-			if (error?.code !== "EEXIST") throw error;
+			if (optionalErrorCode(error) !== "EEXIST") throw error;
 		}
 	}
 	throw new Error("Could not find a free file name for this memory");

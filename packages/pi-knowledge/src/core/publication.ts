@@ -1,5 +1,4 @@
-// @ts-nocheck
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { KnowledgeConfigApi } from "./config.js";
 import * as compatibilityConfig from "./config.js";
 import { evaluateMetacognitivePublication } from "./metacognitive-policy.js";
@@ -8,10 +7,44 @@ import {
 	advisoryNotice,
 	knowledgeFailure,
 	publicationNotices as notices,
+	publicationNotice,
 } from "./publication-policy.js";
+import {
+	type AnswerProof,
+	type AnswerPublicationOptions,
+	asPublicationError,
+	base,
+	type DeliveryReceipt,
+	type FlowContext,
+	inplace,
+	isUserAbortError,
+	type ProjectedEvent,
+	type PublicationBlock,
+	type PublicationContext,
+	type PublicationEvent,
+	type PublicationMessage,
+	type PublicationPi,
+	type PublicationReviewer,
+	type PublicationRuntime,
+	type PublicationSlot,
+	type PublicationState,
+	type PublicationTaskFeedback,
+	type PublicationTaskRuntime,
+	type PublicationTurn,
+	type PublicationUi,
+	protocolKey,
+	publicationHash,
+	requireTurn,
+	type SealedMessage,
+	type SetupReceipt,
+	type SetupResult,
+	setupCompleteText,
+	toolLimitKind,
+	verifiedEvidence,
+} from "./publication-projection.js";
 import * as compatibilityReviewPolicy from "./review-policy.js";
 import { advisoryCodes } from "./review-policy.js";
-import { diagnosticText, runtimeSlot } from "./runtime-host.js";
+import { runtimeSlot } from "./runtime-host.js";
 
 export { advisoryLine, advisoryNotice, knowledgeFailure };
 
@@ -25,78 +58,38 @@ interface PublicationPorts {
 	persisted(message: any, saved: any[]): boolean;
 }
 
-function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createState, signal = null) {
+function createPublicationApi(
+	ui: PublicationUi,
+	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	ports: PublicationPorts,
+	createState: (create: () => PublicationState) => PublicationState,
+	signal: AbortSignal | null = null,
+) {
 	const { publicationKnowledgeFlow, updateKnowledgeFlow } = ui;
 	const { readReviewMode } = reviewPolicy;
-	const state = createState(
-		/** @returns {any} */
-		() => ({
-			proofs: new WeakSet(),
-			projectEvent: projectKnowledgeEvent,
-			projectSnapshot: projectKnowledgeSnapshot,
-		}),
-	);
-	const FIELD = "knowledgePublication";
-	const hash = (content) =>
-		createHash("sha256")
-			.update(JSON.stringify(content ?? []))
-			.digest("hex");
-	// Private provider replay only: publication authority still requires this
-	// session's WeakSet proof. Host projections may remove that domain proof.
-	const protocolKey = (message) =>
-		hash({
-			timestamp: message.timestamp,
-			api: message.api,
-			provider: message.provider,
-			model: message.model,
-			responseId: message.responseId,
-			calls: message.content.filter((block) => block.type === "toolCall"),
-		});
-	function sanitizeError(text) {
-		return diagnosticText(text, 4096).trim();
-	}
-	// The SDK reports a user stop as stopReason="error" for an in-flight request.
-	// Keep this in the publication boundary so an ordinary cancellation cannot be
-	// replaced with a misleading knowledge-check failure notice.
-	function isUserAbortError(message) {
-		return /was aborted|request aborted/i.test(String(message?.errorMessage || ""));
-	}
-	function base(message, content) {
-		// Preserve the official SDK envelope, including provider metadata and usage.
-		// Only answer content and the provider error text belong to this projection.
-		const { errorMessage: originalError, diagnostics, ...metadata } = message;
-		const errorMessage =
-			message.stopReason === "error" && typeof originalError === "string" ? sanitizeError(originalError) : "";
-		return {
-			...metadata,
-			content,
-			// Diagnostics do not control provider replay. Keep only safe error text;
-			// arbitrary details and stacks must not enter public/persisted history.
-			...(diagnostics
-				? {
-						diagnostics: diagnostics.map(({ type, timestamp, error }) => ({
-							type: sanitizeError(type),
-							timestamp,
-							...(error ? { error: { message: sanitizeError(error.message) } } : {}),
-						})),
-					}
-				: {}),
-			...(errorMessage ? { errorMessage } : {}),
-		};
-	}
-	function seal(message, content, detail) {
+	const state = createState(() => ({
+		proofs: new WeakSet(),
+		projectEvent: projectKnowledgeEvent,
+		projectSnapshot: projectKnowledgeSnapshot,
+	}));
+	const FIELD = "knowledgePublication" as const;
+	function seal(
+		message: PublicationMessage,
+		content: PublicationBlock[],
+		detail: { status: string; [key: string]: unknown },
+	): SealedMessage {
 		signal?.throwIfAborted();
-		const proof = { version: 1, id: randomUUID(), ...detail, contentHash: hash(content) };
+		const proof = { version: 1, id: randomUUID(), ...detail, contentHash: publicationHash(content) };
 		state.proofs.add(proof);
 		return { ...base(message, content), [FIELD]: proof };
 	}
 	function blocked(
-		message,
+		message: PublicationMessage,
 		code = "check-failed",
-		turnId = null,
-		operational = null,
-		paths = [],
-		extra = null,
+		turnId: string | null = null,
+		operational: string | null = null,
+		paths: string[] = [],
+		extra: Record<string, unknown> | null = null,
 	) {
 		return seal(
 			message,
@@ -105,9 +98,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					type: "text",
 					text:
 						operational ||
-						(code === "interrupted"
-							? notices.interrupted
-							: `【知识库检查未通过】${notices[code] || notices["check-failed"]}`),
+						(code === "interrupted" ? notices.interrupted : `【知识库检查未通过】${publicationNotice(code)}`),
 				},
 			],
 			{
@@ -120,22 +111,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			},
 		);
 	}
-	/**
-	 * Evidence a failed check had already verified before it raised an advisory.
-	 * Only plain verification metadata is forwarded; never error text or stack data.
-	 */
-	function verifiedEvidence(error) {
-		const verified = error?.verified;
-		if (!verified || typeof verified !== "object") return {};
-		const { sources, deliveries, ...rest } = verified;
-		return {
-			...rest,
-			sources: Array.isArray(sources) ? sources : [],
-			deliveries: Array.isArray(deliveries) ? deliveries : [],
-		};
-	}
-
-	function isSealed(message, restore = false) {
+	function isSealed(message: PublicationMessage, restore = false) {
 		const proof = message?.[FIELD];
 		return (
 			proof?.version === 1 &&
@@ -150,22 +126,17 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 				"setup-complete",
 				"operational",
 			].includes(proof.status) &&
-			proof.contentHash === hash(message.content)
+			proof.contentHash === publicationHash(message.content)
 		);
 	}
-	function inplace(target, source) {
-		for (const name of Object.keys(target)) delete target[name];
-		Object.assign(target, source);
-		return target;
-	}
-	function projectUnsealed(message) {
+	function projectUnsealed(message: PublicationMessage) {
 		if (message.stopReason === "error" && !isUserAbortError(message))
 			return seal(message, [], { status: "blocked", reason: "model-error", scientificallyVerified: false });
-		if (["aborted", "length", "pending"].includes(message.stopReason) || isUserAbortError(message))
+		if (["aborted", "length", "pending"].includes(message.stopReason ?? "") || isUserAbortError(message))
 			return blocked(message, "interrupted");
 		return blocked(message);
 	}
-	function projectKnowledgeEvent(event) {
+	function projectKnowledgeEvent(event: PublicationEvent): ProjectedEvent {
 		signal?.throwIfAborted();
 		if (!ports.available()) return event;
 		if (event.type === "message_update") return null; // no draft text/thinking/partial snapshots cross the delivery boundary
@@ -186,7 +157,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			};
 		return event;
 	}
-	function projectKnowledgeSnapshot(messages, persisted = []) {
+	function projectKnowledgeSnapshot(messages: PublicationMessage[], persisted: unknown[] = []) {
 		signal?.throwIfAborted();
 		if (!ports.available()) return messages;
 
@@ -198,7 +169,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 		});
 	}
 	function registerAnswerPublication(
-		pi,
+		pi: unknown,
 		{
 			runtime = null,
 			getCurrent,
@@ -208,11 +179,17 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			getTaskRuntime = null,
 			getMetacognition = null,
 			maxToolRounds = 24,
-		},
+		}: AnswerPublicationOptions,
 	) {
-		const attachRuntime = (next) => {
-			if (!next || typeof next !== "object" || !next.scheduler || !next.knowledge) return false;
-			const slot = next.knowledge.publication || {};
+		// The host passes the prepared turn, task runtime and task feedback as opaque values.
+		const currentFor = (ctx: PublicationContext) => getCurrent(ctx) as PublicationTurn | null | undefined;
+		const taskRuntime = () => getTaskRuntime?.() as PublicationTaskRuntime | null | undefined;
+		const taskFeedback = () => getTaskFeedback?.() as PublicationTaskFeedback | null | undefined;
+		const attachRuntime = (value: unknown) => {
+			if (!value || typeof value !== "object") return false;
+			const next = value as PublicationRuntime; // host runtime bridge, checked field by field
+			if (!next.scheduler || !next.knowledge) return false;
+			const slot: PublicationSlot = next.knowledge.publication || {};
 			slot.proofs ??= new WeakSet();
 			// The publication instance owns its proof set and its knowledge-service
 			// turn state.  Keep these callbacks bound to that instance instead of
@@ -220,57 +197,65 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			// create a second service/UI state and detach validation from the turn
 			// that prepared it.  The host runtime still receives an explicit bridge;
 			// no process-global mutable handoff is needed.
-			slot.projectEvent = (event) => projectKnowledgeEvent(event);
-			slot.projectSnapshot = (messages, persisted) => projectKnowledgeSnapshot(messages, persisted);
+			slot.projectEvent = (event: PublicationEvent) => projectKnowledgeEvent(event);
+			slot.projectSnapshot = (messages: PublicationMessage[], persisted?: unknown[]) =>
+				projectKnowledgeSnapshot(messages, persisted);
 			next.knowledge.publication = slot;
 			attachReviewer(next.knowledge.reviewer);
 			return true;
 		};
-		let reviewer = null;
-		const attachReviewer = (next) => {
-			if (!next || typeof next !== "object" || typeof next.schedule !== "function") return false;
+		let reviewer: PublicationReviewer | null = null;
+		const attachReviewer = (value: unknown) => {
+			if (!value || typeof value !== "object") return false;
+			const next = value as PublicationReviewer; // host reviewer, `schedule` checked below
+			if (typeof next.schedule !== "function") return false;
 			reviewer = next;
 			return true;
 		};
-		const sessionIdFor = (ctx) => ctx?.sessionManager?.getSessionId?.() || ctx?.sessionId || "";
-		const scheduleReview = (ctx, snapshot, trigger) => {
+		const sessionIdFor = (ctx: PublicationContext | null | undefined) =>
+			ctx?.sessionManager?.getSessionId?.() || ctx?.sessionId || "";
+		const scheduleReview = (ctx: PublicationContext, snapshot: unknown, trigger: string) => {
 			if (!reviewer || !sessionIdFor(ctx)) return;
 			try {
-				reviewer.schedule({ sessionId: sessionIdFor(ctx), snapshot, trigger });
+				// attachReviewer only stores reviewers whose `schedule` is a function.
+				reviewer.schedule?.({ sessionId: sessionIdFor(ctx), snapshot, trigger });
 			} catch {
 				/* Background review is advisory and never changes publication behavior. */
 			}
 		};
 		if (runtime) attachRuntime(runtime);
-		let turnId = null,
+		let turnId: string | null = null,
 			required = true,
 			started = false,
 			protocolBytes = 0,
 			toolRounds = 0,
-			setupReceipt = null;
-		const protocol = new Map(),
-			deliveries = new Map();
+			setupReceipt: SetupReceipt | null = null;
+		const protocol = new Map<string, PublicationBlock[]>(),
+			deliveries = new Map<string, DeliveryReceipt>();
 		// A nonblocking advisory must not hide host-generated delivery notices
 		// (saved artifacts, pending Wiki candidates) from the published answer.
-		const advisoryFooter = (ctx) => {
+		const advisoryFooter = (ctx: FlowContext) => {
 			const footer = typeof getDeliveryFooter === "function" ? getDeliveryFooter(ctx) : null;
 			return footer ? [{ type: "text", text: `\n\n${String(footer).slice(0, 2000)}` }] : [];
 		};
-		const failure = (message, error) => {
+		const failure = (message: PublicationMessage, error: unknown) => {
 			const info = knowledgeFailure(error);
-			const metacognitive = error?.metacognition;
+			const metacognitive = asPublicationError(error)?.metacognition;
 			const metacognitiveReport =
 				metacognitive && Array.isArray(metacognitive.failures) && metacognitive.failures.length
 					? metacognitive.failures
 							.slice(0, 8)
-							.map((item) => `- ${String(item.detail || item.code).slice(0, 600)}`)
+							.map(
+								(item: { detail?: unknown; code?: unknown }) =>
+									`- ${String(item.detail || item.code).slice(0, 600)}`,
+							)
 							.join("\n")
 					: "";
-			const task = getTaskRuntime?.();
+			const task = taskRuntime();
 			if (task?.snapshot()) task.pause(info.code);
 			const report = task?.snapshot()
 				? `${task.render()}\n\n研究说明暂未展示：${info.message}`
-				: getTaskFeedback?.()?.report(info.code, info.message, info.paths);
+				: taskFeedback()?.report(info.code, info.message, info.paths);
 			return blocked(
 				message,
 				info.code,
@@ -280,9 +265,9 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 				metacognitive ? { metacognition: metacognitive } : null,
 			);
 		};
-		const evaluateMetacognition = async (ctx, current, text) => {
+		const evaluateMetacognition = async (ctx: FlowContext, current: PublicationTurn, text: string) => {
 			if (typeof getMetacognition !== "function") return null;
-			let snapshot;
+			let snapshot: unknown;
 			try {
 				snapshot = await getMetacognition(ctx, current);
 			} catch {
@@ -318,14 +303,14 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			return evaluation;
 		};
 		// Keep signed model protocol blocks unchanged in live provider context, not in public history.
-		pi.on("context", async (event) => ({
+		(pi as PublicationPi).on("context", async (event) => ({
 			messages: event.messages.map((message) => {
 				if (message.role !== "assistant") return message;
 				const original = protocol.get(protocolKey(message));
 				return original ? { ...message, content: original } : message;
 			}),
 		}));
-		const handleMessageEnd = async (event, ctx) => {
+		const handleMessageEnd = async (event: { message: PublicationMessage }, ctx: PublicationContext) => {
 			const message = event.message;
 			if (message.role !== "assistant") return;
 			// Session replacement invalidates ctx. Keep only plain values across awaits;
@@ -334,28 +319,23 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			const cwd = ctx?.cwd;
 			const signal = ctx?.signal;
 			const flowCtx = { sessionId };
-			const report = async (message) => {
+			const report = async (message: SealedMessage) => {
 				if (message[FIELD]?.status !== "tool-only" && message[FIELD]?.reason !== "model-error")
 					await publicationKnowledgeFlow(flowCtx, message[FIELD]);
 				return { message };
 			};
 			const blocks = Array.isArray(message.content) ? message.content : [];
-			const tools = blocks.filter((b) => b.type === "toolCall");
+			const tools = blocks.filter((b: PublicationBlock) => b.type === "toolCall");
 			if (tools.length) {
 				toolRounds += 1;
-				if (toolRounds > maxToolRounds && (await getTaskRuntime?.()?.advanceStage?.())) toolRounds = 1;
+				if (toolRounds > maxToolRounds && (await taskRuntime()?.advanceStage?.())) toolRounds = 1;
 				const bytes = Buffer.byteLength(JSON.stringify(blocks), "utf8");
 				// 熔断：软预算（tool-budget 的 read/search 上限）只是建议，弱模型会无视并空转。
 				// 这里在本轮工具轮次超过硬上限（或字节/条数兜底）时强制结束本轮——早于旧的 64 轮/4MB，
 				// 把「转几分钟还不作答」压到 ~1 分钟，并给出可操作提示而非「知识库检查未通过」。
 				if (toolRounds > maxToolRounds || protocolBytes + bytes > 4 * 1024 * 1024 || protocol.size >= 64) {
-					const limit =
-						toolRounds > maxToolRounds
-							? "tool-round-limit"
-							: protocolBytes + bytes > 4 * 1024 * 1024
-								? "protocol-byte-limit"
-								: "protocol-entry-limit";
-					const task = getTaskRuntime?.();
+					const limit = toolLimitKind(toolRounds, maxToolRounds, protocolBytes + bytes);
+					const task = taskRuntime();
 					task?.pause(limit);
 					const reportText = [notices["tool-loop-stopped"], task?.snapshot() ? task.render() : null]
 						.filter(Boolean)
@@ -386,15 +366,15 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					}),
 				);
 			if (
-				["aborted", "length", "pending"].includes(message.stopReason) ||
+				["aborted", "length", "pending"].includes(message.stopReason ?? "") ||
 				signal?.aborted ||
 				isUserAbortError(message)
 			)
 				return report(failure(message, { code: "interrupted" }));
-			const content = blocks.filter((b) => b.type === "text");
+			const content = blocks.filter((b: PublicationBlock) => b.type === "text");
 			// A status query must not replace the model's explanation with a stale host snapshot.
 			// Drain legacy requests, but never use them to bypass the normal publication/evidence checks.
-			if (!evidenceOnly) await getTaskRuntime?.()?.takeReport();
+			if (!evidenceOnly) await taskRuntime()?.takeReport();
 			// Only the controlled setup writer can set this receipt. Never whitelist model-written claims.
 			if (setupReceipt) {
 				const done = setupReceipt;
@@ -410,15 +390,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 						[
 							{
 								type: "text",
-								text: [
-									"知识库初始化已完成。",
-									`当前知识库：${done.vault}`,
-									`作用范围：整个 Drone；当前项目：${done.project || "尚未创建项目分区"}。`,
-									"知识库已按当前设置启用；协作者只会访问本次任务允许的资料。",
-									"已保存绑定并创建缺失的导航和模板，未搬迁或删除已有笔记。",
-									"这只是初始化完成，不代表论文已经下载、知识已经整理或原始 MCP 已连接。",
-									"接下来可以要求检索或下载资料；论文应交付主要观点与方法，软件应交付版本对应的命令、参数与示例。",
-								].join("\n\n"),
+								text: setupCompleteText(done),
 							},
 						],
 						{
@@ -453,9 +425,9 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 			if (Buffer.byteLength(text, "utf8") > 128 * 1024)
 				return report(blocked(message, "answer-too-large", turnId));
 			updateKnowledgeFlow(flowCtx, { phase: "checking" });
-			let currentTurn;
+			let currentTurn: PublicationTurn | null | undefined;
 			try {
-				const c = getCurrent(ctx);
+				const c = currentFor(ctx);
 				currentTurn = c;
 				if (!c) throw Object.assign(new Error("not prepared"), { code: "not-prepared" });
 				let publishText = text;
@@ -473,13 +445,13 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					);
 				};
 				const validateWithTimeout = async () => {
-					let timer;
+					let timer: ReturnType<typeof setTimeout> | undefined;
 					try {
 						return await Promise.race([
 							c.service.validateAnswer(c.ticket, cwd, publishText, {
 								deliveries: [...deliveries.values()],
 							}),
-							new Promise((_, reject) => {
+							new Promise<never>((_, reject) => {
 								timer = setTimeout(
 									() => reject(Object.assign(new Error("check timeout"), { code: "check-timeout" })),
 									5000,
@@ -492,11 +464,12 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 				};
 				const automatic = (await readReviewMode()) === "automatic";
 				if (!automatic) await attachMaterializedCitations();
-				let proof;
+				let proof: AnswerProof;
 				try {
 					proof = await validateWithTimeout();
 				} catch (error) {
-					if (automatic || !["coverage-incomplete", "search-stale"].includes(error?.code)) throw error;
+					const code = asPublicationError(error)?.code ?? "";
+					if (automatic || !["coverage-incomplete", "search-stale"].includes(code)) throw error;
 					// A late watcher event can invalidate an otherwise current search. Refresh exactly once;
 					// strict validation still decides whether the answer is publishable.
 					await attachMaterializedCitations(true);
@@ -574,7 +547,12 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					const advisoryContent =
 						info.code === "citation-required"
 							? []
-							: [{ type: "text", text: `\n\n【有提醒】${advisoryLine(info.code, error)}` }];
+							: [
+									{
+										type: "text",
+										text: `\n\n【有提醒】${advisoryLine(info.code, asPublicationError(error))}`,
+									},
+								];
 					return report(
 						seal(message, [...content, ...advisoryContent, ...advisoryFooter(flowCtx)], {
 							status: "released",
@@ -593,11 +571,11 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 		return {
 			attachRuntime,
 			attachReviewer,
-			async recordDelivery(ctx, path) {
+			async recordDelivery(ctx: PublicationContext, path: string | undefined) {
 				const sessionId = sessionIdFor(ctx);
 				const cwd = ctx?.cwd;
 				const flowCtx = { sessionId };
-				const c = getCurrent(ctx);
+				const c = currentFor(ctx);
 				if (!c) return;
 				const receipt = await c.service.deliveryReceipt(c.ticket, cwd, path);
 				deliveries.set(receipt.path, receipt);
@@ -609,20 +587,20 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					},
 					"deliverable-write",
 				);
-				while (deliveries.size > 12) deliveries.delete(deliveries.keys().next().value);
+				while (deliveries.size > 12) deliveries.delete(deliveries.keys().next().value as string); // size > 12
 			},
-			async preflight(ctx, text) {
+			async preflight(ctx: PublicationContext, text: unknown) {
 				const sessionId = sessionIdFor(ctx);
 				const cwd = ctx?.cwd;
 				const flowCtx = { sessionId };
-				let timer;
+				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
 					if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > 128 * 1024)
 						throw { code: "answer-too-large" };
-					const c = getCurrent(ctx),
+					const c = requireTurn(currentFor(ctx)),
 						proof = await Promise.race([
 							c.service.validateAnswer(c.ticket, cwd, text, { deliveries: [...deliveries.values()] }),
-							new Promise((_, reject) => {
+							new Promise<never>((_, reject) => {
 								timer = setTimeout(() => reject({ code: "check-timeout" }), 5000);
 							}),
 						]);
@@ -642,7 +620,7 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 					if ((await readReviewMode()) === "automatic" && advisoryCodes.has(info.code)) {
 						if (info.code !== "not-prepared")
 							try {
-								const current = getCurrent(ctx);
+								const current = requireTurn(currentFor(ctx));
 								await current.service.check(current.ticket, cwd);
 							} catch {
 								return {
@@ -664,13 +642,13 @@ function createPublicationApi(ui, reviewPolicy, ports: PublicationPorts, createS
 						ok: false,
 						...info,
 						next: "For operational progress, call task_status and deliver its host receipt without unrelated citations. For scientific claims, read the listed evidence or repair the reported stage, then check again. Never retry a write merely because output was lost.",
-						task: getTaskFeedback?.()?.facts(),
+						task: taskFeedback()?.facts(),
 					};
 				} finally {
 					if (timer) clearTimeout(timer);
 				}
 			},
-			recordSetup(result, checkCurrent) {
+			recordSetup(result: SetupResult | null | undefined, checkCurrent: () => Promise<unknown>) {
 				if (result?.state === "ready" && result.scope === "application")
 					setupReceipt = {
 						vault: result.vault,
@@ -752,12 +730,12 @@ export function createManagedKnowledgePublication(
 		projection: {
 			async finalize(event: any, context: PluginRuntimeContext) {
 				if (!finalizer) throw new Error("Knowledge publication has not been registered");
-				if (context.scope.kind !== "session")
-					throw new Error("Knowledge publication requires its live session");
+				const scope = context.scope;
+				if (scope.kind !== "session") throw new Error("Knowledge publication requires its live session");
 				context.signal.throwIfAborted();
 				const result = await finalizer(event, {
-					cwd: context.scope.workspaceDirectory,
-					sessionManager: { getSessionId: () => context.scope.sessionId },
+					cwd: scope.workspaceDirectory,
+					sessionManager: { getSessionId: () => scope.sessionId },
 					signal: context.signal,
 				});
 				context.signal.throwIfAborted();

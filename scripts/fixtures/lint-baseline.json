@@ -149,7 +149,6 @@
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/core/note-category.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/core/worker.ts": 3,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/desktop/index-resource.ts": 1,
-	"style/noNonNullAssertion\tpackages/pi-knowledge/src/desktop/reviews.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/test/desktop-child-session.test.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/test/desktop-index-resource.test.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/test/desktop-reading-scope.test.ts": 1,
@@ -281,10 +280,7 @@
 	"suspicious/noExplicitAny\tpackages/pi-research/test/research-loop.test.ts": 9,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/index-runtime.ts": 6,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/maintenance-topic.ts": 1,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/publication.ts": 5,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/topic-memory.ts": 1,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/ui-service.ts": 3,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/wiki-review-reader.ts": 2,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/wiki-review.ts": 2,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/extension/read-tools.ts": 1
 }
