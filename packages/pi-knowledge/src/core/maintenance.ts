@@ -1,25 +1,37 @@
-// @ts-nocheck
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readNoteFile } from "./files.js";
 import { containedVaultFile } from "./layout.js";
 
+/** Worker payloads cross as `unknown`; `jobs` items are index-runtime.ts `jobs` rows. */
+interface NavigationJob {
+	kind: string;
+	scope: string;
+	path: string;
+	key: string;
+	revision: number;
+}
+interface NavigationService {
+	binding: { vault: string };
+	request(op: string, args?: Record<string, unknown>): Promise<unknown>;
+}
+
 const START = "<!-- pi-agent:managed:start -->",
 	END = "<!-- pi-agent:managed:end -->";
-const hash = (text) => createHash("sha256").update(text).digest("hex");
-export async function updateNavigation(vault, path, heading, body) {
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+export async function updateNavigation(vault: string, path: string, heading: string, body: string) {
 	if (
 		!["Home.md", "Wiki/Index.md", "Library/Index.md"].includes(path) &&
 		!/^Projects\/[a-z0-9-]+\/Index\.md$/.test(path)
 	)
 		throw new Error("Not an allowed navigation target");
 	const full = await containedVaultFile(vault, path);
-	let original = null;
+	let original: string | null = null;
 	try {
 		original = (await readNoteFile(vault, path)).text;
 	} catch (error) {
-		if (error.code !== "ENOENT") throw error;
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
 	const base = original ?? `${heading}\n\n## Human review\n`;
 	const start = base.indexOf(START),
@@ -49,14 +61,18 @@ export async function updateNavigation(vault, path, heading, body) {
 	await rename(temporary, full);
 	return { path, changed: true };
 }
-export async function runNavigationMaintenance(service, project, limit = 3) {
-	const jobs = await service.request("jobs", { project, kind: "navigation" }),
-		out = [];
+export async function runNavigationMaintenance(
+	service: NavigationService,
+	project: string | null,
+	limit = 3,
+) {
+	const jobs = (await service.request("jobs", { project, kind: "navigation" })) as { items: NavigationJob[] },
+		out: ({ path: string; changed: boolean } | { path: string; error: string })[] = [];
 	for (const item of jobs.items.filter((job) => job.kind === "navigation").slice(0, Math.min(10, limit))) {
-		const rows = await service.request("navigation", {
+		const rows = (await service.request("navigation", {
 			project: item.scope === "shared" ? null : item.scope,
 			targetPath: item.path,
-		});
+		})) as { path: string }[];
 		const links = rows
 			.slice(0, 60)
 			.filter((row) => !/[[\]|#\r\n]/.test(row.path))
@@ -75,7 +91,7 @@ export async function runNavigationMaintenance(service, project, limit = 3) {
 			await service.request("completeJob", { key: item.key, revision: item.revision });
 			out.push(result);
 		} catch (error) {
-			out.push({ path: item.path, error: error.message });
+			out.push({ path: item.path, error: (error as Error).message });
 		}
 	}
 	return {

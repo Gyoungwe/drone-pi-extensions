@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import * as wikiPolicy from "./wiki-policy.js";
 
@@ -12,7 +12,7 @@ export function createWikiReviewReader(
 	},
 	currentNote: (service: any, path: string) => Promise<{ hash: string } | null>,
 ) {
-	async function loadProposal(service, id, project) {
+	async function loadProposal(service: { binding: KnowledgeBinding }, id: string, project: string) {
 		wikiPolicy.checkWikiProposalId(id);
 		const base = `${service.binding.vaultId}/wiki-review`;
 		const pending = await storage.read(`${base}/pending/${id}.json`);
@@ -35,7 +35,7 @@ export function createWikiReviewReader(
 			throw new Error("Wiki proposal content changed");
 		return p;
 	}
-	async function previewWikiProposal(service, id, project) {
+	async function previewWikiProposal(service: { binding: KnowledgeBinding }, id: string, project: string) {
 		const p = await loadProposal(service, id, project);
 		const now = Date.now(),
 			target = await currentNote(service, p.path);
@@ -79,12 +79,12 @@ export function createWikiReviewReader(
 			scientificallyVerified: false as const,
 		};
 	}
-	async function listWikiProposals(service, project) {
+	async function listWikiProposals(service: { binding: KnowledgeBinding }, project: string) {
 		let names;
 		try {
 			names = await storage.list(`${service.binding.vaultId}/wiki-review/pending`);
 		} catch (error) {
-			if (error.code === "ENOENT") return { items: [], problems: [] };
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return { items: [], problems: [] };
 			throw error;
 		}
 		const items = [],
@@ -98,7 +98,8 @@ export function createWikiReviewReader(
 				p = await storage.read(`${service.binding.vaultId}/wiki-review/pending/${name}`);
 			} catch (error) {
 				// Only corrupt persisted JSON becomes a row diagnostic; revoked authority fails the read.
-				if (!(error instanceof SyntaxError) && error.code !== "ESTATECORRUPTED") throw error;
+				if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ESTATECORRUPTED")
+					throw error;
 				problems.push({
 					id: name.slice(0, -5),
 					error: "Wiki proposal JSON is corrupt",
@@ -127,7 +128,7 @@ export function createWikiReviewReader(
 					bindingChanged: p.bindingRevision !== service.binding.revision,
 				});
 			} catch (error) {
-				problems.push({ id: name.slice(0, -5), error: error.message });
+				problems.push({ id: name.slice(0, -5), error: (error as Error).message });
 			}
 		}
 		return { items, problems };
