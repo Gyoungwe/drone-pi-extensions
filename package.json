@@ -27,13 +27,17 @@
 		"smoke:pi-cli": "node scripts/pi-cli-regression.mjs",
 		"typecheck": "tsc --noEmit",
 		"pack:check": "npm pack --workspaces --dry-run",
-		"check": "npm run lint && npm run build && npm run check:manifests && node --test scripts/*.test.mjs && npm run check:pi-core && npm run typecheck && npm run check:pi-knowledge && npm run check:pi-research && npm run check:research-suite && npm run --workspace @gyoungwe/research-suite test && npm run --workspace @gyoungwe/research-suite test:pdf && npm run check:pi-analysis && npm run check:pi-evidence && npm run check:pi-inquiry && npm run check:pi-discovery && npm run smoke:install && npm run smoke:pi-research && npm run check:pi-format && npm run pack:check",
+		"check": "npm run check:turbo",
+		"check:turbo": "npm run check:workspace-versions && npm run build && turbo run check:turbo",
+		"check:workspace-versions": "node scripts/check-workspace-version-saturation.mjs",
+		"test:scripts": "node --test scripts/*.test.mjs",
 		"check:pi-inquiry": "npm run --workspace @gyoungwe/pi-inquiry check",
 		"check:pi-format": "node scripts/check-pi-package-format.mjs --all=packages --configure-dir-env=DRONE_KNOWLEDGE_DIR"
 	},
 	"engines": {
 		"node": ">=20"
 	},
+	"packageManager": "npm@10.9.8",
 	"devDependencies": {
 		"@biomejs/biome": "2.5.7",
 		"@earendil-works/pi-coding-agent": "1.1.0",
@@ -52,6 +56,8 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"tailwindcss": "^4.3.3",
+		"semver": "7.8.5",
+		"turbo": "^2.11.13",
 		"typescript": "5.9.3",
 		"vitest": "^3.2.0",
 		"yaml": "2.9.0"
