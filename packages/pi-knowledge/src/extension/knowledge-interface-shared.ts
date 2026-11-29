@@ -87,12 +87,11 @@ type KnowledgeDeliveryLookup = (
 	options?: Record<string, unknown>,
 ) => { guidance?: string } | null | undefined;
 
-// core/specialists.ts and core/topic-memory.ts are still type-unchecked (core half of T639):
-// their defaulted options infer `never[]`/`null`, so sessions read wider views of the ports.
+// core/specialists.ts is still type-unchecked (core half of T639): its defaulted options infer
+// `never[]`/`null`, so sessions read a wider view of the port.
 type SpecialistFactory = KnowledgeInterfaceDependencies["specialists"]["createKnowledgeSpecialists"];
 type TopicMemoryFactory = KnowledgeInterfaceDependencies["topics"]["createTopicMemory"];
 type Specialists = ReturnType<SpecialistFactory>;
-type TopicMemory = ReturnType<TopicMemoryFactory>;
 export interface KnowledgeSpecialists extends Omit<Specialists, "run"> {
 	run(
 		ctx: KnowledgeHookContext,
@@ -107,13 +106,7 @@ export interface KnowledgeSpecialists extends Omit<Specialists, "run"> {
 		},
 	): ReturnType<Specialists["run"]>;
 }
-export interface KnowledgeTopicMemory extends Omit<TopicMemory, "link" | "record"> {
-	link(
-		topicId: string,
-		refs: { proposalIds?: string[]; artifacts?: string[] },
-	): ReturnType<TopicMemory["link"]>;
-	record(input: unknown, expectedRevision?: number): ReturnType<TopicMemory["record"]>;
-}
+export type KnowledgeTopicMemory = ReturnType<TopicMemoryFactory>;
 // core/service.ts is still type-unchecked too: read()'s `expectedHash = null` default infers `null`.
 type ServiceFactory = KnowledgeInterfaceDependencies["services"]["getKnowledgeService"];
 export interface KnowledgeServicePort extends Omit<KnowledgeService, "read"> {
@@ -275,9 +268,7 @@ function widenedCorePorts(dependencies: KnowledgeInterfaceApiDependencies) {
 		createKnowledgeSpecialists: dependencies.specialists.createKnowledgeSpecialists as (
 			...args: Parameters<SpecialistFactory>
 		) => KnowledgeSpecialists,
-		createTopicMemory: dependencies.topics.createTopicMemory as (
-			...args: Parameters<TopicMemoryFactory>
-		) => KnowledgeTopicMemory,
+		createTopicMemory: dependencies.topics.createTopicMemory,
 	};
 }
 

@@ -44,11 +44,6 @@ interface SummaryDelivery {
 	deliveredSources: { path: string; hash: string }[];
 }
 type SpecialistAnswer = Awaited<ReturnType<Session["specialists"]["run"]>>;
-// core/topic-memory.ts is still type-unchecked: its defaulted `sources = []` infers `never[]`.
-const runHash = topicRunHash as (
-	summary: unknown,
-	sources: readonly { path: string; hash: string }[],
-) => string;
 
 const EVIDENCE_SCOPE_FOOTER =
 	"【本轮证据范围（程序记录）】此处复用证据来自整理笔记；PDF 页码、HTML 章节是笔记登记的历史原文定位，不代表本轮重新阅读全文。双库身份和引文一致性检查不等于科学结论验证。精确哈希与库状态以原生核对记录为准。";
@@ -207,7 +202,7 @@ function memoryInput(
 		claims: deliveredClaims,
 		artifacts: [event.result.details.run, args.run_dir].filter(Boolean),
 		sessionId: ctx.sessionId || null,
-		runHash: runHash(args.summary_markdown, deliveredSources),
+		runHash: topicRunHash(args.summary_markdown, deliveredSources),
 		lastRunId: event.result.details.run || args.run_dir || null,
 	};
 }

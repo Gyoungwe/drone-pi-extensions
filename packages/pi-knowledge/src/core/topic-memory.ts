@@ -1,11 +1,43 @@
-// @ts-nocheck
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { compareClaimSets } from "./claim-conflicts.js";
-import { type KnowledgeConfigApi, knowledgeDirectory } from "./config.js";
+import { type ClaimSetComparison, compareClaimSets, type KnowledgeClaim } from "./claim-conflicts.js";
+import { type KnowledgeBinding, type KnowledgeConfigApi, knowledgeDirectory } from "./config.js";
 import { canRead, readNoteFile, validateNote } from "./files.js";
 import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import {
+	conflictRecord,
+	digest,
+	normalizeClaim,
+	normalizeTopic,
+	safeInteger,
+	slug,
+	TOPIC_MEMORY_LIMITS,
+	TOPIC_MEMORY_VERSION,
+	type TopicRecord,
+	type TopicSource,
+	text,
+	validateSource,
+} from "./topic-memory-schema.js";
+import {
+	atomicWrite,
+	blank,
+	ensureWithin,
+	memoryPath,
+	projectKey,
+	readDocument,
+	requireDirectory,
+	type TopicDocument,
+	validateDocument,
+} from "./topic-memory-store.js";
+
+export {
+	TOPIC_MEMORY_LIMITS,
+	TOPIC_MEMORY_VERSION,
+	type TopicClaim,
+	type TopicConflict,
+	type TopicRecord,
+	type TopicSource,
+	type TopicStatus,
+} from "./topic-memory-schema.js";
+export type { TopicDocument } from "./topic-memory-store.js";
 
 export interface TopicMemoryStorage {
 	readonly key: string;
@@ -13,345 +45,49 @@ export interface TopicMemoryStorage {
 	write(value: unknown, expectedRevision: number): Promise<void>;
 	readSource(path: string): ReturnType<typeof readNoteFile>;
 }
-export type TopicMemoryStorageFactory = (
-	binding: import("./config.js").KnowledgeBinding,
-	project: string,
-) => TopicMemoryStorage;
-
-export const TOPIC_MEMORY_VERSION = 1;
-export const TOPIC_MEMORY_LIMITS = Object.freeze({
-	maxTopics: 64,
-	maxSummaryChars: 4000,
-	maxContextChars: 2400,
-	maxEntities: 24,
-	maxQuestions: 16,
-	maxSources: 24,
-	maxArtifacts: 12,
-	maxHistory: 8,
-	maxRecentRuns: 12,
-	maxClaims: 64,
-	maxConflicts: 32,
-	maxFileBytes: 512 * 1024,
-});
-
-const digest = (value) => createHash("sha256").update(String(value)).digest("hex");
-const text = (value, limit) =>
-	String(value ?? "")
-		.normalize("NFKC")
-		.replace(/[\u0000-\u001f\u007f]/g, " ")
-		.trim()
-		.slice(0, limit);
-const slug = (value) =>
-	text(value, 160)
-		.toLowerCase()
-		.replace(/[^a-z0-9\u0080-\uffff]+/g, "-")
-		.replace(/^-+|-+$/g, "")
-		.slice(0, 96) || "topic";
-
-function projectKey(project) {
-	const value = text(project, 120);
-	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new Error("Invalid knowledge project");
-	return value;
+export type TopicMemoryStorageFactory = (binding: KnowledgeBinding, project: string) => TopicMemoryStorage;
+export interface TopicMemoryOptions {
+	binding?: KnowledgeBinding | null;
+	project?: string;
+	directory?: string | null;
 }
-function memoryPath(directory, vaultId, project) {
-	if (!isAbsolute(directory) || !/^[a-f0-9]{24}$/.test(vaultId))
-		throw new Error("Invalid topic memory binding");
-	return join(resolve(directory), vaultId, "topic-memory", `${projectKey(project)}.json`);
+/** Tool metadata for update(); unknown keys are rejected at runtime. */
+export type TopicUpdateInput = Readonly<Record<string, unknown>>;
+/** One delivered run; list fields are re-normalized by normalizeTopic. */
+export interface TopicRecordInput {
+	topicId?: string;
+	title?: string;
+	summary?: string;
+	sources?: readonly TopicSource[];
+	claims?: readonly KnowledgeClaim[];
+	aliases?: readonly unknown[];
+	entities?: readonly unknown[];
+	unresolvedQuestions?: readonly unknown[];
+	artifacts?: readonly unknown[];
+	proposalIds?: readonly unknown[];
+	keyFindings?: readonly unknown[];
+	sessionId?: string | null;
+	runHash?: string | null;
+	lastRunId?: string | null;
 }
-async function ensureWithin(root, target) {
-	const lexicalRoot = resolve(root);
-	const actualRoot = await realpath(root).catch(() => lexicalRoot);
-	const lexicalParent = resolve(dirname(target));
-	const rebased = lexicalParent.startsWith(lexicalRoot)
-		? join(actualRoot, lexicalParent.slice(lexicalRoot.length))
-		: lexicalParent;
-	const parent = await realpath(rebased).catch(() => rebased);
-	const rel = relative(actualRoot, parent);
-	if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
-		throw new Error("Topic memory path escapes knowledge directory");
-	let cursor = actualRoot;
-	for (const part of relative(actualRoot, rebased).split(sep).filter(Boolean)) {
-		cursor = join(cursor, part);
-		try {
-			if ((await lstat(cursor)).isSymbolicLink())
-				throw new Error("Topic memory path cannot traverse symlinks");
-		} catch (error) {
-			if (error.code !== "ENOENT") throw error;
-			break;
-		}
-	}
-	try {
-		const stat = await lstat(target);
-		if (stat.isSymbolicLink()) throw new Error("Topic memory file cannot be a symlink");
-		if (!stat.isFile()) throw new Error("Topic memory path is not a regular file");
-		if (stat.size > TOPIC_MEMORY_LIMITS.maxFileBytes) throw new Error("Topic memory file exceeds size limit");
-	} catch (error) {
-		if (error.code !== "ENOENT") throw error;
-	}
-	return target;
+export interface TopicClassificationBase {
+	lastRunHash?: string | null;
+	recentRuns?: readonly string[];
+	sources?: readonly TopicSource[];
+	claims?: readonly KnowledgeClaim[];
 }
-function blank(vaultId, project) {
-	const now = new Date().toISOString();
-	return {
-		version: TOPIC_MEMORY_VERSION,
-		vaultId,
-		project,
-		revision: 0,
-		updatedAt: now,
-		topics: [],
-	};
-}
-function validateSource(source, project = null) {
-	if (
-		!source ||
-		typeof source !== "object" ||
-		typeof source.path !== "string" ||
-		isAbsolute(source.path) ||
-		source.path.includes("\\") ||
-		source.path.split("/").includes("..") ||
-		!/^[^\0]+\.md$/.test(source.path) ||
-		source.path.length > 240 ||
-		/(?:^|\/)(?:Runs|Explainers)\//i.test(source.path) ||
-		!/^[a-f0-9]{64}$/.test(source.hash || "")
-	)
-		return null;
-	try {
-		validateNote(source.path);
-	} catch {
-		return null;
-	}
-	if (project && !canRead(source.path, project)) return null;
-	return { path: source.path, hash: source.hash };
-}
-function normalizeTopic(topic, binding, project) {
-	if (!topic || typeof topic !== "object" || typeof topic.id !== "string")
-		throw new Error("Invalid topic record");
-	const sources = Array.isArray(topic.sources)
-		? (topic.sources.some((source) => !validateSource(source, project))
-				? (() => {
-						throw new Error("Invalid or out-of-scope topic source");
-					})()
-				: topic.sources
-			)
-				.map((source) => validateSource(source, project))
-				.filter(Boolean)
-				.slice(0, TOPIC_MEMORY_LIMITS.maxSources)
-		: [];
-	const id = text(topic.id, 120);
-	if (!/^[a-z0-9][a-z0-9_-]{0,95}$/i.test(id)) throw new Error("Invalid topic id");
-	return {
-		id,
-		title: text(topic.title || topic.id, 180),
-		aliases: [
-			...new Set(
-				(Array.isArray(topic.aliases) ? topic.aliases : []).map((x) => text(x, 120)).filter(Boolean),
-			),
-		].slice(0, 12),
-		summary: text(topic.summary, TOPIC_MEMORY_LIMITS.maxSummaryChars),
-		entities: [
-			...new Set(
-				(Array.isArray(topic.entities) ? topic.entities : []).map((x) => text(x, 100)).filter(Boolean),
-			),
-		].slice(0, TOPIC_MEMORY_LIMITS.maxEntities),
-		unresolvedQuestions: [
-			...new Set(
-				(Array.isArray(topic.unresolvedQuestions) ? topic.unresolvedQuestions : [])
-					.map((x) => text(x, 240))
-					.filter(Boolean),
-			),
-		].slice(0, TOPIC_MEMORY_LIMITS.maxQuestions),
-		sources,
-		artifacts: [
-			...new Set(
-				(Array.isArray(topic.artifacts) ? topic.artifacts : []).map((x) => text(x, 240)).filter(Boolean),
-			),
-		].slice(0, TOPIC_MEMORY_LIMITS.maxArtifacts),
-		sessionId: topic.sessionId ? text(topic.sessionId, 160) : null,
-		status: ["active", "stale", "conflict-candidate", "archived"].includes(topic.status)
-			? topic.status
-			: "active",
-		createdAt: topic.createdAt || new Date().toISOString(),
-		updatedAt: topic.updatedAt || new Date().toISOString(),
-		lastRunHash: /^[a-f0-9]{64}$/.test(topic.lastRunHash || "") ? topic.lastRunHash : null,
-		lastRunId: topic.lastRunId ? text(topic.lastRunId, 200) : null,
-		recentRuns: Array.isArray(topic.recentRuns)
-			? topic.recentRuns.filter((x) => /^[a-f0-9]{64}$/.test(x)).slice(-TOPIC_MEMORY_LIMITS.maxRecentRuns)
-			: [],
-		proposalIds: [
-			...new Set(
-				(Array.isArray(topic.proposalIds) ? topic.proposalIds : []).map((x) => text(x, 120)).filter(Boolean),
-			),
-		].slice(0, 12),
-		keyFindings: Array.isArray(topic.keyFindings)
-			? topic.keyFindings
-					.map((x) => text(x, 300))
-					.filter(Boolean)
-					.slice(0, 16)
-			: [],
-		claims: Array.isArray(topic.claims)
-			? topic.claims
-					.map((claim) => normalizeClaim(claim, project))
-					.filter(Boolean)
-					.slice(-TOPIC_MEMORY_LIMITS.maxClaims)
-			: [],
-		conflicts: Array.isArray(topic.conflicts)
-			? topic.conflicts
-					.map((conflict) => normalizeConflict(conflict, project))
-					.filter(Boolean)
-					.slice(-TOPIC_MEMORY_LIMITS.maxConflicts)
-			: [],
-		history: Array.isArray(topic.history)
-			? topic.history
-					.slice(-TOPIC_MEMORY_LIMITS.maxHistory)
-					.map((entry) => ({
-						summary: text(entry?.summary, 800),
-						updatedAt: text(entry?.updatedAt, 40),
-					}))
-					.filter((entry) => entry.summary)
-			: [],
-		vaultId: typeof binding === "string" ? binding : binding?.vaultId,
-		project,
-	};
+export type TopicCompact = ReturnType<typeof compact>;
+export interface TopicReceipt {
+	classification: ReturnType<typeof classifyTopic>;
+	revision?: number;
+	topic: TopicCompact;
+	changed: boolean;
 }
 
-function normalizeClaim(claim, project) {
-	if (!claim || typeof claim !== "object") return null;
-	const sourcePath = text(claim.sourcePath || claim.source_path, 240);
-	const sourceHash = text(claim.sourceHash || claim.source_hash, 64);
-	if (
-		!sourcePath ||
-		!/^[a-f0-9]{64}$/.test(sourceHash) ||
-		!validateSource({ path: sourcePath, hash: sourceHash }, project)
-	)
-		return null;
-	const relation = ["observation", "interpretation", "hypothesis"].includes(claim.relation)
-		? claim.relation
-		: "observation";
-	const value = text(claim.value, 600);
-	const statement = text(claim.claim, 1200);
-	if (!statement || !text(claim.subject, 180) || !text(claim.predicate, 180)) return null;
-	return {
-		claim: statement,
-		subject: text(claim.subject, 180),
-		predicate: text(claim.predicate, 180),
-		...(value ? { value } : {}),
-		...["organism", "tissue", "stage", "method", "endpoint", "unit"].reduce((result, key) => {
-			const value = text(claim[key], 180);
-			if (value) result[key] = value;
-			return result;
-		}, {}),
-		...(claim.direction !== undefined
-			? {
-					direction: ["increase", "decrease", "affirmed", "negated", "unknown"].includes(claim.direction)
-						? claim.direction
-						: "unknown",
-				}
-			: {}),
-		...(Number.isFinite(claim.effect) ? { effect: claim.effect } : {}),
-		sourcePath,
-		sourceHash,
-		...(claim.location ? { location: text(claim.location, 120) } : {}),
-		...(claim.limitations ? { limitations: text(claim.limitations, 4000) } : {}),
-		relation,
-	};
-}
-
-function validateConflictPath(path, project) {
-	if (
-		typeof path !== "string" ||
-		!path ||
-		isAbsolute(path) ||
-		path.includes("\\") ||
-		path.split("/").includes("..") ||
-		/(?:^|\/)(?:Runs|Explainers)\//i.test(path)
-	)
-		return false;
-	try {
-		validateNote(path);
-	} catch {
-		return false;
-	}
-	return canRead(path, project);
-}
-
-function normalizeConflict(conflict, project) {
-	if (!conflict || typeof conflict !== "object") return null;
-	const result = {
-		relation: text(conflict.relation, 40),
-		confidence: text(conflict.confidence, 20),
-		reason: text(conflict.reason, 600),
-		previousSourcePath: text(conflict.previousSourcePath, 240),
-		incomingSourcePath: text(conflict.incomingSourcePath, 240),
-		detectedAt: text(conflict.detectedAt, 40),
-		...(conflict.comparisonVersion === 2
-			? {
-					comparisonVersion: 2,
-					previousSourceHash: text(conflict.previousSourceHash, 64),
-					incomingSourceHash: text(conflict.incomingSourceHash, 64),
-					missingConditions: conflict.missingConditions,
-					differingConditions: conflict.differingConditions,
-				}
-			: {}),
-	};
-	if (!["contradicts", "supports", "refines", "supersedes", "unresolved"].includes(result.relation))
-		return null;
-	if (
-		!result.reason ||
-		!validateConflictPath(result.previousSourcePath, project) ||
-		!validateConflictPath(result.incomingSourcePath, project)
-	)
-		return null;
-	return result;
-}
-function validateDocument(value, vaultId, project) {
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error("Corrupt topic memory; refusing overwrite");
-	if (value.version !== TOPIC_MEMORY_VERSION)
-		throw new Error("Unsupported topic memory schema version; refusing overwrite");
-	if (
-		value.vaultId !== vaultId ||
-		value.project !== project ||
-		!Number.isSafeInteger(value.revision) ||
-		value.revision < 0 ||
-		!Array.isArray(value.topics)
-	)
-		throw new Error("Corrupt topic memory; refusing overwrite");
-	if (value.topics.length > TOPIC_MEMORY_LIMITS.maxTopics)
-		throw new Error("Topic memory exceeds its bounded record limit");
-	return {
-		...value,
-		topics: value.topics.map((topic) => normalizeTopic(topic, vaultId, project)),
-	};
-}
-async function readDocument(path, vaultId, project) {
-	try {
-		const raw = await readFile(path, "utf8");
-		if (Buffer.byteLength(raw) > TOPIC_MEMORY_LIMITS.maxFileBytes)
-			throw new Error("Topic memory file exceeds size limit");
-		const parsed = JSON.parse(raw);
-		return validateDocument(parsed, vaultId, project);
-	} catch (error) {
-		if (error.code === "ENOENT") return blank(vaultId, project);
-		if (error instanceof SyntaxError) throw new Error("Corrupt topic memory; refusing overwrite");
-		throw error;
-	}
-}
-async function atomicWrite(path, value) {
-	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-	const temp = join(dirname(path), `.${randomUUID()}.tmp`);
-	try {
-		await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, {
-			flag: "wx",
-			mode: 0o600,
-		});
-		await rename(temp, path);
-	} finally {
-		await unlink(temp).catch((error) => {
-			if (error.code !== "ENOENT") throw error;
-		});
-	}
-}
-export function classifyTopic(existing, incoming) {
+export function classifyTopic(
+	existing: TopicClassificationBase | null | undefined,
+	incoming: Pick<TopicRecordInput, "runHash" | "sources" | "claims">,
+) {
 	if (!existing) return "new";
 	if (
 		incoming.runHash &&
@@ -375,16 +111,41 @@ export function classifyTopic(existing, incoming) {
 	return "additional";
 }
 
+function compact(topic: TopicRecord) {
+	return {
+		id: topic.id,
+		title: topic.title,
+		aliases: topic.aliases,
+		summary: topic.summary.slice(0, TOPIC_MEMORY_LIMITS.maxContextChars),
+		entities: topic.entities,
+		unresolvedQuestions: topic.unresolvedQuestions,
+		sources: topic.sources,
+		artifacts: topic.artifacts,
+		status: topic.status,
+		// Normalized records never carry a revision; the key keeps the receipt shape unchanged.
+		revision: undefined,
+		updatedAt: topic.updatedAt,
+		lastRunHash: topic.lastRunHash,
+		lastRunId: topic.lastRunId,
+		recentRuns: topic.recentRuns,
+		proposalIds: topic.proposalIds,
+		keyFindings: topic.keyFindings,
+		claims: topic.claims,
+		conflicts: topic.conflicts,
+		history: topic.history,
+	};
+}
+
 function createTopicMemoryWithHost(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
-	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
-	{ binding, project, directory = config?.knowledgeDirectory() } = {},
+	config: Pick<KnowledgeConfigApi, "knowledgeDirectory"> | undefined,
+	{ binding, project, directory = config?.knowledgeDirectory() }: TopicMemoryOptions = {},
 	storageFactory?: TopicMemoryStorageFactory,
 ) {
 	if (!binding?.vaultId) throw new Error("Topic memory requires a bound Vault");
 	const scope = { vaultId: binding.vaultId, project: projectKey(project) };
 	const storage = storageFactory?.(binding, scope.project);
-	const path = storage ? storage.key : memoryPath(directory, scope.vaultId, scope.project);
+	const path = storage ? storage.key : memoryPath(requireDirectory(directory), scope.vaultId, scope.project);
 	const read = async () => {
 		if (storage) {
 			const value = await storage.read();
@@ -393,10 +154,13 @@ function createTopicMemoryWithHost(
 				throw new Error("Topic memory file exceeds size limit");
 			return validateDocument(value, scope.vaultId, scope.project);
 		}
-		await ensureWithin(directory, path);
+		await ensureWithin(requireDirectory(directory), path);
 		return readDocument(path, scope.vaultId, scope.project);
 	};
-	const mutate = async (expectedRevision, updater) =>
+	const mutate = async (
+		expectedRevision: number | null | undefined,
+		updater: (doc: TopicDocument) => TopicDocument,
+	) =>
 		runtime.runRuntimeExclusive("topic-memory", path, async () => {
 			const current = await read();
 			if (
@@ -431,28 +195,7 @@ function createTopicMemoryWithHost(
 			else await atomicWrite(path, value);
 			return value;
 		});
-	const compact = (topic) => ({
-		id: topic.id,
-		title: topic.title,
-		aliases: topic.aliases,
-		summary: topic.summary.slice(0, TOPIC_MEMORY_LIMITS.maxContextChars),
-		entities: topic.entities,
-		unresolvedQuestions: topic.unresolvedQuestions,
-		sources: topic.sources,
-		artifacts: topic.artifacts,
-		status: topic.status,
-		revision: topic.revision,
-		updatedAt: topic.updatedAt,
-		lastRunHash: topic.lastRunHash,
-		lastRunId: topic.lastRunId,
-		recentRuns: topic.recentRuns,
-		proposalIds: topic.proposalIds,
-		keyFindings: topic.keyFindings,
-		claims: topic.claims,
-		conflicts: topic.conflicts,
-		history: topic.history,
-	});
-	const context = (topic) => {
+	const context = (topic: TopicRecord) => {
 		const value = {
 			id: topic.id,
 			title: topic.title,
@@ -490,7 +233,7 @@ function createTopicMemoryWithHost(
 		path,
 		scope,
 		read,
-		list: async (query = "", { includeArchived = false } = {}) => {
+		list: async (query = "", { includeArchived = false }: { includeArchived?: boolean } = {}) => {
 			const doc = await read();
 			const q = text(query, 180).toLowerCase();
 			return {
@@ -505,7 +248,7 @@ function createTopicMemoryWithHost(
 					.map(compact),
 			};
 		},
-		get: async (idOrName) => {
+		get: async (idOrName: string) => {
 			const doc = await read();
 			const q = text(idOrName, 180).toLowerCase();
 			const matches = doc.topics.filter((topic) =>
@@ -513,16 +256,16 @@ function createTopicMemoryWithHost(
 			);
 			return { revision: doc.revision, matches: matches.map(compact) };
 		},
-		context: async (topic) => {
+		context: async (topic: string | TopicRecord) => {
 			const doc = await read();
 			const item = typeof topic === "string" ? doc.topics.find((x) => x.id === topic) : topic;
 			return item ? context(item) : null;
 		},
-		refreshSourceCheck: async (topicId) => {
+		refreshSourceCheck: async (topicId: string) => {
 			const doc = await read();
 			const topic = doc.topics.find((item) => item.id === text(topicId, 120));
 			if (!topic) throw new Error("Topic not found");
-			const stale = [];
+			const stale: { path: string; reason: string }[] = [];
 			for (const source of topic.sources) {
 				try {
 					validateNote(source.path);
@@ -554,7 +297,13 @@ function createTopicMemoryWithHost(
 				status: stale.length ? "stale" : topic.status,
 			};
 		},
-		link: async (topicId, { proposalIds = [], artifacts = [] } = {}) =>
+		link: async (
+			topicId: string,
+			{
+				proposalIds = [],
+				artifacts = [],
+			}: { proposalIds?: readonly string[]; artifacts?: readonly string[] } = {},
+		) =>
 			mutate(undefined, (doc) => {
 				const topic = doc.topics.find((item) => item.id === text(topicId, 120));
 				if (!topic) throw new Error("Topic not found");
@@ -565,8 +314,8 @@ function createTopicMemoryWithHost(
 				topic.updatedAt = new Date().toISOString();
 				return doc;
 			}),
-		update: async (input, expectedRevision) => {
-			if (!Number.isSafeInteger(expectedRevision)) throw new Error("expectedRevision is required");
+		update: async (input: TopicUpdateInput, expectedRevision: number | undefined) => {
+			if (!safeInteger(expectedRevision)) throw new Error("expectedRevision is required");
 			return mutate(expectedRevision, (doc) => {
 				const allowed = new Set([
 					"id",
@@ -585,7 +334,9 @@ function createTopicMemoryWithHost(
 				const index = doc.topics.findIndex((topic) => topic.id === id);
 				const previous = index >= 0 ? doc.topics[index] : null;
 				const incomingClaims = Array.isArray(input.claims)
-					? input.claims.map((claim) => normalizeClaim(claim, scope.project)).filter(Boolean)
+					? input.claims
+							.map((claim) => normalizeClaim(claim, scope.project))
+							.filter((claim) => claim !== null)
 					: [];
 				const claimComparisons = compareClaimSets(previous?.claims || [], incomingClaims);
 				const merged = normalizeTopic(
@@ -597,22 +348,7 @@ function createTopicMemoryWithHost(
 							: previous?.status === "conflict-candidate"
 								? { status: "conflict-candidate" }
 								: {}),
-						conflicts: [
-							...(previous?.conflicts || []),
-							...claimComparisons.map((comparison) => ({
-								comparisonVersion: 2,
-								previousSourceHash: comparison.previous.sourceHash,
-								incomingSourceHash: comparison.incoming.sourceHash,
-								missingConditions: comparison.missingConditions,
-								differingConditions: comparison.differingConditions,
-								relation: comparison.relation,
-								confidence: comparison.confidence,
-								reason: comparison.reason,
-								previousSourcePath: comparison.previous.sourcePath,
-								incomingSourcePath: comparison.incoming.sourcePath,
-								detectedAt: new Date().toISOString(),
-							})),
-						],
+						conflicts: [...(previous?.conflicts || []), ...claimComparisons.map(conflictRecord)],
 						id,
 						createdAt: previous?.createdAt || new Date().toISOString(),
 						updatedAt: new Date().toISOString(),
@@ -625,8 +361,8 @@ function createTopicMemoryWithHost(
 				return doc;
 			});
 		},
-		archive: async (id, expectedRevision) => {
-			if (!Number.isSafeInteger(expectedRevision)) throw new Error("expectedRevision is required");
+		archive: async (id: unknown, expectedRevision: number | undefined) => {
+			if (!safeInteger(expectedRevision)) throw new Error("expectedRevision is required");
 			return mutate(expectedRevision, (doc) => {
 				const topic = doc.topics.find((item) => item.id === text(id, 120));
 				if (!topic) throw new Error("Topic not found");
@@ -635,11 +371,10 @@ function createTopicMemoryWithHost(
 				return doc;
 			});
 		},
-		record: async (input, expectedRevision) => {
+		record: async (input: TopicRecordInput, expectedRevision?: number) => {
 			if (!input || typeof input !== "object") throw new Error("Invalid topic record input");
-			/** @type {any} */
-			let receipt;
-			let claimComparisons = [];
+			let receipt: TopicReceipt | undefined;
+			let claimComparisons: ClaimSetComparison[] = [];
 			const next = await mutate(expectedRevision, (value) => {
 				if (
 					Array.isArray(input.sources) &&
@@ -655,7 +390,7 @@ function createTopicMemoryWithHost(
 					matches[0] ||
 					(input.topicId ? value.topics.find((topic) => topic.id === text(input.topicId, 120)) : null);
 				const classification = classifyTopic(existing, input);
-				if (classification === "duplicate") {
+				if (classification === "duplicate" && existing) {
 					receipt = {
 						classification,
 						revision: value.revision,
@@ -674,22 +409,12 @@ function createTopicMemoryWithHost(
 				const prior = index >= 0 ? value.topics[index] : null;
 				const priorClaims = prior?.claims || [];
 				const incomingClaims = Array.isArray(input.claims)
-					? input.claims.map((claim) => normalizeClaim(claim, scope.project)).filter(Boolean)
+					? input.claims
+							.map((claim) => normalizeClaim(claim, scope.project))
+							.filter((claim) => claim !== null)
 					: [];
 				claimComparisons = compareClaimSets(priorClaims, incomingClaims);
-				const conflictRecords = claimComparisons.map((comparison) => ({
-					comparisonVersion: 2,
-					previousSourceHash: comparison.previous.sourceHash,
-					incomingSourceHash: comparison.incoming.sourceHash,
-					missingConditions: comparison.missingConditions,
-					differingConditions: comparison.differingConditions,
-					relation: comparison.relation,
-					confidence: comparison.confidence,
-					reason: comparison.reason,
-					previousSourcePath: comparison.previous.sourcePath,
-					incomingSourcePath: comparison.incoming.sourcePath,
-					detectedAt: new Date().toISOString(),
-				}));
+				const conflictRecords = claimComparisons.map(conflictRecord);
 				const mergedClaims = [...priorClaims, ...incomingClaims].filter(
 					(claim, claimIndex, all) =>
 						all.findIndex(
@@ -699,7 +424,7 @@ function createTopicMemoryWithHost(
 								candidate.claim === claim.claim,
 						) === claimIndex,
 				);
-				const mergedSources = [];
+				const mergedSources: TopicSource[] = [];
 				for (const source of [...(prior?.sources || []), ...(input.sources || [])]) {
 					if (
 						!validateSource(source, scope.project) ||
@@ -761,26 +486,35 @@ function createTopicMemoryWithHost(
 				receipt = { classification, topic: compact(updated), changed: true };
 				return value;
 			});
+			// mutate always runs the updater, which sets receipt on both of its return paths.
+			const done = receipt;
+			if (!done) throw new Error("Topic memory record produced no receipt");
+			const stored = done.topic && next.topics.find((topic) => topic.id === done.topic.id);
 			return {
-				...receipt,
+				...done,
 				...(claimComparisons.length ? { conflicts: claimComparisons } : {}),
 				revision: next.revision,
-				topic:
-					receipt.topic && next.topics.find((topic) => topic.id === receipt.topic.id)
-						? compact(next.topics.find((topic) => topic.id === receipt.topic.id))
-						: receipt.topic,
+				topic: stored ? compact(stored) : done.topic,
 			};
 		},
 	};
 }
 
-export function topicRunHash(summary, sources = []) {
+// Array.map used to hand validateSource the element index as its project (kept as-is; see T647
+// receipt): index 0 skips the scope check, and a numeric index never equals a scope name, so later
+// entries keep shared notes only.
+function runSource(source: unknown, index: number) {
+	const valid = validateSource(source);
+	return valid && (index === 0 || canRead(valid.path, null)) ? valid : null;
+}
+
+export function topicRunHash(summary: unknown, sources: readonly unknown[] = []) {
 	return digest(
 		JSON.stringify({
 			summary: text(summary, TOPIC_MEMORY_LIMITS.maxSummaryChars),
 			sources: sources
-				.map(validateSource)
-				.filter(Boolean)
+				.map(runSource)
+				.filter((source) => source !== null)
 				.sort((a, b) => a.path.localeCompare(b.path) || a.hash.localeCompare(b.hash)),
 		}),
 	);
@@ -792,24 +526,26 @@ export function createTopicMemoryApi(
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory"> | undefined,
 	storageFactory?: TopicMemoryStorageFactory,
 ) {
-	const createTopicMemory = (options = {}) =>
+	const createTopicMemory = (options: TopicMemoryOptions = {}) =>
 		createTopicMemoryWithHost(runtime, config, options, storageFactory);
-	async function listTopics(options = {}) {
+	async function listTopics(options: TopicMemoryOptions & { query?: string } = {}) {
 		return (await createTopicMemory(options).list(options.query || "")).topics;
 	}
 
-	async function readTopic(options = {}) {
+	async function readTopic(options: TopicMemoryOptions & { topic?: string; id?: string } = {}) {
 		return (await createTopicMemory(options).get(options.topic || options.id || "")).matches;
 	}
 
-	async function updateTopic(options = {}) {
+	async function updateTopic(
+		options: TopicMemoryOptions & TopicUpdateInput & { expectedRevision?: number } = {},
+	) {
 		const { binding, project, directory, expectedRevision, ...input } = options;
-		if (!Number.isSafeInteger(expectedRevision)) throw new Error("expectedRevision is required");
+		if (!safeInteger(expectedRevision)) throw new Error("expectedRevision is required");
 		return createTopicMemory({ binding, project, directory }).update(input, expectedRevision);
 	}
 
-	async function archiveTopic(options = {}) {
-		if (!Number.isSafeInteger(options.expectedRevision)) throw new Error("expectedRevision is required");
+	async function archiveTopic(options: TopicMemoryOptions & { id?: string; expectedRevision?: number } = {}) {
+		if (!safeInteger(options.expectedRevision)) throw new Error("expectedRevision is required");
 		return createTopicMemory(options).archive(options.id, options.expectedRevision);
 	}
 

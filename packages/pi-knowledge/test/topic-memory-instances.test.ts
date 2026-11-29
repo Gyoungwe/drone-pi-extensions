@@ -2,12 +2,22 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
+import { createKnowledgeConfigApi, type KnowledgeBinding } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createTopicMemoryApi, readTopic, updateTopic } from "../src/core/topic-memory.js";
 
 let root: string;
-const scope = { binding: { vaultId: "a".repeat(24) }, project: "same-project" };
+const binding: KnowledgeBinding = {
+	version: 1,
+	vault: "/unused-vault",
+	vaultId: "a".repeat(24),
+	revision: 1,
+	profile: "project",
+	depositMode: "verified",
+	subagentPolicy: "none",
+	updatedAt: "2026-11-29T00:00:00.000Z",
+};
+const scope = { binding, project: "same-project" };
 
 beforeEach(async () => {
 	root = await realpath(await mkdtemp(join(tmpdir(), "topic-memory-owners-")));

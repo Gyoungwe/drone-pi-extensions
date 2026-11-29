@@ -25,7 +25,7 @@ export interface LinkResolverDatabase {
 }
 
 /** What the resolver needs to know about a path's scope. */
-export type ScopeReader = (path: string, project: string) => boolean;
+export type ScopeReader = (path: string, project: string | null) => boolean;
 
 /**
  * Builds the resolver for one index.
@@ -40,7 +40,7 @@ export function createLinkResolver(database: LinkResolverDatabase, canRead: Scop
 	 * A link with a directory in it is not a bare link, so it resolves only
 	 * when the path is exactly a note's path.
 	 */
-	function resolve(target: string, project?: string): string | null {
+	function resolve(target: string, project?: string | null): string | null {
 		const exact = database.prepare("SELECT path FROM notes WHERE path=?").get(target);
 		if (exact && (project === undefined || canRead(target, project))) return target;
 		if (target.includes("/")) return null;

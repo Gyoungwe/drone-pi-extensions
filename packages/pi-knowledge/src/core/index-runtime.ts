@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,21 +6,34 @@ import { categoryRowLoader, createCategoryViews } from "./category-views.js";
 import { allowedSegment, canRead, noteScope, snippet, validateNote } from "./files.js";
 import { createRevisionCache } from "./graph-cache.js";
 import { backlinkContext } from "./graph-retrieval.js";
+import { buildKnowledgeGraph, type GraphNoteRow, type LinkRow } from "./index-graph.js";
 import type { KnowledgeIndexFiles, KnowledgeIndexTransport } from "./index-runtime-ports.js";
-import { parseFrontmatter } from "./ingest-frontmatter.js";
+import {
+	type CountRow,
+	errorMessage,
+	type IndexRequestArgs,
+	initializeIndexSchema,
+	linkResolverDatabase,
+	rowsOf,
+	semanticScanDatabase,
+	type ValueRow,
+} from "./index-runtime-schema.js";
 import { createLinkResolver } from "./link-resolver.js";
 import { noteCategory, noteCategoryCount } from "./note-category.js";
-import { ensureNoteFilenameColumn } from "./note-filename.js";
-import { noteDisplayTitle } from "./note-title.js";
 import { prepareNote } from "./note-write.js";
-import { applyUpdate, createNoteWriteSink } from "./note-write-runtime.js";
-import { reconcileInBatches } from "./reconcile-batch.js";
+import {
+	applyUpdate,
+	createNoteWriteSink,
+	type NoteUpdate,
+	type NoteWriteRuntime,
+	type StoredNote,
+} from "./note-write-runtime.js";
+import { type ReconcileBatchSink, reconcileInBatches } from "./reconcile-batch.js";
 import { buildKnowledgeSearchExpression, tokenizeKnowledgeText } from "./search-policy.js";
 import { semanticCandidates } from "./semantic-candidates.js";
-import { createSemanticModel } from "./semantic-model.js";
+import type { SemanticView } from "./semantic-model.js";
 import { createSemanticScanState, scanSemanticBatch } from "./semantic-scan.js";
 import { encodeVector, vectorNorm } from "./vector-codec.js";
-import { migrateVectorStorageOnOpen } from "./vector-migration.js";
 import { createWriteBatcher } from "./write-batch.js";
 
 /**
@@ -36,6 +48,9 @@ const UPSERT_NOTE = [
 	"signature=excluded.signature,scope=excluded.scope,kind=excluded.kind,bytes=excluded.bytes,filename=excluded.filename",
 ].join(" ");
 
+/** The last path segment; split always yields at least one element. */
+const leafName = (path: string) => path.split("/").at(-1) ?? "";
+
 /** One algorithm shared by the native worker and the Desktop resource process. */
 export async function createKnowledgeIndexRuntime(
 	options: { database: string; reconcileMs?: number; backgroundReconcile?: boolean },
@@ -44,98 +59,22 @@ export async function createKnowledgeIndexRuntime(
 ) {
 	await mkdir(dirname(options.database), { recursive: true, mode: 0o700 });
 	const db = new DatabaseSync(options.database, { timeout: 1500 });
-	const priorSchemaVersion = Number(db.prepare("PRAGMA user_version").get().user_version ?? 0);
-	if (!Number.isInteger(priorSchemaVersion) || priorSchemaVersion > 1)
-		throw new Error("Knowledge database schema is newer than this worker");
-	db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1500; PRAGMA synchronous=NORMAL;
-	CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
-	INSERT OR IGNORE INTO meta VALUES('revision',0);
-	CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
-	 title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL,
-	 scope TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, filename TEXT NOT NULL DEFAULT '');
-	CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, terms, tokenize='unicode61');
-	CREATE TABLE IF NOT EXISTS links(source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,target));
-	CREATE INDEX IF NOT EXISTS links_target ON links(target);
-	CREATE INDEX IF NOT EXISTS notes_scope ON notes(scope,kind);
-	CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL,
-	 scope TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL);
-	CREATE INDEX IF NOT EXISTS jobs_scope_updated ON jobs(scope,updated DESC);
-	CREATE INDEX IF NOT EXISTS jobs_scope_kind_updated ON jobs(scope,kind,updated DESC);
-	CREATE TABLE IF NOT EXISTS problems(path TEXT PRIMARY KEY, message TEXT NOT NULL);
-	CREATE TABLE IF NOT EXISTS semantic_chunks(
-	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
-	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
-	 start_char INTEGER, end_char INTEGER, norm REAL,
-	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
-	);
-	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
-	CREATE TABLE IF NOT EXISTS semantic_meta(fingerprint TEXT PRIMARY KEY, dimension INTEGER NOT NULL);
-	`);
-	if (priorSchemaVersion < 1) db.exec("PRAGMA user_version=1;");
-	// Node titles now prefer an ingestion topic / frontmatter title over a file-name H1.
-	// Refresh stored titles once from the indexed bodies; no file is re-read or rewritten.
-	if (!db.prepare("SELECT value FROM meta WHERE key='titlePolicy'").get()) {
-		db.exec("BEGIN IMMEDIATE");
-		try {
-			const setTitle = db.prepare("UPDATE notes SET title=? WHERE id=?");
-			const setSearchTitle = db.prepare("UPDATE search SET title=? WHERE rowid=?");
-			let refreshed = 0;
-			for (const row of db.prepare("SELECT id,path,title,body FROM notes").all()) {
-				const title = noteDisplayTitle(row.body, row.path);
-				if (title === row.title) continue;
-				setTitle.run(title, row.id);
-				setSearchTitle.run(tokenizeKnowledgeText(title).join(" "), row.id);
-				refreshed++;
-			}
-			if (refreshed) db.prepare("UPDATE meta SET value=value+1 WHERE key='revision'").run();
-			db.prepare("INSERT OR REPLACE INTO meta VALUES('titlePolicy',1)").run();
-			db.exec("COMMIT");
-		} catch {
-			db.exec("ROLLBACK");
-		}
-	}
-	const semanticColumns = db
-		.prepare("PRAGMA table_info(semantic_chunks)")
-		.all()
-		.map((column) => column.name);
-	if (!semanticColumns.includes("start_char"))
-		db.exec("ALTER TABLE semantic_chunks ADD COLUMN start_char INTEGER");
-	if (!semanticColumns.includes("end_char"))
-		db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
-	if (!semanticColumns.includes("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
-	// KP5b — the filename column and its index; see `note-filename.ts`.
-	ensureNoteFilenameColumn(db);
-	if (semanticColumns.includes("text")) {
-		db.exec(`BEGIN IMMEDIATE;
-	DROP INDEX IF EXISTS semantic_chunks_lookup;
-	ALTER TABLE semantic_chunks RENAME TO semantic_chunks_legacy;
-	CREATE TABLE semantic_chunks(
-	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
-	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
-	 start_char INTEGER, end_char INTEGER, norm REAL,
-	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
-	);
-	INSERT INTO semantic_chunks(path,chunk_index,hash,fingerprint,mtime,vector,dimension)
-	 SELECT path,chunk_index,hash,fingerprint,mtime,vector,dimension FROM semantic_chunks_legacy;
-	DROP TABLE semantic_chunks_legacy;
-	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
-	COMMIT;`);
-	}
-	// KP2 — rewrite the JSON text vectors as Float32 blobs; see vector-migration.ts.
-	migrateVectorStorageOnOpen(db);
-	let revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
-	let scan = null,
+	initializeIndexSchema(db);
+	const readRevision = () =>
+		Number(rowsOf<ValueRow>(db.prepare("SELECT value FROM meta WHERE key='revision'")).one().value);
+	let revision = readRevision();
+	let scan: Promise<void> | null = null,
 		coverage = "uninitialized",
-		lastReconciledAt = null,
+		lastReconciledAt: string | null = null,
 		watching = false,
-		timer = null,
+		timer: NodeJS.Timeout | null = null,
 		_closed = false;
 	let fullScanRequested = false;
-	const activeRequests = new Set();
-	const flushes = new Set();
-	let closePromise;
-	const dirty = new Set(),
-		inflight = new Map();
+	const activeRequests = new Set<Promise<unknown>>();
+	const flushes = new Set<Promise<void>>();
+	let closePromise: Promise<void> | undefined;
+	const dirty = new Set<string>(),
+		inflight = new Map<string, Promise<StoredNote | null>>();
 	const stats = {
 		bodyReads: 0,
 		metadataChecks: 0,
@@ -149,8 +88,8 @@ export async function createKnowledgeIndexRuntime(
 	};
 	const graphSnapshots = createRevisionCache<Record<string, unknown>>();
 	const statements = {
-		get: db.prepare("SELECT * FROM notes WHERE path=?"),
-		count: db.prepare("SELECT count(*) count FROM notes"),
+		get: rowsOf<StoredNote>(db.prepare("SELECT * FROM notes WHERE path=?")),
+		count: rowsOf<CountRow>(db.prepare("SELECT count(*) count FROM notes")),
 		removeFts: db.prepare("DELETE FROM search WHERE rowid=?"),
 		remove: db.prepare("DELETE FROM notes WHERE path=?"),
 		links: db.prepare("DELETE FROM links WHERE source=?"),
@@ -166,17 +105,19 @@ export async function createKnowledgeIndexRuntime(
 		upsertNote: db.prepare(UPSERT_NOTE),
 		insertSearch: db.prepare("INSERT INTO search(rowid,title,terms) VALUES(?,?,?)"),
 		setSignature: db.prepare("UPDATE notes SET signature=? WHERE path=?"),
-		dependents: db.prepare("SELECT source FROM links WHERE target=?"),
-		revision: db.prepare("SELECT value FROM meta WHERE key='revision'"),
-		bumpRevision: db.prepare("UPDATE meta SET value=value+1 WHERE key='revision' RETURNING value"),
+		dependents: rowsOf<{ source: string }>(db.prepare("SELECT source FROM links WHERE target=?")),
+		revision: rowsOf<ValueRow>(db.prepare("SELECT value FROM meta WHERE key='revision'")),
+		bumpRevision: rowsOf<ValueRow>(
+			db.prepare("UPDATE meta SET value=value+1 WHERE key='revision' RETURNING value"),
+		),
 	};
 	function bump() {
-		revision = Number(statements.bumpRevision.get().value);
+		revision = Number(statements.bumpRevision.one().value);
 	}
-	function job(kind, path, scope) {
+	function job(kind: string, path: string, scope: string) {
 		statements.job.run(`${kind}:${path}`, kind, path, scope, revision, new Date().toISOString());
 	}
-	let uiTimer = null;
+	let uiTimer: NodeJS.Timeout | null = null;
 	function signalUiChange() {
 		if (_closed || uiTimer) return;
 		uiTimer = setTimeout(() => {
@@ -185,7 +126,7 @@ export async function createKnowledgeIndexRuntime(
 		}, 500);
 		uiTimer.unref();
 	}
-	function changed(path, previous) {
+	function changed(path: string, previous: StoredNote | null) {
 		signalUiChange();
 		stats.changes++;
 		const scope = noteScope(path);
@@ -202,7 +143,6 @@ export async function createKnowledgeIndexRuntime(
 			// New evidence is searchable immediately; semantic Wiki consolidation is a separate pending item.
 			if (!/(?:^|\/)Wiki\//.test(path)) job("evidence-review", path, scope);
 		}
-		/** @type {any[]} */
 		const dependents = statements.dependents.all(path);
 		for (const { source } of dependents)
 			if (/(?:^|\/)Wiki\//.test(source) && !source.endsWith("/Index.md"))
@@ -216,7 +156,7 @@ export async function createKnowledgeIndexRuntime(
 	 * This phase does the filesystem work and awaits; it holds no lock and
 	 * touches no transaction.
 	 */
-	async function prepareUpdate(path, force) {
+	async function prepareUpdate(path: string, force: boolean): Promise<NoteUpdate> {
 		const previous = statements.get.get(path) ?? null;
 		try {
 			stats.metadataChecks++;
@@ -227,7 +167,7 @@ export async function createKnowledgeIndexRuntime(
 			if (previous?.hash === file.hash) return { kind: "signature", path, previous, file };
 			return { kind: "write", path, note: prepareNote(path, previous, file) };
 		} catch (error) {
-			return { kind: "remove", path, previous, error };
+			return { kind: "remove", path, previous, error: error as NodeJS.ErrnoException }; // a failed fs read
 		}
 	}
 
@@ -235,7 +175,7 @@ export async function createKnowledgeIndexRuntime(
 	 * KP4 — the note write is split into a prepare phase and an apply phase,
 	 * so the reconcile can group several notes into one transaction.
 	 */
-	const writeRuntime = {
+	const writeRuntime: NoteWriteRuntime = {
 		statements,
 		bump: () => bump(),
 		changed: (path, previous) => changed(path, previous),
@@ -248,9 +188,10 @@ export async function createKnowledgeIndexRuntime(
 	 * The note is read outside the transaction and written inside it, so the
 	 * transaction is held for the statements alone.
 	 */
-	async function updatePath(path, force = false) {
+	async function updatePath(path: string, force = false) {
 		validateNote(path);
-		if (inflight.has(path)) return inflight.get(path);
+		const running = inflight.get(path);
+		if (running) return running;
 		const task = (async () => {
 			const update = await prepareUpdate(path, force);
 			const batcher = createWriteBatcher((sql) => db.exec(sql));
@@ -262,7 +203,7 @@ export async function createKnowledgeIndexRuntime(
 				return row;
 			} catch (error) {
 				batcher.rollback();
-				revision = Number(statements.revision.get().value);
+				revision = Number(statements.revision.one().value);
 				throw error;
 			}
 		})();
@@ -273,7 +214,7 @@ export async function createKnowledgeIndexRuntime(
 			if (inflight.get(path) === task) inflight.delete(path);
 		}
 	}
-	async function* walk(directory, prefix = "") {
+	async function* walk(directory: string, prefix = ""): AsyncGenerator<string> {
 		for (const entry of await files.list(directory)) {
 			if (!allowedSegment(entry.name) || entry.kind === "symlink") continue;
 			const path = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -289,8 +230,8 @@ export async function createKnowledgeIndexRuntime(
 		coverage = "indexing";
 		stats.reconciliations++;
 		scan = (async () => {
-			const seen = new Set(),
-				initial = db.prepare("SELECT path FROM notes").all();
+			const seen = new Set<string>(),
+				initial = rowsOf<{ path: string }>(db.prepare("SELECT path FROM notes")).all();
 			let n = 0,
 				interrupted = false;
 			// KP4 — the cold path groups its notes into one transaction
@@ -301,7 +242,7 @@ export async function createKnowledgeIndexRuntime(
 			// transaction is held for the statements alone and never spans
 			// an `await`.  A note the user changed while the app was running
 			// is therefore never rolled back with a batch.
-			const sink = {
+			const sink: ReconcileBatchSink<NoteUpdate> = {
 				prepare: (path) => prepareUpdate(path, force),
 				apply: (update, transaction) => applyUpdate(update, transaction, writeRuntime, writeSink),
 				problem: (path, message) => statements.problem.run(path, message),
@@ -320,7 +261,7 @@ export async function createKnowledgeIndexRuntime(
 				});
 			} catch (error) {
 				interrupted = true;
-				statements.problem.run("<inventory>", String(error.message));
+				statements.problem.run("<inventory>", errorMessage(error));
 			}
 			if (!interrupted) {
 				statements.clearProblem.run("<inventory>");
@@ -348,7 +289,7 @@ export async function createKnowledgeIndexRuntime(
 		);
 		return task;
 	}
-	async function flushDirtyBatch(limit) {
+	async function flushDirtyBatch(limit: number) {
 		// Debounced batches are coalesced by path. Requests yield between notes.
 		const paths = [...dirty].slice(0, limit);
 		for (let i = 0; i < paths.length; i++) {
@@ -374,7 +315,7 @@ export async function createKnowledgeIndexRuntime(
 		}, 150);
 		timer.unref();
 	}
-	let watcher;
+	let watcher: { close(): void } | undefined;
 	if (files.watch)
 		try {
 			watcher = await files.watch(
@@ -394,12 +335,12 @@ export async function createKnowledgeIndexRuntime(
 				(error) => {
 					if (_closed) return;
 					watching = false;
-					statements.problem.run("<watcher>", String(error.message));
+					statements.problem.run("<watcher>", errorMessage(error));
 				},
 			);
 			watching = true;
 		} catch (error) {
-			statements.problem.run("<watcher>", String(error.message));
+			statements.problem.run("<watcher>", errorMessage(error));
 		}
 	const reconcileTimer =
 		options.backgroundReconcile === false
@@ -426,15 +367,15 @@ export async function createKnowledgeIndexRuntime(
 		return closePromise;
 	}
 	function status() {
-		revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
+		revision = readRevision();
 		return {
 			revision,
 			coverage,
-			noteCount: Number(statements.count.get().count),
+			noteCount: Number(statements.count.one().count),
 			lastReconciledAt,
 			watching,
 			pendingChanges: dirty.size,
-			jobs: Number(db.prepare("SELECT count(*) count FROM jobs").get().count),
+			jobs: Number(rowsOf<CountRow>(db.prepare("SELECT count(*) count FROM jobs")).one().count),
 			problems: db.prepare("SELECT * FROM problems ORDER BY path LIMIT 20").all(),
 			categoryCounts: categoryCounts(),
 			stats: {
@@ -444,8 +385,12 @@ export async function createKnowledgeIndexRuntime(
 				linkLookupPlan: linkResolver.lookupPlan(),
 			},
 			semantic: {
-				vectors: Number(db.prepare("SELECT count(*) count FROM semantic_chunks").get().count),
-				paths: Number(db.prepare("SELECT count(DISTINCT path) count FROM semantic_chunks").get().count),
+				vectors: Number(
+					rowsOf<CountRow>(db.prepare("SELECT count(*) count FROM semantic_chunks")).one().count,
+				),
+				paths: Number(
+					rowsOf<CountRow>(db.prepare("SELECT count(DISTINCT path) count FROM semantic_chunks")).one().count,
+				),
 			},
 		};
 	}
@@ -455,20 +400,20 @@ export async function createKnowledgeIndexRuntime(
 	const categoryRows = categoryRowLoader(() =>
 		db.prepare("SELECT path,title,kind,body,signature FROM notes WHERE kind IN ('note','wiki')").all(),
 	);
-	function categoryCounts(project = undefined) {
+	function categoryCounts(project?: string | null) {
 		return categoryViews.counts(categoryRows, project);
 	}
-	function semanticStatus(fingerprint = null, project = null) {
+	function semanticStatus(fingerprint: string | null = null, project: string | null = null) {
 		if (!fingerprint) return { vectors: 0, paths: 0, coverage: "unconfigured" };
 		const scope = project || "";
-		const row = db
-			.prepare(`SELECT count(*) vectors,count(DISTINCT s.path) paths
+		const row = rowsOf<{ vectors: number; paths: number }>(
+			db.prepare(`SELECT count(*) vectors,count(DISTINCT s.path) paths
 	    FROM semantic_chunks s JOIN notes n ON n.path=s.path AND n.hash=s.hash
-	    WHERE s.fingerprint=? AND (n.scope='shared' OR n.scope=?) AND n.kind NOT IN ('navigation','explainer')`)
-			.get(fingerprint, scope);
+	    WHERE s.fingerprint=? AND (n.scope='shared' OR n.scope=?) AND n.kind NOT IN ('navigation','explainer')`),
+		).one(fingerprint, scope);
 		return { vectors: Number(row.vectors), paths: Number(row.paths), fingerprint, project: scope };
 	}
-	function pending(project, limit = 20, kind = null) {
+	function pending(project: string | null | undefined, limit = 20, kind: string | null = null) {
 		return db
 			.prepare(
 				"SELECT * FROM jobs WHERE (scope='shared' OR scope=?) AND (? IS NULL OR kind=?) ORDER BY updated DESC LIMIT ?",
@@ -476,21 +421,21 @@ export async function createKnowledgeIndexRuntime(
 			.all(project || "", kind, kind, limit);
 	}
 	/** Most recent notes per home category (the same classification as categoryCounts). */
-	async function recentByCategory(project, limit = 10) {
+	async function recentByCategory(project: string | null | undefined, limit = 10) {
 		await flushDirty();
 		return categoryViews.recent(categoryRows, project || undefined, limit);
 	}
-	async function recentNotes(project, limit = 8) {
+	async function recentNotes(project: string | null | undefined, limit = 8) {
 		// A deposit writes the Vault file before the watcher callback arrives.  Flush
 		// that bounded dirty batch here so the human-facing overview never shows an
 		// empty list while status already reports the new note count.
 		await flushDirty();
 		const scope = project || "";
-		const rows = db
-			.prepare(
+		const rows = rowsOf<Pick<StoredNote, "path" | "title" | "kind" | "signature">>(
+			db.prepare(
 				"SELECT path,title,kind,signature FROM notes WHERE (scope='shared' OR scope=?) AND kind IN ('note','wiki')",
-			)
-			.all(scope);
+			),
+		).all(scope);
 		return rows
 			.map((row) => ({
 				path: row.path,
@@ -501,9 +446,9 @@ export async function createKnowledgeIndexRuntime(
 			.sort((left, right) => right.updatedAt - left.updatedAt || left.path.localeCompare(right.path))
 			.slice(0, Math.max(1, Math.min(24, Math.floor(limit || 8))));
 	}
-	async function read(path, project, options = {}) {
-		if (!canRead(validateNote(path), project))
-			throw new Error("Note is outside shared/current-project scope");
+	async function read(input: unknown, project: string | null | undefined, options: IndexRequestArgs) {
+		const path = validateNote(input); // returns its argument unchanged
+		if (!canRead(path, project ?? null)) throw new Error("Note is outside shared/current-project scope");
 		const row = await updatePath(path);
 		if (!row) return { path, missing: true, revision };
 		const part = snippet(row.body, options);
@@ -524,7 +469,7 @@ export async function createKnowledgeIndexRuntime(
 			pending: db.prepare("SELECT kind,revision FROM jobs WHERE path=?").all(path),
 		};
 	}
-	async function search(args) {
+	async function search(args: IndexRequestArgs) {
 		stats.searches++;
 		if (options.backgroundReconcile === false) await beginReconcile();
 		else if (coverage === "uninitialized") void beginReconcile();
@@ -537,12 +482,12 @@ export async function createKnowledgeIndexRuntime(
 				? "AND n.kind='explainer'"
 				: "AND n.kind!='explainer'";
 		// Keep selective FTS matches as the outer loop; a scope-first join probes FTS once per note.
-		const rows = db
-			.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
+		const rows = rowsOf<Pick<StoredNote, "path" | "title" | "hash" | "kind" | "body"> & { rank: number }>(
+			db.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
 	    FROM search CROSS JOIN notes n ON n.id=search.rowid
 	    WHERE search MATCH ? AND (n.scope='shared' OR n.scope=?) ${kindFilter}
-	    ORDER BY rank,n.path LIMIT ?`)
-			.all(expression, args.project || "", limit * 2);
+	    ORDER BY rank,n.path LIMIT ?`),
+		).all(expression, args.project || "", limit * 2);
 		const hits = [];
 		let staleCandidates = 0;
 		for (const item of rows) {
@@ -586,13 +531,13 @@ export async function createKnowledgeIndexRuntime(
 				staleCandidates === 0 &&
 				coverage === "ready" &&
 				dirty.size === 0 &&
-				db.prepare("SELECT count(*) count FROM problems").get().count === 0,
+				rowsOf<CountRow>(db.prepare("SELECT count(*) count FROM problems")).one().count === 0,
 			warning:
 				coverage === "ready" ? null : "Index is still being reconciled; zero hits are not proof of absence.",
 		};
 	}
 
-	async function hydrateCandidates(args) {
+	async function hydrateCandidates(args: IndexRequestArgs) {
 		const candidates = Array.isArray(args.candidates)
 			? args.candidates.slice(0, 24)
 			: Array.isArray(args.paths)
@@ -605,7 +550,7 @@ export async function createKnowledgeIndexRuntime(
 			let path;
 			try {
 				path = validateNote(candidate.path);
-				if (!canRead(path, args.project)) continue;
+				if (!canRead(path, args.project ?? null)) continue;
 			} catch {
 				continue;
 			}
@@ -635,7 +580,7 @@ export async function createKnowledgeIndexRuntime(
 		}
 		return { hits };
 	}
-	async function semanticBatch(args) {
+	async function semanticBatch(args: IndexRequestArgs) {
 		const fingerprint = String(args.fingerprint || "");
 		if (!fingerprint || fingerprint.length > 300) throw new Error("Invalid semantic fingerprint");
 		const limit = Math.max(1, Math.min(16, Math.floor(args.limit || 8)));
@@ -643,10 +588,11 @@ export async function createKnowledgeIndexRuntime(
 		const scope = args.project || "";
 		const scan = await scanSemanticBatch(
 			semanticScanState,
-			db,
-			{ fingerprint, project: args.project, scope, revision, limit, chunkChars },
+			semanticScanDatabase(db),
+			// The scan only hands project to canRead, where null and undefined both mean shared-only.
+			{ fingerprint, project: args.project ?? undefined, scope, revision, limit, chunkChars },
 			{
-				canRead: (path, project) => canRead(path, project),
+				canRead: (path, project) => canRead(path, project ?? null),
 				updatePath,
 				isStored: (path, chunkIndex, hash, fp) =>
 					Boolean(
@@ -660,11 +606,11 @@ export async function createKnowledgeIndexRuntime(
 		);
 		return { items: scan.items, partial: scan.partial, nextCursor: null };
 	}
-	function semanticStore(args) {
+	function semanticStore(args: IndexRequestArgs) {
 		const fingerprint = String(args.fingerprint || "");
 		if (!fingerprint || fingerprint.length > 300 || !Array.isArray(args.items) || args.items.length > 32)
 			throw new Error("Invalid semantic storage request");
-		let dimension = null;
+		let dimension: number | null = null;
 		db.exec("BEGIN IMMEDIATE");
 		try {
 			for (const item of args.items) {
@@ -682,7 +628,7 @@ export async function createKnowledgeIndexRuntime(
 				if (
 					!vector.length ||
 					vector.length > 16_384 ||
-					vector.some((n) => typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > 1_000_000)
+					vector.some((n: unknown) => typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > 1_000_000)
 				)
 					throw new Error("Invalid semantic vector");
 				let norm = 0;
@@ -724,16 +670,16 @@ export async function createKnowledgeIndexRuntime(
 	}
 	// KP5b — a bare `[[name]]` link is resolved through the filename index
 	// rather than by matching every path.  See `link-resolver.ts`.
-	const linkResolver = createLinkResolver(db, canRead);
+	const linkResolver = createLinkResolver(linkResolverDatabase(db), canRead);
 	const resolveLinkTarget = linkResolver.resolve;
-	function noteTitle(path) {
+	function noteTitle(path: string) {
 		return (
-			db.prepare("SELECT title FROM notes WHERE path=?").get(path)?.title ||
-			path.split("/").at(-1).slice(0, -3)
+			rowsOf<{ title: string }>(db.prepare("SELECT title FROM notes WHERE path=?")).get(path)?.title ||
+			leafName(path).slice(0, -3)
 		);
 	}
 	/** 一篇笔记的出链与反链（双向链接）；反链同时匹配全路径和只写笔记名的链接 */
-	async function noteLinks(args) {
+	async function noteLinks(args: IndexRequestArgs) {
 		await flushDirty();
 		const path = validateNote(String(args.path || ""));
 		// 0.2 callers omit project for their historical whole-Vault view. Remove
@@ -742,22 +688,23 @@ export async function createKnowledgeIndexRuntime(
 		if (project !== undefined && !canRead(path, project))
 			throw new Error("Note is outside shared/current-project scope");
 		const outgoing = [];
-		for (const { target } of db
-			.prepare("SELECT target FROM links WHERE source=? ORDER BY target")
-			.all(path)) {
+		for (const { target } of rowsOf<{ target: string }>(
+			db.prepare("SELECT target FROM links WHERE source=? ORDER BY target"),
+		).all(path)) {
 			if (project !== undefined && !canRead(target, project)) continue;
 			const resolved = resolveLinkTarget(target, project);
 			outgoing.push(
 				resolved
 					? { path: resolved, title: noteTitle(resolved), exists: true }
-					: { path: target, title: target.split("/").at(-1).slice(0, -3), exists: false },
+					: { path: target, title: leafName(target).slice(0, -3), exists: false },
 			);
 		}
-		const name = path.split("/").at(-1);
+		const name = leafName(path);
 		// A bare [[name]] link counts as a backlink only when that name resolves uniquely to this note.
 		const targets = resolveLinkTarget(name, project) === path ? [path, name] : [path, path];
-		const incoming = db
-			.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 200")
+		const incoming = rowsOf<{ source: string }>(
+			db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 200"),
+		)
 			.all(...targets)
 			.map(({ source }) => source)
 			.filter((source) => source !== path && (project === undefined || canRead(source, project)))
@@ -765,22 +712,29 @@ export async function createKnowledgeIndexRuntime(
 		return { path, title: noteTitle(path), outgoing, incoming, revision };
 	}
 	/** 1-hop neighbors (outgoing + backlinks) of seed notes for graph-augmented retrieval; scope-filtered. */
-	async function graphNeighbors(args) {
+	async function graphNeighbors(args: IndexRequestArgs) {
 		await flushDirty();
 		const project = args.project || "";
 		const seeds = (Array.isArray(args.paths) ? args.paths : []).slice(0, 6).map(String);
 		const per = Math.max(1, Math.min(12, Math.floor(args.perSeed || 8)));
-		const noteRow = db.prepare("SELECT path,title,kind,hash,body,scope FROM notes WHERE path=?");
-		const visible = (row) =>
-			row &&
-			(row.kind === "note" || row.kind === "wiki") &&
-			(row.scope === "shared" || row.scope === project);
-		const degreeOf = (path) => {
-			const name = path.split("/").at(-1);
-			const out = db.prepare("SELECT COUNT(*) c FROM links WHERE source=?").get(path).c;
-			const inc = db
-				.prepare("SELECT COUNT(DISTINCT source) c FROM links WHERE target=? OR target=?")
-				.get(path, name).c;
+		type NeighborRow = Pick<StoredNote, "path" | "title" | "kind" | "hash" | "body" | "scope">;
+		const noteRow = rowsOf<NeighborRow>(
+			db.prepare("SELECT path,title,kind,hash,body,scope FROM notes WHERE path=?"),
+		);
+		const visible = (row: NeighborRow | undefined): row is NeighborRow =>
+			Boolean(
+				row &&
+					(row.kind === "note" || row.kind === "wiki") &&
+					(row.scope === "shared" || row.scope === project),
+			);
+		const degreeOf = (path: string) => {
+			const name = leafName(path);
+			const out = rowsOf<{ c: number }>(db.prepare("SELECT COUNT(*) c FROM links WHERE source=?")).one(
+				path,
+			).c;
+			const inc = rowsOf<{ c: number }>(
+				db.prepare("SELECT COUNT(DISTINCT source) c FROM links WHERE target=? OR target=?"),
+			).one(path, name).c;
 			return out + inc;
 		};
 		const items = [];
@@ -793,19 +747,19 @@ export async function createKnowledgeIndexRuntime(
 			}
 			const seedRow = noteRow.get(seedPath);
 			if (!visible(seedRow)) continue;
-			const found = new Map();
-			for (const { target } of db
-				.prepare("SELECT target FROM links WHERE source=? ORDER BY target LIMIT 64")
-				.all(seedPath)) {
+			const found = new Map<string, { direction: string }>();
+			for (const { target } of rowsOf<{ target: string }>(
+				db.prepare("SELECT target FROM links WHERE source=? ORDER BY target LIMIT 64"),
+			).all(seedPath)) {
 				const resolved = resolveLinkTarget(target);
 				if (resolved && resolved !== seedPath && !found.has(resolved))
 					found.set(resolved, { direction: "outgoing" });
 			}
-			const name = seedPath.split("/").at(-1);
+			const name = leafName(seedPath);
 			const targets = resolveLinkTarget(name) === seedPath ? [seedPath, name] : [seedPath, seedPath];
-			for (const { source } of db
-				.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 64")
-				.all(...targets))
+			for (const { source } of rowsOf<{ source: string }>(
+				db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 64"),
+			).all(...targets))
 				if (source !== seedPath && !found.has(source)) found.set(source, { direction: "backlink" });
 			const rows = [];
 			for (const [path, meta] of found) {
@@ -827,22 +781,14 @@ export async function createKnowledgeIndexRuntime(
 		}
 		return { items, revision };
 	}
-	function noteIdentity(body) {
-		if (typeof body !== "string") return null;
-		const match = body.match(/^(?:---[\s\S]*?\n)?(?:doi|DOI|pmid|PMID|arxiv|ArXiv)\s*:\s*([^\s#]+)\s*$/m);
-		if (!match?.[1]) return null;
-		const field = match[0].split(":", 1)[0]?.toLowerCase();
-		return `${field}:${match[1].replace(/[<>"']/g, "").trim()}`;
-	}
-
 	/** 知识网络：保留旧 nodes/edges，并在可选字段中返回语义投影。 */
-	async function knowledgeGraph(args) {
+	async function knowledgeGraph(args: IndexRequestArgs) {
 		await flushDirty();
 		// Another request may have committed a revision while this worker was idle.
 		// Read it after the flush so a cached snapshot never crosses an index boundary.
-		revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
+		revision = readRevision();
 		const limit = Math.max(10, Math.min(5000, Math.floor(args.limit || 200)));
-		const view = args.view === "all" ? "all" : "semantic";
+		const view: SemanticView = args.view === "all" ? "all" : "semantic";
 		const mergeMirrors = args.mergeMirrors !== false;
 		// 0.2 omitted-project callers retain whole-Vault view until host facade removal.
 		const project = args.project;
@@ -850,157 +796,19 @@ export async function createKnowledgeIndexRuntime(
 		const cacheKey = `${scopeKey}\u0000${view}\u0000${limit}\u0000${mergeMirrors ? "merge" : "raw"}`;
 		const cached = graphSnapshots.get(revision, cacheKey);
 		if (cached) return cached;
-		const allNotes = new Map(
-			db
-				.prepare("SELECT path,title,kind,scope,body FROM notes")
-				.all()
-				.filter((row) => project === undefined || row.scope === "shared" || row.scope === project)
-				.map((row) => [row.path, row]),
-		);
-		const notes = new Map([...allNotes].filter(([, row]) => row.kind === "note" || row.kind === "wiki"));
-		const rawEdges = [];
-		for (const { source, target } of db.prepare("SELECT source,target FROM links").all()) {
-			if (!notes.has(source)) continue;
-			const resolved = resolveLinkTarget(target, project);
-			if (!resolved || resolved === source || !notes.has(resolved)) continue;
-			rawEdges.push({ source, target: resolved, type: "link" });
-		}
-		const degree = new Map();
-		for (const edge of rawEdges) {
-			degree.set(edge.source, (degree.get(edge.source) || 0) + 1);
-			degree.set(edge.target, (degree.get(edge.target) || 0) + 1);
-		}
-		const legacyEdges = new Map();
-		for (const edge of rawEdges) {
-			const key =
-				edge.source < edge.target
-					? `${edge.source}\u0000${edge.target}`
-					: `${edge.target}\u0000${edge.source}`;
-			legacyEdges.set(key, [edge.source, edge.target]);
-		}
-		const legacyDegree = new Map();
-		for (const [source, target] of legacyEdges.values()) {
-			legacyDegree.set(source, (legacyDegree.get(source) || 0) + 1);
-			legacyDegree.set(target, (legacyDegree.get(target) || 0) + 1);
-		}
-		const legacyChosen = [...notes.keys()]
-			.sort((a, b) => (legacyDegree.get(b) || 0) - (legacyDegree.get(a) || 0) || a.localeCompare(b))
-			.slice(0, limit);
-		const legacyKeep = new Set(legacyChosen);
-		// Build the semantic projection from the visible high-degree set and its
-		// immediate neighbours. The old implementation materialised every Vault
-		// note and edge before slicing, making a large Vault pay the full semantic
-		// model/layout cost for data that could never be shown. Keep a bounded,
-		// deterministic neighbourhood so shared evidence and local context survive
-		// without allowing graph work to grow with the whole Vault.
-		const semanticCandidateLimit = Math.min(1600, Math.max(limit, limit * 4));
-		const neighbours = new Map(legacyChosen.map((path) => [path, []]));
-		for (const edge of rawEdges) {
-			if (neighbours.has(edge.source)) neighbours.get(edge.source).push(edge.target);
-			if (neighbours.has(edge.target)) neighbours.get(edge.target).push(edge.source);
-		}
-		for (const paths of neighbours.values())
-			paths.sort((a, b) => (degree.get(b) || 0) - (degree.get(a) || 0) || a.localeCompare(b));
-		const semanticCandidatePaths = new Set(legacyChosen);
-		for (let offset = 0; semanticCandidatePaths.size < semanticCandidateLimit; offset++) {
-			let added = false;
-			for (const path of legacyChosen) {
-				const neighbour = neighbours.get(path)?.[offset];
-				if (!neighbour || semanticCandidatePaths.size >= semanticCandidateLimit) continue;
-				const previousSize = semanticCandidatePaths.size;
-				semanticCandidatePaths.add(neighbour);
-				added ||= semanticCandidatePaths.size !== previousSize;
-			}
-			if (!added) break;
-		}
-		const semanticCandidateNodes = [...semanticCandidatePaths]
-			.map((path) => allNotes.get(path))
-			.filter(Boolean);
-		const semanticCandidateEdges = rawEdges.filter(
-			(edge) => semanticCandidatePaths.has(edge.source) && semanticCandidatePaths.has(edge.target),
-		);
-		const duplicateCounts = new Map();
-		if (mergeMirrors) {
-			for (const row of notes.values()) {
-				const identity = noteIdentity(row.body);
-				if (identity) duplicateCounts.set(identity, (duplicateCounts.get(identity) || 0) + 1);
-			}
-		}
-		const totalDuplicateCount = [...duplicateCounts.values()].reduce(
-			(sum, count) => sum + Math.max(0, count - 1),
-			0,
-		);
-		const model = createSemanticModel(
+		const result = buildKnowledgeGraph(
 			{
-				nodes: semanticCandidateNodes.map((row) => ({
-					path: row.path,
-					title: row.title,
-					kind: row.kind,
-					scope: row.scope,
-					degree: degree.get(row.path) || 0,
-					identity: noteIdentity(row.body),
-					contentType: (() => {
-						const type = parseFrontmatter(row.body).data?.type;
-						return typeof type === "string" ? type : null;
-					})(),
-				})),
-				edges: semanticCandidateEdges,
+				readNotes: () =>
+					rowsOf<GraphNoteRow>(db.prepare("SELECT path,title,kind,scope,body FROM notes")).all(),
+				readLinks: () => rowsOf<LinkRow>(db.prepare("SELECT source,target FROM links")).all(),
+				resolve: resolveLinkTarget,
 			},
-			{ view, mergeMirrors },
+			{ project, limit, view, mergeMirrors, revision },
 		);
-		const chosen = [...model.nodes]
-			.sort((a, b) => b.degree - a.degree || a.path.localeCompare(b.path))
-			.slice(0, limit);
-		const keep = new Set(chosen.map((node) => node.path));
-		const links = model.edges.filter(({ source, target }) => keep.has(source) && keep.has(target));
-		const relations = (model.relations || []).filter(
-			({ source, target }) => keep.has(source) && keep.has(target),
-		);
-		const result = {
-			nodes: legacyChosen.map((path) => {
-				const row = notes.get(path);
-				const warnings = parseFrontmatter(row.body).warnings || [];
-				return {
-					path,
-					title: row.title,
-					kind: row.kind,
-					degree: legacyDegree.get(path) || 0,
-					...(warnings.length ? { warnings } : {}),
-				};
-			}),
-			edges: [...legacyEdges.values()]
-				.filter(([source, target]) => legacyKeep.has(source) && legacyKeep.has(target))
-				.map(([source, target]) => ({ source, target })),
-			totalNotes: notes.size,
-			revision,
-			semantic: {
-				nodes: chosen.map((node) => ({ ...node })),
-				edges: links,
-				totalNotes: notes.size,
-				view,
-				mergeMirrors,
-				relations,
-				duplicates: (model.duplicates || []).filter(
-					({ canonical, duplicate }) => keep.has(canonical) || keep.has(duplicate),
-				),
-				communities: Object.fromEntries(
-					Object.entries(model.communities || {}).filter(([path]) => keep.has(path)),
-				),
-				layout: Object.fromEntries(Object.entries(model.layout || {}).filter(([path]) => keep.has(path))),
-				health: {
-					isolated: chosen.filter((node) => node.degree === 0).length,
-					duplicates: totalDuplicateCount,
-					infrastructure: chosen.filter((node) => node.isInfrastructure).length,
-					truncated: semanticCandidatePaths.size < notes.size,
-					candidateNodes: semanticCandidatePaths.size,
-					candidateLimit: semanticCandidateLimit,
-				},
-			},
-		};
 		graphSnapshots.set(revision, cacheKey, result);
 		return result;
 	}
-	async function dispatch(op, args) {
+	async function dispatch(op: string, args: IndexRequestArgs) {
 		if (op === "status") {
 			// Publication rechecks at most one dirty batch. Duplicate watcher notifications
 			// should not reject unchanged evidence; actual changes still advance revision.
@@ -1057,7 +865,9 @@ export async function createKnowledgeIndexRuntime(
 				limit = Math.max(1, Math.min(50, Math.floor(args.limit || 20)));
 			const scope = args.project || "";
 			const where = "(scope='shared' OR scope=?)";
-			const total = Number(db.prepare(`SELECT count(*) n FROM jobs WHERE ${where}`).get(scope).n);
+			const total = Number(
+				rowsOf<{ n: number }>(db.prepare(`SELECT count(*) n FROM jobs WHERE ${where}`)).one(scope).n,
+			);
 			const items = db
 				.prepare(`SELECT * FROM jobs WHERE ${where} ORDER BY updated DESC,key LIMIT ? OFFSET ?`)
 				.all(scope, limit, offset);
@@ -1102,7 +912,7 @@ export async function createKnowledgeIndexRuntime(
 				transport.send({ id, result: { closed: true } });
 				transport.close();
 			} catch (error) {
-				transport.send({ id, error: String(error.message) });
+				transport.send({ id, error: errorMessage(error) });
 			}
 			return;
 		}
@@ -1110,13 +920,13 @@ export async function createKnowledgeIndexRuntime(
 			transport.send({ id, error: "Knowledge worker is closing" });
 			return;
 		}
-		const task = dispatch(op, args);
+		const task = dispatch(op, args as IndexRequestArgs); // plain JSON args the service built for this op
 		activeRequests.add(task);
 		try {
 			const result = await task;
 			transport.send({ id, result });
 		} catch (error) {
-			transport.send({ id, error: String(error.message) });
+			transport.send({ id, error: errorMessage(error) });
 		} finally {
 			activeRequests.delete(task);
 		}

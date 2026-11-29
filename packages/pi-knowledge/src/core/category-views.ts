@@ -94,12 +94,12 @@ export function createCategoryViews(readRevision: () => number) {
 	 * The loader reads every note and lets the cache filter by scope, so the
 	 * filter is applied once, in one place, whichever view asks first.
 	 */
-	function counts(load: CategoryRowLoader, project?: string) {
+	function counts(load: CategoryRowLoader, project?: string | null) {
 		return cache.categoryCounts(readRevision(), load, project);
 	}
 
 	/** The notes of one scope, with their categories. */
-	function notes(load: CategoryRowLoader, project?: string) {
+	function notes(load: CategoryRowLoader, project?: string | null) {
 		return cache.categorizedNotes(readRevision(), load, project);
 	}
 
