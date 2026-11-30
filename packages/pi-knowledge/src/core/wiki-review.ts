@@ -173,7 +173,6 @@ export function createKnowledgeWikiReview(
 			status,
 			reviewedAt: Date.now(),
 			reviewMethod: review.actor,
-			modelReview: review.actor === "model" ? review : null,
 			humanReviewed: review.actor === "human",
 			scientificallyVerified: false,
 		};
@@ -202,7 +201,6 @@ export function createKnowledgeWikiReview(
 		checkReviewAuthority(review, AUTOMATIC_AUTHORITY);
 		return exclusive(`${rootFor(service)}:${id}`, () =>
 			withKnowledgeBinding(service.binding, async () => {
-				await review.checkCurrent?.();
 				const p = await loadProposal(service, id, project);
 				if (expectedHash !== p.proposalHash)
 					throw new Error("The reviewed candidate changed; preview it again");
@@ -236,7 +234,6 @@ export function createKnowledgeWikiReview(
 						await io.files.write(service.binding, p.path, p.after, p.beforeHash, async () => {
 							await withKnowledgeBinding(service.binding, async () => {});
 							await verifySources(service, p);
-							await review.checkCurrent?.();
 						});
 					}
 					let reviewRecorded = true,

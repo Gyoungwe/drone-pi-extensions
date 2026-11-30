@@ -16,12 +16,7 @@ import type {
 } from "@gyoungwe/plugin-api/runtime";
 import { vi } from "vitest";
 import type { KnowledgeBinding } from "../../src/core/config.js";
-import { createKnowledgeRuntimeHost } from "../../src/core/runtime-host.js";
-import { createKnowledgeSpecialistHost } from "../../src/core/specialist-host.js";
-import type { SpecialistRequest } from "../../src/core/specialist-model-loop.js";
 import createDesktopRuntime from "../../src/desktop/runtime.js";
-import { createBrokerKnowledgeSpecialist } from "../../src/desktop/specialist-model.js";
-import { withAgentSlotFake } from "./agent-slot-fake.js";
 
 export const sourcePath = "Library/Methods/synthetic.md";
 export const task = "Find synthetic knowledge evidence";
@@ -243,50 +238,5 @@ export async function ownerFixture(settings: Record<string, number> = {}) {
 			broker.resource.invoke.mock.calls.filter(
 				([args]) => args.operation === "search" && args.input.wikiOnly === false,
 			),
-	};
-}
-
-export function reviewerFixture() {
-	const model = modelBroker();
-	const call = vi.fn<PluginRuntimeCapabilities["call"]>(async (name, input, signal) => {
-		if (name === "model.selection") return model.select();
-		if (name === "model.toolStep")
-			return model.step(structuredClone(input) as PluginModelToolStepInput, signal);
-		throw new Error(`Unscripted reviewer capability ${name}`);
-	});
-	const host = createKnowledgeSpecialistHost(
-		createKnowledgeRuntimeHost(),
-		{
-			readKnowledgeBinding: async () => binding,
-			withKnowledgeBinding: async (_binding, operation) => operation(),
-		},
-		{ invalidateKnowledgeUi: vi.fn() },
-		{ read: async () => null, write: vi.fn() },
-	);
-	const unregister = host.registerKnowledgeSpecialistHost(
-		"synthetic-reviewer",
-		createBrokerKnowledgeSpecialist(withAgentSlotFake(call)),
-	);
-	const request: SpecialistRequest = {
-		role: "reviewer",
-		task,
-		packet: "Synthetic review packet",
-		capabilities: [],
-		check: vi.fn(async () => undefined),
-		progress: vi.fn(),
-	};
-	return {
-		model,
-		call,
-		request,
-		run: () => {
-			const run = host.knowledgeSpecialistHost({ sessionId: "synthetic-reviewer" });
-			if (!run) throw new TypeError("synthetic-reviewer specialist host is not registered");
-			return run(request);
-		},
-		close: () => {
-			unregister();
-			host.dispose();
-		},
 	};
 }

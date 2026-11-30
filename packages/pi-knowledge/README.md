@@ -12,7 +12,7 @@ The moved UI source, tests and styles retain Git ancestry through `git mv` from 
 
 This is a partial P2 migration. The candidate Desktop UI and complete managed native knowledge interface now share one isolated read owner and index resource. A same-tar SDK workflow covers prepare/read/search, an evidence specialist tool loop, exact answer checking, durable recovery records and final publication; this standalone workflow requires a genuinely absent or disabled task service, while the task-owner composition remains incomplete. Review lists, exact previews, apply/reject, history and undo use that owner's Wiki algorithms, project scope and source/proposal/binding revisions; writes require separate state and Vault grants. Review and semantic settings also use scoped broker ports and CAS revisions.
 
-The canonical review panel now offers one independent structured model review. It displays the resolved model, requires explicit data/cost acknowledgement and a separate optional auto-apply choice, and supports canceling only that invocation. The host separately approves each actual model request. The plugin checks foreground session idleness and the same candidate/source/binding again before model input, after the response and before applying. Model agreement is never human review or scientific certification; missing usage/pricing stays unknown. Audit/history/undo use the same owner and IO as human review. The native owner exposes the same model-review algorithm; full managed command registration and an official native receipt remain pending. Full research hooks, publication authority and remaining domain writes are not yet supplied by this Desktop adapter. The published UI 1.x compatibility methods remain real until their consumers migrate. See [migration evidence](../../docs/knowledge-ui-co-package-2026-10-26.md) and [model review owner evidence](../../docs/native-knowledge-model-review-owner-2026-10-28.md).
+Wiki candidates are reviewed by the user (or saved under the automatic review mode); there is no model reviewer. History entries recorded by earlier versions with `reviewMethod: "model"` remain listed and undoable. Full research hooks, publication authority and remaining domain writes are not yet supplied by this Desktop adapter. The published UI 1.x compatibility methods remain real until their consumers migrate. See [migration evidence](../../docs/knowledge-ui-co-package-2026-10-26.md).
 
 `npm run test:styles` checks light/dark computed styles and host sibling isolation in a fresh headless Chromium profile. Set `DRONE_UI_TEST_BROWSER` for the executable and optionally `DRONE_UI_TEST_HOST_CSS` for compiled host styles. Fixture checks are not formal GUI acceptance.
 
@@ -89,22 +89,16 @@ The `./host` export `createFailureCandidateStore` also supports native Pi state 
 `<knowledgeDir>/<vaultId>/failure-candidates/<project>.json`. Both paths record bounded,
 redacted diagnostic metadata with navigation-only eligibility.
 
-The candidate managed native adapter additionally registers `/knowledge-review-model` using the official Pi command shape. Its JSON argument contains `id`, `expectedProposalHash`, `acknowledged:true`, `autoApply:boolean` and optionally `profile:"knowledge-wiki-reviewer"`; it accepts no cwd/caller/path assertion. The command runs the same owner operation as the canonical UI, then the UI reads the durable audit through `modelReviewInfo`. The handler is void; it does not invent a command-result API or a native text receipt. This enhancement requires the matching unpublished managed-command host protocol; full default CLI model-review integration remains incomplete.
-
 The 0.3 specialist thinking default intentionally changes from the old 0.2.1 implicit medium fallback: without an explicit role thinking preference, it inherits the actual parent selection (including high or off). An explicitly configured role thinking level takes precedence even when the role uses the parent model. Invalid configured values fail closed; role token/turn budgets are unchanged. No new thinking setting or requestedThinking parameter is introduced.
 
-The managed 0.3 candidate provides an explicit `/knowledge-migrate-recovery`
-command with no arguments. It imports one authorized 0.2.0/0.2.1 legacy
-`drone-knowledge-recovery-v1` checkpoint into this installed source's own session
-namespace. Inspection and commit require separate host write approvals, an idle
-originating session, the current Vault binding and durable storage/readback.
-The original legacy entry remains; unknown creator/package version stay unknown.
-Only bounded historical read-window fields are copied, preserving `used:true`
-and setting `evicted:false`. No grants, current read tickets or publication
-proofs are restored. Cancellation, malformed data, foreign scope, a changed
-binding or a non-durable write cannot report success. Remove this command and
-its `recordAdoptions` declaration before 0.4.0. Managed actual-context eviction
-and a later genuine reread remain separate unfinished work.
+Upgrading from 0.2.0/0.2.1 to 0.4.0: the `/knowledge-migrate-recovery` command
+and its legacy checkpoint adoption are removed. Old `drone-knowledge-recovery-v1`
+session entries stay untouched on disk and are simply not read by Desktop managed
+sessions, so an unmigrated 0.2.x session resumes without its historical read
+window and must reread notes before publication. To keep that history, install
+0.3.1, run `/knowledge-migrate-recovery` once in the old session, then upgrade.
+Managed actual-context eviction and a later genuine reread remain separate
+unfinished work.
 
 ## Semantic candidate benchmark
 

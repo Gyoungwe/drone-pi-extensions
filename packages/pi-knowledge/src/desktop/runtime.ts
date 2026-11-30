@@ -10,7 +10,6 @@ import { createKnowledgeSpecialistHost } from "../core/specialist-host.js";
 import { createKnowledgeSpecialistTools } from "../core/specialists.js";
 import { createTopicMemoryApi } from "../core/topic-memory.js";
 import { createKnowledgeUi } from "../core/ui-state.js";
-import { createKnowledgeModelReview } from "../core/wiki-model-review.js";
 import { createKnowledgeWikiReview } from "../core/wiki-review.js";
 import { bindingOperation } from "./binding-service.js";
 import { withCloudOperations } from "./cloud-runtime.js";
@@ -37,7 +36,6 @@ import {
 	searchResultSchema,
 } from "./contract.js";
 import { createFailureCandidateOperations } from "./failure-candidate-service.js";
-import { createKnowledgeModelReviewModel } from "./model-review.js";
 import { createKnowledgeNativeSessionFactory } from "./native-session.js";
 import { createBrokerKnowledgeState } from "./native-state.js";
 import { createKnowledgePreferences } from "./preferences.js";
@@ -149,13 +147,6 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 		{ invalidateKnowledgeUi: () => context.events.changed() },
 		reviewIo,
 	);
-	const modelReview = createKnowledgeModelReview(
-		host,
-		config,
-		wiki,
-		reviewIo,
-		specialists.specialistSettings,
-	);
 	const topics = createTopicMemoryApi(
 		host,
 		undefined,
@@ -166,7 +157,6 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 		config,
 		services,
 		wiki,
-		modelReview,
 		host,
 		reviewPolicy: policy,
 		ui,
@@ -176,11 +166,6 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 		extensionHost: {},
 		...lifecycle,
 	};
-	const modelReviews = createKnowledgeModelReviewModel(
-		owner,
-		states[0].access === "read-write",
-		fileRoots[0]?.access === "read-write",
-	);
 	const reads = createKnowledgeReadModel(owner);
 	const reviews = createKnowledgeReviewModel(
 		owner,
@@ -213,7 +198,6 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 			}),
 			...createKnowledgeReviewOperations({
 				context,
-				modelReviews,
 				reviews,
 				preferences,
 				semanticPreferences,
@@ -270,7 +254,6 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 			context,
 			owner,
 			specialists,
-			modelReviews,
 			readKnowledgeBinding,
 			projectFor,
 		}),

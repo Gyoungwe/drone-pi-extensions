@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type fauxProvider, validateToolArguments } from "@earendil-works/pi-ai";
-import type { AgentSessionRuntime, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { fauxProvider } from "@earendil-works/pi-ai";
+import type { AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
 import type { PluginResourceInstance } from "@gyoungwe/plugin-api/resource";
 import type { PluginRuntimeCapabilities, PluginRuntimeContext } from "@gyoungwe/plugin-api/runtime";
 import { expect } from "vitest";
@@ -20,12 +20,8 @@ interface ReviewOwnerCapabilityContext {
 	names: string[];
 	revoked: boolean;
 	call: Pick<PluginRuntimeContext, "scope">;
-	agentActive: boolean;
 	sdk: AgentSessionRuntime;
 	provider: ReturnType<typeof fauxProvider>;
-	modelRuntime: ModelRuntime;
-	activeModelSignal: AbortSignal;
-	recordModelCall(): void;
 	failNextReviewRecord: boolean;
 	recordResourceCreated(): void;
 	index: PluginResourceInstance | undefined;
@@ -49,7 +45,7 @@ export async function reviewOwnerCapabilityCall(
 	if (name === "caller.scope") return this.call.scope;
 	if (name === "session.inspect")
 		return {
-			agentActive: this.agentActive,
+			agentActive: false,
 			projectTrusted: this.sdk.session.settingsManager.isProjectTrusted(),
 			readOnly: false,
 		};
@@ -62,31 +58,6 @@ export async function reviewOwnerCapabilityCall(
 			model: this.provider.getModel().id,
 			thinkingLevel: "off",
 		};
-	if (name === "model.generate") {
-		this.recordModelCall();
-		const tool = {
-			name: "structured_result",
-			description: "Return JSON",
-			parameters: input.resultSchema,
-		};
-		const response = await this.modelRuntime.completeSimple(
-			this.provider.getModel(),
-			{
-				systemPrompt: input.systemPrompt,
-				messages: [{ role: "user", content: input.prompt, timestamp: Date.now() }],
-				tools: [tool],
-			},
-			{ signal: this.activeModelSignal, maxTokens: input.maxTokens },
-		);
-		this.activeModelSignal.throwIfAborted();
-		const output = response.content.find((block) => block.type === "toolCall");
-		if (!output || output.name !== tool.name) throw new Error("Expected structured result");
-		return {
-			selection: input.selection,
-			value: validateToolArguments(tool, output),
-			usage: { inputTokens: null, outputTokens: null, cost: null },
-		};
-	}
 	if (name === "roots.resolve") {
 		if (input.path === this.vault) return { handle: "vault-root" };
 		if (input.path === this.workspace) return { handle: "workspace-root" };

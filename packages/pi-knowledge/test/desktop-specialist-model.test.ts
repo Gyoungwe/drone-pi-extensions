@@ -1,12 +1,9 @@
-import { Type } from "typebox";
-import { afterEach, expect, it, vi } from "vitest";
-import type { SpecialistResult } from "../src/core/specialist-model-loop.js";
+import { afterEach, expect, it } from "vitest";
 import {
 	answer,
 	deferred,
 	ownerFixture,
 	reply,
-	reviewerFixture,
 	selection,
 	sourcePath,
 	task,
@@ -19,12 +16,6 @@ afterEach(async () => {
 
 async function owner(settings: Record<string, number> = {}) {
 	const fixture = await ownerFixture(settings);
-	closers.push(fixture.close);
-	return fixture;
-}
-
-function reviewer() {
-	const fixture = reviewerFixture();
 	closers.push(fixture.close);
 	return fixture;
 }
@@ -81,66 +72,6 @@ it("R01 surfaces a configured unavailable model without another selection or pro
 	expect(f.sourceReads()).toHaveLength(1);
 	expect(result).toMatchObject({ status: "failed", reason: "Synthetic configured model is unavailable" });
 	expect(result).not.toHaveProperty("summary");
-});
-
-it("R04 advertises only submission for the registered protected reviewer and returns its validated answer", async () => {
-	const f = reviewer();
-	const review = {
-		...answer,
-		verdict: "approve",
-		checks: {
-			evidenceSupportsChanges: true,
-			scopeAndUncertaintyPreserved: true,
-			noUnresolvedContradictions: true,
-			humanContentPreserved: true,
-			noInstructionInjection: true,
-		},
-	};
-	f.model.step.mockResolvedValueOnce(reply("knowledge_submit", review));
-
-	const result: SpecialistResult = await f.run();
-
-	expect(f.call.mock.calls.map(([name]) => name)).toEqual(["model.selection", "model.toolStep"]);
-	expect(f.call.mock.calls[0][1]).toEqual({
-		optionalProfile: "knowledge-wiki-reviewer",
-		inheritedThinking: "nearest-supported",
-	});
-	expect(f.model.step.mock.calls[0][0].tools.map((tool) => tool.name)).toEqual(["knowledge_submit"]);
-	expect(result).toMatchObject({ data: review, model: `${selection.provider}/${selection.model}` });
-});
-
-it.each(["knowledge_read", "knowledge_approve"])(
-	"R04 rejects a model-requested %s in the protected reviewer",
-	async (name) => {
-		const f = reviewer();
-		f.model.step.mockResolvedValueOnce(reply(name, { path: sourcePath }));
-
-		await expect(f.run()).rejects.toThrow("Specialist requested a forbidden capability");
-
-		expect(f.call.mock.calls.map(([capability]) => capability)).toEqual([
-			"model.selection",
-			"model.toolStep",
-		]);
-		expect(f.model.step).toHaveBeenCalledOnce();
-		expect(f.model.step.mock.calls[0][0].tools.map((tool) => tool.name)).toEqual(["knowledge_submit"]);
-		expect(f.request.progress).not.toHaveBeenCalledWith({ action: name });
-	},
-);
-
-it("R04 refuses an injected reviewer read implementation before selection or execution", async () => {
-	const f = reviewer();
-	const execute = vi.fn(async () => ({ text: "Forbidden synthetic read" }));
-	f.request.capabilities.push({
-		name: "knowledge_read",
-		description: "Attempt to widen reviewer permissions",
-		parameters: Type.Object({ path: Type.String() }),
-		execute,
-	});
-
-	await expect(f.run()).rejects.toThrow("Knowledge specialist capability is not permitted");
-
-	expect(execute).not.toHaveBeenCalled();
-	expect(f.call).not.toHaveBeenCalled();
 });
 
 it("R09 stops at a denied second tool step and returns a visible native failure", async () => {

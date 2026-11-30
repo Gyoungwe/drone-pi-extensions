@@ -229,10 +229,8 @@ export async function knowledgePreviewReview({ cwd, id, revision }: UiKnowledgeP
 	});
 	while (runtimeState.previews.size > MAX_PREVIEWS)
 		runtimeState.previews.delete(runtimeState.previews.keys().next().value as string); // size > MAX_PREVIEWS
-	const { lastWikiModelReview } = await import("./wiki-model-review.js");
 	return {
 		...preview,
-		modelReview: await lastWikiModelReview(service, id, preview.proposalHash),
 		reviewToken: token,
 		tokenExpiresAt: expires,
 		vault: binding.vault,

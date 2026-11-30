@@ -7,8 +7,6 @@ import {
 	applyReviewInputSchema,
 	applyReviewResultSchema,
 	type KnowledgeApplyReviewInput,
-	type KnowledgeModelReviewInfoInput,
-	type KnowledgeModelReviewInput,
 	type KnowledgePreviewReviewInput,
 	type KnowledgeRejectReviewInput,
 	type KnowledgeReviewHistoryInput,
@@ -16,10 +14,6 @@ import {
 	type KnowledgeSetReviewPolicyInput,
 	type KnowledgeSetSemanticSettingsInput,
 	type KnowledgeUndoReviewInput,
-	modelReviewInfoInputSchema,
-	modelReviewInfoResultSchema,
-	modelReviewInputSchema,
-	modelReviewResultSchema,
 	preferencesInputSchema,
 	preferencesResultSchema,
 	previewReviewInputSchema,
@@ -37,7 +31,6 @@ import {
 	undoReviewInputSchema,
 	undoReviewResultSchema,
 } from "./contract.js";
-import type { createKnowledgeModelReviewModel } from "./model-review.js";
 import type { createKnowledgePreferences } from "./preferences.js";
 import type { createKnowledgeReviewModel } from "./reviews.js";
 import type { createKnowledgeSemanticPreferences } from "./semantic-preferences.js";
@@ -51,7 +44,6 @@ import {
 
 interface KnowledgeReviewOperationsOptions {
 	context: Pick<PluginRuntimeFactoryContext, "events">;
-	modelReviews: ReturnType<typeof createKnowledgeModelReviewModel>;
 	reviews: ReturnType<typeof createKnowledgeReviewModel>;
 	preferences: ReturnType<typeof createKnowledgePreferences>;
 	semanticPreferences: ReturnType<typeof createKnowledgeSemanticPreferences>;
@@ -61,7 +53,7 @@ interface KnowledgeReviewOperationsOptions {
 
 export function createKnowledgeReviewOperations(options: KnowledgeReviewOperationsOptions) {
 	return {
-		...modelReviewOperations(options),
+		...reviewHistoryOperations(options),
 		...semanticSettingsOperations(options),
 		...specialistSettingsOperations(options),
 		...proposalReviewOperations(options),
@@ -69,34 +61,8 @@ export function createKnowledgeReviewOperations(options: KnowledgeReviewOperatio
 	};
 }
 
-function modelReviewOperations({
-	context,
-	modelReviews,
-	reviews,
-	callerProject,
-}: KnowledgeReviewOperationsOptions) {
+function reviewHistoryOperations({ reviews, callerProject }: KnowledgeReviewOperationsOptions) {
 	return {
-		modelReviewInfo: {
-			inputSchema: modelReviewInfoInputSchema,
-			resultSchema: modelReviewInfoResultSchema,
-			effect: "read",
-			execute: async (input, call) =>
-				modelReviews.info(input as KnowledgeModelReviewInfoInput, await callerProject(call), call),
-		},
-		modelReview: {
-			inputSchema: modelReviewInputSchema,
-			resultSchema: modelReviewResultSchema,
-			effect: "write",
-			execute: async (input, call) => {
-				const result = await modelReviews.review(
-					input as KnowledgeModelReviewInput,
-					() => callerProject(call),
-					call,
-				);
-				context.events.changed();
-				return result;
-			},
-		},
 		reviewHistory: {
 			inputSchema: reviewHistoryInputSchema,
 			resultSchema: reviewHistoryResultSchema,

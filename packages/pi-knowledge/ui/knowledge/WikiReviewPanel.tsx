@@ -11,7 +11,6 @@ import {
 import { useKnowledgeText } from "./copy";
 import { KnowledgeNoteViewer } from "./KnowledgeNoteViewer";
 import { knowledgeLineDiff } from "./line-diff";
-import { WikiModelReview } from "./WikiModelReview";
 export function WikiReviewPanel({
 	cwd,
 	revision,
@@ -326,27 +325,6 @@ export function WikiReviewPanel({
 										</Button>
 									</p>
 								)}
-							{cwd && (
-								<WikiModelReview
-									cwd={cwd}
-									preview={preview}
-									disabled={pending || !preview.canApply || expired || stale}
-									onBusy={setPending}
-									onFailure={() => setExpired(true)}
-									onComplete={async (value) => {
-										setResult(
-											value.applied
-												? t("modelReviewApplied")
-												: value.verdict === "approve"
-													? t("modelReviewPass")
-													: value.verdict === "reject"
-														? t("modelReviewReject")
-														: t("modelReviewHuman"),
-										);
-										await load(preview.id);
-									}}
-								/>
-							)}
 							<p className="text-xs text-ink-dim">{t("notScience")}</p>
 							<label className="flex items-start gap-2 text-xs">
 								<input

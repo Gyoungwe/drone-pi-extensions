@@ -10,11 +10,11 @@
 | `core/config.ts` | 已有 state factory，但原目录选择仍读取 process.env。0.2 顶层 convenience API 暂保留；新 factory 固定目录，应用 A 的环境变化不得改变 B。 |
 | `core/service.ts` | 按 index.sqlite 路径池化 worker，却经 process event 交换 service 对象。替换原先先开新 worker 再 drain 旧 worker；worker 启动就写 schema/迁移/FTS，不能并行。 |
 | `core/{ui-state,specialist-host}.ts` | `createKnowledgeUi` / `createKnowledgeSpecialistHost` 已拥有独立 flows、callback、队列；factory 不注册 process listener。模块导入时的旧监听仅留在 0.2 compatibility facade，尚未删除。 |
-| `core/{ui-service,publication,wiki-model-review}.ts` | publication 已切到逐会话 factory，读票据也逐会话隔离；旧 facade 保留。UI previews/semantic jobs 与模型审核 active set 仍待迁。 |
+| `core/{ui-service,publication}.ts` | publication 已切到逐会话 factory，读票据也逐会话隔离；旧 facade 保留。UI previews/semantic jobs 仍待迁；Wiki 模型审核员已删除（T650）。 |
 | `core/{semantic-settings,review-policy,topic-memory,experience-store}.ts` | 混合直接文件读写、目录选择与队列。接管时需保持旧路径、schema、损坏处理及原子写语义。 |
 | `extension/{knowledge-extension,internal-knowledge-extension}.ts` | default extension 已创建并销毁显式 owner，内部所有知识工具/hooks 注入同 owner；Desktop/UI 仍须绑定该 owner，当前未完成。 |
 | 宿主 `backend/src/knowledge/ui.ts` | worker resource、process 生命周期、具名领域方法、WebDAV、研究 run 查询及 workbench 动态入口杂糅；最终删除，不换个 facade 名字继续保留。 |
-| 宿主 `knowledge/specialist-*`、`services/knowledge-session`、daily-discovery、maintenance | 领域 prompt、队列/预算、模型审核/维护规划迁插件；通用模型调用、会话身份、审批、取消留宿主。 |
+| 宿主 `knowledge/specialist-*`、`services/knowledge-session`、daily-discovery、maintenance | 领域 prompt、队列/预算、维护规划迁插件；通用模型调用、会话身份、审批、取消留宿主。 |
 
 ## 2. 实例和写者的所有权
 
@@ -50,7 +50,7 @@
 
 现有 P1 子进程只有包目录读权限，没有 Vault 读写、配置写、worker、网络或模型能力。不能通过给整个知识进程无限制 `--allow-fs-write=Vault` 来绕过逐操作授权。最低可行方式：索引 worker 只获 Vault 读取/监视和专属 index 目录写；领域 Vault 写入通过通用 broker 原子操作；JSON 状态使用 host JsonStore 等价端口。SQLite 原生 worker 的目录授权需包含其 WAL/SHM 文件，但不得扩大为整个用户目录。需要写者租约时先授予租约，再启动 worker。
 
-模型审核还必须在生成前、apply 前重新检查 session identity、trust、binding revision、preview hash 与来源内容；现有 `KnowledgeSessionService` 的 session 生命周期检查迁为通用 session capability，五项领域审核留在插件。P1 固定 500ms 进程关闭限制不能冒充知识 reconcile/drain 成功；取消、优雅关闭与强制终止须分别形成回执。
+P1 固定 500ms 进程关闭限制不能冒充知识 reconcile/drain 成功；取消、优雅关闭与强制终止须分别形成回执。
 
 ## 4. 数据路径接管
 
@@ -83,7 +83,7 @@
 
 上述兼容入口的删除条件一致：0.3 候选的完整 native adapter 与 Desktop adapter 已共用一个领域 owner，且全部旧 host consumers 已切换。不能因为 factory 存在便删旧桥，导致当前两个 bundle 各自产生 writer。新 factory 不安装全局 process listener，也未新增 Symbol/process 账本。publication proof 的 WeakSet 身份、schema 与数据路径没有改动。
 
-已按下节依赖图处理真实原生入口：`knowledge-extension` 的 status/search 与 `internal-knowledge-extension` 的工具/会话 hooks → 同一 config/service/UI/specialists；publication、wiki-review、topic-memory、specialist tools/delivery 和 extensionHost 已注入；wiki-model-review、UI service 的 preview/jobs 与宿主领域服务仍待实例化并接入同 owner。证据票据与 proof 不能跨会话共享或放宽成同形 JSON。
+已按下节依赖图处理真实原生入口：`knowledge-extension` 的 status/search 与 `internal-knowledge-extension` 的工具/会话 hooks → 同一 config/service/UI/specialists；publication、wiki-review、topic-memory、specialist tools/delivery 和 extensionHost 已注入；UI service 的 preview/jobs 与宿主领域服务仍待实例化并接入同 owner。证据票据与 proof 不能跨会话共享或放宽成同形 JSON。
 
 本轮临时目录回归覆盖两独立 owner 的 callbacks/slots/锁、相同 sessionId 的 UI 与专家队列隔离，以及真实 SQLite worker 的不同绑定、固定设置目录、替换与关闭。测试属于实例行为回归；尚未运行正式安装包 native/UI 同 owner、完整知识原生闭环或零领域插件宿主验收。关闭 barrier 在 binding I/O 前登记已接受的 get，关闭等待这些 get 及所有 worker 退出，并聚合全部失败；关闭中拒绝新 get，关闭完成后兼容 API 允许再次使用，永久 dispose 则拒绝重开。真实 worker 启动失败会释放已取租约；关闭协议失败或超时强制 terminate 后不报告 drained，关闭错误向上传递。worker 即使先回传成功 close 回执，随后非零退出或发出 error，也必须拒绝 close 并保留首个原因及退出码，不能报告 drained。worker 引用仅在真实 exit 后释放，owner reservation 还要等所有已接受领域操作排空；ownership 改变则保留锁并报告失败。
 
@@ -114,7 +114,7 @@ CLI 默认 export 保持官方同步注册形状，但由 wrapper 创建自己�
 - 每会话 service view 共用真实 worker，但使用独立 ticket Map；关闭撤销本会话票据，不能清共享 worker 的另一会话状态。内部 service 调用完成真实清理，外部入口和回执受撤销检查。publication 保留 WeakSet 对象身份，关闭后的旧 projector 及 late agent_end 拒绝签发/接受证明。
 - 真实 SDK 1.1.0 两会话回归证明 native/internal 两入口使用一个 worker、同 cwd 跨会话 ticket/proof 不通用、A 退出不影响 B。打包默认 CLI 在临时 Vault 配置态运行两次；每次 native/internal status 调度成功、固定路径租约存在、shutdown 后释放且下一次可重新获取。
 - 源码导入仍安装三个 **0.2 compatibility listeners**；新 owner 不发送 service/function 对象事件，不使用旧 runtime event handshake。只有旧 host consumers 全部迁完才能删除这些桥。
-- **未完成**：Desktop 完整知识业务接入同 owner（只读概览/搜索与两工具见下节）、model/写入 broker 授权接入；UI service/model review 与宿主知识 facade 删除；两个 SDK 的完整科研写入闭环；正式安装包 GUI 与零领域插件验收。独立旧 topic/wiki facade 仍不在 owner reservation 内。四项已暂缓外部验收保持原状态。
+- **未完成**：Desktop 完整知识业务接入同 owner（只读概览/搜索与两工具见下节）、model/写入 broker 授权接入；UI service 与宿主知识 facade 删除；两个 SDK 的完整科研写入闭环；正式安装包 GUI 与零领域插件验收。独立旧 topic/wiki facade 仍不在 owner reservation 内。四项已暂缓外部验收保持原状态。
 
 ## 9. Desktop 只读运行时切片（候选已验，完整 P2 未完成）
 
