@@ -65,7 +65,7 @@
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},
 	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v2.1.0/gyoungwe-plugin-api-2.1.0.tgz",
+		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz",
 		"typebox": "1.3.7"
 	},
 	"bundleDependencies": [

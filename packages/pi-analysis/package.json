@@ -51,7 +51,7 @@
 		"check": "npm run typecheck && npm run build:check && npm test && npm run smoke"
 	},
 	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v2.1.0/gyoungwe-plugin-api-2.1.0.tgz"
+		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz"
 	},
 	"bundleDependencies": [
 		"@gyoungwe/plugin-api"
