@@ -17,11 +17,18 @@ failures as navigation diagnostics. The caller supplies an opaque receipt ID.
 The formatter uses fixed summaries, so validator errors, artifact paths, and
 private source data stay with the caller. Persistence is host-owned.
 
-The native Pi extension registers three read-only tools:
+The native Pi extension registers four read-only tools:
 
+- `evidence_validate_analysis_plan`
 - `evidence_validate_manifest`
 - `evidence_validate_capsule`
 - `evidence_verify_replay`
+
+In Drone Desktop the package is a managed owner (`entrypoints.desktopRuntime`,
+`dist/desktop-runtime.mjs`) with no host operations or capabilities. Its native
+session registers the same four tools, all declared `read`, for primary and
+child sessions. The manifest declares `drone.nativeChildSessions: "read-only"`,
+so host subagent child sessions, such as the review bot, can load the tools.
 
 `npm run check` runs the typecheck, deterministic self-contained build,
 registration tests and a clean tarball install smoke. It does not publish the

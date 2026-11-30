@@ -9,9 +9,14 @@
 	},
 	"drone": {
 		"pluginApi": 1,
-		"resultContract": "drone-result/v3"
+		"resultContract": "drone-result/v3",
+		"nativeChildSessions": "read-only"
 	},
-	"entrypoints": { "extension": "./dist/index.mjs", "host": "./dist/host.mjs" },
+	"entrypoints": {
+		"extension": "./dist/index.mjs",
+		"host": "./dist/host.mjs",
+		"desktopRuntime": "./dist/desktop-runtime.mjs"
+	},
 	"capabilities": ["evidence", "provenance", "replay", "files"],
 	"tools": [
 		"evidence_validate_analysis_plan",

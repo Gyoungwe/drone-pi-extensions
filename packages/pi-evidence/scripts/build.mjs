@@ -19,10 +19,12 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function checkOutput() {
 	const outputPath = join(distRoot, "index.mjs");
 	const hostOutputPath = join(distRoot, "host.mjs");
-	if (!existsSync(outputPath) || !existsSync(hostOutputPath))
-		throw new Error("pi-evidence dist/index.mjs and dist/host.mjs are required");
+	const runtimeOutputPath = join(distRoot, "desktop-runtime.mjs");
+	if (!existsSync(outputPath) || !existsSync(hostOutputPath) || !existsSync(runtimeOutputPath))
+		throw new Error("pi-evidence dist/index.mjs, dist/host.mjs and dist/desktop-runtime.mjs are required");
 	const output = await readFile(outputPath, "utf8");
 	const hostOutput = await readFile(hostOutputPath, "utf8");
+	const runtimeOutput = await readFile(runtimeOutputPath, "utf8");
 	for (const pattern of [
 		/(?:from|import\s*\(|require\s*\()["']electron["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@drone\/(?:backend|desktop)["']/u,
@@ -33,6 +35,8 @@ async function checkOutput() {
 		if (pattern.test(output)) throw new Error(`pi-evidence bundle contains forbidden import: ${pattern}`);
 		if (pattern.test(hostOutput))
 			throw new Error(`pi-evidence host bundle contains forbidden import: ${pattern}`);
+		if (pattern.test(runtimeOutput))
+			throw new Error(`pi-evidence desktop runtime bundle contains forbidden import: ${pattern}`);
 	}
 	for (const name of [
 		"evidence_validate_analysis_plan",
@@ -49,7 +53,7 @@ if (!check) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
 	const buildResult = await build({
-		entryPoints: [join(packageRoot, "src/index.ts"), join(packageRoot, "src/host.ts")],
+		entryPoints: ["index", "host", "desktop-runtime"].map((entry) => join(packageRoot, `src/${entry}.ts`)),
 		outdir: distRoot,
 		bundle: true,
 		format: "esm",
@@ -60,7 +64,7 @@ if (!check) {
 		sourcemap: false,
 		logLevel: "silent",
 	});
-	for (const outputFile of ["index.mjs", "host.mjs"]) {
+	for (const outputFile of ["index.mjs", "host.mjs", "desktop-runtime.mjs"]) {
 		let output = await readFile(join(distRoot, outputFile), "utf8");
 		if (!output.startsWith("// @ts-nocheck")) {
 			output = `// @ts-nocheck\n${output}`;
@@ -85,6 +89,7 @@ if (!check) {
 				outputs: {
 					"dist/index.mjs": sha256(await readFile(join(distRoot, "index.mjs"))),
 					"dist/host.mjs": sha256(await readFile(join(distRoot, "host.mjs"))),
+					"dist/desktop-runtime.mjs": sha256(await readFile(join(distRoot, "desktop-runtime.mjs"))),
 				},
 			},
 			null,

@@ -82,6 +82,14 @@ try {
 		},
 	});
 	assert.equal(planResult.details.valid, true);
+	assert.equal(manifest.drone.nativeChildSessions, "read-only");
+	const desktopRuntime = await import(`file://${join(packageDir, manifest.entrypoints.desktopRuntime)}`);
+	const runtime = await desktopRuntime.default({});
+	const childTools = [];
+	const child = await runtime.createNativeSession({ kind: "child", readOnly: true, files: "none" });
+	await child.extension({ registerTool: (tool) => childTools.push(tool.name) });
+	assert.deepEqual(childTools, manifest.tools);
+	assert(Object.values(child.toolEffects).every((effect) => effect === "read"));
 	console.log(
 		JSON.stringify({
 			package: "@gyoungwe/pi-evidence",
