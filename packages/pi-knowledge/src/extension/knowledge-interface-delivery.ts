@@ -3,7 +3,7 @@ import { summaryDeliveryClaims } from "../core/delivery-claims.js";
 import { explainerTopicId } from "../core/extension-helpers.js";
 import { guardResearchToolResult, type TaskFeedbackEvent } from "../core/task-feedback.js";
 import { autoTopicCandidate } from "../core/topic-candidate.js";
-import { topicRunHash } from "../core/topic-memory.js";
+import { legacyTopicRunHash, topicRunHash } from "../core/topic-memory.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type {
 	KnowledgeHookContext as Context,
@@ -177,7 +177,8 @@ async function deliverSummary(
 	await autoWikiCandidate(s, delivery);
 }
 
-function memoryInput(
+/** The topic-memory record input for one delivered summary (exported for its run-hash test). */
+export function memoryInput(
 	s: DeliverySession,
 	{ event, ctx, args, evidence, deliveredClaims, deliveredSources }: SummaryDelivery,
 ) {
@@ -202,7 +203,9 @@ function memoryInput(
 		claims: deliveredClaims,
 		artifacts: [event.result.details.run, args.run_dir].filter(Boolean),
 		sessionId: ctx.sessionId || null,
-		runHash: topicRunHash(args.summary_markdown, deliveredSources),
+		runHash: topicRunHash(args.summary_markdown, deliveredSources, s.current.project),
+		// Lets a replay of a run recorded before T648 still match its stored hash.
+		legacyRunHash: legacyTopicRunHash(args.summary_markdown, deliveredSources),
 		lastRunId: event.result.details.run || args.run_dir || null,
 	};
 }

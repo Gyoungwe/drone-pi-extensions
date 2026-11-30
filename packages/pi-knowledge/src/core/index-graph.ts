@@ -1,4 +1,4 @@
-import { type ParsedFrontmatter, parseFrontmatter } from "./ingest-frontmatter.js";
+import { parseFrontmatter } from "./ingest-frontmatter.js";
 import type { StoredNote } from "./note-write-runtime.js";
 import { createSemanticModel, type SemanticEdgeInput, type SemanticView } from "./semantic-model.js";
 
@@ -140,16 +140,7 @@ function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>) {
 
 function legacyNode(path: string, row: GraphNoteRow | undefined, legacyDegree: Map<string, number>) {
 	if (!row) throw new Error(`Graph note vanished: ${path}`);
-	// ParsedFrontmatter carries no warnings, so this stays empty (see T647 receipt).
-	const parsed: ParsedFrontmatter & { warnings?: string[] } = parseFrontmatter(row.body);
-	const warnings = parsed.warnings || [];
-	return {
-		path,
-		title: row.title,
-		kind: row.kind,
-		degree: legacyDegree.get(path) || 0,
-		...(warnings.length ? { warnings } : {}),
-	};
+	return { path, title: row.title, kind: row.kind, degree: legacyDegree.get(path) || 0 };
 }
 
 /** 知识网络：保留旧 nodes/edges，并在可选字段中返回语义投影。 */

@@ -16,6 +16,7 @@ import {
 	classifyRecentKnowledgeNote,
 	deriveKnowledgeCategoryCounts,
 	type KnowledgeLeafCategory,
+	scopedCategoryCounts,
 } from "./knowledge-home-model";
 
 const RECENT_LIMIT = 8;
@@ -122,7 +123,8 @@ export function KnowledgeHome({
 		category === "all" ? allRecent : (data?.recentByCategory?.[category] ?? []).slice(0, RECENT_LIMIT);
 	const counts = useMemo(
 		() =>
-			data?.index?.categoryCounts
+			scopedCategoryCounts(data) ??
+			(data?.index?.categoryCounts
 				? {
 						all: data.index.noteCount,
 						paper: data.index.categoryCounts.paper,
@@ -130,8 +132,8 @@ export function KnowledgeHome({
 						method: data.index.categoryCounts.method,
 						idea: data.index.categoryCounts.idea,
 					}
-				: deriveKnowledgeCategoryCounts(graph, data?.index?.noteCount),
-		[graph, data?.index?.noteCount, data?.index?.categoryCounts],
+				: deriveKnowledgeCategoryCounts(graph, data?.index?.noteCount)),
+		[graph, data],
 	);
 	const manage = () => useSettingsStore.getState().openWith("knowledge");
 	const openReview = (id: string) => {
@@ -183,7 +185,8 @@ export function KnowledgeHome({
 						) : null}
 						{recent.length === 0 ? (
 							<p className="rounded-xl border border-border p-5 text-xs text-ink-faint">
-								{t("homeRecentEmpty")}
+								{/* Without a project the list is shared notes only; say so instead of "nothing saved". */}
+								{t(data?.project ? "homeRecentEmpty" : "noProject")}
 							</p>
 						) : (
 							<ul className="divide-y divide-border rounded-2xl border border-border bg-surface">

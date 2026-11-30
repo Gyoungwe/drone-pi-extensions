@@ -2,7 +2,7 @@ import type { GraphNeighbor } from "./graph-retrieval.js";
 import type {
 	KnowledgeNoteLinksResponse,
 	KnowledgeNoteReadResult,
-	KnowledgeRecentNote,
+	KnowledgeRecentByCategoryResponse,
 	KnowledgeSearchHit,
 	KnowledgeSearchResponse,
 	KnowledgeSemanticBatchResponse,
@@ -28,7 +28,7 @@ interface KnowledgeWorkerResponses {
 	semanticBatch: KnowledgeSemanticBatchResponse;
 	changed: { revision?: number; [key: string]: unknown };
 	recentNotes: { items: Record<string, unknown>[] };
-	recentByCategory: { groups: Record<string, KnowledgeRecentNote[]>; [key: string]: unknown };
+	recentByCategory: KnowledgeRecentByCategoryResponse;
 }
 
 export type KnowledgeWorkerResponse<Op extends string> = Op extends keyof KnowledgeWorkerResponses

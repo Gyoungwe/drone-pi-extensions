@@ -61,3 +61,32 @@ export function deriveKnowledgeCategoryCounts(
 	}
 	return counts;
 }
+
+type LeafCounts = Partial<Record<KnowledgeLeafCategory, unknown>>;
+
+/**
+ * Category tab counts from the same recentByCategory response as the category lists (ui-service's
+ * `recentCategoryCounts`), so a tab never counts notes of another project that its list hides.
+ * Null when the overview carries no such counts (the worker could not answer recentByCategory).
+ */
+export function scopedCategoryCounts(
+	overview: KnowledgeOverview | null,
+): Record<KnowledgeCategory, number | null> | null {
+	if (!overview || !("recentCategoryCounts" in overview)) return null;
+	const raw = overview.recentCategoryCounts;
+	if (!raw || typeof raw !== "object") return null;
+	// IPC data from the plugin's own overview; every field is checked below.
+	const counts = raw as LeafCounts;
+	const count = (category: KnowledgeLeafCategory) => {
+		const value = counts[category];
+		return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+	};
+	const leaves = {
+		paper: count("paper"),
+		software: count("software"),
+		method: count("method"),
+		idea: count("idea"),
+	};
+	const all = [...Object.values(leaves), count("other")];
+	return { all: all.every((value) => value !== null) ? all.reduce((a, b) => a + b, 0) : null, ...leaves };
+}
