@@ -104,7 +104,7 @@ export function createCategoryViews(readRevision: () => number) {
 	}
 
 	/** The most recent notes of each category. */
-	function recent(load: CategoryRowLoader, project: string | undefined, limit: number) {
+	function recent(load: CategoryRowLoader, project: string | null | undefined, limit: number) {
 		return groupRecentByCategory(notes(load, project), limit);
 	}
 

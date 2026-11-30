@@ -1,3 +1,4 @@
+import type { KnowledgeCategoryCounts } from "./category-count-cache.js";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import { canRead, noteScope } from "./files.js";
 import type { GraphNeighbor } from "./graph-retrieval.js";
@@ -77,6 +78,13 @@ export interface KnowledgeStatusResponse {
 export interface KnowledgeRecentNote {
 	path: string;
 	title?: string;
+	[key: string]: unknown;
+}
+
+/** Recent notes per category with the counts of the same scope (see index-runtime recentByCategory). */
+export interface KnowledgeRecentByCategoryResponse {
+	groups: Record<string, KnowledgeRecentNote[]>;
+	counts: KnowledgeCategoryCounts;
 	[key: string]: unknown;
 }
 
@@ -238,10 +246,7 @@ export interface KnowledgeWorkerRequestOverloads {
 		args?: Record<string, unknown>,
 	): Promise<{ revision?: number; [key: string]: unknown }>;
 	request(op: "recentNotes", args?: Record<string, unknown>): Promise<{ items: Record<string, unknown>[] }>;
-	request(
-		op: "recentByCategory",
-		args?: Record<string, unknown>,
-	): Promise<{ groups: Record<string, KnowledgeRecentNote[]>; [key: string]: unknown }>;
+	request(op: "recentByCategory", args?: Record<string, unknown>): Promise<KnowledgeRecentByCategoryResponse>;
 	request(op: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 

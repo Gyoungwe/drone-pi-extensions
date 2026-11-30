@@ -38,6 +38,7 @@ export {
 	type TopicStatus,
 } from "./topic-memory-schema.js";
 export type { TopicDocument } from "./topic-memory-store.js";
+export { legacyTopicRunHash, topicRunHash } from "./topic-run-hash.js";
 
 export interface TopicMemoryStorage {
 	readonly key: string;
@@ -68,6 +69,8 @@ export interface TopicRecordInput {
 	keyFindings?: readonly unknown[];
 	sessionId?: string | null;
 	runHash?: string | null;
+	/** Pre-T648 value of the same run; compared with stored hashes only, never persisted. */
+	legacyRunHash?: string | null;
 	lastRunId?: string | null;
 }
 export interface TopicClassificationBase {
@@ -86,14 +89,12 @@ export interface TopicReceipt {
 
 export function classifyTopic(
 	existing: TopicClassificationBase | null | undefined,
-	incoming: Pick<TopicRecordInput, "runHash" | "sources" | "claims">,
+	incoming: Pick<TopicRecordInput, "runHash" | "legacyRunHash" | "sources" | "claims">,
 ) {
 	if (!existing) return "new";
-	if (
-		incoming.runHash &&
-		(incoming.runHash === existing.lastRunHash || existing.recentRuns?.includes(incoming.runHash))
-	)
-		return "duplicate";
+	const seen = (hash: string | null | undefined) =>
+		hash && (hash === existing.lastRunHash || existing.recentRuns?.includes(hash));
+	if (seen(incoming.runHash) || seen(incoming.legacyRunHash)) return "duplicate";
 	const oldSources = new Map((existing.sources || []).map((source) => [source.path, source.hash]));
 	const changed = (incoming.sources || []).some(
 		(source) => oldSources.has(source.path) && oldSources.get(source.path) !== source.hash,
@@ -498,26 +499,6 @@ function createTopicMemoryWithHost(
 			};
 		},
 	};
-}
-
-// Array.map used to hand validateSource the element index as its project (kept as-is; see T647
-// receipt): index 0 skips the scope check, and a numeric index never equals a scope name, so later
-// entries keep shared notes only.
-function runSource(source: unknown, index: number) {
-	const valid = validateSource(source);
-	return valid && (index === 0 || canRead(valid.path, null)) ? valid : null;
-}
-
-export function topicRunHash(summary: unknown, sources: readonly unknown[] = []) {
-	return digest(
-		JSON.stringify({
-			summary: text(summary, TOPIC_MEMORY_LIMITS.maxSummaryChars),
-			sources: sources
-				.map(runSource)
-				.filter((source) => source !== null)
-				.sort((a, b) => a.path.localeCompare(b.path) || a.hash.localeCompare(b.hash)),
-		}),
-	);
 }
 
 /** Topic state belongs to the composed owner's directory and exclusive-write queue. */

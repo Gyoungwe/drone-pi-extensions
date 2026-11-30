@@ -18,7 +18,7 @@ import {
 } from "./runtime-host.js";
 import { getKnowledgeService } from "./service.js";
 import type {
-	KnowledgeRecentNote,
+	KnowledgeRecentByCategoryResponse,
 	KnowledgeSearchResponse,
 	KnowledgeStatusResponse,
 } from "./service-types.js";
@@ -94,15 +94,14 @@ export async function knowledgeOverview({ cwd = null, sessionId = null }: UiKnow
 	let index: KnowledgeStatusResponse | null = null,
 		error: string | null = null,
 		recentNotes: Record<string, unknown>[] = [],
-		recentByCategory: Record<string, KnowledgeRecentNote[]> | null = null;
+		recentByCategory: KnowledgeRecentByCategoryResponse | null = null;
 	try {
 		if (!(await stat(binding.vault)).isDirectory()) throw new Error("Vault is not a directory");
 		const service = await getKnowledgeService(binding);
 		recentNotes =
 			(await service.request("recentNotes", { project: project.project, limit: 10 }))?.items || [];
 		try {
-			recentByCategory =
-				(await service.request("recentByCategory", { project: project.project, limit: 10 }))?.groups || null;
+			recentByCategory = await service.request("recentByCategory", { project: project.project, limit: 10 });
 		} catch {
 			// An older worker without the operation keeps the plain recent list.
 			recentByCategory = null;
@@ -126,7 +125,8 @@ export async function knowledgeOverview({ cwd = null, sessionId = null }: UiKnow
 				? (await wikiHistory(await getKnowledgeService(binding), project.project)).slice(0, 10)
 				: [],
 		recentNotes,
-		recentByCategory,
+		recentByCategory: recentByCategory?.groups || null,
+		recentCategoryCounts: recentByCategory?.counts || null, // same scope as the groups, for the tabs
 		localAnswerRate: (sessionId ? flowFor(sessionId)?.localAnswerRate : null) ?? knowledgeAnswerRate(),
 		scope: "application",
 		binding,

@@ -174,7 +174,11 @@ export function NativeKnowledgeReading({ store, state }: { store: Store; state: 
 							{notes.length === 0 ? (
 								!error && (
 									<p className="mt-2 text-sm text-ink-dim">
-										{category !== "all" && !recent ? t.loading : t.noRecent}
+										{category !== "all" && !recent
+											? t.loading
+											: state.overview?.project
+												? t.noRecent
+												: t.noRecentShared}
 									</p>
 								)
 							) : (

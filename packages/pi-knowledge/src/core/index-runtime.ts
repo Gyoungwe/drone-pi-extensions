@@ -232,8 +232,7 @@ export async function createKnowledgeIndexRuntime(
 		scan = (async () => {
 			const seen = new Set<string>(),
 				initial = rowsOf<{ path: string }>(db.prepare("SELECT path FROM notes")).all();
-			let n = 0,
-				interrupted = false;
+			let interrupted = false;
 			// KP4 — the cold path groups its notes into one transaction
 			// instead of one transaction per note.
 			//
@@ -420,10 +419,10 @@ export async function createKnowledgeIndexRuntime(
 			)
 			.all(project || "", kind, kind, limit);
 	}
-	/** Most recent notes per home category (the same classification as categoryCounts). */
+	/** Most recent notes per home category, with the same classification and scope as categoryCounts. */
 	async function recentByCategory(project: string | null | undefined, limit = 10) {
 		await flushDirty();
-		return categoryViews.recent(categoryRows, project || undefined, limit);
+		return categoryViews.recent(categoryRows, project, limit);
 	}
 	async function recentNotes(project: string | null | undefined, limit = 8) {
 		// A deposit writes the Vault file before the watcher callback arrives.  Flush
