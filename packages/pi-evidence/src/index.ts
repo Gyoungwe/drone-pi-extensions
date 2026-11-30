@@ -12,6 +12,14 @@ import { validateArtifactManifest } from "./artifacts.js";
 import { validateCapsuleImport } from "./capsule.js";
 import { verifyReplay } from "./replay.js";
 
+/** Every tool this package registers; all are read-only validators over call parameters. */
+export const EVIDENCE_TOOLS = [
+	"evidence_validate_analysis_plan",
+	"evidence_validate_manifest",
+	"evidence_validate_capsule",
+	"evidence_verify_replay",
+] as const;
+
 function result(details: unknown) {
 	return { content: [{ type: "text", text: JSON.stringify(details, null, 2) }], details };
 }
@@ -91,14 +99,7 @@ export function registerPiEvidence(pi: any) {
 			);
 		},
 	});
-	return {
-		tools: [
-			"evidence_validate_analysis_plan",
-			"evidence_validate_manifest",
-			"evidence_validate_capsule",
-			"evidence_verify_replay",
-		],
-	} as const;
+	return { tools: EVIDENCE_TOOLS } as const;
 }
 
 export default registerPiEvidence;

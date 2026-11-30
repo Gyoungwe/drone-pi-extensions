@@ -22,7 +22,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-discovery/src/runtime-owner.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-discovery/ui/index.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-discovery/ui/KernelPanel.tsx": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/pi-evidence/src/index.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-inquiry/src/native-runtime.ts": 2,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-inquiry/src/runtime.ts": 3,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-inquiry/test/inquiry.test.ts": 1,
