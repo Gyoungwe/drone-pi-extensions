@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "722de97bfaf7a53fc0b5c78bc4564e92dac0f47318426b66b945fa6abe1e4b4c",
+  "inputsSha256": "e03fe69a10403e3428ab238e4737b6caad61cb6be24ff7b1445a582fb902a93b",
   "outputs": {
     "dist/desktop-runtime.mjs": "37bc67d781d6c72c957e8e525ae93c9c75b47967ae55eaf8e707cee8d78df7ad",
     "dist/host.mjs": "764a2f1a2049c88f609715535379e1a77c0d8598aeaef838cb17d0ca9d1d082b",

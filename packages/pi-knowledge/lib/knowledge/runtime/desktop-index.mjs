@@ -456,480 +456,6 @@ function backlinkContext(body, target, max = 240) {
   return void 0;
 }
 
-// src/core/link-resolver.ts
-var BARE_LINK_LOOKUP = "SELECT path FROM notes WHERE filename COLLATE NOCASE=?";
-function createLinkResolver(database, canRead2) {
-  function resolve(target, project) {
-    const exact = database.prepare("SELECT path FROM notes WHERE path=?").get(target);
-    if (exact && (project === void 0 || canRead2(target, project))) return target;
-    if (target.includes("/")) return null;
-    const rows = project === void 0 ? database.prepare(`${BARE_LINK_LOOKUP} LIMIT 2`).all(target) : database.prepare(`${BARE_LINK_LOOKUP} AND (scope='shared' OR scope=?) LIMIT 2`).all(target, project || "");
-    return rows.length === 1 ? rows[0].path : null;
-  }
-  function lookupPlan() {
-    return database.prepare(`EXPLAIN QUERY PLAN ${BARE_LINK_LOOKUP} LIMIT 2`).all("").map((row) => String(row.detail ?? "")).join(" ");
-  }
-  return { resolve, lookupPlan };
-}
-
-// src/core/note-filename.ts
-function noteFilename(path) {
-  const separator = path.lastIndexOf("/");
-  if (separator < 0) return "";
-  return path.slice(separator + 1);
-}
-function backfillNoteFilenames(database) {
-  const rows = database.prepare("SELECT path FROM notes WHERE filename = ''").all();
-  if (!rows.length) return 0;
-  const update = database.prepare("UPDATE notes SET filename=? WHERE path=?");
-  for (const row of rows) update.run(noteFilename(String(row.path)), String(row.path));
-  return rows.length;
-}
-function ensureNoteFilenameColumn(database) {
-  const columns = database.prepare("PRAGMA table_info(notes)").all();
-  if (!columns.some((column) => column.name === "filename")) {
-    database.exec("BEGIN IMMEDIATE");
-    try {
-      database.exec("ALTER TABLE notes ADD COLUMN filename TEXT NOT NULL DEFAULT ''");
-      backfillNoteFilenames(database);
-      database.exec("COMMIT");
-    } catch (error) {
-      database.exec("ROLLBACK");
-      throw error;
-    }
-  }
-  database.exec(`CREATE INDEX IF NOT EXISTS notes_filename_nocase ON notes(filename COLLATE NOCASE);
-		DROP INDEX IF EXISTS notes_filename;`);
-}
-
-// src/core/note-title.ts
-var clean = (value) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 200) : "";
-function looksLikeFileName(title) {
-  const value = String(title || "").trim();
-  if (!value) return true;
-  if (/\.(?:pdf|html?|md|txt|docx?|xlsx?|csv|json|zip|tar|gz)$/i.test(value)) return true;
-  if (/^(?:PMC|PMID)?\d[\d.]*$/i.test(value)) return true;
-  return /^[a-z0-9]+(?:[-_][a-z0-9]+){2,}$/.test(value) && /\d{4,}|[a-f0-9]{12,}/.test(value);
-}
-function noteDisplayTitle(text, path) {
-  let data = null;
-  try {
-    data = parseFrontmatter(text).data;
-  } catch {
-    data = null;
-  }
-  const topic = clean(data?.topic);
-  if (topic) return topic;
-  const title = clean(data?.title);
-  const heading = clean(text.match(/^#\s+(.+)$/m)?.[1]);
-  if (title && (!heading || looksLikeFileName(heading))) return title;
-  return heading || title || path.split("/").at(-1)?.replace(/\.md$/i, "") || path;
-}
-
-// src/core/search-policy.ts
-function tokenizeKnowledgeText(text) {
-  const words = String(text).normalize("NFKC").toLowerCase().match(/[a-z0-9][a-z0-9._+-]*|[\p{Script=Han}]+/gu) || [];
-  const output = [];
-  for (const word of words) {
-    if (new RegExp("\\p{Script=Han}", "u").test(word)) {
-      const characters = [...word];
-      for (let index = 0; index < characters.length; index++) {
-        const character = characters[index];
-        if (!character) continue;
-        output.push(character);
-        const next = characters[index + 1];
-        if (next) output.push(character + next);
-      }
-    } else output.push(word);
-  }
-  return output;
-}
-function buildKnowledgeSearchExpression(query) {
-  if (typeof query !== "string" || !query.trim() || query.length > 2e3)
-    throw new Error("Query must contain 1\u20132000 characters");
-  const terms = [...new Set(tokenizeKnowledgeText(query))].slice(0, 32);
-  if (!terms.length) throw new Error("Query has no searchable terms");
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
-}
-function splitKnowledgeChunks(text, maxChars = 1200) {
-  if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 8e3)
-    throw new Error("Semantic chunk size must be an integer between 1 and 8000");
-  const chunks = [];
-  for (let start = 0; start < text.length && chunks.length < 64; start += maxChars)
-    chunks.push(text.slice(start, start + maxChars));
-  return chunks;
-}
-
-// src/core/note-write.ts
-function internalLinks(path, text) {
-  const out = /* @__PURE__ */ new Set();
-  for (const match of text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
-    let target = match[1].trim();
-    if (!target.includes("/")) {
-      target = ["Home", "Index", "Context"].includes(target) && target !== "Home" ? `${path.split("/").slice(0, -1).join("/")}/${target}` : target;
-    }
-    if (!target.endsWith(".md")) target += ".md";
-    try {
-      validateNote(target);
-      out.add(target);
-    } catch {
-    }
-  }
-  return out;
-}
-function noteKind(path) {
-  if (/(?:^|\/)(?:Index|Context|Home)\.md$/i.test(path)) return "navigation";
-  if (/(?:^|\/)Wiki\//.test(path)) return "wiki";
-  if (path.startsWith("Library/Explainers/")) return "explainer";
-  return "note";
-}
-function prepareNote(path, previous, file) {
-  const title = noteDisplayTitle(file.text, path);
-  return {
-    path,
-    previous,
-    file,
-    title,
-    kind: noteKind(path),
-    scope: noteScope(path),
-    terms: tokenizeKnowledgeText(file.text).join(" "),
-    titleTerms: tokenizeKnowledgeText(title).join(" "),
-    links: [...internalLinks(path, file.text)]
-  };
-}
-function applyNoteWrite(note, sink) {
-  const { path, file } = note;
-  const current = sink.get(path);
-  if (current) sink.removeFts(current.id);
-  if (current && (current.hash !== file.hash || current.signature !== file.signature))
-    sink.semanticDelete(path);
-  sink.upsertNote(note);
-  const row = sink.get(path);
-  if (!row) return;
-  sink.removeFts(row.id);
-  sink.insertSearch(row.id, note.titleTerms, note.terms);
-  sink.clearLinks(path);
-  for (const target of note.links) sink.addLink(path, target);
-  sink.clearProblem(path);
-  sink.bump();
-  sink.changed(path, note.previous);
-}
-function applySignatureUpdate(path, file, sink, setSignature) {
-  setSignature(path, file.signature);
-  sink.clearProblem(path);
-}
-function applyNoteRemoval(path, previous, sink) {
-  if (!previous) return;
-  const current = sink.get(path);
-  if (current) sink.removeFts(current.id);
-  sink.remove(path);
-  sink.semanticDelete(path);
-  sink.clearLinks(path);
-  sink.bump();
-  sink.changed(path, previous);
-}
-
-// src/core/note-write-runtime.ts
-function createNoteWriteSink(runtime) {
-  const { statements } = runtime;
-  return {
-    get: (path) => statements.get.get(path) ?? null,
-    removeFts: (id) => statements.removeFts.run(id),
-    remove: (path) => statements.remove.run(path),
-    semanticDelete: (path) => statements.semanticDelete.run(path),
-    upsertNote: (note) => {
-      statements.upsertNote.run(
-        note.path,
-        note.title,
-        note.file.text,
-        note.file.hash,
-        note.file.signature,
-        note.scope,
-        note.kind,
-        note.file.bytes,
-        noteFilename(note.path)
-      );
-    },
-    insertSearch: (id, titleTerms, terms) => statements.insertSearch.run(id, titleTerms, terms),
-    clearLinks: (path) => statements.links.run(path),
-    addLink: (path, target) => statements.addLink.run(path, target),
-    clearProblem: (path) => statements.clearProblem.run(path),
-    bump: () => runtime.bump(),
-    changed: (path, previous) => runtime.changed(path, previous)
-  };
-}
-function applyUpdate(update, transaction, runtime, sink) {
-  const { statements } = runtime;
-  if (update.kind === "unchanged") return statements.get.get(update.path) ?? null;
-  if (update.kind === "signature") {
-    transaction.within(
-      () => applySignatureUpdate(
-        update.path,
-        update.file,
-        sink,
-        (path, signature) => statements.setSignature.run(signature, path)
-      )
-    );
-    return statements.get.get(update.path) ?? null;
-  }
-  if (update.kind === "remove") {
-    const path = update.path;
-    const error = update.error;
-    const code = error.code ?? "";
-    const gone = ["ENOENT", "ENOTDIR"].includes(code);
-    if (gone) statements.clearProblem.run(path);
-    else statements.problem.run(path, String(error.message).slice(0, 400));
-    transaction.within(() => applyNoteRemoval(path, update.previous, sink));
-    if (!gone) throw error;
-    return null;
-  }
-  transaction.within(() => applyNoteWrite(update.note, sink));
-  return statements.get.get(update.note.path) ?? null;
-}
-
-// src/core/write-batch.ts
-var BATCH_LIMIT = 64;
-function createWriteBatcher(exec) {
-  let open2 = false;
-  let commits = 0;
-  let writes = 0;
-  function begin() {
-    return {
-      get open() {
-        return open2;
-      },
-      within(work) {
-        if (!open2) {
-          exec("BEGIN IMMEDIATE");
-          open2 = true;
-        }
-        work();
-        writes++;
-      }
-    };
-  }
-  function commit() {
-    if (!open2) return;
-    try {
-      exec("COMMIT");
-    } finally {
-      open2 = false;
-      commits++;
-    }
-  }
-  function rollback() {
-    if (!open2) return;
-    try {
-      exec("ROLLBACK");
-    } finally {
-      open2 = false;
-    }
-  }
-  return {
-    begin,
-    commit,
-    rollback,
-    commits: () => commits,
-    writes: () => writes
-  };
-}
-
-// src/core/reconcile-batch.ts
-async function reconcileInBatches(paths, sink) {
-  const batcher = createWriteBatcher((sql) => sink.exec(sql));
-  const batch = batcher.begin();
-  const prepared = [];
-  const flush = () => {
-    if (!prepared.length) return;
-    const group = prepared.splice(0, prepared.length);
-    try {
-      batch.within(() => {
-        for (const update of group) {
-          try {
-            sink.apply(update, batch);
-          } catch (error) {
-            const path = update.path ?? update.note?.path ?? "";
-            sink.problem(path, String(error.message).slice(0, 400));
-          }
-        }
-      });
-      batcher.commit();
-      sink.committed();
-    } catch (error) {
-      batcher.rollback();
-      const message = String(error.message).slice(0, 400);
-      for (const update of group) sink.problem(update.path ?? update.note?.path ?? "", message);
-    }
-  };
-  for await (const path of paths) {
-    const update = await sink.prepare(path);
-    prepared.push(update);
-    if (prepared.length >= BATCH_LIMIT) flush();
-  }
-  flush();
-}
-
-// src/core/vector-codec.ts
-var FLOAT32_BYTES = 4;
-function encodeVector(vector) {
-  const bytes = new Uint8Array(vector.length * FLOAT32_BYTES);
-  const view = new DataView(bytes.buffer);
-  for (let index = 0; index < vector.length; index++)
-    view.setFloat32(index * FLOAT32_BYTES, vector[index], true);
-  return bytes;
-}
-function vectorNorm(vector) {
-  let sum = 0;
-  for (const component of vector) sum += component * component;
-  return Math.sqrt(sum);
-}
-function squaredNorm(vector) {
-  let sum = 0;
-  for (let index = 0; index < vector.length; index++) {
-    const component = vector[index];
-    sum += component * component;
-  }
-  return sum;
-}
-function decodeVector(row) {
-  if (typeof row.bytes === "string") {
-    const parsed = JSON.parse(row.bytes);
-    if (!Array.isArray(parsed)) throw new Error("Stored vector is not an array");
-    return parsed.map((component) => Number(component));
-  }
-  const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
-  const values = [];
-  for (let index = 0; index < row.dimension; index++)
-    values.push(view.getFloat32(index * FLOAT32_BYTES, true));
-  return values;
-}
-function decodeVectorInto(row, target) {
-  if (typeof row.bytes === "string") return false;
-  if (row.bytes.byteLength !== row.dimension * FLOAT32_BYTES)
-    throw new Error("Stored vector byte length does not match its dimension");
-  if (target.length !== row.dimension) throw new Error("Target vector length does not match its dimension");
-  const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
-  for (let index = 0; index < row.dimension; index++)
-    target[index] = view.getFloat32(index * FLOAT32_BYTES, true);
-  return true;
-}
-function storedVectorNorm(decoded, row, norm) {
-  if (typeof row.bytes !== "string" && typeof norm === "number" && Number.isFinite(norm)) return norm;
-  return vectorNorm(decoded);
-}
-function cosineSimilarity(query, stored, storedNorm) {
-  let dot = 0;
-  let queryNorm = 0;
-  for (let index = 0; index < query.length; index++) {
-    const q = query[index];
-    const v = stored[index];
-    if (typeof q !== "number" || !Number.isFinite(q) || typeof v !== "number" || !Number.isFinite(v))
-      return Number.NaN;
-    dot += q * v;
-    queryNorm += q * q;
-  }
-  return dot / Math.sqrt(queryNorm * storedNorm * storedNorm);
-}
-function cosineWithQueryNorm(query, querySquaredNorm, stored, storedNorm) {
-  let dot = 0;
-  for (let index = 0; index < query.length; index++) {
-    const q = query[index];
-    const value = stored[index];
-    if (typeof q !== "number" || !Number.isFinite(q) || typeof value !== "number" || !Number.isFinite(value))
-      return Number.NaN;
-    dot += q * value;
-  }
-  return dot / Math.sqrt(querySquaredNorm * storedNorm * storedNorm);
-}
-
-// src/core/semantic-candidates.ts
-var BATCH_SIZE = 1e3;
-var CHUNK_KEY = "chunks.path, chunks.chunk_index, chunks.hash, chunks.fingerprint";
-var SELECT_ELIGIBLE = `SELECT ${CHUNK_KEY}, chunks.vector, chunks.dimension, chunks.norm,
-		chunks.start_char, chunks.end_char, notes.title, notes.kind
-	FROM semantic_chunks AS chunks INDEXED BY sqlite_autoindex_semantic_chunks_1
-	CROSS JOIN notes ON notes.path = chunks.path AND notes.hash = chunks.hash
-	WHERE chunks.fingerprint = ? AND (notes.scope = 'shared' OR notes.scope = ?) AND notes.kind != 'explainer'`;
-var ORDER_BATCH = `ORDER BY ${CHUNK_KEY} LIMIT ?`;
-function float32VectorNorm(vector) {
-  let sum = 0;
-  for (let index = 0; index < vector.length; index++) {
-    const component = vector[index];
-    sum += component * component;
-  }
-  return Math.sqrt(sum);
-}
-function scoreChunk(row, query, querySquaredNorm, decodeBuffer, counter) {
-  if (row.dimension !== query.length) return Number.NaN;
-  const stored = { bytes: row.vector, dimension: row.dimension };
-  try {
-    counter.decoded += 1;
-    if (decodeVectorInto(stored, decodeBuffer)) {
-      const norm = typeof row.norm === "number" && Number.isFinite(row.norm) ? row.norm : float32VectorNorm(decodeBuffer);
-      return cosineWithQueryNorm(query, querySquaredNorm, decodeBuffer, norm);
-    }
-    const vector = decodeVector(stored);
-    if (vector.length !== query.length) return Number.NaN;
-    return cosineSimilarity(query, vector, storedVectorNorm(vector, stored, row.norm));
-  } catch {
-    return Number.NaN;
-  }
-}
-function toCandidate(row, score) {
-  return {
-    path: row.path,
-    title: row.title,
-    hash: row.hash,
-    kind: row.kind,
-    score,
-    chunkIndex: row.chunk_index,
-    startChar: row.start_char,
-    endChar: row.end_char
-  };
-}
-function semanticCandidates(db, args, observer = {}) {
-  const batchSize = observer.batchSize ?? BATCH_SIZE;
-  if (!Number.isInteger(batchSize) || batchSize < 1) throw new Error("Invalid semantic batch size");
-  if (!Array.isArray(args.vector) || !args.vector.length || args.vector.some(
-    (component) => typeof component !== "number" || !Number.isFinite(component) || Math.abs(component) > 1e6
-  ))
-    throw new Error("Invalid semantic query vector");
-  const fingerprint = String(args.fingerprint || "");
-  if (!fingerprint || fingerprint.length > 300) throw new Error("Invalid semantic fingerprint");
-  const minSimilarity = args.minSimilarity === void 0 ? 0.45 : args.minSimilarity;
-  if (typeof minSimilarity !== "number" || !Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
-    throw new Error("Invalid semantic similarity threshold");
-  const query = args.vector;
-  const querySquaredNorm = squaredNorm(query);
-  const decodeBuffer = new Float32Array(query.length);
-  const limit = Math.max(1, Math.min(24, Math.floor(args.limit || 5)));
-  const scope = args.project || "";
-  const first = db.prepare(`${SELECT_ELIGIBLE} ${ORDER_BATCH}`);
-  const next = db.prepare(`${SELECT_ELIGIBLE} AND (${CHUNK_KEY}) > (?, ?, ?, ?) ${ORDER_BATCH}`);
-  const best = /* @__PURE__ */ new Map();
-  let scanned = 0;
-  let cursor;
-  for (; ; ) {
-    const counter = { decoded: 0 };
-    let rows;
-    if (cursor) rows = next.all(fingerprint, scope, ...cursor, batchSize);
-    else rows = first.all(fingerprint, scope, batchSize);
-    scanned += rows.length;
-    for (const row of rows) {
-      const score = scoreChunk(row, query, querySquaredNorm, decodeBuffer, counter);
-      if (!Number.isFinite(score) || score < minSimilarity) continue;
-      const current = best.get(row.path);
-      if (!current || score > current.score) best.set(row.path, toCandidate(row, score));
-    }
-    observer.onBatch?.({ fetched: rows.length, decoded: counter.decoded });
-    if (rows.length < batchSize) break;
-    const last = rows[rows.length - 1];
-    cursor = [last.path, last.chunk_index, last.hash, last.fingerprint];
-  }
-  const items = [...best.values()].sort((left, right) => right.score - left.score || left.path.localeCompare(right.path)).slice(0, limit);
-  return { items, partial: false, scanned, totalEligible: scanned, nextCursor: null };
-}
-
 // src/core/semantic-model.ts
 var WIDTH = 720;
 var HEIGHT = 440;
@@ -1274,6 +800,793 @@ function createSemanticModel(input, options = {}) {
   };
 }
 
+// src/core/index-graph.ts
+function noteIdentity(body) {
+  if (typeof body !== "string") return null;
+  const match = body.match(/^(?:---[\s\S]*?\n)?(?:doi|DOI|pmid|PMID|arxiv|ArXiv)\s*:\s*([^\s#]+)\s*$/m);
+  if (!match?.[1]) return null;
+  const field = match[0].split(":", 1)[0]?.toLowerCase();
+  return `${field}:${match[1].replace(/[<>"']/g, "").trim()}`;
+}
+function visibleGraph({ readNotes, readLinks, resolve }, project) {
+  const allNotes = new Map(
+    readNotes().filter((row) => project === void 0 || row.scope === "shared" || row.scope === project).map((row) => [row.path, row])
+  );
+  const notes = new Map([...allNotes].filter(([, row]) => row.kind === "note" || row.kind === "wiki"));
+  const rawEdges = [];
+  for (const { source, target } of readLinks()) {
+    if (!notes.has(source)) continue;
+    const resolved = resolve(target, project);
+    if (!resolved || resolved === source || !notes.has(resolved)) continue;
+    rawEdges.push({ source, target: resolved, type: "link" });
+  }
+  const degree = /* @__PURE__ */ new Map();
+  for (const edge of rawEdges) {
+    degree.set(edge.source, (degree.get(edge.source) || 0) + 1);
+    degree.set(edge.target, (degree.get(edge.target) || 0) + 1);
+  }
+  return { allNotes, notes, rawEdges, degree };
+}
+function legacyProjection(notePaths, rawEdges, limit) {
+  const legacyEdges = /* @__PURE__ */ new Map();
+  for (const edge of rawEdges) {
+    const key = edge.source < edge.target ? `${edge.source}\0${edge.target}` : `${edge.target}\0${edge.source}`;
+    legacyEdges.set(key, [edge.source, edge.target]);
+  }
+  const legacyDegree = /* @__PURE__ */ new Map();
+  for (const [source, target] of legacyEdges.values()) {
+    legacyDegree.set(source, (legacyDegree.get(source) || 0) + 1);
+    legacyDegree.set(target, (legacyDegree.get(target) || 0) + 1);
+  }
+  const legacyChosen = [...notePaths].sort((a, b) => (legacyDegree.get(b) || 0) - (legacyDegree.get(a) || 0) || a.localeCompare(b)).slice(0, limit);
+  return { legacyEdges, legacyDegree, legacyChosen };
+}
+function semanticNeighbourhood(legacyChosen, rawEdges, degree, semanticCandidateLimit) {
+  const neighbours = new Map(legacyChosen.map((path) => [path, []]));
+  for (const edge of rawEdges) {
+    if (neighbours.has(edge.source)) neighbours.get(edge.source)?.push(edge.target);
+    if (neighbours.has(edge.target)) neighbours.get(edge.target)?.push(edge.source);
+  }
+  for (const paths of neighbours.values())
+    paths.sort((a, b) => (degree.get(b) || 0) - (degree.get(a) || 0) || a.localeCompare(b));
+  const semanticCandidatePaths = new Set(legacyChosen);
+  for (let offset = 0; semanticCandidatePaths.size < semanticCandidateLimit; offset++) {
+    let added = false;
+    for (const path of legacyChosen) {
+      const neighbour = neighbours.get(path)?.[offset];
+      if (!neighbour || semanticCandidatePaths.size >= semanticCandidateLimit) continue;
+      const previousSize = semanticCandidatePaths.size;
+      semanticCandidatePaths.add(neighbour);
+      added ||= semanticCandidatePaths.size !== previousSize;
+    }
+    if (!added) break;
+  }
+  return semanticCandidatePaths;
+}
+function duplicateTotal(notes, mergeMirrors) {
+  const duplicateCounts = /* @__PURE__ */ new Map();
+  if (mergeMirrors) {
+    for (const row of notes) {
+      const identity = noteIdentity(row.body);
+      if (identity) duplicateCounts.set(identity, (duplicateCounts.get(identity) || 0) + 1);
+    }
+  }
+  return [...duplicateCounts.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
+}
+function semanticNodeInput(row, degree) {
+  return {
+    path: row.path,
+    title: row.title,
+    kind: row.kind,
+    scope: row.scope,
+    degree: degree.get(row.path) || 0,
+    identity: noteIdentity(row.body),
+    contentType: (() => {
+      const type = parseFrontmatter(row.body).data?.type;
+      return typeof type === "string" ? type : null;
+    })()
+  };
+}
+function legacyNode(path, row, legacyDegree) {
+  if (!row) throw new Error(`Graph note vanished: ${path}`);
+  return { path, title: row.title, kind: row.kind, degree: legacyDegree.get(path) || 0 };
+}
+function buildKnowledgeGraph(readers, { project, limit, view, mergeMirrors, revision }) {
+  const { allNotes, notes, rawEdges, degree } = visibleGraph(readers, project);
+  const { legacyEdges, legacyDegree, legacyChosen } = legacyProjection(notes.keys(), rawEdges, limit);
+  const legacyKeep = new Set(legacyChosen);
+  const semanticCandidateLimit = Math.min(1600, Math.max(limit, limit * 4));
+  const semanticCandidatePaths = semanticNeighbourhood(
+    legacyChosen,
+    rawEdges,
+    degree,
+    semanticCandidateLimit
+  );
+  const semanticCandidateNodes = [...semanticCandidatePaths].map((path) => allNotes.get(path)).filter((row) => row !== void 0);
+  const semanticCandidateEdges = rawEdges.filter(
+    (edge) => semanticCandidatePaths.has(edge.source) && semanticCandidatePaths.has(edge.target)
+  );
+  const totalDuplicateCount = duplicateTotal(notes.values(), mergeMirrors);
+  const model = createSemanticModel(
+    {
+      nodes: semanticCandidateNodes.map((row) => semanticNodeInput(row, degree)),
+      edges: semanticCandidateEdges
+    },
+    { view, mergeMirrors }
+  );
+  const chosen = [...model.nodes].sort((a, b) => b.degree - a.degree || a.path.localeCompare(b.path)).slice(0, limit);
+  const keep = new Set(chosen.map((node) => node.path));
+  const links = model.edges.filter(({ source, target }) => keep.has(source) && keep.has(target));
+  const relations = (model.relations || []).filter(
+    ({ source, target }) => keep.has(source) && keep.has(target)
+  );
+  return {
+    nodes: legacyChosen.map((path) => legacyNode(path, notes.get(path), legacyDegree)),
+    edges: [...legacyEdges.values()].filter(([source, target]) => legacyKeep.has(source) && legacyKeep.has(target)).map(([source, target]) => ({ source, target })),
+    totalNotes: notes.size,
+    revision,
+    semantic: {
+      nodes: chosen.map((node) => ({ ...node })),
+      edges: links,
+      totalNotes: notes.size,
+      view,
+      mergeMirrors,
+      relations,
+      duplicates: (model.duplicates || []).filter(
+        ({ canonical, duplicate }) => keep.has(canonical) || keep.has(duplicate)
+      ),
+      communities: Object.fromEntries(
+        Object.entries(model.communities || {}).filter(([path]) => keep.has(path))
+      ),
+      layout: Object.fromEntries(Object.entries(model.layout || {}).filter(([path]) => keep.has(path))),
+      health: {
+        isolated: chosen.filter((node) => node.degree === 0).length,
+        duplicates: totalDuplicateCount,
+        infrastructure: chosen.filter((node) => node.isInfrastructure).length,
+        truncated: semanticCandidatePaths.size < notes.size,
+        candidateNodes: semanticCandidatePaths.size,
+        candidateLimit: semanticCandidateLimit
+      }
+    }
+  };
+}
+
+// src/core/note-filename.ts
+function noteFilename(path) {
+  const separator = path.lastIndexOf("/");
+  if (separator < 0) return "";
+  return path.slice(separator + 1);
+}
+function backfillNoteFilenames(database) {
+  const rows = database.prepare("SELECT path FROM notes WHERE filename = ''").all();
+  if (!rows.length) return 0;
+  const update = database.prepare("UPDATE notes SET filename=? WHERE path=?");
+  for (const row of rows) update.run(noteFilename(String(row.path)), String(row.path));
+  return rows.length;
+}
+function ensureNoteFilenameColumn(database) {
+  const columns = database.prepare("PRAGMA table_info(notes)").all();
+  if (!columns.some((column) => column.name === "filename")) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database.exec("ALTER TABLE notes ADD COLUMN filename TEXT NOT NULL DEFAULT ''");
+      backfillNoteFilenames(database);
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  database.exec(`CREATE INDEX IF NOT EXISTS notes_filename_nocase ON notes(filename COLLATE NOCASE);
+		DROP INDEX IF EXISTS notes_filename;`);
+}
+
+// src/core/note-title.ts
+var clean = (value) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+function looksLikeFileName(title) {
+  const value = String(title || "").trim();
+  if (!value) return true;
+  if (/\.(?:pdf|html?|md|txt|docx?|xlsx?|csv|json|zip|tar|gz)$/i.test(value)) return true;
+  if (/^(?:PMC|PMID)?\d[\d.]*$/i.test(value)) return true;
+  return /^[a-z0-9]+(?:[-_][a-z0-9]+){2,}$/.test(value) && /\d{4,}|[a-f0-9]{12,}/.test(value);
+}
+function noteDisplayTitle(text, path) {
+  let data = null;
+  try {
+    data = parseFrontmatter(text).data;
+  } catch {
+    data = null;
+  }
+  const topic = clean(data?.topic);
+  if (topic) return topic;
+  const title = clean(data?.title);
+  const heading = clean(text.match(/^#\s+(.+)$/m)?.[1]);
+  if (title && (!heading || looksLikeFileName(heading))) return title;
+  return heading || title || path.split("/").at(-1)?.replace(/\.md$/i, "") || path;
+}
+
+// src/core/search-policy.ts
+function tokenizeKnowledgeText(text) {
+  const words = String(text).normalize("NFKC").toLowerCase().match(/[a-z0-9][a-z0-9._+-]*|[\p{Script=Han}]+/gu) || [];
+  const output = [];
+  for (const word of words) {
+    if (new RegExp("\\p{Script=Han}", "u").test(word)) {
+      const characters = [...word];
+      for (let index = 0; index < characters.length; index++) {
+        const character = characters[index];
+        if (!character) continue;
+        output.push(character);
+        const next = characters[index + 1];
+        if (next) output.push(character + next);
+      }
+    } else output.push(word);
+  }
+  return output;
+}
+function buildKnowledgeSearchExpression(query) {
+  if (typeof query !== "string" || !query.trim() || query.length > 2e3)
+    throw new Error("Query must contain 1\u20132000 characters");
+  const terms = [...new Set(tokenizeKnowledgeText(query))].slice(0, 32);
+  if (!terms.length) throw new Error("Query has no searchable terms");
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
+}
+function splitKnowledgeChunks(text, maxChars = 1200) {
+  if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 8e3)
+    throw new Error("Semantic chunk size must be an integer between 1 and 8000");
+  const chunks = [];
+  for (let start = 0; start < text.length && chunks.length < 64; start += maxChars)
+    chunks.push(text.slice(start, start + maxChars));
+  return chunks;
+}
+
+// src/core/vector-codec.ts
+var FLOAT32_BYTES = 4;
+function encodeVector(vector) {
+  const bytes = new Uint8Array(vector.length * FLOAT32_BYTES);
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < vector.length; index++)
+    view.setFloat32(index * FLOAT32_BYTES, vector[index], true);
+  return bytes;
+}
+function vectorNorm(vector) {
+  let sum = 0;
+  for (const component of vector) sum += component * component;
+  return Math.sqrt(sum);
+}
+function squaredNorm(vector) {
+  let sum = 0;
+  for (let index = 0; index < vector.length; index++) {
+    const component = vector[index];
+    sum += component * component;
+  }
+  return sum;
+}
+function decodeVector(row) {
+  if (typeof row.bytes === "string") {
+    const parsed = JSON.parse(row.bytes);
+    if (!Array.isArray(parsed)) throw new Error("Stored vector is not an array");
+    return parsed.map((component) => Number(component));
+  }
+  const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
+  const values = [];
+  for (let index = 0; index < row.dimension; index++)
+    values.push(view.getFloat32(index * FLOAT32_BYTES, true));
+  return values;
+}
+function decodeVectorInto(row, target) {
+  if (typeof row.bytes === "string") return false;
+  if (row.bytes.byteLength !== row.dimension * FLOAT32_BYTES)
+    throw new Error("Stored vector byte length does not match its dimension");
+  if (target.length !== row.dimension) throw new Error("Target vector length does not match its dimension");
+  const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
+  for (let index = 0; index < row.dimension; index++)
+    target[index] = view.getFloat32(index * FLOAT32_BYTES, true);
+  return true;
+}
+function storedVectorNorm(decoded, row, norm) {
+  if (typeof row.bytes !== "string" && typeof norm === "number" && Number.isFinite(norm)) return norm;
+  return vectorNorm(decoded);
+}
+function cosineSimilarity(query, stored, storedNorm) {
+  let dot = 0;
+  let queryNorm = 0;
+  for (let index = 0; index < query.length; index++) {
+    const q = query[index];
+    const v = stored[index];
+    if (typeof q !== "number" || !Number.isFinite(q) || typeof v !== "number" || !Number.isFinite(v))
+      return Number.NaN;
+    dot += q * v;
+    queryNorm += q * q;
+  }
+  return dot / Math.sqrt(queryNorm * storedNorm * storedNorm);
+}
+function cosineWithQueryNorm(query, querySquaredNorm, stored, storedNorm) {
+  let dot = 0;
+  for (let index = 0; index < query.length; index++) {
+    const q = query[index];
+    const value = stored[index];
+    if (typeof q !== "number" || !Number.isFinite(q) || typeof value !== "number" || !Number.isFinite(value))
+      return Number.NaN;
+    dot += q * value;
+  }
+  return dot / Math.sqrt(querySquaredNorm * storedNorm * storedNorm);
+}
+
+// src/core/vector-migration.ts
+function migrateVectorStorage(database, statements) {
+  const rows = statements.legacy.all();
+  let migrated = 0;
+  let skipped = 0;
+  for (const row of rows) {
+    let components;
+    try {
+      components = decodeVector({ bytes: row.vector, dimension: row.dimension });
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (components.length !== row.dimension) {
+      skipped++;
+      continue;
+    }
+    const norm = vectorNorm(components);
+    if (!Number.isFinite(norm) || !(norm > 0)) {
+      skipped++;
+      continue;
+    }
+    statements.update.run(
+      encodeVector(components),
+      norm,
+      row.path,
+      row.chunk_index,
+      row.hash,
+      row.fingerprint
+    );
+    migrated++;
+  }
+  return { migrated, skipped };
+}
+function migrateVectorStorageOnOpen(database) {
+  const legacy = database.prepare(
+    "SELECT path,chunk_index,hash,fingerprint,vector,dimension FROM semantic_chunks WHERE typeof(vector)='text'"
+  ).all();
+  if (!legacy.length) return { migrated: 0, skipped: 0 };
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const update = database.prepare(
+      "UPDATE semantic_chunks SET vector=?, norm=? WHERE path=? AND chunk_index=? AND hash=? AND fingerprint=?"
+    );
+    const result = migrateVectorStorage(database, { legacy: { all: () => legacy }, update });
+    database.exec("COMMIT");
+    if (result.migrated) database.prepare("INSERT OR REPLACE INTO meta VALUES('vectorStorage',1)").run();
+    return result;
+  } catch {
+    database.exec("ROLLBACK");
+    return { migrated: 0, skipped: legacy.length };
+  }
+}
+
+// src/core/index-runtime-schema.ts
+function rowsOf(statement) {
+  return {
+    get: (...params) => statement.get(...params),
+    // row shape fixed by the SELECT
+    one: (...params) => statement.get(...params),
+    // never empty; a missing row throws at the caller as before
+    all: (...params) => statement.all(...params),
+    // row shape fixed by the SELECT
+    run: (...params) => statement.run(...params)
+  };
+}
+function linkResolverDatabase(db) {
+  return { prepare: (sql) => rowsOf(db.prepare(sql)) };
+}
+function semanticScanDatabase(db) {
+  return {
+    prepare: (sql) => {
+      const statement = db.prepare(sql);
+      const bind = (params) => params;
+      return {
+        all: (...params) => rowsOf(statement).all(...bind(params)),
+        get: (...params) => rowsOf(statement).one(...bind(params))
+      };
+    }
+  };
+}
+function migrationStore(db) {
+  return { exec: (sql) => db.exec(sql), prepare: (sql) => rowsOf(db.prepare(sql)) };
+}
+var errorMessage = (error) => String(error.message);
+function initializeIndexSchema(db) {
+  const priorSchemaVersion = Number(
+    rowsOf(db.prepare("PRAGMA user_version")).one().user_version ?? 0
+  );
+  if (!Number.isInteger(priorSchemaVersion) || priorSchemaVersion > 1)
+    throw new Error("Knowledge database schema is newer than this worker");
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1500; PRAGMA synchronous=NORMAL;
+	CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+	INSERT OR IGNORE INTO meta VALUES('revision',0);
+	CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+	 title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL,
+	 scope TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, filename TEXT NOT NULL DEFAULT '');
+	CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, terms, tokenize='unicode61');
+	CREATE TABLE IF NOT EXISTS links(source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,target));
+	CREATE INDEX IF NOT EXISTS links_target ON links(target);
+	CREATE INDEX IF NOT EXISTS notes_scope ON notes(scope,kind);
+	CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL,
+	 scope TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL);
+	CREATE INDEX IF NOT EXISTS jobs_scope_updated ON jobs(scope,updated DESC);
+	CREATE INDEX IF NOT EXISTS jobs_scope_kind_updated ON jobs(scope,kind,updated DESC);
+	CREATE TABLE IF NOT EXISTS problems(path TEXT PRIMARY KEY, message TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS semantic_chunks(
+	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
+	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
+	 start_char INTEGER, end_char INTEGER, norm REAL,
+	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
+	);
+	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
+	CREATE TABLE IF NOT EXISTS semantic_meta(fingerprint TEXT PRIMARY KEY, dimension INTEGER NOT NULL);
+	`);
+  if (priorSchemaVersion < 1) db.exec("PRAGMA user_version=1;");
+  if (!db.prepare("SELECT value FROM meta WHERE key='titlePolicy'").get()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const setTitle = db.prepare("UPDATE notes SET title=? WHERE id=?");
+      const setSearchTitle = db.prepare("UPDATE search SET title=? WHERE rowid=?");
+      let refreshed = 0;
+      for (const row of rowsOf(db.prepare("SELECT id,path,title,body FROM notes")).all()) {
+        const title = noteDisplayTitle(row.body, row.path);
+        if (title === row.title) continue;
+        setTitle.run(title, row.id);
+        setSearchTitle.run(tokenizeKnowledgeText(title).join(" "), row.id);
+        refreshed++;
+      }
+      if (refreshed) db.prepare("UPDATE meta SET value=value+1 WHERE key='revision'").run();
+      db.prepare("INSERT OR REPLACE INTO meta VALUES('titlePolicy',1)").run();
+      db.exec("COMMIT");
+    } catch {
+      db.exec("ROLLBACK");
+    }
+  }
+  const semanticColumns = rowsOf(db.prepare("PRAGMA table_info(semantic_chunks)")).all().map((column) => column.name);
+  if (!semanticColumns.includes("start_char"))
+    db.exec("ALTER TABLE semantic_chunks ADD COLUMN start_char INTEGER");
+  if (!semanticColumns.includes("end_char"))
+    db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
+  if (!semanticColumns.includes("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
+  ensureNoteFilenameColumn(db);
+  if (semanticColumns.includes("text")) {
+    db.exec(`BEGIN IMMEDIATE;
+	DROP INDEX IF EXISTS semantic_chunks_lookup;
+	ALTER TABLE semantic_chunks RENAME TO semantic_chunks_legacy;
+	CREATE TABLE semantic_chunks(
+	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
+	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
+	 start_char INTEGER, end_char INTEGER, norm REAL,
+	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
+	);
+	INSERT INTO semantic_chunks(path,chunk_index,hash,fingerprint,mtime,vector,dimension)
+	 SELECT path,chunk_index,hash,fingerprint,mtime,vector,dimension FROM semantic_chunks_legacy;
+	DROP TABLE semantic_chunks_legacy;
+	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
+	COMMIT;`);
+  }
+  migrateVectorStorageOnOpen(migrationStore(db));
+}
+
+// src/core/link-resolver.ts
+var BARE_LINK_LOOKUP = "SELECT path FROM notes WHERE filename COLLATE NOCASE=?";
+function createLinkResolver(database, canRead2) {
+  function resolve(target, project) {
+    const exact = database.prepare("SELECT path FROM notes WHERE path=?").get(target);
+    if (exact && (project === void 0 || canRead2(target, project))) return target;
+    if (target.includes("/")) return null;
+    const rows = project === void 0 ? database.prepare(`${BARE_LINK_LOOKUP} LIMIT 2`).all(target) : database.prepare(`${BARE_LINK_LOOKUP} AND (scope='shared' OR scope=?) LIMIT 2`).all(target, project || "");
+    return rows.length === 1 ? rows[0].path : null;
+  }
+  function lookupPlan() {
+    return database.prepare(`EXPLAIN QUERY PLAN ${BARE_LINK_LOOKUP} LIMIT 2`).all("").map((row) => String(row.detail ?? "")).join(" ");
+  }
+  return { resolve, lookupPlan };
+}
+
+// src/core/note-write.ts
+function internalLinks(path, text) {
+  const out = /* @__PURE__ */ new Set();
+  for (const match of text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+    let target = match[1].trim();
+    if (!target.includes("/")) {
+      target = ["Home", "Index", "Context"].includes(target) && target !== "Home" ? `${path.split("/").slice(0, -1).join("/")}/${target}` : target;
+    }
+    if (!target.endsWith(".md")) target += ".md";
+    try {
+      validateNote(target);
+      out.add(target);
+    } catch {
+    }
+  }
+  return out;
+}
+function noteKind(path) {
+  if (/(?:^|\/)(?:Index|Context|Home)\.md$/i.test(path)) return "navigation";
+  if (/(?:^|\/)Wiki\//.test(path)) return "wiki";
+  if (path.startsWith("Library/Explainers/")) return "explainer";
+  return "note";
+}
+function prepareNote(path, previous, file) {
+  const title = noteDisplayTitle(file.text, path);
+  return {
+    path,
+    previous,
+    file,
+    title,
+    kind: noteKind(path),
+    scope: noteScope(path),
+    terms: tokenizeKnowledgeText(file.text).join(" "),
+    titleTerms: tokenizeKnowledgeText(title).join(" "),
+    links: [...internalLinks(path, file.text)]
+  };
+}
+function applyNoteWrite(note, sink) {
+  const { path, file } = note;
+  const current = sink.get(path);
+  if (current) sink.removeFts(current.id);
+  if (current && (current.hash !== file.hash || current.signature !== file.signature))
+    sink.semanticDelete(path);
+  sink.upsertNote(note);
+  const row = sink.get(path);
+  if (!row) return;
+  sink.removeFts(row.id);
+  sink.insertSearch(row.id, note.titleTerms, note.terms);
+  sink.clearLinks(path);
+  for (const target of note.links) sink.addLink(path, target);
+  sink.clearProblem(path);
+  sink.bump();
+  sink.changed(path, note.previous);
+}
+function applySignatureUpdate(path, file, sink, setSignature) {
+  setSignature(path, file.signature);
+  sink.clearProblem(path);
+}
+function applyNoteRemoval(path, previous, sink) {
+  if (!previous) return;
+  const current = sink.get(path);
+  if (current) sink.removeFts(current.id);
+  sink.remove(path);
+  sink.semanticDelete(path);
+  sink.clearLinks(path);
+  sink.bump();
+  sink.changed(path, previous);
+}
+
+// src/core/note-write-runtime.ts
+function createNoteWriteSink(runtime) {
+  const { statements } = runtime;
+  return {
+    get: (path) => statements.get.get(path) ?? null,
+    removeFts: (id) => statements.removeFts.run(id),
+    remove: (path) => statements.remove.run(path),
+    semanticDelete: (path) => statements.semanticDelete.run(path),
+    upsertNote: (note) => {
+      statements.upsertNote.run(
+        note.path,
+        note.title,
+        note.file.text,
+        note.file.hash,
+        note.file.signature,
+        note.scope,
+        note.kind,
+        note.file.bytes,
+        noteFilename(note.path)
+      );
+    },
+    insertSearch: (id, titleTerms, terms) => statements.insertSearch.run(id, titleTerms, terms),
+    clearLinks: (path) => statements.links.run(path),
+    addLink: (path, target) => statements.addLink.run(path, target),
+    clearProblem: (path) => statements.clearProblem.run(path),
+    bump: () => runtime.bump(),
+    changed: (path, previous) => runtime.changed(path, previous)
+  };
+}
+function applyUpdate(update, transaction, runtime, sink) {
+  const { statements } = runtime;
+  if (update.kind === "unchanged") return statements.get.get(update.path) ?? null;
+  if (update.kind === "signature") {
+    transaction.within(
+      () => applySignatureUpdate(
+        update.path,
+        update.file,
+        sink,
+        (path, signature) => statements.setSignature.run(signature, path)
+      )
+    );
+    return statements.get.get(update.path) ?? null;
+  }
+  if (update.kind === "remove") {
+    const path = update.path;
+    const error = update.error;
+    const code = error.code ?? "";
+    const gone = ["ENOENT", "ENOTDIR"].includes(code);
+    if (gone) statements.clearProblem.run(path);
+    else statements.problem.run(path, String(error.message).slice(0, 400));
+    transaction.within(() => applyNoteRemoval(path, update.previous, sink));
+    if (!gone) throw error;
+    return null;
+  }
+  transaction.within(() => applyNoteWrite(update.note, sink));
+  return statements.get.get(update.note.path) ?? null;
+}
+
+// src/core/write-batch.ts
+var BATCH_LIMIT = 64;
+function createWriteBatcher(exec) {
+  let open2 = false;
+  let commits = 0;
+  let writes = 0;
+  function begin() {
+    return {
+      get open() {
+        return open2;
+      },
+      within(work) {
+        if (!open2) {
+          exec("BEGIN IMMEDIATE");
+          open2 = true;
+        }
+        work();
+        writes++;
+      }
+    };
+  }
+  function commit() {
+    if (!open2) return;
+    try {
+      exec("COMMIT");
+    } finally {
+      open2 = false;
+      commits++;
+    }
+  }
+  function rollback() {
+    if (!open2) return;
+    try {
+      exec("ROLLBACK");
+    } finally {
+      open2 = false;
+    }
+  }
+  return {
+    begin,
+    commit,
+    rollback,
+    commits: () => commits,
+    writes: () => writes
+  };
+}
+
+// src/core/reconcile-batch.ts
+async function reconcileInBatches(paths, sink) {
+  const batcher = createWriteBatcher((sql) => sink.exec(sql));
+  const batch = batcher.begin();
+  const prepared = [];
+  const flush = () => {
+    if (!prepared.length) return;
+    const group = prepared.splice(0, prepared.length);
+    try {
+      batch.within(() => {
+        for (const update of group) {
+          try {
+            sink.apply(update, batch);
+          } catch (error) {
+            const path = update.path ?? update.note?.path ?? "";
+            sink.problem(path, String(error.message).slice(0, 400));
+          }
+        }
+      });
+      batcher.commit();
+      sink.committed();
+    } catch (error) {
+      batcher.rollback();
+      const message = String(error.message).slice(0, 400);
+      for (const update of group) sink.problem(update.path ?? update.note?.path ?? "", message);
+    }
+  };
+  for await (const path of paths) {
+    const update = await sink.prepare(path);
+    prepared.push(update);
+    if (prepared.length >= BATCH_LIMIT) flush();
+  }
+  flush();
+}
+
+// src/core/semantic-candidates.ts
+var BATCH_SIZE = 1e3;
+var CHUNK_KEY = "chunks.path, chunks.chunk_index, chunks.hash, chunks.fingerprint";
+var SELECT_ELIGIBLE = `SELECT ${CHUNK_KEY}, chunks.vector, chunks.dimension, chunks.norm,
+		chunks.start_char, chunks.end_char, notes.title, notes.kind
+	FROM semantic_chunks AS chunks INDEXED BY sqlite_autoindex_semantic_chunks_1
+	CROSS JOIN notes ON notes.path = chunks.path AND notes.hash = chunks.hash
+	WHERE chunks.fingerprint = ? AND (notes.scope = 'shared' OR notes.scope = ?) AND notes.kind != 'explainer'`;
+var ORDER_BATCH = `ORDER BY ${CHUNK_KEY} LIMIT ?`;
+function float32VectorNorm(vector) {
+  let sum = 0;
+  for (let index = 0; index < vector.length; index++) {
+    const component = vector[index];
+    sum += component * component;
+  }
+  return Math.sqrt(sum);
+}
+function scoreChunk(row, query, querySquaredNorm, decodeBuffer, counter) {
+  if (row.dimension !== query.length) return Number.NaN;
+  const stored = { bytes: row.vector, dimension: row.dimension };
+  try {
+    counter.decoded += 1;
+    if (decodeVectorInto(stored, decodeBuffer)) {
+      const norm = typeof row.norm === "number" && Number.isFinite(row.norm) ? row.norm : float32VectorNorm(decodeBuffer);
+      return cosineWithQueryNorm(query, querySquaredNorm, decodeBuffer, norm);
+    }
+    const vector = decodeVector(stored);
+    if (vector.length !== query.length) return Number.NaN;
+    return cosineSimilarity(query, vector, storedVectorNorm(vector, stored, row.norm));
+  } catch {
+    return Number.NaN;
+  }
+}
+function toCandidate(row, score) {
+  return {
+    path: row.path,
+    title: row.title,
+    hash: row.hash,
+    kind: row.kind,
+    score,
+    chunkIndex: row.chunk_index,
+    startChar: row.start_char,
+    endChar: row.end_char
+  };
+}
+function semanticCandidates(db, args, observer = {}) {
+  const batchSize = observer.batchSize ?? BATCH_SIZE;
+  if (!Number.isInteger(batchSize) || batchSize < 1) throw new Error("Invalid semantic batch size");
+  if (!Array.isArray(args.vector) || !args.vector.length || args.vector.some(
+    (component) => typeof component !== "number" || !Number.isFinite(component) || Math.abs(component) > 1e6
+  ))
+    throw new Error("Invalid semantic query vector");
+  const fingerprint = String(args.fingerprint || "");
+  if (!fingerprint || fingerprint.length > 300) throw new Error("Invalid semantic fingerprint");
+  const minSimilarity = args.minSimilarity === void 0 ? 0.45 : args.minSimilarity;
+  if (typeof minSimilarity !== "number" || !Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
+    throw new Error("Invalid semantic similarity threshold");
+  const query = args.vector;
+  const querySquaredNorm = squaredNorm(query);
+  const decodeBuffer = new Float32Array(query.length);
+  const limit = Math.max(1, Math.min(24, Math.floor(args.limit || 5)));
+  const scope = args.project || "";
+  const first = db.prepare(`${SELECT_ELIGIBLE} ${ORDER_BATCH}`);
+  const next = db.prepare(`${SELECT_ELIGIBLE} AND (${CHUNK_KEY}) > (?, ?, ?, ?) ${ORDER_BATCH}`);
+  const best = /* @__PURE__ */ new Map();
+  let scanned = 0;
+  let cursor;
+  for (; ; ) {
+    const counter = { decoded: 0 };
+    let rows;
+    if (cursor) rows = next.all(fingerprint, scope, ...cursor, batchSize);
+    else rows = first.all(fingerprint, scope, batchSize);
+    scanned += rows.length;
+    for (const row of rows) {
+      const score = scoreChunk(row, query, querySquaredNorm, decodeBuffer, counter);
+      if (!Number.isFinite(score) || score < minSimilarity) continue;
+      const current = best.get(row.path);
+      if (!current || score > current.score) best.set(row.path, toCandidate(row, score));
+    }
+    observer.onBatch?.({ fetched: rows.length, decoded: counter.decoded });
+    if (rows.length < batchSize) break;
+    const last = rows[rows.length - 1];
+    cursor = [last.path, last.chunk_index, last.hash, last.fingerprint];
+  }
+  const items = [...best.values()].sort((left, right) => right.score - left.score || left.path.localeCompare(right.path)).slice(0, limit);
+  return { items, partial: false, scanned, totalEligible: scanned, nextCursor: null };
+}
+
 // src/core/semantic-scan.ts
 var SCAN_WINDOW = 32;
 function createSemanticScanState() {
@@ -1409,142 +1722,19 @@ async function scanSemanticBatch(state, db, request, hooks) {
   return { items, partial: false };
 }
 
-// src/core/vector-migration.ts
-function migrateVectorStorage(database, statements) {
-  const rows = statements.legacy.all();
-  let migrated = 0;
-  let skipped = 0;
-  for (const row of rows) {
-    let components;
-    try {
-      components = decodeVector({ bytes: row.vector, dimension: row.dimension });
-    } catch {
-      skipped++;
-      continue;
-    }
-    if (components.length !== row.dimension) {
-      skipped++;
-      continue;
-    }
-    const norm = vectorNorm(components);
-    if (!Number.isFinite(norm) || !(norm > 0)) {
-      skipped++;
-      continue;
-    }
-    statements.update.run(
-      encodeVector(components),
-      norm,
-      row.path,
-      row.chunk_index,
-      row.hash,
-      row.fingerprint
-    );
-    migrated++;
-  }
-  return { migrated, skipped };
-}
-function migrateVectorStorageOnOpen(database) {
-  const legacy = database.prepare(
-    "SELECT path,chunk_index,hash,fingerprint,vector,dimension FROM semantic_chunks WHERE typeof(vector)='text'"
-  ).all();
-  if (!legacy.length) return { migrated: 0, skipped: 0 };
-  database.exec("BEGIN IMMEDIATE");
-  try {
-    const update = database.prepare(
-      "UPDATE semantic_chunks SET vector=?, norm=? WHERE path=? AND chunk_index=? AND hash=? AND fingerprint=?"
-    );
-    const result = migrateVectorStorage(database, { legacy: { all: () => legacy }, update });
-    database.exec("COMMIT");
-    if (result.migrated) database.prepare("INSERT OR REPLACE INTO meta VALUES('vectorStorage',1)").run();
-    return result;
-  } catch {
-    database.exec("ROLLBACK");
-    return { migrated: 0, skipped: legacy.length };
-  }
-}
-
 // src/core/index-runtime.ts
 var UPSERT_NOTE = [
   "INSERT INTO notes(path,title,body,hash,signature,scope,kind,bytes,filename) VALUES(?,?,?,?,?,?,?,?,?)",
   "ON CONFLICT(path) DO UPDATE SET title=excluded.title,body=excluded.body,hash=excluded.hash,",
   "signature=excluded.signature,scope=excluded.scope,kind=excluded.kind,bytes=excluded.bytes,filename=excluded.filename"
 ].join(" ");
+var leafName = (path) => path.split("/").at(-1) ?? "";
 async function createKnowledgeIndexRuntime(options, files, transport) {
   await mkdir(dirname(options.database), { recursive: true, mode: 448 });
   const db = new DatabaseSync(options.database, { timeout: 1500 });
-  const priorSchemaVersion = Number(db.prepare("PRAGMA user_version").get().user_version ?? 0);
-  if (!Number.isInteger(priorSchemaVersion) || priorSchemaVersion > 1)
-    throw new Error("Knowledge database schema is newer than this worker");
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1500; PRAGMA synchronous=NORMAL;
-	CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
-	INSERT OR IGNORE INTO meta VALUES('revision',0);
-	CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
-	 title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL,
-	 scope TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, filename TEXT NOT NULL DEFAULT '');
-	CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, terms, tokenize='unicode61');
-	CREATE TABLE IF NOT EXISTS links(source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,target));
-	CREATE INDEX IF NOT EXISTS links_target ON links(target);
-	CREATE INDEX IF NOT EXISTS notes_scope ON notes(scope,kind);
-	CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL,
-	 scope TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL);
-	CREATE INDEX IF NOT EXISTS jobs_scope_updated ON jobs(scope,updated DESC);
-	CREATE INDEX IF NOT EXISTS jobs_scope_kind_updated ON jobs(scope,kind,updated DESC);
-	CREATE TABLE IF NOT EXISTS problems(path TEXT PRIMARY KEY, message TEXT NOT NULL);
-	CREATE TABLE IF NOT EXISTS semantic_chunks(
-	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
-	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
-	 start_char INTEGER, end_char INTEGER, norm REAL,
-	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
-	);
-	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
-	CREATE TABLE IF NOT EXISTS semantic_meta(fingerprint TEXT PRIMARY KEY, dimension INTEGER NOT NULL);
-	`);
-  if (priorSchemaVersion < 1) db.exec("PRAGMA user_version=1;");
-  if (!db.prepare("SELECT value FROM meta WHERE key='titlePolicy'").get()) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const setTitle = db.prepare("UPDATE notes SET title=? WHERE id=?");
-      const setSearchTitle = db.prepare("UPDATE search SET title=? WHERE rowid=?");
-      let refreshed = 0;
-      for (const row of db.prepare("SELECT id,path,title,body FROM notes").all()) {
-        const title = noteDisplayTitle(row.body, row.path);
-        if (title === row.title) continue;
-        setTitle.run(title, row.id);
-        setSearchTitle.run(tokenizeKnowledgeText(title).join(" "), row.id);
-        refreshed++;
-      }
-      if (refreshed) db.prepare("UPDATE meta SET value=value+1 WHERE key='revision'").run();
-      db.prepare("INSERT OR REPLACE INTO meta VALUES('titlePolicy',1)").run();
-      db.exec("COMMIT");
-    } catch {
-      db.exec("ROLLBACK");
-    }
-  }
-  const semanticColumns = db.prepare("PRAGMA table_info(semantic_chunks)").all().map((column) => column.name);
-  if (!semanticColumns.includes("start_char"))
-    db.exec("ALTER TABLE semantic_chunks ADD COLUMN start_char INTEGER");
-  if (!semanticColumns.includes("end_char"))
-    db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
-  if (!semanticColumns.includes("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
-  ensureNoteFilenameColumn(db);
-  if (semanticColumns.includes("text")) {
-    db.exec(`BEGIN IMMEDIATE;
-	DROP INDEX IF EXISTS semantic_chunks_lookup;
-	ALTER TABLE semantic_chunks RENAME TO semantic_chunks_legacy;
-	CREATE TABLE semantic_chunks(
-	 path TEXT NOT NULL, chunk_index INTEGER NOT NULL, hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
-	 mtime TEXT NOT NULL, vector BLOB NOT NULL, dimension INTEGER NOT NULL,
-	 start_char INTEGER, end_char INTEGER, norm REAL,
-	 PRIMARY KEY(path,chunk_index,hash,fingerprint)
-	);
-	INSERT INTO semantic_chunks(path,chunk_index,hash,fingerprint,mtime,vector,dimension)
-	 SELECT path,chunk_index,hash,fingerprint,mtime,vector,dimension FROM semantic_chunks_legacy;
-	DROP TABLE semantic_chunks_legacy;
-	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
-	COMMIT;`);
-  }
-  migrateVectorStorageOnOpen(db);
-  let revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
+  initializeIndexSchema(db);
+  const readRevision = () => Number(rowsOf(db.prepare("SELECT value FROM meta WHERE key='revision'")).one().value);
+  let revision = readRevision();
   let scan = null, coverage = "uninitialized", lastReconciledAt = null, watching = false, timer = null, _closed = false;
   let fullScanRequested = false;
   const activeRequests = /* @__PURE__ */ new Set();
@@ -1564,8 +1754,8 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
   };
   const graphSnapshots = createRevisionCache();
   const statements = {
-    get: db.prepare("SELECT * FROM notes WHERE path=?"),
-    count: db.prepare("SELECT count(*) count FROM notes"),
+    get: rowsOf(db.prepare("SELECT * FROM notes WHERE path=?")),
+    count: rowsOf(db.prepare("SELECT count(*) count FROM notes")),
     removeFts: db.prepare("DELETE FROM search WHERE rowid=?"),
     remove: db.prepare("DELETE FROM notes WHERE path=?"),
     links: db.prepare("DELETE FROM links WHERE source=?"),
@@ -1581,12 +1771,14 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     upsertNote: db.prepare(UPSERT_NOTE),
     insertSearch: db.prepare("INSERT INTO search(rowid,title,terms) VALUES(?,?,?)"),
     setSignature: db.prepare("UPDATE notes SET signature=? WHERE path=?"),
-    dependents: db.prepare("SELECT source FROM links WHERE target=?"),
-    revision: db.prepare("SELECT value FROM meta WHERE key='revision'"),
-    bumpRevision: db.prepare("UPDATE meta SET value=value+1 WHERE key='revision' RETURNING value")
+    dependents: rowsOf(db.prepare("SELECT source FROM links WHERE target=?")),
+    revision: rowsOf(db.prepare("SELECT value FROM meta WHERE key='revision'")),
+    bumpRevision: rowsOf(
+      db.prepare("UPDATE meta SET value=value+1 WHERE key='revision' RETURNING value")
+    )
   };
   function bump() {
-    revision = Number(statements.bumpRevision.get().value);
+    revision = Number(statements.bumpRevision.one().value);
   }
   function job(kind, path, scope) {
     statements.job.run(`${kind}:${path}`, kind, path, scope, revision, (/* @__PURE__ */ new Date()).toISOString());
@@ -1641,7 +1833,8 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
   const writeSink = createNoteWriteSink(writeRuntime);
   async function updatePath(path, force = false) {
     validateNote(path);
-    if (inflight.has(path)) return inflight.get(path);
+    const running = inflight.get(path);
+    if (running) return running;
     const task = (async () => {
       const update = await prepareUpdate(path, force);
       const batcher = createWriteBatcher((sql) => db.exec(sql));
@@ -1653,7 +1846,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
         return row;
       } catch (error) {
         batcher.rollback();
-        revision = Number(statements.revision.get().value);
+        revision = Number(statements.revision.one().value);
         throw error;
       }
     })();
@@ -1680,8 +1873,8 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     coverage = "indexing";
     stats.reconciliations++;
     scan = (async () => {
-      const seen = /* @__PURE__ */ new Set(), initial = db.prepare("SELECT path FROM notes").all();
-      let n = 0, interrupted = false;
+      const seen = /* @__PURE__ */ new Set(), initial = rowsOf(db.prepare("SELECT path FROM notes")).all();
+      let interrupted = false;
       const sink = {
         prepare: (path) => prepareUpdate(path, force),
         apply: (update, transaction) => applyUpdate(update, transaction, writeRuntime, writeSink),
@@ -1699,7 +1892,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
         });
       } catch (error) {
         interrupted = true;
-        statements.problem.run("<inventory>", String(error.message));
+        statements.problem.run("<inventory>", errorMessage(error));
       }
       if (!interrupted) {
         statements.clearProblem.run("<inventory>");
@@ -1770,12 +1963,12 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
         (error) => {
           if (_closed) return;
           watching = false;
-          statements.problem.run("<watcher>", String(error.message));
+          statements.problem.run("<watcher>", errorMessage(error));
         }
       );
       watching = true;
     } catch (error) {
-      statements.problem.run("<watcher>", String(error.message));
+      statements.problem.run("<watcher>", errorMessage(error));
     }
   const reconcileTimer = options.backgroundReconcile === false ? null : setInterval(() => {
     if (!scan) void beginReconcile();
@@ -1798,15 +1991,15 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     return closePromise;
   }
   function status() {
-    revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
+    revision = readRevision();
     return {
       revision,
       coverage,
-      noteCount: Number(statements.count.get().count),
+      noteCount: Number(statements.count.one().count),
       lastReconciledAt,
       watching,
       pendingChanges: dirty.size,
-      jobs: Number(db.prepare("SELECT count(*) count FROM jobs").get().count),
+      jobs: Number(rowsOf(db.prepare("SELECT count(*) count FROM jobs")).one().count),
       problems: db.prepare("SELECT * FROM problems ORDER BY path LIMIT 20").all(),
       categoryCounts: categoryCounts(),
       stats: {
@@ -1816,8 +2009,12 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
         linkLookupPlan: linkResolver.lookupPlan()
       },
       semantic: {
-        vectors: Number(db.prepare("SELECT count(*) count FROM semantic_chunks").get().count),
-        paths: Number(db.prepare("SELECT count(DISTINCT path) count FROM semantic_chunks").get().count)
+        vectors: Number(
+          rowsOf(db.prepare("SELECT count(*) count FROM semantic_chunks")).one().count
+        ),
+        paths: Number(
+          rowsOf(db.prepare("SELECT count(DISTINCT path) count FROM semantic_chunks")).one().count
+        )
       }
     };
   }
@@ -1826,15 +2023,17 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
   const categoryRows = categoryRowLoader(
     () => db.prepare("SELECT path,title,kind,body,signature FROM notes WHERE kind IN ('note','wiki')").all()
   );
-  function categoryCounts(project = void 0) {
+  function categoryCounts(project) {
     return categoryViews.counts(categoryRows, project);
   }
   function semanticStatus(fingerprint = null, project = null) {
     if (!fingerprint) return { vectors: 0, paths: 0, coverage: "unconfigured" };
     const scope = project || "";
-    const row = db.prepare(`SELECT count(*) vectors,count(DISTINCT s.path) paths
+    const row = rowsOf(
+      db.prepare(`SELECT count(*) vectors,count(DISTINCT s.path) paths
 	    FROM semantic_chunks s JOIN notes n ON n.path=s.path AND n.hash=s.hash
-	    WHERE s.fingerprint=? AND (n.scope='shared' OR n.scope=?) AND n.kind NOT IN ('navigation','explainer')`).get(fingerprint, scope);
+	    WHERE s.fingerprint=? AND (n.scope='shared' OR n.scope=?) AND n.kind NOT IN ('navigation','explainer')`)
+    ).one(fingerprint, scope);
     return { vectors: Number(row.vectors), paths: Number(row.paths), fingerprint, project: scope };
   }
   function pending(project, limit = 20, kind = null) {
@@ -1844,13 +2043,15 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
   }
   async function recentByCategory(project, limit = 10) {
     await flushDirty();
-    return categoryViews.recent(categoryRows, project || void 0, limit);
+    return categoryViews.recent(categoryRows, project, limit);
   }
   async function recentNotes(project, limit = 8) {
     await flushDirty();
     const scope = project || "";
-    const rows = db.prepare(
-      "SELECT path,title,kind,signature FROM notes WHERE (scope='shared' OR scope=?) AND kind IN ('note','wiki')"
+    const rows = rowsOf(
+      db.prepare(
+        "SELECT path,title,kind,signature FROM notes WHERE (scope='shared' OR scope=?) AND kind IN ('note','wiki')"
+      )
     ).all(scope);
     return rows.map((row) => ({
       path: row.path,
@@ -1859,9 +2060,9 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       updatedAt: Number.parseFloat(String(row.signature).split(":", 1)[0]) || 0
     })).sort((left, right) => right.updatedAt - left.updatedAt || left.path.localeCompare(right.path)).slice(0, Math.max(1, Math.min(24, Math.floor(limit || 8))));
   }
-  async function read(path, project, options2 = {}) {
-    if (!canRead(validateNote(path), project))
-      throw new Error("Note is outside shared/current-project scope");
+  async function read(input, project, options2) {
+    const path = validateNote(input);
+    if (!canRead(path, project ?? null)) throw new Error("Note is outside shared/current-project scope");
     const row = await updatePath(path);
     if (!row) return { path, missing: true, revision };
     const part = snippet(row.body, options2);
@@ -1887,10 +2088,12 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     const expression = buildKnowledgeSearchExpression(args.query);
     const limit = Math.max(1, Math.min(12, Math.floor(args.limit || 5)));
     const kindFilter = args.wikiOnly ? "AND n.kind='wiki'" : args.explainerOnly ? "AND n.kind='explainer'" : "AND n.kind!='explainer'";
-    const rows = db.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
+    const rows = rowsOf(
+      db.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
 	    FROM search CROSS JOIN notes n ON n.id=search.rowid
 	    WHERE search MATCH ? AND (n.scope='shared' OR n.scope=?) ${kindFilter}
-	    ORDER BY rank,n.path LIMIT ?`).all(expression, args.project || "", limit * 2);
+	    ORDER BY rank,n.path LIMIT ?`)
+    ).all(expression, args.project || "", limit * 2);
     const hits = [];
     let staleCandidates = 0;
     for (const item of rows) {
@@ -1927,7 +2130,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       ...status(),
       pendingMaintenance: pending(args.project, 8),
       staleCandidates,
-      complete: staleCandidates === 0 && coverage === "ready" && dirty.size === 0 && db.prepare("SELECT count(*) count FROM problems").get().count === 0,
+      complete: staleCandidates === 0 && coverage === "ready" && dirty.size === 0 && rowsOf(db.prepare("SELECT count(*) count FROM problems")).one().count === 0,
       warning: coverage === "ready" ? null : "Index is still being reconciled; zero hits are not proof of absence."
     };
   }
@@ -1940,7 +2143,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       let path;
       try {
         path = validateNote(candidate.path);
-        if (!canRead(path, args.project)) continue;
+        if (!canRead(path, args.project ?? null)) continue;
       } catch {
         continue;
       }
@@ -1975,10 +2178,11 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     const scope = args.project || "";
     const scan2 = await scanSemanticBatch(
       semanticScanState,
-      db,
-      { fingerprint, project: args.project, scope, revision, limit, chunkChars },
+      semanticScanDatabase(db),
+      // The scan only hands project to canRead, where null and undefined both mean shared-only.
+      { fingerprint, project: args.project ?? void 0, scope, revision, limit, chunkChars },
       {
-        canRead: (path, project) => canRead(path, project),
+        canRead: (path, project) => canRead(path, project ?? null),
         updatePath,
         isStored: (path, chunkIndex, hash2, fp) => Boolean(
           db.prepare(
@@ -2040,10 +2244,10 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     }
     return status();
   }
-  const linkResolver = createLinkResolver(db, canRead);
+  const linkResolver = createLinkResolver(linkResolverDatabase(db), canRead);
   const resolveLinkTarget = linkResolver.resolve;
   function noteTitle(path) {
-    return db.prepare("SELECT title FROM notes WHERE path=?").get(path)?.title || path.split("/").at(-1).slice(0, -3);
+    return rowsOf(db.prepare("SELECT title FROM notes WHERE path=?")).get(path)?.title || leafName(path).slice(0, -3);
   }
   async function noteLinks(args) {
     await flushDirty();
@@ -2052,16 +2256,20 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     if (project !== void 0 && !canRead(path, project))
       throw new Error("Note is outside shared/current-project scope");
     const outgoing = [];
-    for (const { target } of db.prepare("SELECT target FROM links WHERE source=? ORDER BY target").all(path)) {
+    for (const { target } of rowsOf(
+      db.prepare("SELECT target FROM links WHERE source=? ORDER BY target")
+    ).all(path)) {
       if (project !== void 0 && !canRead(target, project)) continue;
       const resolved = resolveLinkTarget(target, project);
       outgoing.push(
-        resolved ? { path: resolved, title: noteTitle(resolved), exists: true } : { path: target, title: target.split("/").at(-1).slice(0, -3), exists: false }
+        resolved ? { path: resolved, title: noteTitle(resolved), exists: true } : { path: target, title: leafName(target).slice(0, -3), exists: false }
       );
     }
-    const name = path.split("/").at(-1);
+    const name = leafName(path);
     const targets = resolveLinkTarget(name, project) === path ? [path, name] : [path, path];
-    const incoming = db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 200").all(...targets).map(({ source }) => source).filter((source) => source !== path && (project === void 0 || canRead(source, project))).map((source) => ({ path: source, title: noteTitle(source), exists: true }));
+    const incoming = rowsOf(
+      db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 200")
+    ).all(...targets).map(({ source }) => source).filter((source) => source !== path && (project === void 0 || canRead(source, project))).map((source) => ({ path: source, title: noteTitle(source), exists: true }));
     return { path, title: noteTitle(path), outgoing, incoming, revision };
   }
   async function graphNeighbors(args) {
@@ -2069,12 +2277,20 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     const project = args.project || "";
     const seeds = (Array.isArray(args.paths) ? args.paths : []).slice(0, 6).map(String);
     const per = Math.max(1, Math.min(12, Math.floor(args.perSeed || 8)));
-    const noteRow = db.prepare("SELECT path,title,kind,hash,body,scope FROM notes WHERE path=?");
-    const visible = (row) => row && (row.kind === "note" || row.kind === "wiki") && (row.scope === "shared" || row.scope === project);
+    const noteRow = rowsOf(
+      db.prepare("SELECT path,title,kind,hash,body,scope FROM notes WHERE path=?")
+    );
+    const visible = (row) => Boolean(
+      row && (row.kind === "note" || row.kind === "wiki") && (row.scope === "shared" || row.scope === project)
+    );
     const degreeOf = (path) => {
-      const name = path.split("/").at(-1);
-      const out = db.prepare("SELECT COUNT(*) c FROM links WHERE source=?").get(path).c;
-      const inc = db.prepare("SELECT COUNT(DISTINCT source) c FROM links WHERE target=? OR target=?").get(path, name).c;
+      const name = leafName(path);
+      const out = rowsOf(db.prepare("SELECT COUNT(*) c FROM links WHERE source=?")).one(
+        path
+      ).c;
+      const inc = rowsOf(
+        db.prepare("SELECT COUNT(DISTINCT source) c FROM links WHERE target=? OR target=?")
+      ).one(path, name).c;
       return out + inc;
     };
     const items = [];
@@ -2088,14 +2304,18 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       const seedRow = noteRow.get(seedPath);
       if (!visible(seedRow)) continue;
       const found = /* @__PURE__ */ new Map();
-      for (const { target } of db.prepare("SELECT target FROM links WHERE source=? ORDER BY target LIMIT 64").all(seedPath)) {
+      for (const { target } of rowsOf(
+        db.prepare("SELECT target FROM links WHERE source=? ORDER BY target LIMIT 64")
+      ).all(seedPath)) {
         const resolved = resolveLinkTarget(target);
         if (resolved && resolved !== seedPath && !found.has(resolved))
           found.set(resolved, { direction: "outgoing" });
       }
-      const name = seedPath.split("/").at(-1);
+      const name = leafName(seedPath);
       const targets = resolveLinkTarget(name) === seedPath ? [seedPath, name] : [seedPath, seedPath];
-      for (const { source } of db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 64").all(...targets))
+      for (const { source } of rowsOf(
+        db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 64")
+      ).all(...targets))
         if (source !== seedPath && !found.has(source)) found.set(source, { direction: "backlink" });
       const rows = [];
       for (const [path, meta] of found) {
@@ -2117,16 +2337,9 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     }
     return { items, revision };
   }
-  function noteIdentity(body) {
-    if (typeof body !== "string") return null;
-    const match = body.match(/^(?:---[\s\S]*?\n)?(?:doi|DOI|pmid|PMID|arxiv|ArXiv)\s*:\s*([^\s#]+)\s*$/m);
-    if (!match?.[1]) return null;
-    const field = match[0].split(":", 1)[0]?.toLowerCase();
-    return `${field}:${match[1].replace(/[<>"']/g, "").trim()}`;
-  }
   async function knowledgeGraph(args) {
     await flushDirty();
-    revision = Number(db.prepare("SELECT value FROM meta WHERE key='revision'").get().value);
+    revision = readRevision();
     const limit = Math.max(10, Math.min(5e3, Math.floor(args.limit || 200)));
     const view = args.view === "all" ? "all" : "semantic";
     const mergeMirrors = args.mergeMirrors !== false;
@@ -2135,132 +2348,14 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
     const cacheKey = `${scopeKey}\0${view}\0${limit}\0${mergeMirrors ? "merge" : "raw"}`;
     const cached = graphSnapshots.get(revision, cacheKey);
     if (cached) return cached;
-    const allNotes = new Map(
-      db.prepare("SELECT path,title,kind,scope,body FROM notes").all().filter((row) => project === void 0 || row.scope === "shared" || row.scope === project).map((row) => [row.path, row])
-    );
-    const notes = new Map([...allNotes].filter(([, row]) => row.kind === "note" || row.kind === "wiki"));
-    const rawEdges = [];
-    for (const { source, target } of db.prepare("SELECT source,target FROM links").all()) {
-      if (!notes.has(source)) continue;
-      const resolved = resolveLinkTarget(target, project);
-      if (!resolved || resolved === source || !notes.has(resolved)) continue;
-      rawEdges.push({ source, target: resolved, type: "link" });
-    }
-    const degree = /* @__PURE__ */ new Map();
-    for (const edge of rawEdges) {
-      degree.set(edge.source, (degree.get(edge.source) || 0) + 1);
-      degree.set(edge.target, (degree.get(edge.target) || 0) + 1);
-    }
-    const legacyEdges = /* @__PURE__ */ new Map();
-    for (const edge of rawEdges) {
-      const key = edge.source < edge.target ? `${edge.source}\0${edge.target}` : `${edge.target}\0${edge.source}`;
-      legacyEdges.set(key, [edge.source, edge.target]);
-    }
-    const legacyDegree = /* @__PURE__ */ new Map();
-    for (const [source, target] of legacyEdges.values()) {
-      legacyDegree.set(source, (legacyDegree.get(source) || 0) + 1);
-      legacyDegree.set(target, (legacyDegree.get(target) || 0) + 1);
-    }
-    const legacyChosen = [...notes.keys()].sort((a, b) => (legacyDegree.get(b) || 0) - (legacyDegree.get(a) || 0) || a.localeCompare(b)).slice(0, limit);
-    const legacyKeep = new Set(legacyChosen);
-    const semanticCandidateLimit = Math.min(1600, Math.max(limit, limit * 4));
-    const neighbours = new Map(legacyChosen.map((path) => [path, []]));
-    for (const edge of rawEdges) {
-      if (neighbours.has(edge.source)) neighbours.get(edge.source).push(edge.target);
-      if (neighbours.has(edge.target)) neighbours.get(edge.target).push(edge.source);
-    }
-    for (const paths of neighbours.values())
-      paths.sort((a, b) => (degree.get(b) || 0) - (degree.get(a) || 0) || a.localeCompare(b));
-    const semanticCandidatePaths = new Set(legacyChosen);
-    for (let offset = 0; semanticCandidatePaths.size < semanticCandidateLimit; offset++) {
-      let added = false;
-      for (const path of legacyChosen) {
-        const neighbour = neighbours.get(path)?.[offset];
-        if (!neighbour || semanticCandidatePaths.size >= semanticCandidateLimit) continue;
-        const previousSize = semanticCandidatePaths.size;
-        semanticCandidatePaths.add(neighbour);
-        added ||= semanticCandidatePaths.size !== previousSize;
-      }
-      if (!added) break;
-    }
-    const semanticCandidateNodes = [...semanticCandidatePaths].map((path) => allNotes.get(path)).filter(Boolean);
-    const semanticCandidateEdges = rawEdges.filter(
-      (edge) => semanticCandidatePaths.has(edge.source) && semanticCandidatePaths.has(edge.target)
-    );
-    const duplicateCounts = /* @__PURE__ */ new Map();
-    if (mergeMirrors) {
-      for (const row of notes.values()) {
-        const identity = noteIdentity(row.body);
-        if (identity) duplicateCounts.set(identity, (duplicateCounts.get(identity) || 0) + 1);
-      }
-    }
-    const totalDuplicateCount = [...duplicateCounts.values()].reduce(
-      (sum, count) => sum + Math.max(0, count - 1),
-      0
-    );
-    const model = createSemanticModel(
+    const result = buildKnowledgeGraph(
       {
-        nodes: semanticCandidateNodes.map((row) => ({
-          path: row.path,
-          title: row.title,
-          kind: row.kind,
-          scope: row.scope,
-          degree: degree.get(row.path) || 0,
-          identity: noteIdentity(row.body),
-          contentType: (() => {
-            const type = parseFrontmatter(row.body).data?.type;
-            return typeof type === "string" ? type : null;
-          })()
-        })),
-        edges: semanticCandidateEdges
+        readNotes: () => rowsOf(db.prepare("SELECT path,title,kind,scope,body FROM notes")).all(),
+        readLinks: () => rowsOf(db.prepare("SELECT source,target FROM links")).all(),
+        resolve: resolveLinkTarget
       },
-      { view, mergeMirrors }
+      { project, limit, view, mergeMirrors, revision }
     );
-    const chosen = [...model.nodes].sort((a, b) => b.degree - a.degree || a.path.localeCompare(b.path)).slice(0, limit);
-    const keep = new Set(chosen.map((node) => node.path));
-    const links = model.edges.filter(({ source, target }) => keep.has(source) && keep.has(target));
-    const relations = (model.relations || []).filter(
-      ({ source, target }) => keep.has(source) && keep.has(target)
-    );
-    const result = {
-      nodes: legacyChosen.map((path) => {
-        const row = notes.get(path);
-        const warnings = parseFrontmatter(row.body).warnings || [];
-        return {
-          path,
-          title: row.title,
-          kind: row.kind,
-          degree: legacyDegree.get(path) || 0,
-          ...warnings.length ? { warnings } : {}
-        };
-      }),
-      edges: [...legacyEdges.values()].filter(([source, target]) => legacyKeep.has(source) && legacyKeep.has(target)).map(([source, target]) => ({ source, target })),
-      totalNotes: notes.size,
-      revision,
-      semantic: {
-        nodes: chosen.map((node) => ({ ...node })),
-        edges: links,
-        totalNotes: notes.size,
-        view,
-        mergeMirrors,
-        relations,
-        duplicates: (model.duplicates || []).filter(
-          ({ canonical, duplicate }) => keep.has(canonical) || keep.has(duplicate)
-        ),
-        communities: Object.fromEntries(
-          Object.entries(model.communities || {}).filter(([path]) => keep.has(path))
-        ),
-        layout: Object.fromEntries(Object.entries(model.layout || {}).filter(([path]) => keep.has(path))),
-        health: {
-          isolated: chosen.filter((node) => node.degree === 0).length,
-          duplicates: totalDuplicateCount,
-          infrastructure: chosen.filter((node) => node.isInfrastructure).length,
-          truncated: semanticCandidatePaths.size < notes.size,
-          candidateNodes: semanticCandidatePaths.size,
-          candidateLimit: semanticCandidateLimit
-        }
-      }
-    };
     graphSnapshots.set(revision, cacheKey, result);
     return result;
   }
@@ -2317,7 +2412,9 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       const offset = Math.max(0, Math.min(1e5, Math.floor(args.offset || 0))), limit = Math.max(1, Math.min(50, Math.floor(args.limit || 20)));
       const scope = args.project || "";
       const where = "(scope='shared' OR scope=?)";
-      const total = Number(db.prepare(`SELECT count(*) n FROM jobs WHERE ${where}`).get(scope).n);
+      const total = Number(
+        rowsOf(db.prepare(`SELECT count(*) n FROM jobs WHERE ${where}`)).one(scope).n
+      );
       const items = db.prepare(`SELECT * FROM jobs WHERE ${where} ORDER BY updated DESC,key LIMIT ? OFFSET ?`).all(scope, limit, offset);
       return {
         items,
@@ -2353,7 +2450,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
         transport.send({ id, result: { closed: true } });
         transport.close();
       } catch (error) {
-        transport.send({ id, error: String(error.message) });
+        transport.send({ id, error: errorMessage(error) });
       }
       return;
     }
@@ -2367,7 +2464,7 @@ async function createKnowledgeIndexRuntime(options, files, transport) {
       const result = await task;
       transport.send({ id, result });
     } catch (error) {
-      transport.send({ id, error: String(error.message) });
+      transport.send({ id, error: errorMessage(error) });
     } finally {
       activeRequests.delete(task);
     }
