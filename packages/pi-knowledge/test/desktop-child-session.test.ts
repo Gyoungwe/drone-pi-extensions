@@ -126,7 +126,5 @@ it("a read-local child gets the read-only interface, all declared read, and no w
 
 it("the primary session keeps its full interface and write commands", async () => {
 	const primary = await register("read-local", { kind: "primary", readOnly: false });
-	expect(primary.commands).toEqual(
-		expect.arrayContaining(["knowledge-review-model", "knowledge-migrate-recovery"]),
-	);
+	expect(primary.commands).toEqual(["obsidian-review"]);
 });

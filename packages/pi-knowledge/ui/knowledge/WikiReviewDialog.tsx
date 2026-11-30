@@ -11,7 +11,6 @@ import {
 	useKnowledgeStore,
 } from "../api";
 import { useKnowledgeText } from "./copy";
-import { WikiModelReview } from "./WikiModelReview";
 import { WikiReviewContent } from "./WikiReviewContent";
 
 /** Focused Wiki apply/reject popup. Esc / 稍后 closes without rejecting. */
@@ -33,15 +32,11 @@ export function WikiReviewDialog({
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
 	const [tick, setTick] = useState(0);
-	const [reviewing, setReviewing] = useState(false);
-	const [verdict, setVerdict] = useState<string | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reload when the binding invalidates or the user retries
 	useEffect(() => {
 		let live = true;
 		setPreview(null);
 		setError(null);
-		setReviewing(false);
-		setVerdict(null);
 		setPending(true);
 		void getKnowledgeOverview({ cwd })
 			.then((overview) => {
@@ -154,37 +149,6 @@ export function WikiReviewDialog({
 									</Button>
 								</p>
 							)}
-							<WikiModelReview
-								cwd={cwd}
-								preview={preview}
-								adviceOnly
-								defaultExpanded
-								disabled={pending || blocked || reviewing}
-								onBusy={setReviewing}
-								onFailure={() => {}}
-								onComplete={async (value) => {
-									setVerdict(
-										value.applied
-											? t("modelReviewApplied")
-											: value.verdict === "approve"
-												? t("modelReviewPass")
-												: value.verdict === "reject"
-													? t("modelReviewReject")
-													: t("modelReviewHuman"),
-									);
-									if (value.applied) {
-										useKnowledgeStore.getState().invalidate();
-										useKnowledgeStore.getState().apply({
-											kind: "notice",
-											id: String(Date.now()),
-											sessionId: null,
-											severity: "info",
-											text: t("modelReviewApplied"),
-										});
-										onLater();
-									}
-								}}
-							/>
 							<p className="text-xs text-ink-dim">{t("notScience")}</p>
 						</>
 					)}
@@ -192,23 +156,18 @@ export function WikiReviewDialog({
 				<div className="shrink-0 border-t border-border px-5 py-3">
 					<div className="flex items-center justify-between gap-3">
 						<p className="min-w-0 truncate text-[11px] text-ink-faint">
-							{verdict ||
-								(queued > 0 ? t("reviewQueued").replace("{count}", String(queued)) : t("reviewLaterHint"))}
+							{queued > 0 ? t("reviewQueued").replace("{count}", String(queued)) : t("reviewLaterHint")}
 						</p>
 						<div className="flex shrink-0 gap-2">
 							<Button disabled={pending && !!preview} onClick={onLater}>
 								{t("later")}
 							</Button>
-							<Button
-								tone="danger"
-								disabled={pending || reviewing || !preview}
-								onClick={() => void decide("reject")}
-							>
+							<Button tone="danger" disabled={pending || !preview} onClick={() => void decide("reject")}>
 								{t("reject")}
 							</Button>
 							<Button
 								variant="primary"
-								disabled={pending || reviewing || !preview || blocked}
+								disabled={pending || !preview || blocked}
 								onClick={() => void decide("apply")}
 							>
 								{pending && preview ? t("applying") : t("apply")}

@@ -1,7 +1,7 @@
 {
 	"schemaVersion": 1,
 	"id": "drone-pi-knowledge",
-	"version": "0.3.1",
+	"version": "0.4.0",
 	"pi": {
 		"apiVersion": 1,
 		"minHostVersion": "1.1.0",
@@ -43,13 +43,6 @@
 			"knowledge.failure-candidates": {
 				"version": 1,
 				"operations": ["recordFailureCandidate", "queryFailureCandidates"]
-			}
-		},
-		"recordAdoptions": {
-			"drone-knowledge-recovery-v1": {
-				"legacyType": "drone-knowledge-recovery-v1",
-				"fromVersions": ["0.2.0", "0.2.1"],
-				"removeBeforeVersion": "0.4.0"
 			}
 		}
 	},

@@ -1,29 +1,5 @@
-import type { PluginNativeSession } from "@gyoungwe/plugin-api/native";
 import { result } from "../core/extension-helpers.js";
-import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.js";
 import { createKnowledgeReadModel, type KnowledgeReadOwner } from "./read-model.js";
-
-/** Desktop's migrated read-only native surface. Full research hooks remain in the CLI adapter. */
-export function createDesktopKnowledgeNativeSession(
-	owner: KnowledgeReadOwner,
-	projectFor: (context: any) => Promise<string | null>,
-	reviewModel: (args: string, context: any) => Promise<void>,
-): PluginNativeSession {
-	const controller = new AbortController();
-	const adapter = createKnowledgeNativeAdapter(owner, controller, (pi) => {
-		pi.registerCommand("knowledge-review-model", {
-			description:
-				"Review one exact Wiki proposal with explicit JSON cost/data acknowledgement; read the audit in the knowledge review UI",
-			handler: (args: string, context: any) => reviewModel(args, context),
-		});
-		registerDesktopKnowledgeNativeReadTools(pi, owner, projectFor);
-	});
-	return {
-		...adapter,
-		toolEffects: { knowledge_status: "read", knowledge_search: "read" },
-		commandEffects: { "knowledge-review-model": "write" },
-	};
-}
 
 export function registerDesktopKnowledgeNativeReadTools(
 	pi: any,

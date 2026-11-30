@@ -25,7 +25,6 @@ const preview = {
 	expired: false,
 	targetChanged: false,
 	canApply: true,
-	modelReview: null,
 	reviewToken: "t",
 	tokenExpiresAt: Date.now() + 1e6,
 	vault: "v",

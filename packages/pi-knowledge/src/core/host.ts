@@ -35,7 +35,6 @@ import { registerAnswerPublication } from "./publication.js";
 import { ingestKnowledgeSnapshot, resolveKnowledgeContext } from "./reuse.js";
 import { configureKnowledgeWorker, type KnowledgeWorkerMetadata } from "./runtime-host.js";
 import { notifyKnowledgeUi, subscribeKnowledgeUi } from "./ui-state.js";
-import { reviewWikiWithModel } from "./wiki-model-review.js";
 
 export interface KnowledgeDiscoveryNote {
 	path: string;
@@ -116,7 +115,6 @@ export interface KnowledgeHostPort {
 		pi: unknown,
 		options: { getCurrent: () => unknown; evidenceOnly: boolean },
 	) => { begin(required: boolean): unknown };
-	reviewWikiWithModel?: (input: unknown, options: unknown) => Promise<unknown>;
 	backgroundReviewer?: (options: unknown) => unknown;
 	/** Optional UI operations are exposed incrementally as the host migrates. */
 	jobs?(input: unknown): Promise<unknown>;
@@ -244,7 +242,6 @@ export const knowledgeHostLoader: KnowledgeHostLoader = {
 			notify: (text, severity, sessionId) => notifyKnowledgeUi(text, severity, sessionId ?? null),
 		},
 		registerAnswerPublication: (pi, options) => registerAnswerPublication(pi, options),
-		reviewWikiWithModel: (input, options) => reviewWikiWithModel(input, options as never),
 		backgroundReviewer: (options: unknown) => new BackgroundReviewer(options as BackgroundReviewerOptions),
 		jobs: (input) => import("./ui-service.js").then(({ knowledgeJobs }) => knowledgeJobs(input as never)),
 		maintenance: (input) =>

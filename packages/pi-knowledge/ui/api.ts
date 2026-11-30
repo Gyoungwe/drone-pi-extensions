@@ -32,7 +32,6 @@ import type {
 	KnowledgeSetupPreview,
 	KnowledgeTopicListResult,
 	SessionUiPort,
-	WikiModelReviewResult,
 	WikiReviewItem,
 	WikiReviewPreview,
 	WikiReviewResult,
@@ -276,20 +275,6 @@ export const decideKnowledgeReview = (input: {
 	token: string;
 	decision: "apply" | "reject";
 }): Promise<WikiReviewResult> => call(knowledgeRoute, "reviews.decide", input);
-
-/** Review one Wiki proposal with the model. */
-export const reviewKnowledgeWithModel = (input: {
-	cwd: string;
-	sessionId: string;
-	requestId: string;
-	token: string;
-	acknowledged: boolean;
-	autoApply: boolean;
-}): Promise<WikiModelReviewResult> => call(knowledgeRoute, "reviews.withModel", input);
-
-/** Cancel a running model review. */
-export const cancelKnowledgeModelReview = (input: { sessionId: string; requestId: string }): Promise<void> =>
-	call(knowledgeRoute, "reviews.cancelModel", input);
 
 /** Read the daily discovery state. */
 export const getDailyDiscovery = (): Promise<DailyDiscoveryState> => call(dailyRoute, "state");

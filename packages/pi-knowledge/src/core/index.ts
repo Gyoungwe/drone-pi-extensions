@@ -356,7 +356,6 @@ export {
 	subscribeKnowledgeUi,
 	updateKnowledgeFlow,
 } from "./ui-state.js";
-export { lastWikiModelReview, reviewWikiWithModel } from "./wiki-model-review.js";
 export {
 	immutableWikiProposalHash,
 	MANAGED_END,

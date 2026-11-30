@@ -1,7 +1,7 @@
 {
   "artifactSource": "ui/entry.tsx",
   "inputs": {
-    "package.json": "d689763dea3fd6dc74979c7e8894f5c2cdda2b3bf4dfcd1ef17a9d3bd2bc87e2",
+    "package.json": "b6b80a2dc29fff5cd8c03b91ddd59af0505eb467bf285712d811525cb9755904",
     "plugin.manifest.json": "3b3b905bbbd77f8a0b631ea88e95ceb8129baeef057b8b9bb68150a98324a2b8",
     "scripts/build-ui.mjs": "d0aeaee991836a55f8843365d13afeafca075103720512ea252aef7273e5e14c",
     "ui/TaskMessage.tsx": "04a967a6372771f05f0e503e8ad2fbcecf2f9ea9a0713a0a860491a53cc70ae8",

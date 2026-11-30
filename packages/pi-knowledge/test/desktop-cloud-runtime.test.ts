@@ -148,8 +148,6 @@ it("keeps the existing desktop operation key set while adding the cloud operatio
 			"binding",
 			"recordFailureCandidate",
 			"queryFailureCandidates",
-			"modelReviewInfo",
-			"modelReview",
 			"reviewHistory",
 			"undoReview",
 			"semanticSettings",

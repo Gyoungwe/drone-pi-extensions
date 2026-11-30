@@ -40,8 +40,6 @@ const ROUTES: Record<string, Record<string, string>> = {
 		jobs: "getKnowledgeJobs",
 		"reviews.list": "getKnowledgeReviews",
 		"reviews.preview": "previewKnowledgeReview",
-		"reviews.withModel": "reviewKnowledgeWithModel",
-		"reviews.cancelModel": "cancelKnowledgeModelReview",
 		"reviews.decide": "decideKnowledgeReview",
 		read: "readKnowledgeNote",
 		maintain: "maintainKnowledge",

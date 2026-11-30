@@ -37,17 +37,7 @@ export const KNOWLEDGE_SPECIALISTS = [
 		maxTokens: 12000,
 	},
 ] as const;
-/** Review is user-triggered, never a fifth automatic chat stage. */
-export const KNOWLEDGE_REVIEWER = {
-	role: "reviewer",
-	name: "knowledge-wiki-reviewer",
-	label: "Wiki 模型审核员",
-	description: "独立核对选中的候选和来源，仅返回审核意见；自动应用须由用户单独授权。",
-	permissions: ["knowledge_submit"],
-	maxTurns: 1,
-	maxTokens: 2800,
-} as const;
-export const PROTECTED_KNOWLEDGE_AGENTS = [...KNOWLEDGE_SPECIALISTS, KNOWLEDGE_REVIEWER] as const;
+export const PROTECTED_KNOWLEDGE_AGENTS = [...KNOWLEDGE_SPECIALISTS] as const;
 export type KnowledgeSpecialistRole = (typeof PROTECTED_KNOWLEDGE_AGENTS)[number]["role"];
 export type KnowledgeSpecialistMode = "automatic" | "manual" | "off";
 export interface KnowledgeSpecialistSettings {

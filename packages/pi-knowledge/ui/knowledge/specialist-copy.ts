@@ -1,5 +1,4 @@
 export const specialistZh = {
-	specialist_reviewer: "Wiki 模型审核员",
 	specialists: "知识库协作助手",
 	specialistMode: "自动调度模式",
 	specialistAuto: "按阶段自动调用",
@@ -21,7 +20,6 @@ export const specialistZh = {
 	specialistBudget: "预算",
 	specialistLastRun: "最近运行",
 	specialistNeverRun: "当前会话尚未运行",
-	specialistTriggerReview: "仅人工触发审核",
 	specialist_navigator: "知识导航员",
 	specialist_navigator_hint: "知识请求开始时读导航、找相关 Wiki 与证据；返回少量入口。",
 	specialist_evidence: "证据整理员",
@@ -36,7 +34,6 @@ export const specialistZh = {
 };
 
 export const specialistEn: Record<keyof typeof specialistZh, string> = {
-	specialist_reviewer: "Wiki reviewer",
 	specialists: "Knowledge collaborators",
 	specialistMode: "Specialist dispatch mode",
 	specialistAuto: "Automatic by stage",
@@ -59,7 +56,6 @@ export const specialistEn: Record<keyof typeof specialistZh, string> = {
 	specialistBudget: "Budget",
 	specialistLastRun: "Last run",
 	specialistNeverRun: "Not run in this session",
-	specialistTriggerReview: "Human-triggered review only",
 	specialist_navigator: "Knowledge navigator",
 	specialist_navigator_hint:
 		"Read navigation, locate relevant Wiki and evidence at the start of knowledge tasks.",

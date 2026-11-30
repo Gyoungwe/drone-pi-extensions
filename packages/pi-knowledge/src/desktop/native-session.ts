@@ -7,9 +7,7 @@ import type {
 import type { KnowledgeBinding } from "../core/config.js";
 import type { createKnowledgeSpecialistHost } from "../core/specialist-host.js";
 import { createManagedNativeSession, type KnowledgeSessionOwner } from "../extension/knowledge-extension.js";
-import { type createKnowledgeModelReviewModel, parseModelReviewCommandInput } from "./model-review.js";
 import { registerDesktopKnowledgeNativeReadTools } from "./native.js";
-import { createKnowledgeRecoveryMigration } from "./recovery-migration.js";
 import { createManagedKnowledgeSessionPorts } from "./session-ports.js";
 import { createBrokerKnowledgeSpecialist } from "./specialist-model.js";
 
@@ -17,7 +15,6 @@ interface KnowledgeNativeSessionOptions {
 	context: PluginRuntimeFactoryContext;
 	owner: KnowledgeSessionOwner;
 	specialists: ReturnType<typeof createKnowledgeSpecialistHost>;
-	modelReviews: ReturnType<typeof createKnowledgeModelReviewModel>;
 	readKnowledgeBinding: () => Promise<KnowledgeBinding | null>;
 	projectFor: (capabilities: PluginRuntimeCapabilities, workspace: string | null) => Promise<string | null>;
 }
@@ -70,7 +67,7 @@ export function createKnowledgeNativeSessionFactory(options: KnowledgeNativeSess
 		};
 
 		if (facts?.kind === "child") return createChildSession(options, composition, facts);
-		return createPrimarySession(options, composition, sessionPorts);
+		return createPrimarySession(options, composition);
 	};
 }
 
@@ -105,11 +102,8 @@ function createChildSession(
 function createPrimarySession(
 	options: KnowledgeNativeSessionOptions,
 	composition: ManagedSessionComposition,
-	sessionPorts: ReturnType<typeof createManagedKnowledgeSessionPorts>,
 ): PluginNativeSession {
 	const { context, owner, specialists } = options;
-	const { config } = owner;
-	const migrateRecovery = createKnowledgeRecoveryMigration(context.capabilities, config);
 	const native = createManagedNativeSession(owner, composition);
 	let unregister: (() => void) | undefined;
 	return {
@@ -122,9 +116,7 @@ function createPrimarySession(
 			tool_result: "read",
 		},
 		commandEffects: {
-			"knowledge-review-model": "write",
 			"obsidian-review": "write",
-			"knowledge-migrate-recovery": "write",
 		},
 		async extension(pi) {
 			await native.extension(pi);
@@ -134,52 +126,10 @@ function createPrimarySession(
 					createBrokerKnowledgeSpecialist(context.capabilities),
 				);
 			});
-
-			registerNativeCommands(pi, options, native, migrateRecovery, sessionPorts);
 		},
 		async dispose() {
 			unregister?.();
 			await native.dispose();
 		},
 	};
-}
-
-function registerNativeCommands(
-	pi: Parameters<PluginNativeSession["extension"]>[0],
-	{ context, owner, modelReviews, projectFor }: KnowledgeNativeSessionOptions,
-	native: ReturnType<typeof createManagedNativeSession>,
-	migrateRecovery: ReturnType<typeof createKnowledgeRecoveryMigration>,
-	sessionPorts: ReturnType<typeof createManagedKnowledgeSessionPorts>,
-): void {
-	pi.registerCommand("knowledge-migrate-recovery", {
-		description:
-			"Explicitly import an authorized 0.2.0/0.2.1 historical read-window checkpoint; no current proof is restored",
-		async handler(args, caller) {
-			if (args.trim()) throw new Error("Checkpoint migration accepts no scope or target arguments");
-			const result = await migrateRecovery(caller);
-			await sessionPorts.ports.notify(JSON.stringify(result), caller);
-		},
-	});
-	pi.registerCommand("knowledge-review-model", {
-		description:
-			"Review one exact Wiki proposal with explicit JSON cost/data acknowledgement; read the audit in the knowledge review UI",
-		async handler(args, caller) {
-			const input = parseModelReviewCommandInput(args);
-			const scope = (await context.capabilities.call(
-				"caller.scope",
-				null,
-			)) as import("@gyoungwe/plugin-api/runtime").PluginRuntimeScope;
-			if (scope.kind !== "session" || scope.sessionId !== caller.sessionManager.getSessionId())
-				throw new Error("Model review command requires its originating live session");
-			const binding = await owner.config.readKnowledgeBinding({ fresh: true });
-			if (!binding) throw new Error("No application knowledge Vault is bound");
-			const signal = caller.signal ? AbortSignal.any([native.signal, caller.signal]) : native.signal;
-			await modelReviews.review(
-				{ ...input, revision: binding.revision },
-				() => projectFor(context.capabilities, scope.workspaceDirectory),
-				{ scope, signal, capabilities: context.capabilities },
-			);
-			context.events.changed();
-		},
-	});
 }

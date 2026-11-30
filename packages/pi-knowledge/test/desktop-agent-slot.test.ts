@@ -2,7 +2,6 @@ import type { PluginRuntimeCapabilities } from "@gyoungwe/plugin-api/runtime";
 import { Type } from "typebox";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBrokerKnowledgeSpecialist } from "../src/desktop/specialist-model.js";
-import { verdictFixture } from "./helpers/model-review-verdict-fixture.js";
 import { answer, deferred, reply, selection } from "./helpers/specialist-model-fixture.js";
 
 const closers: (() => Promise<void>)[] = [];
@@ -39,18 +38,7 @@ function recordingPort(delegate: PluginRuntimeCapabilities["call"]) {
 	};
 }
 
-async function fixture(kind: "specialist" | "model review") {
-	if (kind === "model review") {
-		const review = await verdictFixture();
-		closers.push(review.dispose);
-		const port = recordingPort(review.caller.capabilities.call);
-		review.caller.capabilities.call = port.call;
-		return {
-			port,
-			run: (signal: AbortSignal) => review.review(review.input, signal),
-			info: review.info,
-		};
-	}
+async function fixture() {
 	const step = vi
 		.fn()
 		.mockResolvedValueOnce(reply("knowledge_read", { path: "synthetic.md" }))
@@ -82,7 +70,6 @@ async function fixture(kind: "specialist" | "model review") {
 				check: async () => undefined,
 				progress: () => undefined,
 			}),
-		info: async () => undefined,
 	};
 }
 
@@ -101,21 +88,13 @@ function expectReleased(port: ReturnType<typeof recordingPort>) {
 	expect(names.at(-1)).toBe("agent.slot.release");
 }
 
-it.each(["specialist", "model review"] as const)(
-	"%s holds exactly one lease across the entire successful run",
-	async (kind) => {
-		const f = await fixture(kind);
-		const result = await f.run(new AbortController().signal);
-		expectReleased(f.port);
-		if (kind === "specialist") {
-			expect(result).toMatchObject({ data: answer });
-			expect(f.port.work).toHaveBeenCalledTimes(2);
-		} else {
-			expect(result).toMatchObject({ verdict: "approve", applied: true });
-			expect(f.port.call.mock.calls.map(([name]) => name)).toContain("files.writeText");
-		}
-	},
-);
+it("specialist holds exactly one lease across the entire successful run", async () => {
+	const f = await fixture();
+	const result = await f.run(new AbortController().signal);
+	expectReleased(f.port);
+	expect(result).toMatchObject({ data: answer });
+	expect(f.port.work).toHaveBeenCalledTimes(2);
+});
 
 function untilAborted(signal?: AbortSignal): Promise<never> {
 	if (!signal) throw new Error("Expected a cancellable capability call");
@@ -124,90 +103,51 @@ function untilAborted(signal?: AbortSignal): Promise<never> {
 	});
 }
 
-it.each(["specialist", "model review"] as const)(
-	"%s releases its lease and preserves the original model failure",
-	async (kind) => {
-		const f = await fixture(kind);
-		const failure = new Error("Synthetic model failure");
-		f.port.work.mockRejectedValueOnce(failure);
-		await expect(f.run(new AbortController().signal)).rejects.toBe(failure);
-		expectReleased(f.port);
-	},
-);
-
-it.each(["specialist", "model review"] as const)(
-	"%s releases its lease after caller abort and surfaces the original AbortError",
-	async (kind) => {
-		const f = await fixture(kind);
-		const controller = new AbortController();
-		f.port.work.mockImplementationOnce((_name, _input, signal) => untilAborted(signal));
-		const result = f.run(controller.signal);
-		const aborted = expect(result).rejects.toMatchObject({ name: "AbortError" });
-		await f.port.working.promise;
-		controller.abort();
-		await expect(result).rejects.toBe(controller.signal.reason);
-		await aborted;
-		expect(controller.signal.reason).toMatchObject({ name: "AbortError" });
-		expectReleased(f.port);
-	},
-);
-
-it.each(["specialist", "model review"] as const)(
-	"%s makes no model call until its pending lease is granted",
-	async (kind) => {
-		const f = await fixture(kind);
-		const grant = deferred<{ lease: string }>();
-		f.port.acquire.mockImplementationOnce(() => grant.promise);
-		const result = f.run(new AbortController().signal);
-		await f.port.acquiring.promise;
-		expect(f.port.modelCalls()).toEqual([]);
-		grant.resolve({ lease: f.port.lease });
-		await result;
-		expectReleased(f.port);
-	},
-);
-
-it.each(["specialist", "model review"] as const)(
-	"%s aborts pending acquisition without any model call or unowned release",
-	async (kind) => {
-		const f = await fixture(kind);
-		const controller = new AbortController();
-		f.port.acquire.mockImplementationOnce(untilAborted);
-		const result = f.run(controller.signal);
-		const aborted = expect(result).rejects.toMatchObject({ name: "AbortError" });
-		await f.port.acquiring.promise;
-		controller.abort();
-		await aborted;
-		await expect(result).rejects.toBe(controller.signal.reason);
-		expect(f.port.modelCalls()).toEqual([]);
-		expect(f.port.call.mock.calls.filter(([name]) => name === "agent.slot.acquire")).toHaveLength(1);
-		expect(f.port.call.mock.calls.filter(([name]) => name === "agent.slot.release")).toEqual([]);
-	},
-);
-
-it("model review info never acquires a slot", async () => {
-	const f = await fixture("model review");
-	await f.info();
-	const names = f.port.call.mock.calls.map(([name]) => name);
-	expect(names).toContain("model.selection");
-	expect(names.filter((name) => name.startsWith("agent.slot."))).toEqual([]);
+it("specialist releases its lease and preserves the original model failure", async () => {
+	const f = await fixture();
+	const failure = new Error("Synthetic model failure");
+	f.port.work.mockRejectedValueOnce(failure);
+	await expect(f.run(new AbortController().signal)).rejects.toBe(failure);
+	expectReleased(f.port);
 });
 
-it("model review's 120 second deadline includes waiting for a slot", async () => {
-	vi.useFakeTimers();
-	try {
-		const f = await fixture("model review");
-		f.port.acquire.mockImplementationOnce(untilAborted);
-		const result = f.run(new AbortController().signal);
-		const aborted = expect(result).rejects.toMatchObject({ name: "AbortError" });
-		await f.port.acquiring.promise;
-		await vi.advanceTimersByTimeAsync(119_999);
-		expect(f.port.acquire.mock.calls[0][0]?.aborted).toBe(false);
-		await vi.advanceTimersByTimeAsync(1);
-		await aborted;
-		expect(f.port.modelCalls()).toEqual([]);
-		expect(vi.getTimerCount()).toBe(0);
-	} finally {
-		vi.useRealTimers();
-	}
+it("specialist releases its lease after caller abort and surfaces the original AbortError", async () => {
+	const f = await fixture();
+	const controller = new AbortController();
+	f.port.work.mockImplementationOnce((_name, _input, signal) => untilAborted(signal));
+	const result = f.run(controller.signal);
+	const aborted = expect(result).rejects.toMatchObject({ name: "AbortError" });
+	await f.port.working.promise;
+	controller.abort();
+	await expect(result).rejects.toBe(controller.signal.reason);
+	await aborted;
+	expect(controller.signal.reason).toMatchObject({ name: "AbortError" });
+	expectReleased(f.port);
+});
+
+it("specialist makes no model call until its pending lease is granted", async () => {
+	const f = await fixture();
+	const grant = deferred<{ lease: string }>();
+	f.port.acquire.mockImplementationOnce(() => grant.promise);
+	const result = f.run(new AbortController().signal);
+	await f.port.acquiring.promise;
+	expect(f.port.modelCalls()).toEqual([]);
+	grant.resolve({ lease: f.port.lease });
+	await result;
+	expectReleased(f.port);
+});
+
+it("specialist aborts pending acquisition without any model call or unowned release", async () => {
+	const f = await fixture();
+	const controller = new AbortController();
+	f.port.acquire.mockImplementationOnce(untilAborted);
+	const result = f.run(controller.signal);
+	const aborted = expect(result).rejects.toMatchObject({ name: "AbortError" });
+	await f.port.acquiring.promise;
+	controller.abort();
+	await aborted;
+	await expect(result).rejects.toBe(controller.signal.reason);
+	expect(f.port.modelCalls()).toEqual([]);
+	expect(f.port.call.mock.calls.filter(([name]) => name === "agent.slot.acquire")).toHaveLength(1);
+	expect(f.port.call.mock.calls.filter(([name]) => name === "agent.slot.release")).toEqual([]);
 });

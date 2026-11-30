@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Compile } from "typebox/compile";
 import { afterEach, expect, it } from "vitest";
 import type { KnowledgeDepositMode } from "../src/core/config.js";
 import { createKnowledgeConfigApi } from "../src/core/config.js";
@@ -9,6 +10,7 @@ import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { immutableWikiProposalHash } from "../src/core/wiki-policy.js";
 import { createKnowledgeWikiReview } from "../src/core/wiki-review.js";
 import { createLocalWikiReviewPorts } from "../src/core/wiki-review-node.js";
+import { reviewHistoryResultSchema } from "../src/desktop/contract.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -229,11 +231,59 @@ it("preserves the persisted review record shape and fails visibly for corrupt hi
 		...f.proposal,
 		status: "applied",
 		reviewMethod: "human",
-		modelReview: null,
 		humanReviewed: true,
 		scientificallyVerified: false,
 	});
+	expect(record).not.toHaveProperty("modelReview");
 	expect(typeof record.reviewedAt).toBe("number");
 	await writeFile(path, "{");
 	await expect(f.wiki.wikiHistory(f.service, "alpha")).rejects.toThrow(SyntaxError);
+});
+
+// The removed Wiki model reviewer applied candidates as actor "model" and left audit files beside
+// the review records. Those records stay readable and undoable; nothing reads or removes the audits.
+it("lists and undoes a legacy model-applied record without touching its leftover audits", async () => {
+	const f = await fixture();
+	const { id, afterHash, path } = f.proposal;
+	const base = `${f.binding.vaultId}/wiki-review`;
+	const audit = { auditId: randomUUID(), proposalId: id, verdict: "approve", applied: true };
+	const legacy = {
+		...f.proposal,
+		status: "applied",
+		reviewedAt: Date.now(),
+		reviewMethod: "model",
+		modelReview: { actor: "model", auditId: audit.auditId, verdict: "approve" },
+		humanReviewed: false,
+		scientificallyVerified: false,
+	};
+	await f.io.state.write(`${base}/reviewed/${id}.json`, legacy, null);
+	const pending = await f.io.state.read(`${base}/pending/${id}.json`);
+	if (!pending) throw new Error("Fixture proposal is missing");
+	await f.io.state.remove(`${base}/pending/${id}.json`, pending.version);
+	await f.io.state.write(`${base}/model-audits/${audit.auditId}.json`, audit, null);
+	await f.io.state.write(`${base}/model-audits/${id}.latest.json`, { auditId: audit.auditId }, null);
+	await writeFile(join(f.vault, path), f.proposal.after);
+
+	const items = await f.wiki.wikiHistory(f.service, "alpha");
+	expect(items).toEqual([{ id, path, afterHash, reviewedAt: legacy.reviewedAt, reviewMethod: "model" }]);
+	expect(
+		Compile(reviewHistoryResultSchema).Check({
+			bindingRevision: f.binding.revision,
+			project: "alpha",
+			items,
+		}),
+	).toBe(true);
+	expect((await f.wiki.listWikiProposals(f.service, "alpha")).items).toEqual([]);
+	await expect(f.wiki.undoWikiUpdate(f.service, "alpha", id, afterHash)).resolves.toEqual({
+		status: "reverted",
+		path,
+	});
+	await expect(readFile(join(f.vault, path), "utf8")).rejects.toHaveProperty("code", "ENOENT");
+	expect((await f.io.state.read(`${base}/reviewed/${id}.json`))?.value).toMatchObject({
+		status: "reverted",
+		reviewMethod: "human",
+	});
+	expect(await f.wiki.wikiHistory(f.service, "alpha")).toEqual([]);
+	expect((await f.io.state.read(`${base}/model-audits/${audit.auditId}.json`))?.value).toEqual(audit);
+	expect(f.requests).toEqual(["changed"]);
 });

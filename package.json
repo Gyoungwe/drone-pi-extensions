@@ -43,7 +43,7 @@
 		"@earendil-works/pi-coding-agent": "1.1.0",
 		"@gyoungwe/pi-core": "0.3.0",
 		"@gyoungwe/pi-research": "0.4.1",
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v2.1.0/gyoungwe-plugin-api-2.1.0.tgz",
+		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz",
 		"@tailwindcss/cli": "^4.3.3",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/react": "^16.3.3",
@@ -62,7 +62,7 @@
 		"vitest": "^3.2.0",
 		"yaml": "2.9.0"
 	},
-	"dronePluginApiSha256": "70da7311836055fbaa9209646a0b4b546e1837d9fb76bb663cba4207eaa6524f",
+	"dronePluginApiSha256": "dea2aff303da98ee8c5880480d24495a39a33048ecdf42d69c26eac4f96972c7",
 	"overrides": {
 		"@earendil-works/chord": "1.1.0",
 		"@earendil-works/pi-agent-core": "1.1.0",

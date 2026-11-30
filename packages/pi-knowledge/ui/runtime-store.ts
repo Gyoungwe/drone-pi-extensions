@@ -8,10 +8,6 @@ import type {
 	KnowledgeJobsResult,
 	KnowledgeLinksInput,
 	KnowledgeLinksResult,
-	KnowledgeModelReviewInfo,
-	KnowledgeModelReviewInfoInput,
-	KnowledgeModelReviewInput,
-	KnowledgeModelReviewResult,
 	KnowledgeOverview,
 	KnowledgePreviewReviewInput,
 	KnowledgePreviewReviewResult,
@@ -153,15 +149,13 @@ export function createKnowledgeRuntimeStore(client: PluginUiRuntimeClient) {
 			throw new Error("Knowledge observation was superseded");
 		return result;
 	}
-	async function mutate<T>(operation: string, input: object, signal?: AbortSignal): Promise<T> {
+	async function mutate<T>(operation: string, input: object): Promise<T> {
 		if (!connected) throw new Error("Knowledge caller is disconnected");
 		const binding = state.overview?.binding;
 		if (!binding) throw new Error("Knowledge writing requires a bound Vault");
 		const owner = generation;
 		const request = { ...input, revision: binding.revision };
-		const result = (await (signal
-			? client.invoke(operation, request, signal)
-			: client.invoke(operation, request))) as T;
+		const result = (await client.invoke(operation, request)) as T;
 		// A successful write invalidates reads before its receipt arrives. Retain that
 		// receipt for this caller, while rejecting a replaced caller or binding.
 		if (
@@ -252,10 +246,6 @@ export function createKnowledgeRuntimeStore(client: PluginUiRuntimeClient) {
 		applyReview: (input: Omit<KnowledgeApplyReviewInput, "revision">) =>
 			mutate<KnowledgeApplyReviewResult>("applyReview", input),
 		reviewHistory: () => read<KnowledgeReviewHistoryResult>("reviewHistory", {}),
-		modelReviewInfo: (input: Omit<KnowledgeModelReviewInfoInput, "revision">) =>
-			read<KnowledgeModelReviewInfo>("modelReviewInfo", input),
-		modelReview: (input: Omit<KnowledgeModelReviewInput, "revision">, signal: AbortSignal) =>
-			mutate<KnowledgeModelReviewResult>("modelReview", input, signal),
 		undoReview: (input: Omit<KnowledgeUndoReviewInput, "revision">) =>
 			mutate<KnowledgeUndoReviewResult>("undoReview", input),
 		recentByCategory: () => read<KnowledgeRecentByCategoryResult>("recentByCategory", { limit: 8 }),

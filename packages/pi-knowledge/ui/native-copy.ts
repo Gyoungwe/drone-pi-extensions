@@ -1,18 +1,6 @@
 import { useLanguage } from "./runtime-api";
 
 export const zh = {
-	modelReview: "独立模型审核",
-	modelReviewConsent: "同意将当前候选与显示的来源范围发送给所选模型，并承担可能产生的费用。",
-	modelReviewAutoApply: "仅在此候选全部检查通过后，允许应用这次修改。",
-	modelReviewRun: "开始审核",
-	modelReviewCancel: "取消审核",
-	modelReviewRunning: "正在审核…",
-	modelReviewUnknown: "未知",
-	modelReviewCost: "费用",
-	modelReviewInput: "输入 token",
-	modelReviewOutput: "输出 token",
-	modelReviewNotVerified: "模型意见不等于人工审核或科学认证。",
-
 	title: "知识库",
 	settings: "设置",
 	reviews: "待审候选",
@@ -120,19 +108,6 @@ export const zh = {
 	readOnly: "搜索片段仅供浏览，不代表当前会话已读取原文或完成证据核验。",
 };
 export const en: Record<keyof typeof zh, string> = {
-	modelReview: "Independent model review",
-	modelReviewConsent:
-		"I approve sending this candidate and its displayed source ranges to the selected model, and any resulting charges.",
-	modelReviewAutoApply: "Allow this exact change to be applied only after every check passes.",
-	modelReviewRun: "Start review",
-	modelReviewCancel: "Cancel review",
-	modelReviewRunning: "Reviewing…",
-	modelReviewUnknown: "Unknown",
-	modelReviewCost: "Cost",
-	modelReviewInput: "Input tokens",
-	modelReviewOutput: "Output tokens",
-	modelReviewNotVerified: "Model agreement is neither human review nor scientific verification.",
-
 	title: "Knowledge",
 	settings: "Settings",
 	reviews: "Review candidates",

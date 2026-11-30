@@ -20,9 +20,6 @@ export type WikiStageInput = {
 export interface WikiReviewAuthority {
 	actor: string;
 	authority?: symbol;
-	auditId?: unknown;
-	verdict?: unknown;
-	checkCurrent?: () => Promise<unknown>;
 }
 export const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code; // fs-style rejections
 export const errorMessage = (error: unknown) => (error as Error).message; // read as before for every thrown value
@@ -49,12 +46,10 @@ export function requireTicketProject(project: string | null | undefined): assert
 }
 export function checkReviewAuthority(review: WikiReviewAuthority, automaticAuthority: symbol) {
 	if (
-		!["human", "model", "automatic"].includes(review.actor) ||
-		(review.actor === "automatic" && review.authority !== automaticAuthority) ||
-		(review.actor === "model" &&
-			(!review.auditId || review.verdict !== "approve" || typeof review.checkCurrent !== "function"))
+		!["human", "automatic"].includes(review.actor) ||
+		(review.actor === "automatic" && review.authority !== automaticAuthority)
 	)
-		throw new Error("Invalid model-review authority");
+		throw new Error("Invalid review authority");
 }
 export async function verifyProposalSources(
 	currentNote: (service: BoundService, path: string) => Promise<{ hash: string } | null>,

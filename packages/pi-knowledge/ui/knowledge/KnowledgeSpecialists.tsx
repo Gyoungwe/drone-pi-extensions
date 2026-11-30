@@ -86,13 +86,11 @@ export function KnowledgeSpecialists({
 						: SUBAGENT_THINKING_LEVELS;
 					const last = [...runs].reverse().find((run) => run.role === agent.role);
 					const trigger =
-						agent.role === "reviewer"
-							? t("specialistTriggerReview")
-							: settings?.mode === "automatic"
-								? t("specialistAuto")
-								: settings?.mode === "manual"
-									? t("specialistManual")
-									: t("specialistOff");
+						settings?.mode === "automatic"
+							? t("specialistAuto")
+							: settings?.mode === "manual"
+								? t("specialistManual")
+								: t("specialistOff");
 					return (
 						<article key={agent.name} className="rounded-xl border border-border bg-hover/30 p-3">
 							<div className="flex items-start justify-between gap-2">
@@ -105,7 +103,7 @@ export function KnowledgeSpecialists({
 								</span>
 							</div>
 							<p className="mt-1 text-xs leading-relaxed text-ink-dim">
-								{agent.role === "reviewer" ? agent.description : t(`specialist_${agent.role}_hint`)}
+								{t(`specialist_${agent.role}_hint`)}
 							</p>
 							<div className="mt-2 grid gap-2 sm:grid-cols-2">
 								<label className="text-[11px] text-ink-faint">
