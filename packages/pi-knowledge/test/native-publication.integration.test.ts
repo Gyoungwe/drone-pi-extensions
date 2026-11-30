@@ -184,7 +184,7 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 			observer.projectKnowledgeEvent({
 				type: "message_end",
 				message: untrustedProofCopy,
-			}).message.content,
+			})?.message?.content,
 		).not.toContainEqual(expect.objectContaining({ type: "toolCall" }));
 		expect(observer.projectKnowledgeSnapshot([structuredClone(toolMessage)])[0].content).not.toContainEqual(
 			expect.objectContaining({ type: "toolCall" }),

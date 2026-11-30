@@ -33,7 +33,7 @@ export function createKnowledgeReviewContext(
 	async function bound<T>(
 		revision: number,
 		project: string | null,
-		operation: (service: ReviewService) => Promise<T>,
+		operation: (service: ReviewService, project: string) => Promise<T>,
 	): Promise<T> {
 		return owner.run(async () => {
 			const binding = await owner.config.readKnowledgeBinding({ fresh: true });
@@ -41,6 +41,8 @@ export function createKnowledgeReviewContext(
 			if (binding.revision !== revision)
 				throw new Error("Knowledge binding changed; refresh before reviewing");
 			if (project === null) throw new Error("Select a project session to review Wiki proposals");
+			const scopedProject = project; // narrowed by the check above; closures below cannot see it
+
 			const service = {
 				binding,
 				async request(operation: string, input?: object) {
@@ -48,7 +50,7 @@ export function createKnowledgeReviewContext(
 					return index.request(operation, input);
 				},
 			};
-			return owner.config.withKnowledgeBinding(binding, () => operation(service));
+			return owner.config.withKnowledgeBinding(binding, () => operation(service, scopedProject));
 		});
 	}
 	function requireWrite(files = false) {
@@ -101,8 +103,8 @@ export function createKnowledgeReviewModel(
 			input: KnowledgePreviewReviewInput,
 			project: string | null,
 		): Promise<KnowledgePreviewReviewResult> {
-			return bound(input.revision, project, async (service) => {
-				const preview = await owner.wiki.previewWikiProposal(service, input.id, project);
+			return bound(input.revision, project, async (service, scopedProject) => {
+				const preview = await owner.wiki.previewWikiProposal(service, input.id, scopedProject);
 				if (preview.proposalHash !== input.expectedProposalHash)
 					throw new Error("Wiki proposal changed; refresh before previewing");
 				return { ...preview, bindingRevision: service.binding.revision };
@@ -113,11 +115,11 @@ export function createKnowledgeReviewModel(
 			project: string | null,
 		): Promise<KnowledgeRejectReviewResult> {
 			requireWrite();
-			return bound(input.revision, project, async (service) => {
+			return bound(input.revision, project, async (service, scopedProject) => {
 				const result = await owner.wiki.decideWikiProposal(
 					service,
 					input.id,
-					project,
+					scopedProject,
 					input.expectedProposalHash,
 					"reject",
 				);
@@ -131,11 +133,11 @@ export function createKnowledgeReviewModel(
 			project: string | null,
 		): Promise<KnowledgeApplyReviewResult> {
 			requireWrite(true);
-			return bound(input.revision, project, async (service) => {
+			return bound(input.revision, project, async (service, scopedProject) => {
 				const result = await owner.wiki.decideWikiProposal(
 					service,
 					input.id,
-					project,
+					scopedProject,
 					input.expectedProposalHash,
 					"apply",
 				);
@@ -169,16 +171,16 @@ export function createKnowledgeReviewModel(
 			input: KnowledgeReviewHistoryInput,
 			project: string | null,
 		): Promise<KnowledgeReviewHistoryResult> {
-			return bound(input.revision, project, async (service) => ({
+			return bound(input.revision, project, async (service, scopedProject) => ({
 				bindingRevision: service.binding.revision,
-				project: project!,
-				items: await owner.wiki.wikiHistory(service, project),
+				project: scopedProject,
+				items: await owner.wiki.wikiHistory(service, scopedProject),
 			}));
 		},
 		undoReview(input: KnowledgeUndoReviewInput, project: string | null): Promise<KnowledgeUndoReviewResult> {
 			requireWrite(true);
-			return bound(input.revision, project, (service) =>
-				owner.wiki.undoWikiUpdate(service, project, input.id, input.expectedHash),
+			return bound(input.revision, project, (service, scopedProject) =>
+				owner.wiki.undoWikiUpdate(service, scopedProject, input.id, input.expectedHash),
 			);
 		},
 	};

@@ -125,6 +125,7 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 		await expect(bService.check(bTicket.ticket, root)).resolves.toBeDefined();
 		const lastA = a.runtime.session.messages.filter((message) => message.role === "assistant").at(-1);
 		expect(lastA).toBeDefined();
+		if (!lastA) throw new Error("expected the session's last assistant message");
 		expect(adapters[0].publication.projectKnowledgeSnapshot([lastA])[0]).toBe(lastA);
 		expect(adapters[1].publication.projectKnowledgeSnapshot([lastA])[0]).not.toBe(lastA);
 		await a.runtime.dispose();

@@ -81,7 +81,7 @@ export function createCategoryCountCache() {
 	function scan(
 		revision: number,
 		load: () => readonly CountableNote[],
-		project: string | undefined,
+		project: string | null | undefined,
 	): { counts: KnowledgeCategoryCounts; notes: CategorizedNote[] } {
 		const scope = project === undefined ? "*" : project;
 		const cachedCounts = counts.get(revision, scope);
@@ -113,7 +113,7 @@ export function createCategoryCountCache() {
 	function categoryCounts(
 		revision: number,
 		load: () => readonly CountableNote[],
-		project: string | undefined,
+		project: string | null | undefined,
 	): KnowledgeCategoryCounts {
 		return { ...scan(revision, load, project).counts };
 	}
@@ -127,7 +127,7 @@ export function createCategoryCountCache() {
 	function categorizedNotes(
 		revision: number,
 		load: () => readonly CountableNote[],
-		project: string | undefined,
+		project: string | null | undefined,
 	): CategorizedNote[] {
 		return scan(revision, load, project).notes;
 	}

@@ -2,12 +2,25 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import type { KnowledgeClaim } from "../src/core/claim-conflicts.js";
+import type { KnowledgeBinding } from "../src/core/config.js";
 import { createTopicMemory } from "../src/core/topic-memory.js";
+
+const binding: KnowledgeBinding = {
+	version: 1,
+	vault: "/unused-vault",
+	vaultId: "a".repeat(24),
+	revision: 1,
+	profile: "project",
+	depositMode: "verified",
+	subagentPolicy: "none",
+	updatedAt: "2026-11-29T00:00:00.000Z",
+};
 
 it("keeps incomparable observations unresolved across reopening instead of using summary similarity", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "topic-science-"));
-	const options = { binding: { vaultId: "a".repeat(24) }, project: "science", directory };
-	const previous = {
+	const options = { binding, project: "science", directory };
+	const previous: KnowledgeClaim = {
 		claim: "X increases expression",
 		subject: "X",
 		predicate: "expression",
@@ -28,7 +41,7 @@ it("keeps incomparable observations unresolved across reopening instead of using
 			{ topicId: "expression", title: "Expression", summary: "One short phrase", claims: [previous] },
 			undefined,
 		);
-		const incoming = {
+		const incoming: KnowledgeClaim = {
 			...previous,
 			claim: "X decreases expression",
 			value: "decreases expression",

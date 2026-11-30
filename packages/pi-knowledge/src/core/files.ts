@@ -73,7 +73,7 @@ export function noteScope(path: string): string {
 	return path.startsWith("Projects/") && parts.length > 2 ? (parts[1] ?? "shared") : "shared";
 }
 
-export function canRead(path: string, project: string): boolean {
+export function canRead(path: string, project: string | null): boolean {
 	const scope = noteScope(path);
 	return scope === "shared" || scope === project;
 }

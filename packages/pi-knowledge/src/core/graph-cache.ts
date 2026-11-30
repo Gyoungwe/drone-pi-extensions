@@ -6,14 +6,14 @@
  * all view/limit combinations without retaining old Vault data.
  */
 export interface RevisionCache<T> {
-	get(revision: number, key: string): T | undefined;
-	set(revision: number, key: string, value: T): void;
+	get(revision: number, key: string | null): T | undefined;
+	set(revision: number, key: string | null, value: T): void;
 	clear(): void;
 }
 
 export function createRevisionCache<T>(): RevisionCache<T> {
 	let activeRevision: number | null = null;
-	const values = new Map<string, T>();
+	const values = new Map<string | null, T>();
 
 	const align = (revision: number) => {
 		if (activeRevision === revision) return;

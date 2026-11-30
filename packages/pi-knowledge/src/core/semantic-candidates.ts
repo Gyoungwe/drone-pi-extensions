@@ -20,7 +20,7 @@ const ORDER_BATCH = `ORDER BY ${CHUNK_KEY} LIMIT ?`;
 interface CandidateArgs {
 	vector?: unknown;
 	fingerprint?: unknown;
-	project?: string;
+	project?: string | null;
 	limit?: number;
 	minSimilarity?: unknown;
 }
