@@ -26,7 +26,7 @@ Desktop runtime modules:
 
 - `src/desktop/runtime.ts` composes the shared services and runtime entry.
 - `src/desktop/review-operations.ts` registers review and settings operations.
-- `src/desktop/native-session.ts` constructs managed native sessions.
+- `src/desktop/native-session.ts` constructs managed native sessions. A host child session (`drone.nativeChildSessions: "read-only"`) gets only the read tools, including `research_wiki_review_status`, which lists or previews staged Wiki updates and cannot approve or publish them.
 
 ### Cloud (WebDAV)
 

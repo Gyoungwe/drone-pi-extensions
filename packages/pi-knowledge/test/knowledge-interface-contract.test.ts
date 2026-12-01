@@ -122,7 +122,7 @@ it("registers the writable interface in the pre-split order", async () => {
 	]);
 });
 
-it("registers only read tools and no acceptance verifier for a read-only session", async () => {
+it("registers only read tools, the Wiki review status included, and no acceptance verifier for a read-only session", async () => {
 	const { pi, calls } = recordingPi();
 	const session = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(pi, {
 		readOnly: true,
@@ -136,6 +136,8 @@ it("registers only read tools and no acceptance verifier for a read-only session
 		...PUBLICATION,
 		...OBSERVERS,
 		...READ_TOOLS,
+		// Only reads storage and the Vault, so a read-only session lists staged Wiki updates too.
+		"tool:research_wiki_review_status",
 		...LIFECYCLE,
 	]);
 });

@@ -21,7 +21,7 @@ import {
 } from "./knowledge-interface-session.js";
 import { LOCAL_FIRST_GUIDANCE, resolveKnowledgeInterfaceApi } from "./knowledge-interface-shared.js";
 import { registerTopicWriteTools } from "./knowledge-interface-topic-tools.js";
-import { registerWikiTools } from "./knowledge-interface-wiki-tools.js";
+import { registerWikiReviewStatusTool, registerWikiTools } from "./knowledge-interface-wiki-tools.js";
 
 /** The slice of a host hook/tool context the session ports read; hosts pass their full context. */
 export interface KnowledgeSessionContext {
@@ -107,7 +107,7 @@ function createKnowledgeInterfaceApi(
 			registerTopicWriteTools(session);
 			registerWikiTools(session);
 			registerReviewCommand(session);
-		}
+		} else registerWikiReviewStatusTool(session);
 		return sessionHandle(session, registerLifecycleHooks(session));
 	}
 	return {

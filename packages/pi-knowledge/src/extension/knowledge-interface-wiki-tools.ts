@@ -247,10 +247,15 @@ function wikiReviewStatusTool(s: Session) {
 	};
 }
 
-/** Delegation, explainer archive and Wiki proposal tools; registered only for writable sessions. */
+/** Delegation, explainer archive and Wiki proposal tools plus the review status; registered for writable sessions. */
 export function registerWikiTools(s: Session) {
 	s.api.registerTool(s.pi, delegateTool(s));
 	s.api.registerTool(s.pi, archiveExplainerTool(s));
 	s.api.registerTool(s.pi, proposeWikiTool(s));
+	registerWikiReviewStatusTool(s);
+}
+
+/** Lists or previews staged Wiki updates from storage and the Vault; it never writes, so read-only sessions get it too. */
+export function registerWikiReviewStatusTool(s: Session) {
 	s.api.registerTool(s.pi, wikiReviewStatusTool(s));
 }

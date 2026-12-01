@@ -35,6 +35,7 @@ const CHILD_READ_TOOLS = [
 	"research_search_knowledge",
 	"research_task_status",
 	"research_topics",
+	"research_wiki_review_status",
 ] as const;
 
 /** Every hook the read-only knowledge interface registers in a child session. */
