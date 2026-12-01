@@ -212,7 +212,8 @@ export async function runHealthCheck(
 			continue;
 		}
 		const note = analyseNote(path, bytes);
-		findings.push(...note.findings);
+		// Outside a Logseq graph `key:: value` is a Dataview inline field, not a page property.
+		findings.push(...note.findings.filter((item) => inventory.logseq || item.reason !== "logseq-properties"));
 		notes.set(path, note);
 	}
 	findings.push(...linkFindings(notes, inventory.attachments), ...duplicateFindings(notes));

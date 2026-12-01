@@ -167,6 +167,13 @@ it("keeps the existing desktop operation key set while adding the cloud operatio
 			"graph",
 			"jobs",
 			"recentByCategory",
+			"tidyPlan",
+			"tidyPlans",
+			"tidyFiles",
+			"tidyApply",
+			"tidyMoves",
+			"tidyHistory",
+			"tidyUndo",
 		].sort(),
 	);
 	expect(

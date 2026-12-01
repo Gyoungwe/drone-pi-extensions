@@ -1,11 +1,14 @@
 import { result } from "../core/extension-helpers.js";
 import { registerHealthTool } from "../extension/health-tool.js";
+import { registerTidyTool } from "../extension/tidy-tool.js";
 import { createKnowledgeReadModel, type KnowledgeReadOwner } from "./read-model.js";
+import type { KnowledgeTidy } from "./tidy-service.js";
 
 export function registerDesktopKnowledgeNativeReadTools(
 	pi: any,
 	owner: KnowledgeReadOwner,
 	projectFor: (context: any) => Promise<string | null>,
+	tidy: { service: KnowledgeTidy; staging: boolean },
 ): void {
 	const reads = createKnowledgeReadModel(owner);
 	pi.registerTool({
@@ -49,4 +52,7 @@ export function registerDesktopKnowledgeNativeReadTools(
 		},
 	});
 	registerHealthTool(pi, async (input, context) => reads.health(input, await projectFor(context)));
+	registerTidyTool(pi, tidy.staging, async (input, context) =>
+		tidy.service.plan(input, await projectFor(context), tidy.staging),
+	);
 }

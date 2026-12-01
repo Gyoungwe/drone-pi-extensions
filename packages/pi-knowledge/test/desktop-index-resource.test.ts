@@ -117,6 +117,7 @@ it("Desktop complete native registration and its read tools use one real broker-
 			knowledge_status: "read",
 			knowledge_search: "read",
 			knowledge_health_check: "read",
+			knowledge_tidy_plan: "write",
 		});
 		// Turn preparation only reads the binding, the Vault (through the index resource) and
 		// in-memory UI state; an undeclared hook would prompt for write on every SDK event.

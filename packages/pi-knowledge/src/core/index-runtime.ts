@@ -20,7 +20,7 @@ import {
 	type ValueRow,
 } from "./index-runtime-schema.js";
 import { walkNotes } from "./index-walk.js";
-import { runHealthCheck } from "./kb-health.js";
+import { isVaultPass, runVaultPass } from "./kb-tidy-plan.js";
 import { createLinkResolver } from "./link-resolver.js";
 import { noteCategory, noteCategoryCount } from "./note-category.js";
 import { prepareNote } from "./note-write.js";
@@ -810,7 +810,7 @@ export async function createKnowledgeIndexRuntime(
 			return { ...status(), semanticScoped: semanticStatus(args.fingerprint, args.project) };
 		}
 		if (op === "problems") return problemsPage(db, args);
-		if (op === "health") return runHealthCheck({ files, revision, problems: problemMap(db) }, args);
+		if (isVaultPass(op)) return runVaultPass(op, { files, revision, problems: problemMap(db) }, args);
 		if (op === "read") return read(args.path, args.project, args);
 		if (op === "search") return search(args);
 		if (op === "noteLinks") return noteLinks(args);

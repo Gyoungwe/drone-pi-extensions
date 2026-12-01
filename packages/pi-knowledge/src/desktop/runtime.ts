@@ -49,6 +49,8 @@ import { createResourceServiceTransportFactory } from "./service-transport.js";
 import { createKnowledgeSpecialistPreferences } from "./specialist-preferences.js";
 import { createBrokerSpecialistSettingsStorage } from "./specialist-settings-storage.js";
 import { createBrokerReviewPolicyStorage } from "./state-policy.js";
+import { createTidyOperations } from "./tidy-operations.js";
+import { createKnowledgeTidy } from "./tidy-service.js";
 import { createBrokerTopicMemoryStorage } from "./topic-storage.js";
 
 /** The calling session's knowledge project; application-scoped calls have none. */
@@ -176,6 +178,7 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 		...lifecycle,
 	};
 	const reads = createKnowledgeReadModel(owner);
+	const tidy = createKnowledgeTidy(owner, context.capabilities, state);
 	const reviews = createKnowledgeReviewModel(
 		owner,
 		states[0].access === "read-write",
@@ -213,6 +216,7 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 				specialistPreferences,
 				callerProject,
 			}),
+			...createTidyOperations(tidy, callerProject),
 			overview: {
 				inputSchema: overviewInputSchema,
 				resultSchema: overviewResultSchema,
@@ -263,6 +267,7 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 			context,
 			owner,
 			specialists,
+			tidy,
 			readKnowledgeBinding,
 			projectFor,
 		}),
