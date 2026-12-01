@@ -13,6 +13,7 @@ import {
 	registerKnowledgeInterface,
 	registerWikiReviewAcceptance,
 } from "./internal-knowledge-extension.js";
+import { registerTidyTool, stageLocalTidyPlan } from "./tidy-tool.js";
 
 function configureWorker(owner: KnowledgeRuntime): void {
 	owner.host.configureKnowledgeWorker((_requestedUrl, options) => {
@@ -109,6 +110,14 @@ function registerNativeStatusTools(
 		await local.service.request("reconcile");
 		const { op, args } = healthRequest(input, local.project);
 		return local.service.request(op, args);
+	});
+
+	registerTidyTool(pi, true, async (input, ctx) => {
+		const local = await localService(owner, ctx, "", projectFor);
+		if (!local) return { status: "unconfigured", next: "/drone-init" };
+		await local.service.request("reconcile");
+		const plan = await local.service.request("tidyPlan", { project: local.project, ...input });
+		return stageLocalTidyPlan(local.binding.vaultId, plan);
 	});
 
 	pi.registerCommand?.("drone-init", {

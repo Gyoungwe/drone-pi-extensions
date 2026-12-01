@@ -10,11 +10,13 @@ import { createManagedNativeSession, type KnowledgeSessionOwner } from "../exten
 import { registerDesktopKnowledgeNativeReadTools } from "./native.js";
 import { createManagedKnowledgeSessionPorts } from "./session-ports.js";
 import { createBrokerKnowledgeSpecialist } from "./specialist-model.js";
+import type { KnowledgeTidy } from "./tidy-service.js";
 
 interface KnowledgeNativeSessionOptions {
 	context: PluginRuntimeFactoryContext;
 	owner: KnowledgeSessionOwner;
 	specialists: ReturnType<typeof createKnowledgeSpecialistHost>;
+	tidy: KnowledgeTidy;
 	readKnowledgeBinding: () => Promise<KnowledgeBinding | null>;
 	projectFor: (capabilities: PluginRuntimeCapabilities, workspace: string | null) => Promise<string | null>;
 }
@@ -26,6 +28,7 @@ const CHILD_READ_TOOLS = [
 	"knowledge_status",
 	"knowledge_search",
 	"knowledge_health_check",
+	"knowledge_tidy_plan",
 	"research_check_answer",
 	"research_knowledge_status",
 	"research_prepare_knowledge",
@@ -63,14 +66,18 @@ const readEffects = (names: readonly string[]) =>
 	Object.fromEntries(names.map((name) => [name, "read" as const]));
 
 export function createKnowledgeNativeSessionFactory(options: KnowledgeNativeSessionOptions) {
-	const { context, owner, projectFor } = options;
+	const { context, owner, projectFor, tidy } = options;
 	return async (facts?: PluginNativeSessionFacts): Promise<PluginNativeSession> => {
 		const sessionPorts = createManagedKnowledgeSessionPorts(context.capabilities);
 		const composition: ManagedSessionComposition = {
 			session: sessionPorts.ports,
 			registerReadTools: (pi) =>
-				registerDesktopKnowledgeNativeReadTools(pi, owner, (native: { cwd: string }) =>
-					projectFor(context.capabilities, native.cwd),
+				registerDesktopKnowledgeNativeReadTools(
+					pi,
+					owner,
+					(native: { cwd: string }) => projectFor(context.capabilities, native.cwd),
+					// The read-only bot previews a plan; only the primary session stages one (private state).
+					{ service: tidy, staging: facts?.kind !== "child" },
 				),
 			project: async (cwd: string) => {
 				const project = await projectFor(context.capabilities, cwd);
@@ -125,7 +132,11 @@ function createPrimarySession(
 	let unregister: (() => void) | undefined;
 	return {
 		...native,
-		toolEffects: readEffects(["knowledge_status", "knowledge_search", "knowledge_health_check"]),
+		toolEffects: {
+			...readEffects(["knowledge_status", "knowledge_search", "knowledge_health_check"]),
+			// Stages a plan in plugin-private state only (approval "own"); it never writes the Vault.
+			knowledge_tidy_plan: "write",
+		},
 		eventEffects: readEffects(READ_EVENTS),
 		commandEffects: {
 			"obsidian-review": "write",

@@ -12,7 +12,22 @@ export interface HealthInventory {
 	notes: string[];
 	/** Lower-cased names of every non-Markdown file, for `![[…]]` embeds. */
 	attachments: Set<string>;
+	/** Every non-Markdown file, so a move can keep the links to the attachments it carries. */
+	attachmentPaths: string[];
+	/**
+	 * A Logseq graph: a root `logseq/` folder, `pages/` beside `journals/`, or a `pages/` namespace
+	 * file. Only there is `key:: value` a page property; in Obsidian it is a Dataview inline field.
+	 */
+	logseq: boolean;
 	findings: HealthFinding[];
+}
+
+function isLogseqGraph(rootFolders: Set<string>, findings: HealthFinding[]): boolean {
+	return (
+		rootFolders.has("logseq") ||
+		(rootFolders.has("pages") && rootFolders.has("journals")) ||
+		findings.some((item) => item.reason === "logseq-namespace" && item.path.startsWith("pages/"))
+	);
 }
 
 function nameFindings(path: string, name: string, out: HealthFinding[]): void {
@@ -32,7 +47,15 @@ function reservedCase(path: string, name: string): boolean {
  * folders such as `Attachments/` are only listed for attachment names.
  */
 export async function healthInventory(files: KnowledgeIndexFiles): Promise<HealthInventory> {
-	const inventory: HealthInventory = { files: 0, notes: [], attachments: new Set(), findings: [] };
+	const inventory: HealthInventory = {
+		files: 0,
+		notes: [],
+		attachments: new Set(),
+		attachmentPaths: [],
+		logseq: false,
+		findings: [],
+	};
+	const rootFolders = new Set<string>();
 	async function visit(directory: string, indexed: boolean): Promise<void> {
 		for (const entry of await files.list(directory)) {
 			if (!entry.name || entry.name.startsWith(".")) continue;
@@ -41,6 +64,7 @@ export async function healthInventory(files: KnowledgeIndexFiles): Promise<Healt
 			if (entry.kind === "symlink") {
 				if (allowed) inventory.findings.push(finding(path, "symlink"));
 			} else if (entry.kind === "directory") {
+				if (!directory) rootFolders.add(entry.name);
 				if (allowed && reservedCase(path, entry.name))
 					inventory.findings.push(finding(path, "reserved-case"));
 				else if (allowed && LOGSEQ_BACKUP.test(path)) inventory.findings.push(finding(path, "logseq-backup"));
@@ -55,6 +79,7 @@ export async function healthInventory(files: KnowledgeIndexFiles): Promise<Healt
 		inventory.files++;
 		if (!MARKDOWN_LIKE.test(name)) {
 			inventory.attachments.add(name.toLowerCase());
+			inventory.attachmentPaths.push(path);
 			return;
 		}
 		if (!allowed) return;
@@ -67,5 +92,6 @@ export async function healthInventory(files: KnowledgeIndexFiles): Promise<Healt
 		inventory.notes.push(path);
 	}
 	await visit("", true);
+	inventory.logseq = isLogseqGraph(rootFolders, inventory.findings);
 	return inventory;
 }
