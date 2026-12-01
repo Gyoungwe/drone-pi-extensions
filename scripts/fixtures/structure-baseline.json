@@ -5,7 +5,7 @@
 	"file-lines\tpackages/pi-core/test/task-runtime/task-consent.test.mjs": 592,
 	"file-lines\tpackages/pi-core/test/task-runtime/task-workbench.test.mjs": 492,
 	"file-lines\tpackages/pi-knowledge/src/core/experience-store.ts": 1124,
-	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 936,
+	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 933,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-frontmatter.ts": 752,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-policy.ts": 427,
 	"file-lines\tpackages/pi-knowledge/src/core/publication.ts": 774,

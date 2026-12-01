@@ -20,7 +20,7 @@ const OMIT = new Set([
 	"_template",
 ]);
 
-const RESERVED = ["Projects", "Library", "Wiki", "Attachments", "Templates", "Indexes", "Inbox"];
+export const RESERVED = ["Projects", "Library", "Wiki", "Attachments", "Templates", "Indexes", "Inbox"];
 
 export interface NoteStat {
 	full: string;
@@ -116,7 +116,7 @@ async function closeQuietly(handle: FileHandle): Promise<void> {
 	}
 }
 
-export async function readNoteFile(vault: string, path: string): Promise<ReadNoteResult> {
+async function readCheckedBytes(vault: string, path: string): Promise<{ bytes: Buffer; signature: string }> {
 	const { full } = await inspectNote(vault, path);
 	const handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
 	try {
@@ -138,20 +138,25 @@ export async function readNoteFile(vault: string, path: string): Promise<ReadNot
 			offset !== before.size
 		)
 			throw new Error("Note changed while reading; retry against its latest version");
-		const bytes = buffer.subarray(0, offset);
-		return {
-			path,
-			text: bytes.toString("utf8"),
-			hash: createHash("sha256").update(bytes).digest("hex"),
-			signature: fileVersion(after),
-			bytes: offset,
-		};
-	} catch (error) {
-		await closeQuietly(handle);
-		throw error;
+		return { bytes: buffer.subarray(0, offset), signature: fileVersion(after) };
 	} finally {
 		await closeQuietly(handle);
 	}
+}
+
+export async function readNoteBytes(vault: string, path: string): Promise<Uint8Array> {
+	return (await readCheckedBytes(vault, path)).bytes;
+}
+
+export async function readNoteFile(vault: string, path: string): Promise<ReadNoteResult> {
+	const { bytes, signature } = await readCheckedBytes(vault, path);
+	return {
+		path,
+		text: bytes.toString("utf8"),
+		hash: createHash("sha256").update(bytes).digest("hex"),
+		signature,
+		bytes: bytes.length,
+	};
 }
 
 export function snippet(

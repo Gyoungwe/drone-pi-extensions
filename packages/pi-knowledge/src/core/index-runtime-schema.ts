@@ -77,6 +77,8 @@ export type IndexRequestArgs = {
 	mergeMirrors?: boolean;
 	force?: boolean;
 	offset?: number;
+	/** The health check's category filter; it rejects names outside its catalog. */
+	category?: string;
 	kind?: string | null;
 	key: string;
 	revision: number;

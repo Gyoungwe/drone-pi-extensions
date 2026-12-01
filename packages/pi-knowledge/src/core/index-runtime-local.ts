@@ -1,7 +1,7 @@
 import { watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { inspectNote, readNoteFile } from "./files.js";
+import { inspectNote, readNoteBytes, readNoteFile } from "./files.js";
 import type { KnowledgeIndexFiles } from "./index-runtime-ports.js";
 
 /** Local CLI access retains containment, no-symlink and stable-read checks. */
@@ -9,6 +9,7 @@ export function createLocalKnowledgeIndexFiles(vault: string): KnowledgeIndexFil
 	return {
 		inspect: (path) => inspectNote(vault, path),
 		read: (path) => readNoteFile(vault, path),
+		readBytes: (path) => readNoteBytes(vault, path),
 		list: async (path) =>
 			(await readdir(join(vault, path), { withFileTypes: true })).map((entry) => ({
 				name: entry.name,

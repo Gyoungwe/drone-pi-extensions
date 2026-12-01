@@ -13,18 +13,24 @@ export interface MaintenanceTopicInput {
 	revision: number;
 }
 
-function topicText(original: string, topic: string, sourceHeading: string): string {
+/** Keeps the note's own line ending so a CRLF note's frontmatter is edited, not duplicated. */
+export function topicText(original: string, topic: string, sourceHeading: string): string {
 	const line = `topic: ${JSON.stringify(topic)}`;
+	const open = /^\uFEFF?---(\r?\n)/u.exec(original);
 	let text: string;
-	if (original.startsWith("---\n")) {
-		const end = original.indexOf("\n---", 4);
+	if (open) {
+		const eol = open[1] ?? "\n";
+		const end = original.indexOf(`${eol}---`, open[0].length);
 		if (end < 0) throw new Error("Invalid note frontmatter");
-		const frontmatter = original.slice(4, end);
+		const frontmatter = original.slice(open[0].length, end);
 		const next = /^topic:.*$/mu.test(frontmatter)
 			? frontmatter.replace(/^topic:.*$/mu, line)
-			: `${frontmatter}\n${line}`;
-		text = `---\n${next}${original.slice(end)}`;
-	} else text = `---\n${line}\n---\n\n${original}`;
+			: `${frontmatter}${eol}${line}`;
+		text = `${open[0]}${next}${original.slice(end)}`;
+	} else {
+		const eol = original.includes("\r\n") ? "\r\n" : "\n";
+		text = `---${eol}${line}${eol}---${eol}${eol}${original}`;
+	}
 	return text.replace(/^#\s+(.+)$/mu, (heading, title: string) =>
 		title.trim() === sourceHeading || looksLikeFileName(title) ? `# ${topic}` : heading,
 	);
@@ -92,7 +98,7 @@ export async function knowledgeMaintenanceTopic({ notePath, topic, revision }: M
 		return {
 			topic: value,
 			note: path,
-			changed: changes[0]!.text !== source.text,
+			changed: changes[0]?.text !== source.text,
 			updated,
 		};
 	});

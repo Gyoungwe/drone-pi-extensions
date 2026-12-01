@@ -106,11 +106,17 @@ export interface NoteWriteSink {
 	changed(path: string, previous: PreviousNote | null): void;
 }
 
+/** An embed target with a non-Markdown extension names an attachment. */
+export const isAttachmentEmbed = (target: string) =>
+	/\.[a-z0-9]{1,8}$/iu.test(target) && !/\.md$/iu.test(target);
+
 /** The links a note points at, resolved to note paths. */
 export function internalLinks(path: string, text: string): Set<string> {
 	const out = new Set<string>();
-	for (const match of text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
-		let target = match[1].trim();
+	for (const match of text.matchAll(/(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+		let target = match[2].trim();
+		// `![[figure.png]]` embeds an attachment, not a note; only `![[Note]]` transclusions are links.
+		if (match[1] && isAttachmentEmbed(target)) continue;
 		if (!target.includes("/")) {
 			// Only unambiguous root or sibling links are treated as dependency edges.
 			target =

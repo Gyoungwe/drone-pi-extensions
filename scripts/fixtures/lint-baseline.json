@@ -140,7 +140,6 @@
 	"style/noNonNullAssertion\tpackages/pi-analysis/src/bulk-comparator.ts": 4,
 	"style/noNonNullAssertion\tpackages/pi-discovery/src/native-runtime.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-inquiry/test/wasm-storage.test.ts": 1,
-	"style/noNonNullAssertion\tpackages/pi-knowledge/src/core/maintenance-topic.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/core/note-category.ts": 1,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/core/worker.ts": 3,
 	"style/noNonNullAssertion\tpackages/pi-knowledge/src/desktop/index-resource.ts": 1,
