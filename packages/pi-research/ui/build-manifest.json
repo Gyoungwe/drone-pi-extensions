@@ -2,7 +2,7 @@
   "artifactSource": "ui/src/index.tsx",
   "inputs": {
     "package.json": "4e2d23dde50b075ecfa579f84887d0280d124c624b4ff609fc53db3df07be021",
-    "plugin.manifest.json": "d625e9ee653234d969ecefcc9e8d770d181ba53f6be6d5668a83639dc8033cbd",
+    "plugin.manifest.json": "5059a11a8a3fdbca0c1affea54887eb39c567510f2ccc11ab797dd5b00463106",
     "scripts/build-ui.mjs": "98bc65a95e03b7d6556fab9beaf7cd45146507a1c8b48a42a8299a3883dccb51",
     "ui/plugin.json": "c2d9e83a7d78d767f19455f0d6736437f0e644a53b1bc13a0e50f598f3650419",
     "ui/src/ResearchRunsCard.tsx": "39b1a01f84119b14525bbb2ce0c12ea559af641a2a0efdb1b636b8e0ade173d9",
