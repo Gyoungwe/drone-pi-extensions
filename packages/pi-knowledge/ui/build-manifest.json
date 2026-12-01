@@ -1,8 +1,8 @@
 {
   "artifactSource": "ui/src/index.ts",
   "inputs": {
-    "package.json": "0c9ae9fc6e3222ac0397eba6fa9e967d22c2e4e5902c7caaafb239e71c390dcf",
-    "plugin.manifest.json": "bd01cbacdb8b68e4da4dc322063d49b41843dba76334349f2a807d008228ea8b",
+    "package.json": "e0d42a5f42e8ac01a99fe3ceaf361a854e4c90184740b65db862489dce7474b2",
+    "plugin.manifest.json": "dcb4c94c6379ba367c84aea132eb0b5726fbca64b151920c66bcba006cb623b4",
     "scripts/build-ui.mjs": "1e6e3a91c4907156f3adf905e2752b188f524395ec7cc130f7879c0f077d976e",
     "ui/NativeKnowledgeCloud.tsx": "3d663e339788eb6452efdaa7eb9e087230edc1402686ccc062953d876a1569c5",
     "ui/NativeKnowledgeCloudSync.tsx": "bde07c8748cce37610e7fb01eef044399f3c4c5a764d632dc0debd9bd8f4af4e",
@@ -54,7 +54,7 @@
     "ui/knowledge/zotero-copy.ts": "9961f575c43456a85e4de14830dd14ebe22ef71bd9738dc849dd07fcd525ecaa",
     "ui/native-cloud-copy.ts": "8f001cd4837317b3964a3b1c29a9f3e320f38f46c841475bae834f64d965cea3",
     "ui/native-copy.ts": "10c407a85f4eb75a6e022ed5860af73dcb5fd1184cdd376e5cc8eae6afe00c84",
-    "ui/plugin.json": "630a9e9f6f9d2e9a1abd3324c02fcbe036d5519234be22c57eb30b8f0ba45093",
+    "ui/plugin.json": "a571abd4ed63e797b84f85b47524d0dd469b9548421a2d7a105f1c2078f49c3c",
     "ui/runtime-api.ts": "08b5d4ceaffdacabd55ab03ee118d55dce1f42eed83262a2974cc2152247435b",
     "ui/runtime-store.ts": "d456be6a8f9db794dfd222bd1d20ea608ac16a02ad84fb9b5df40cd878964a7d",
     "ui/src/index.ts": "5e3d83468eb7c8473c9b7e2b2d16d265e6321886cad9933f234c0ab9b0eab8ee",
