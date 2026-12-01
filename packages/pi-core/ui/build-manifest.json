@@ -1,8 +1,8 @@
 {
   "artifactSource": "ui/entry.tsx",
   "inputs": {
-    "package.json": "b6b80a2dc29fff5cd8c03b91ddd59af0505eb467bf285712d811525cb9755904",
-    "plugin.manifest.json": "3b3b905bbbd77f8a0b631ea88e95ceb8129baeef057b8b9bb68150a98324a2b8",
+    "package.json": "19c798923aced914f4ad2c56add8dca7cb140a57fe643b7b914807e7f4c5d0ae",
+    "plugin.manifest.json": "c8f177d7d8b1e37485c8a8c37ed2a1057a71025d87c20b7983fe5c85f6ff53ec",
     "scripts/build-ui.mjs": "d0aeaee991836a55f8843365d13afeafca075103720512ea252aef7273e5e14c",
     "ui/TaskMessage.tsx": "04a967a6372771f05f0e503e8ad2fbcecf2f9ea9a0713a0a860491a53cc70ae8",
     "ui/TaskPanel.tsx": "147ed097bf87aa1d096ce69901ea24b82fe542410026dfd44d0eca36538e9611",
@@ -19,7 +19,7 @@
     "ui/entry.tsx": "e77359048d48a3f4189e6925396c14dcec31afe6e309ea1e868cbaa963e3acb9",
     "ui/env.d.ts": "59e2c4bb774ef4938f774fd602493c9372d54bb29fadded4223bde9bf18dd34f",
     "ui/format-card-text.ts": "9e068854a0676a8ebf78427143dfa9ed4bbd25c9adfecbe1ee808b59a6f74ade",
-    "ui/plugin.json": "b0d3c155036ee6fb988c761c269f2d7a51600a689763b800643855c1a6e5ef5e",
+    "ui/plugin.json": "d27f195cf8605d7f282ff6f1f3e74546846d4c434eea763a7d86684668702b13",
     "ui/presentation.ts": "0921cd9ff256ce9847d72ade856f50b6a0ac28d85c784a463d6bdbb4fbf66c6d",
     "ui/storage.ts": "5abbf5c2e5432d694cd044e3be1f7e5febef47cffc1b89821b72eae20c348fba",
     "ui/styles/task.css": "58a95b5277aaeaf8d5f676436c2192957c6abbb945b2f0e7733da41f2dd99ff7",
