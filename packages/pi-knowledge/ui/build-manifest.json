@@ -1,8 +1,8 @@
 {
   "artifactSource": "ui/src/index.ts",
   "inputs": {
-    "package.json": "babd37fda51584255542fd296ee3b0e9c7e5f6664bdad5500179d5bffbaecef6",
-    "plugin.manifest.json": "ed7ea8e4c021faa63fffb6003d172f72a1b73397e12409742f9d15e26546b8f6",
+    "package.json": "0531eb5af4886fcf5feb2888afb81cb681843c08299564f5514dab2154f00467",
+    "plugin.manifest.json": "549f4b7056a2bd16ca4a6799310048642dce441d3416bcca973f5852fe96ff38",
     "scripts/build-ui.mjs": "1e6e3a91c4907156f3adf905e2752b188f524395ec7cc130f7879c0f077d976e",
     "ui/NativeKnowledgeCloud.tsx": "3d663e339788eb6452efdaa7eb9e087230edc1402686ccc062953d876a1569c5",
     "ui/NativeKnowledgeCloudSync.tsx": "bde07c8748cce37610e7fb01eef044399f3c4c5a764d632dc0debd9bd8f4af4e",
