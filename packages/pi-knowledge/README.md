@@ -1,6 +1,6 @@
 # @gyoungwe/pi-knowledge
 
-Knowledge/Vault tools for official Pi, with an optional Drone Desktop knowledge workspace in the same package. **0.5.0 is an unpublished candidate.** The latest release is 0.4.0. 0.5.0 adds the read-only `research_wiki_review_status` tool to host child sessions; the Pi tools and Vault formats are unchanged.
+Knowledge/Vault tools for official Pi, with an optional Drone Desktop knowledge workspace in the same package. **0.5.1 is an unpublished patch candidate.** The latest release is 0.5.0. 0.5.1 declares the two read-only hooks as `read`, searches without a project when no project directory is granted, and declares `background-model-spend`. 0.5.0 added the read-only `research_wiki_review_status` tool to host child sessions; the Pi tools and Vault formats are unchanged.
 
 `pi.extensions` points only to the self-contained `dist/index.mjs`; the worker lives in `lib/knowledge/runtime`. Native Pi does not import the UI, React, Electron or Drone private modules. `plugin.manifest.json` additionally declares `ui/plugin.json`, whose independent `drone-knowledge-ui` contribution exports the read-only knowledge page and an explicit unavailable surface for features awaiting migration. React stays external and is provided by Desktop; the read-only entry and scoped styles are bundled in `ui/bundle.js`; the retained graph source is not loaded by this entry.
 
