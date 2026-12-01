@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-research",
-	"version": "0.4.1",
+	"version": "0.5.0",
 	"description": "Evidence-gated research retrieval, reading, deposition and source-grounded answer tools with optional Desktop UI",
 	"keywords": [
 		"pi-package",

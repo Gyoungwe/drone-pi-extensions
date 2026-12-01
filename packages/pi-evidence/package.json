@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-evidence",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Portable evidence manifests, provenance, checkpoints and replay proofs for native Pi",
 	"keywords": [
 		"pi-package",
