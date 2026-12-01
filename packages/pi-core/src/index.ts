@@ -1,4 +1,4 @@
-import type { DroneHostPort, HostCapabilities } from "@gyoungwe/plugin-api";
+import type { DroneHostPort } from "@gyoungwe/plugin-api";
 import type { AskQuestion, AskRequest, AskResponse } from "./contracts";
 import { registerDroneCommands } from "./drone-commands";
 import { registerNativeTaskReadback } from "./native-task-readback";
@@ -29,7 +29,6 @@ export interface PiCoreContext {
 			placeholder?: string,
 			settings?: { signal?: AbortSignal },
 		) => Promise<string | undefined>;
-		confirm?: (title: string, message?: string, settings?: { signal?: AbortSignal }) => Promise<boolean>;
 	};
 }
 
@@ -38,40 +37,6 @@ export interface PiCoreRegistrationOptions {
 	ask?: AskUserToolDeps["ask"];
 	/** Optional host contract for capability checks and task authorization. */
 	host?: PiCoreHostPort;
-}
-
-const DEFAULT_HOST_VERSION = "1.1.0";
-
-/** Build a native-Pi host adapter without importing Desktop or backend code. */
-export function createNativePiHostPort(
-	ctx: PiCoreContext,
-	hostVersion = DEFAULT_HOST_VERSION,
-): PiCoreHostPort {
-	const capabilities = (): HostCapabilities => ({
-		host: "native-pi",
-		hostVersion,
-		pluginApiVersion: 1,
-		piApiVersion: 1,
-		capabilities: ["requestAuthorization"],
-	});
-	return {
-		host: "native-pi",
-		capabilities,
-		requestAuthorization: async (input) => {
-			const granted = ctx.ui?.confirm
-				? await ctx.ui.confirm(
-						input.action,
-						input.reason || input.scope || "This action requires your authorization.",
-						{ signal: ctx.signal },
-					)
-				: false;
-			return {
-				granted,
-				decidedAt: new Date().toISOString(),
-				...(granted ? {} : { reason: "User declined or native Pi UI is unavailable." }),
-			};
-		},
-	};
 }
 
 function summarizeQuestion(question: AskQuestion): string {
