@@ -106,6 +106,10 @@ export declare const ZOTERO_TOOL_EFFECTS: Readonly<{
     readonly research_zotero_save: "read";
     readonly research_zotero_update: "read";
 }>;
+/** The read-only status tool; a host child session gets only this one. */
+export declare function registerZoteroStatusTool(pi: {
+    registerTool(tool: unknown): void;
+}, call: CapabilityCall): void;
 export declare function registerManagedZoteroTools(pi: {
     registerTool(tool: unknown): void;
 }, call: CapabilityCall): void;
