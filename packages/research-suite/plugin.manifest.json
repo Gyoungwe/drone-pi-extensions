@@ -1,7 +1,7 @@
 {
 	"schemaVersion": 1,
 	"id": "drone-research-suite",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"pi": {
 		"apiVersion": 1,
 		"minHostVersion": "1.1.0",

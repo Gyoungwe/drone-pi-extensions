@@ -1,5 +1,9 @@
 # @gyoungwe/pi-evidence
 
+**0.3.0 is an unpublished candidate.** The latest release is 0.2.0. 0.3.0 adds the
+read-only Desktop child-session entry described below; the contracts and Pi tools
+are unchanged.
+
 Portable evidence contracts for native Pi and Drone Desktop. The package is a
 read-only boundary: it validates content-addressed artifact manifests,
 provenance and digest declarations, immutable checkpoint and branch metadata,

@@ -54,7 +54,7 @@ test("manifest tools equal the tools registered by every bundled extension", asy
 });
 
 test("bundled versions and public research host resources match the suite pins", async () => {
-	assert.equal(suite.version, "0.5.0");
+	assert.equal(suite.version, "0.6.0");
 	assert.equal(manifest.version, suite.version);
 	await verifyBundledPluginApi(root, await preparePluginApi());
 	for (const name of suite.bundleDependencies.filter((name) => name !== pluginApiName)) {
@@ -66,7 +66,7 @@ test("bundled versions and public research host resources match the suite pins",
 	}
 	const researchRoot = join(root, "node_modules/@gyoungwe/pi-research");
 	const research = JSON.parse(await readFile(join(researchRoot, "package.json"), "utf8"));
-	assert.equal(research.version, "0.4.1");
+	assert.equal(research.version, "0.5.0");
 	const host = await import(pathToFileURL(join(researchRoot, research.exports["./host"].import)).href);
 	assert.equal(typeof host.createResearchLoop, "function");
 	assert.equal(typeof host.registerResearchExtension, "function");

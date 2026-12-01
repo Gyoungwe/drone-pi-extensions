@@ -6,14 +6,16 @@ Drone 的独立插件 workspace。它承载可独立安装、升级、禁用和�
 
 仓库已进入首个插件迁移阶段：`pi-knowledge` 作为独立的 `@gyoungwe` 包发布，运行时使用提交在本仓库内的自包含 bundle；宿主实现和私有源代码不作为外部依赖。
 
-| 包 | 目的 | 状态 |
+| 包 | 目的 | 状态（GitHub Release `<slug>-vX.Y.Z`，2026-11-30 核对） |
 |---|---|---|
-| `@gyoungwe/pi-core` | 任务运行时及 Tasks、Workbench、Research status 面板 | 0.3.0 候选合并 Workbench 工具及面板和 Research status 面板 |
-| `@gyoungwe/pi-research` | 研究证据、来源闭环与连接器 | 公开 0.2.0；0.4.0 候选合并连接器注册表及 `connector_list`、`connector_get` |
-| `@gyoungwe/pi-knowledge` | 原生 Pi 知识 / Vault 与同包可选 UI | 公开 0.2.1；0.3.0 同包 UI 为未发布候选，见下方迁移记录 |
-| `@gyoungwe/pi-analysis` | 原生 Pi 科学分析 adapter/readiness 门禁 | 自包含 bundle、manifest、registration test、tarball + Pi loader smoke 已通过 |
-| `@gyoungwe/pi-inquiry` | 规范 Inquiry 账本、宿主事件运行时与可选 Desktop UI | `0.1.0` 已取消 `private`，接入 4 路宿主事件桥、`inquiry.rerun` 与 `workspace-write` promotion，就绪通过 GitHub Release 分发（不发 npm）；正式 DMG GUI 验收仍为 `NOT_RUN` |
-| `@gyoungwe/research-suite` | 聚合包 | 公开 0.1.11；0.3.0 候选捆绑 `pi-core@0.3.0`、`pi-knowledge@0.3.0` 和 `pi-research@0.4.0` |
+| `@gyoungwe/pi-core` | 任务运行时及 Tasks、Workbench、Research status 面板 | 已发布 0.3.0 |
+| `@gyoungwe/pi-research` | 研究证据、来源闭环与连接器 | 已发布 0.4.1；0.5.0 候选：只读子会话，子会话 PDF 走宿主 `document.pdfText` |
+| `@gyoungwe/pi-knowledge` | 原生 Pi 知识 / Vault 与同包可选 UI | 已发布 0.4.0；0.5.0 候选：子会话增加只读 `research_wiki_review_status` |
+| `@gyoungwe/pi-evidence` | 可移植证据合同与只读校验工具 | 已发布 0.2.0；0.3.0 候选：只读子会话入口 |
+| `@gyoungwe/pi-analysis` | 原生 Pi 科学分析 adapter/readiness 门禁 | 已发布 0.3.0 |
+| `@gyoungwe/pi-discovery` | 原生 Pi 发现入口、可选 Drone runtime 与面板 | 已发布 0.2.0 |
+| `@gyoungwe/pi-inquiry` | 规范 Inquiry 账本、宿主事件运行时与可选 Desktop UI | 已发布 0.1.0（仅 GitHub Release，不发 npm）；正式 DMG GUI 验收仍为 `NOT_RUN` |
+| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.5.0；0.6.0 候选捆绑 `pi-core@0.3.0`、`pi-knowledge@0.5.0` 和 `pi-research@0.5.0` |
 
 当前有 8 个工作区。升级到合并后的候选包前，卸载曾单独安装的 `@gyoungwe/desktop-ui-pack`、`@gyoungwe/pi-workbench` 和 `@gyoungwe/pi-connectors`，以免重复注册工具或界面贡献。
 
