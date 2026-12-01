@@ -1,4 +1,5 @@
 import { result } from "../core/extension-helpers.js";
+import { registerHealthTool } from "../extension/health-tool.js";
 import { createKnowledgeReadModel, type KnowledgeReadOwner } from "./read-model.js";
 
 export function registerDesktopKnowledgeNativeReadTools(
@@ -47,4 +48,5 @@ export function registerDesktopKnowledgeNativeReadTools(
 			return result(await reads.search({ ...input, revision: binding.revision }, await projectFor(context)));
 		},
 	});
+	registerHealthTool(pi, async (input, context) => reads.health(input, await projectFor(context)));
 }

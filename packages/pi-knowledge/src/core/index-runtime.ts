@@ -7,6 +7,7 @@ import { allowedSegment, canRead, noteScope, snippet, validateNote } from "./fil
 import { createRevisionCache } from "./graph-cache.js";
 import { backlinkContext } from "./graph-retrieval.js";
 import { buildKnowledgeGraph, type GraphNoteRow, type LinkRow } from "./index-graph.js";
+import { problemMap, problemsPage } from "./index-problems.js";
 import type { KnowledgeIndexFiles, KnowledgeIndexTransport } from "./index-runtime-ports.js";
 import {
 	type CountRow,
@@ -18,6 +19,8 @@ import {
 	semanticScanDatabase,
 	type ValueRow,
 } from "./index-runtime-schema.js";
+import { walkNotes } from "./index-walk.js";
+import { runHealthCheck } from "./kb-health.js";
 import { createLinkResolver } from "./link-resolver.js";
 import { noteCategory, noteCategoryCount } from "./note-category.js";
 import { prepareNote } from "./note-write.js";
@@ -214,14 +217,6 @@ export async function createKnowledgeIndexRuntime(
 			if (inflight.get(path) === task) inflight.delete(path);
 		}
 	}
-	async function* walk(directory: string, prefix = ""): AsyncGenerator<string> {
-		for (const entry of await files.list(directory)) {
-			if (!allowedSegment(entry.name) || entry.kind === "symlink") continue;
-			const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-			if (entry.kind === "directory") yield* walk(path, path);
-			else if (entry.kind === "file" && path.endsWith(".md")) yield path;
-		}
-	}
 	function beginReconcile(force = false) {
 		if (_closed) return Promise.resolve();
 		if (scan) return scan;
@@ -251,7 +246,7 @@ export async function createKnowledgeIndexRuntime(
 			try {
 				// The walk is consumed once: the batcher reads each path and
 				// the seen set records it as it goes.
-				await reconcileInBatches(walk(""), {
+				await reconcileInBatches(walkNotes(files, ""), {
 					...sink,
 					prepare: async (path) => {
 						seen.add(path);
@@ -814,6 +809,8 @@ export async function createKnowledgeIndexRuntime(
 			if (args.flushPending) await flushDirty();
 			return { ...status(), semanticScoped: semanticStatus(args.fingerprint, args.project) };
 		}
+		if (op === "problems") return problemsPage(db, args);
+		if (op === "health") return runHealthCheck({ files, revision, problems: problemMap(db) }, args);
 		if (op === "read") return read(args.path, args.project, args);
 		if (op === "search") return search(args);
 		if (op === "noteLinks") return noteLinks(args);

@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "../core/config.js";
 import type { KnowledgeOwnerLifecycle } from "../core/owner-lifecycle.js";
+import { type HealthToolInput, healthRequest } from "../extension/health-tool.js";
 
 export interface KnowledgeReadOwner extends KnowledgeOwnerLifecycle {
 	config: Pick<KnowledgeConfigApi, "readKnowledgeBinding" | "withKnowledgeBinding">;
@@ -177,5 +178,20 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 		boundRead(input, project, (service) =>
 			service.request("recentByCategory", { project, limit: input.limit ?? 10 }),
 		);
-	return { overview, search, readNote, links, graph, jobs, recentByCategory };
+	/** The read-only health check runs after the same reconcile every read starts with. */
+	async function health(input: HealthToolInput, project: string | null): Promise<object> {
+		return owner.run(async () => {
+			const binding = await owner.config.readKnowledgeBinding({ fresh: true });
+			if (!binding) throw new Error("No application knowledge Vault is bound");
+			const service = await owner.services.getKnowledgeService(binding);
+			await service.request("reconcile");
+			const { op, args } = healthRequest(input, project);
+			const report = await service.request(op, args);
+			return owner.config.withKnowledgeBinding(binding, () => ({
+				...report,
+				bindingRevision: binding.revision,
+			}));
+		});
+	}
+	return { overview, search, readNote, links, graph, jobs, recentByCategory, health };
 }

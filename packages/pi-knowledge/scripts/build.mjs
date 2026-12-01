@@ -12,6 +12,10 @@ const packageRoot = resolve(import.meta.dirname, "..");
 await stageBundledPluginApi(packageRoot);
 const workspaceRoot = resolve(packageRoot, "../..");
 const checkOnly = process.argv.includes("--check");
+// The index bundles carry CommonJS dependencies (yaml requires `process` at load); an ESM bundle
+// needs a real `require` for those Node built-ins.
+const NODE_REQUIRE =
+	'import { createRequire as __droneCreateRequire } from "node:module";\nconst require = __droneCreateRequire(import.meta.url);';
 const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
 const manifestPath = join(packageRoot, "plugin.manifest.json");
 const buildManifestPath = join(packageRoot, "build-manifest.json");
@@ -85,7 +89,7 @@ if (!checkOnly) {
 		target: "node20",
 		outfile: join(packageRoot, "lib/knowledge/runtime/worker.mjs"),
 		sourcemap: false,
-		banner: { js: "// @ts-nocheck" },
+		banner: { js: `// @ts-nocheck\n${NODE_REQUIRE}` },
 		external: ["node:*"],
 	});
 	await build({
@@ -111,6 +115,7 @@ if (!checkOnly) {
 			outfile: join(packageRoot, output),
 			minifySyntax: output === "dist/desktop-runtime.mjs",
 			minifyWhitespace: output === "dist/desktop-runtime.mjs",
+			...(output.startsWith("lib/") ? { banner: { js: NODE_REQUIRE } } : {}),
 			sourcemap: false,
 			external: ["node:*"],
 		});

@@ -6,6 +6,7 @@ import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.j
 import { createKnowledgePublication, createManagedKnowledgePublication } from "../core/publication.js";
 import { createKnowledgeRuntimeHost } from "../core/runtime-host.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
+import { healthRequest, registerHealthTool } from "./health-tool.js";
 import {
 	createKnowledgeInterface,
 	type KnowledgeInterfaceSessionPorts,
@@ -100,6 +101,14 @@ function registerNativeStatusTools(
 				remoteFallback: { status: (found?.hits?.length || 0) < limit ? "prompt" : "not-needed" },
 			});
 		},
+	});
+
+	registerHealthTool(pi, async (input, ctx) => {
+		const local = await localService(owner, ctx, "", projectFor);
+		if (!local) return { status: "unconfigured", next: "/drone-init" };
+		await local.service.request("reconcile");
+		const { op, args } = healthRequest(input, local.project);
+		return local.service.request(op, args);
 	});
 
 	pi.registerCommand?.("drone-init", {

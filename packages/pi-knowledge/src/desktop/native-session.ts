@@ -25,6 +25,7 @@ type ManagedSessionComposition = Parameters<typeof createManagedNativeSession>[1
 const CHILD_READ_TOOLS = [
 	"knowledge_status",
 	"knowledge_search",
+	"knowledge_health_check",
 	"research_check_answer",
 	"research_knowledge_status",
 	"research_prepare_knowledge",
@@ -124,7 +125,7 @@ function createPrimarySession(
 	let unregister: (() => void) | undefined;
 	return {
 		...native,
-		toolEffects: { knowledge_status: "read", knowledge_search: "read" },
+		toolEffects: readEffects(["knowledge_status", "knowledge_search", "knowledge_health_check"]),
 		eventEffects: readEffects(READ_EVENTS),
 		commandEffects: {
 			"obsidian-review": "write",

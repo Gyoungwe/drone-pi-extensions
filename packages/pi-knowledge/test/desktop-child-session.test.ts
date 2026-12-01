@@ -130,6 +130,7 @@ it("a read child registers exactly the read-only tool set and none of the write 
 		[
 			"knowledge_status",
 			"knowledge_search",
+			"knowledge_health_check",
 			"research_prepare_knowledge",
 			"research_topics",
 			"research_resume_topic",

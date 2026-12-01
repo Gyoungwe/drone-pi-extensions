@@ -57,6 +57,13 @@ const createIndexResource: PluginResourceFactory = async (context) => {
 					signature: fileVersion(value.version),
 				};
 			},
+			async readBytes(path) {
+				validateNote(path);
+				const value = (await context.capabilities.call("files.readBinary", { root, path })) as {
+					base64: string;
+				};
+				return Buffer.from(value.base64, "base64");
+			},
 			list: async (path) =>
 				(await context.capabilities.call("files.list", { root, path })) as Array<{
 					name: string;

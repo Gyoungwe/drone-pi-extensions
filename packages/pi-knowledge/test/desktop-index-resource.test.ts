@@ -113,7 +113,11 @@ it("Desktop complete native registration and its read tools use one real broker-
 		expect(overview.index?.noteCount).toBe(1);
 		const tools = new Map<string, any>();
 		const session = await runtime.createNativeSession!();
-		expect(session.toolEffects).toEqual({ knowledge_status: "read", knowledge_search: "read" });
+		expect(session.toolEffects).toEqual({
+			knowledge_status: "read",
+			knowledge_search: "read",
+			knowledge_health_check: "read",
+		});
 		// Turn preparation only reads the binding, the Vault (through the index resource) and
 		// in-memory UI state; an undeclared hook would prompt for write on every SDK event.
 		expect(session.eventEffects).toEqual({
