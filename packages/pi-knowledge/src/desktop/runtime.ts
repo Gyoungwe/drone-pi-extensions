@@ -55,17 +55,26 @@ import { createBrokerTopicMemoryStorage } from "./topic-storage.js";
 const callerProject = (call: PluginRuntimeContext) =>
 	projectFor(call.capabilities, call.scope.kind === "application" ? null : call.scope.workspaceDirectory);
 
+/** The host's roots.resolve refusal for a path it never granted; the host gives it no error code. */
+const ROOT_NOT_GRANTED = "Plugin root path was not granted";
+
+/**
+ * The workspace only identifies the knowledge project (its `.pi/research-workspace.json` or path).
+ * An ungranted workspace means no project: reads stay in the shared Vault and nothing else is requested.
+ */
 async function projectFor(
 	capabilities: PluginRuntimeCapabilities,
 	workspace: string | null,
 ): Promise<string | null> {
 	if (workspace === null) return null;
-	const { handle } = (await capabilities.call("roots.resolve", {
-		path: workspace,
-		kind: "files",
-	})) as {
-		handle: string;
-	};
+	const root = (await capabilities
+		.call("roots.resolve", { path: workspace, kind: "files" })
+		.catch((error: Error) => {
+			if (error.message !== ROOT_NOT_GRANTED) throw error;
+			return null;
+		})) as { handle: string } | null;
+	if (root === null) return null;
+	const handle = root.handle;
 	let text: string;
 	try {
 		({ text } = (await capabilities.call("files.readText", {

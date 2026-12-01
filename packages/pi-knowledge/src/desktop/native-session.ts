@@ -38,17 +38,28 @@ const CHILD_READ_TOOLS = [
 	"research_wiki_review_status",
 ] as const;
 
-/** Every hook the read-only knowledge interface registers in a child session. */
-const CHILD_SESSION_EVENTS = [
+/**
+ * Hooks that only read the binding and the Vault (through the index resource) and update
+ * in-memory UI state. Undeclared hooks default to write and prompt on every SDK event.
+ */
+const READ_EVENTS = [
 	"session_start",
 	"session_tree",
 	"before_agent_start",
-	"context",
 	"message_start",
 	"tool_execution_start",
-	"tool_execution_end",
 	"tool_result",
 ] as const;
+
+/**
+ * Every hook the knowledge interface registers. context may run the specialist model and
+ * tool_execution_end records topic memory, archives explainers and stages Wiki candidates, so
+ * the primary session leaves them at the host's write default.
+ */
+const CHILD_SESSION_EVENTS = [...READ_EVENTS, "context", "tool_execution_end"] as const;
+
+const readEffects = (names: readonly string[]) =>
+	Object.fromEntries(names.map((name) => [name, "read" as const]));
 
 export function createKnowledgeNativeSessionFactory(options: KnowledgeNativeSessionOptions) {
 	const { context, owner, projectFor } = options;
@@ -62,7 +73,11 @@ export function createKnowledgeNativeSessionFactory(options: KnowledgeNativeSess
 				),
 			project: async (cwd: string) => {
 				const project = await projectFor(context.capabilities, cwd);
-				if (project === null) throw new Error("Knowledge native session has no workspace project");
+				// A session cwd always exists, so null means the host did not grant the project directory.
+				if (project === null)
+					throw new Error(
+						"Project directory is not authorized for pi-knowledge; knowledge_search still covers the shared Vault",
+					);
 				return project;
 			},
 		};
@@ -92,9 +107,9 @@ function createChildSession(
 		// A child's answers only take the evidence-only path (label, no task report), so its
 		// finalizer runs with read capabilities; any write it attempted would fail at the broker.
 		projection: { ...child.projection, finalizeEffect: "read" },
-		toolEffects: readable ? Object.fromEntries(CHILD_READ_TOOLS.map((tool) => [tool, "read" as const])) : {},
+		toolEffects: readable ? readEffects(CHILD_READ_TOOLS) : {},
 		// A child is read-only: its hooks get read capabilities only, so any write attempt fails at the broker.
-		eventEffects: Object.fromEntries(CHILD_SESSION_EVENTS.map((event) => [event, "read" as const])),
+		eventEffects: readEffects(CHILD_SESSION_EVENTS),
 		commandEffects: {},
 	};
 	return session;
@@ -110,12 +125,7 @@ function createPrimarySession(
 	return {
 		...native,
 		toolEffects: { knowledge_status: "read", knowledge_search: "read" },
-		eventEffects: {
-			session_start: "read",
-			session_tree: "read",
-			tool_execution_start: "read",
-			tool_result: "read",
-		},
+		eventEffects: readEffects(READ_EVENTS),
 		commandEffects: {
 			"obsidian-review": "write",
 		},

@@ -102,7 +102,10 @@ function sourceEntries(
 	manifest: EvidenceArtifactManifest | readonly ArtifactManifestInputEntry[],
 ): readonly ArtifactManifestInputEntry[] {
 	if (Array.isArray(manifest)) return manifest as readonly ArtifactManifestInputEntry[];
-	return (manifest as EvidenceArtifactManifest).entries;
+	// Tool input is untrusted: name the missing field instead of failing inside the entry loop.
+	const entries = (manifest as Partial<EvidenceArtifactManifest> | null | undefined)?.entries;
+	if (!Array.isArray(entries)) throw new Error("Artifact manifest requires an entries array");
+	return entries;
 }
 
 function verifyArtifactMetadata(entry: EvidenceArtifact, errors: string[]): ArtifactVerification {
