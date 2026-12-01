@@ -94,7 +94,7 @@ test("packed public entries provide their own declarations to a clean TypeScript
 		const installed = join(prefix, "node_modules/@gyoungwe/pi-core");
 		await verifyBundledPluginApi(installed, api);
 		const pkg = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
-		assert.equal(pkg.version, "0.3.0");
+		assert.equal(pkg.version, "0.3.1");
 		assert.equal(pkg.exports["./host"].types, "./dist/host.d.ts");
 		await writeFile(join(prefix, "consumer.ts"), consumerSource);
 		await writeFile(join(prefix, "tsconfig.json"), JSON.stringify(consumerConfig));

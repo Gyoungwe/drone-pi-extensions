@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-analysis",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "Portable scientific analysis adapters and readiness gates for native Pi",
 	"keywords": [
 		"pi-package",

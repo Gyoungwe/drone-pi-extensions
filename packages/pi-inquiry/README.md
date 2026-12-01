@@ -1,10 +1,11 @@
 # `@gyoungwe/pi-inquiry`
 
-Canonical Inquiry ledger, host-event runtime, and optional Drone Desktop UI plugin (`0.1.0`).
+Canonical Inquiry ledger, host-event runtime, and optional Drone Desktop UI plugin (`0.1.1`).
 
 ## Distribution
 
 - Distributed at version `0.1.0` via **GitHub Release** only (not published to npm and not listed in Drone's default locked plugins).
+- `0.1.1` is an unpublished candidate rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
 - Packaged metadata and runtime declarations are defined in `package.json`, `plugin.manifest.json`, and `ui/plugin.json`.
 
 ## Deliverables

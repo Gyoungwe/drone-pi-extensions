@@ -2,6 +2,8 @@
 
 Portable, evidence-gated analysis adapter discovery and scientific readiness checks for native Pi.
 
+**0.3.1 is an unpublished candidate.** The latest release is 0.3.0. 0.3.1 is rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
+
 The package exposes `analysis_list_adapters`, `analysis_assess_readiness` and `analysis_prepare_evidence`. They resolve a versioned adapter, evaluate an immutable plan and prepare a host-owned evidence handoff. Remote execution, authorization, persistence, artifact collection, review and delivery remain host responsibilities.
 
 The first adapters cover bulk RNA-seq/DESeq2 and de novo assembly. A blocked readiness result is a real gate; it is never promoted to execution success by this package.
@@ -14,7 +16,7 @@ The method's numerical comparator is frozen with the scientific plan before exec
 
 Assembly BUSCO evidence records tool/lineage versions, exact complete/single/duplicated/fragmented/missing counts and their one-decimal percentages. Complete includes duplicated: `C=S+D`, while `C+F+M=total`. Missing identity, inconsistent counts or percentages fail the QC gate.
 
-The published extension is a self-contained `dist/index.mjs` bundle. The package also ships `dist/host.mjs`, a versioned `AnalysisHostPort` registry/loader for Desktop composition roots. The package re-exports its shared analysis contract from the published `@gyoungwe/plugin-api` 1.2.0 ABI, bundles the runtime code it uses, and keeps adapter-specific contracts local. The Pi coding-agent API remains a peer dependency supplied by the host.
+The published extension is a self-contained `dist/index.mjs` bundle. The package also ships `dist/host.mjs`, a versioned `AnalysisHostPort` registry/loader for Desktop composition roots. The package re-exports its shared analysis contract from the published `@gyoungwe/plugin-api` 3.0.0 ABI, bundles the runtime code it uses, and keeps adapter-specific contracts local. The Pi coding-agent API remains a peer dependency supplied by the host.
 
 ```sh
 npm install @gyoungwe/pi-analysis @earendil-works/pi-coding-agent

@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-inquiry",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"main": "./dist/index.mjs",
 	"types": "./src/native-entry.ts",

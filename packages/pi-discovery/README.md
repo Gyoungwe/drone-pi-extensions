@@ -1,6 +1,8 @@
 # `@gyoungwe/pi-discovery`
 
-The 0.2.0 candidate includes a standard Pi native entry, an optional Drone runtime and an optional Desktop panel. The package bundles the workspace's verified Plugin API GitHub Release.
+**0.2.1 is an unpublished candidate.** The latest release is 0.2.0. 0.2.1 is rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
+
+The package includes a standard Pi native entry, an optional Drone runtime and an optional Desktop panel. The package bundles the workspace's verified Plugin API GitHub Release.
 
 The package owns discovery algorithms, kernel-session orchestration, critic/multipath/exploration/evaluation state and journal projections. `discoveryHostLoader.create(input)` remains the legacy composition entry and requires explicit host services. Its zero-argument loader fails closed. The new `desktopRuntime` owns a canonical-workspace pool; UI actions and native projections use the same owner and domain service.
 

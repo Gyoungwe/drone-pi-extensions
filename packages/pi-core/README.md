@@ -2,6 +2,8 @@
 
 Portable Pi extension for Drone's task ledger, Workbench, and core tools.
 
+**0.3.1 is an unpublished candidate.** The latest release is 0.3.0. 0.3.1 is rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
+
 - Core tools include `ask_user`, `set_status`, `todo`, `deliver_files`, and `memory_save`.
 - Task ledger tools include `task_status`, `task_plan`, `task_wait`, `task_reconcile`, and `task_evidence_restore`.
 - Workbench tools include `workbench_plan`, `workbench_status`, `workbench_todo`, and `workbench_memory_save`.
