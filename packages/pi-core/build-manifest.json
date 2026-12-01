@@ -1,14 +1,14 @@
 {
 	"version": 1,
 	"generator": "packages/pi-core/scripts/build.mjs",
-	"inputsSha256": "d7f214947eb12bd4ce012c768f147a8c973d63de58da31259bdd7a7d1cd3766b",
+	"inputsSha256": "4236d0711945b8bbbfd253686e6b0c8d1530fc9a3df49429e7b6020de25b04de",
 	"outputs": {
 		"dist/contracts.d.ts": "4977ed343b53826c3be9ff1ea5e064585043c017753ae917eebba189bab2b4cf",
 		"dist/drone-commands.d.ts": "81ca5612e726fde45bdde01252d53ef5d837f1d858f5ff81e0871ae55ddeefd4",
 		"dist/host.d.ts": "257c330fd831769dfac51c0e4ecd86afc24344c8880f666b4697d53df685c138",
 		"dist/host.mjs": "4a7743ce9b663cc4972c6e5ec909b58fa62d21b9642c064fcfd060e3a428190d",
-		"dist/index.d.ts": "7bca084730ebeff9a7e0b7ff5e85b3f9a0c2d6708318a3831e3785628758886a",
-		"dist/index.mjs": "bf4962fd4a84947e84e8efc375968d86a198785b79b52e252da863e1fe941b33",
+		"dist/index.d.ts": "73436b70c7f7f023a8ddfe2169d35a2661a0ad4540b0f8f7987b3c71e166c499",
+		"dist/index.mjs": "2b0eb297037c90eb8ac292638144c720632f4e806c3ac6e36e2c652b4d35e53a",
 		"dist/managed-runtime.d.ts": "34e6b62ad4755f8d305f3c76f34ac15be3a78e7e493d7d86428f846c589e4c47",
 		"dist/managed-runtime.mjs": "abb6c335991d92caa56732813e5fd664d508a882fee093a74744e5215fcbada6",
 		"dist/memory.d.ts": "6da36d508d0ade856e7e56e5f4ab5b7ea8153db0d1f7319bc3c6ee33193a6d38",
