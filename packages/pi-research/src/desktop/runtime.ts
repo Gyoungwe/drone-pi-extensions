@@ -6,6 +6,7 @@ import {
 	type ResearchHostPort,
 	type ResearchRunDetailInput,
 } from "../research-host.js";
+import { createResearchChildSession } from "./child-session.js";
 import { queryFailureCandidates } from "./failure-candidate-client.js";
 import { zoteroAcceptanceOperations, zoteroIdentifyNativeOperation } from "./zotero-acceptance.js";
 import { registerManagedZoteroTools, ZOTERO_TOOL_EFFECTS } from "./zotero-tools.js";
@@ -122,15 +123,21 @@ const createDesktopRuntime: PluginNativeRuntimeFactory = async (context) => {
 			queryFailureCandidates,
 			...zoteroAcceptanceOperations(),
 		},
-		createNativeSession: async () => ({
-			toolEffects: ZOTERO_TOOL_EFFECTS,
-			nativeOperations: { identify: zoteroIdentifyNativeOperation },
-			extension: (pi: { registerTool(tool: unknown): void }) =>
-				registerManagedZoteroTools(pi, (name, input, signal) =>
-					context.capabilities.call(name, input, signal),
-				),
-			dispose: async () => {},
-		}),
+		createNativeSession: async (facts) =>
+			facts?.kind === "child"
+				? createResearchChildSession(
+						(name, input, signal) => context.capabilities.call(name, input, signal),
+						facts,
+					)
+				: {
+						toolEffects: ZOTERO_TOOL_EFFECTS,
+						nativeOperations: { identify: zoteroIdentifyNativeOperation },
+						extension: (pi: { registerTool(tool: unknown): void }) =>
+							registerManagedZoteroTools(pi, (name, input, signal) =>
+								context.capabilities.call(name, input, signal),
+							),
+						dispose: async () => {},
+					},
 		dispose: async () => {},
 	};
 };

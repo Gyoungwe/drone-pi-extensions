@@ -10,6 +10,8 @@
 	"drone": {
 		"pluginApi": 1,
 		"resultContract": "drone-result/v3",
+		"nativeChildSessions": "read-only",
+		"workspaceRead": "session",
 		"networkReads": ["127.0.0.1:23119/connector/ping", "127.0.0.1:23119/connector/getSelectedCollection"],
 		"credentials": [
 			{

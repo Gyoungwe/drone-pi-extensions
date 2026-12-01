@@ -249,8 +249,8 @@ export const ZOTERO_TOOL_EFFECTS = Object.freeze({
 	research_zotero_update: "read",
 } as const);
 
-export function registerManagedZoteroTools(pi: { registerTool(tool: unknown): void }, call: CapabilityCall) {
-	const reservedSlots = new Set<string>();
+/** The read-only status tool; a host child session gets only this one. */
+export function registerZoteroStatusTool(pi: { registerTool(tool: unknown): void }, call: CapabilityCall) {
 	pi.registerTool({
 		name: "research_zotero_status",
 		label: "Zotero literature status",
@@ -278,6 +278,11 @@ export function registerManagedZoteroTools(pi: { registerTool(tool: unknown): vo
 		execute: async (_id: string, _params: unknown, signal?: AbortSignal) =>
 			text(await zoteroStatus(call, signal)),
 	});
+}
+
+export function registerManagedZoteroTools(pi: { registerTool(tool: unknown): void }, call: CapabilityCall) {
+	const reservedSlots = new Set<string>();
+	registerZoteroStatusTool(pi, call);
 	pi.registerTool({
 		name: "research_zotero_save",
 		label: "Save one paper to Zotero (host-controlled)",

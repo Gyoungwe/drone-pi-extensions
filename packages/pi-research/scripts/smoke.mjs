@@ -106,6 +106,21 @@ const desktopRuntime = await createDesktopRuntime({
 assert.equal(desktopRuntime.operations.status.effect, "read");
 assert.equal(desktopRuntime.operations.listRuns.effect, "read");
 assert.equal(desktopRuntime.operations.detail.effect, "read");
+// A host child session gets only read tools, all declared read; registering them uses no capability.
+const child = await desktopRuntime.createNativeSession({ kind: "child", readOnly: true, files: "read" });
+const childTools = [];
+await child.extension({ registerTool: (tool) => childTools.push(tool.name) });
+assert.deepEqual(childTools, [
+	"research_search_sources",
+	"research_read_source",
+	"research_answer_sources",
+	"research_status",
+	"connector_list",
+	"connector_get",
+	"research_zotero_status",
+]);
+assert.deepEqual(Object.keys(child.toolEffects), childTools);
+assert.ok(Object.values(child.toolEffects).every((effect) => effect === "read"));
 const tools = new Map();
 register({
 	registerTool(tool) {
@@ -169,6 +184,7 @@ console.log(
 	JSON.stringify({
 		uiContributions: uiManifest.contributions.map((entry) => entry.id),
 		registered: [...tools.keys()],
+		childTools,
 		connectorIds,
 		hostOperations: [...registeredHostOperations.keys()],
 		zoteroHostOperations: [...zoteroOperations.keys()],

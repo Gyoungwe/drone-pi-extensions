@@ -124,6 +124,39 @@ it("a read-local child gets the read-only interface, all declared read, and no w
 	);
 });
 
+it("a read child registers exactly the read-only tool set and none of the write tools", async () => {
+	const child = await register("read-local", { kind: "child", readOnly: true, files: "read" });
+	expect([...child.tools].sort()).toEqual(
+		[
+			"knowledge_status",
+			"knowledge_search",
+			"research_prepare_knowledge",
+			"research_topics",
+			"research_resume_topic",
+			"research_read_knowledge",
+			"research_restore_evidence",
+			"research_search_knowledge",
+			"research_check_answer",
+			"research_task_status",
+			"research_search_explainers",
+			"research_knowledge_status",
+			"research_wiki_review_status",
+		].sort(),
+	);
+	expect(Object.keys(child.session.toolEffects ?? {}).sort()).toEqual([...child.tools].sort());
+	for (const tool of [
+		"research_update_topic",
+		"research_archive_topic",
+		"research_maintain_knowledge",
+		"research_delegate_knowledge",
+		"research_archive_explainer",
+		"research_propose_wiki_update",
+	])
+		expect(child.tools).not.toContain(tool);
+	// Past the package policy gate, the status tool goes to the host session facts like the other read tools.
+	await expect(child.execute("research_wiki_review_status", {})).rejects.toThrow("session.inspect");
+});
+
 it("the primary session keeps its full interface and write commands", async () => {
 	const primary = await register("read-local", { kind: "primary", readOnly: false });
 	expect(primary.commands).toEqual(["obsidian-review"]);

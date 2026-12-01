@@ -107,6 +107,21 @@ path traversal before any capability call. The adapter does not start a model,
 subprocess, network request or write; the public API 1.3 release and full Desktop
 GUI acceptance remain separate release gates.
 
+The manifest declares `drone.nativeChildSessions: "read-only"` and
+`drone.workspaceRead: "session"` (the latter makes the host offer `document.pdfText`).
+A host child session
+(for example a literature bot) gets only tools that read, all declared `read`:
+`research_search_sources`, `research_read_source`, `research_answer_sources`,
+`research_status`, `connector_list`, `connector_get` and `research_zotero_status`.
+The managed process may read only its own package, so source files are read
+through the host's `roots.describe` / `files.stat` / `files.list` /
+`files.readText` / `files.readBinary`. PDFs (up to 8 MiB) are parsed by the host's
+sandboxed `document.pdfText`, which extracts only the first 5 pages, so the
+Desktop runtime bundles no PDF parser; read
+receipts stay in that session's memory and are never written. The note deposit,
+`research_loop` and the Zotero writes are not registered there. A child without
+file access (`mcp: none`) gets only the two connector tools.
+
 The optional Desktop UI package still exposes only the research status panel. No
 Zotero page is registered here because the current public `window.DroneUI` contract
 has no Zotero runtime binding; adding a page without that host port would fabricate
