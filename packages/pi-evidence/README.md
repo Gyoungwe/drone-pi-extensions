@@ -1,6 +1,7 @@
 # @gyoungwe/pi-evidence
 
-**0.3.0 is an unpublished candidate.** The latest release is 0.2.0. 0.3.0 adds the
+**0.3.1 is an unpublished patch candidate.** The latest release is 0.3.0. 0.3.1 gives
+`evidence_validate_manifest` a readable error when `entries` is missing. 0.3.0 added the
 read-only Desktop child-session entry described below; the contracts and Pi tools
 are unchanged.
 
