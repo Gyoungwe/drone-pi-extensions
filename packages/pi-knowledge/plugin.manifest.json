@@ -92,6 +92,7 @@
 		"credentials": ["host-kept WebDAV password (drone.credentials)"],
 		"subprocess": [],
 		"externalWrites": true,
+		"model": ["background-model-spend"],
 		"readWrite": {
 			"read": true,
 			"write": true,

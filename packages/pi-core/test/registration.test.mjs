@@ -4,7 +4,8 @@ import test from "node:test";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 
 process.env.DRONE_TASK_WORKBENCH = "off";
-const { registerPiCore, createNativePiHostPort } = await import("../dist/index.mjs");
+const piCore = await import("../dist/index.mjs");
+const { registerPiCore } = piCore;
 
 test("registerPiCore exposes the portable tools and task runtime", () => {
 	const tools = [];
@@ -137,14 +138,16 @@ test("drone-doctor resolves the installed Pi host and reports blocked dependenci
 	);
 });
 
-test("native host adapter uses ctx.ui authorization and advertises native Pi", async () => {
-	const host = createNativePiHostPort({
-		signal: new AbortController().signal,
-		ui: { confirm: async () => true },
-	});
-	assert.equal(host.host, "native-pi");
-	assert.equal((await host.requestAuthorization({ action: "write" })).granted, true);
-	assert.equal(host.capabilities().capabilities.includes("requestAuthorization"), true);
+test("pi-core opens no confirm of its own; authorization stays with the host capability layer (T691)", () => {
+	assert.equal("createNativePiHostPort" in piCore, false);
+	assert.throws(
+		() =>
+			registerPiCore(
+				{ registerTool: () => undefined },
+				{ host: { host: "native-pi", capabilities: () => ({ capabilities: [] }) } },
+			),
+		/pi-core host must provide requestAuthorization/,
+	);
 });
 
 test("task session attachment never borrows another owner from a session-manager property", async () => {

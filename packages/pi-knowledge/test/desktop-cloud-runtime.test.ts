@@ -274,6 +274,8 @@ it("declares the exact WebDAV slot, destination and host custody disclosure", ()
 	});
 	expect(manifest.permissions.network).toEqual(["configured-services", "10.126.126.1:8080"]);
 	expect(manifest.permissions.credentials).toEqual(["host-kept WebDAV password (drone.credentials)"]);
+	// In-session expert routing calls the model; install approval covers it instead of per-call asks (T691).
+	expect(manifest.permissions.model).toEqual(["background-model-spend"]);
 });
 
 it.each(["env", "saved"])(
