@@ -114,20 +114,30 @@ it("Desktop complete native registration and its read tools use one real broker-
 		const tools = new Map<string, any>();
 		const session = await runtime.createNativeSession!();
 		expect(session.toolEffects).toEqual({ knowledge_status: "read", knowledge_search: "read" });
+		// Turn preparation only reads the binding, the Vault (through the index resource) and
+		// in-memory UI state; an undeclared hook would prompt for write on every SDK event.
 		expect(session.eventEffects).toEqual({
 			session_start: "read",
 			session_tree: "read",
+			before_agent_start: "read",
+			message_start: "read",
 			tool_execution_start: "read",
 			tool_result: "read",
 		});
-		for (const event of ["before_agent_start", "message_start", "context", "tool_execution_end"])
-			expect(session.eventEffects?.[event]).not.toBe("read");
+		// context may run the specialist model; tool_execution_end records topic memory,
+		// archives explainers and stages Wiki candidates. Both keep per-call write approval.
+		for (const event of ["context", "tool_execution_end"])
+			expect(session.eventEffects?.[event]).toBeUndefined();
+		const hooks = new Set<string>();
 		await session.extension({
 			events: createEventBus(),
-			on: () => undefined,
+			on: (name: string) => hooks.add(name),
 			registerTool: (tool: any) => tools.set(tool.name, tool),
 			registerCommand: () => {},
 		} as any);
+		// The host never gates session_shutdown; every other hook is declared or deliberately write.
+		const undeclared = [...hooks].filter((event) => !session.eventEffects?.[event]).sort();
+		expect(undeclared).toEqual(["context", "session_shutdown", "tool_execution_end"]);
 		const manifest = JSON.parse(await readFile(new URL("../plugin.manifest.json", import.meta.url), "utf8"));
 		expect([...tools.keys()].sort()).toEqual([...manifest.tools].sort());
 		// Application-scoped native reads have no workspace project selection.

@@ -22,3 +22,13 @@ test("evidence host loader exposes read-only validation tools", async () => {
 	});
 	assert.equal(result.valid, true);
 });
+
+test("manifest validation reports a missing entries list as a readable error", async () => {
+	const host = evidenceHostLoader.load();
+	for (const manifest of [{ version: 1 }, { version: 1, entries: "results/output.txt" }, undefined]) {
+		assert.throws(
+			() => host.tools.evidence_validate_manifest.execute({ manifest }),
+			/^Error: Artifact manifest requires an entries array$/,
+		);
+	}
+});
