@@ -4,7 +4,7 @@ The suite composes the standalone pi-core, pi-knowledge and pi-research packages
 
 ## Unpublished 0.6.0 candidate
 
-This candidate pins `pi-core@0.3.0`, `pi-knowledge@0.5.0` and `pi-research@0.5.0`, re-bundling the knowledge and research packages for their read-only child sessions; `pi-core` is unchanged. The latest release is 0.5.0; published suites are immutable. The three packages carry their own Desktop UI resources. The suite declares three native Pi extensions, including the Workbench tools from `pi-core` and the connector catalog tools `connector_list` and `connector_get` from `pi-research`.
+This candidate pins `pi-core@0.3.1`, `pi-knowledge@0.5.0` and `pi-research@0.5.0`, re-bundling the knowledge and research packages for their read-only child sessions and `pi-core` rebuilt against plugin-api 3.0.0 without functional changes. The latest release is 0.5.0; published suites are immutable. The three packages carry their own Desktop UI resources. The suite declares three native Pi extensions, including the Workbench tools from `pi-core` and the connector catalog tools `connector_list` and `connector_get` from `pi-research`.
 
 Before upgrading, remove any separately installed `@gyoungwe/desktop-ui-pack`, `@gyoungwe/pi-workbench` and `@gyoungwe/pi-connectors` to avoid duplicate tools or UI. The Tasks, Workbench and Research status tabs are owned by `pi-core`. Knowledge contributions are owned by `pi-knowledge`.
 

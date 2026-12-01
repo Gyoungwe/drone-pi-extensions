@@ -44,7 +44,7 @@ describe("pi-inquiry release metadata", () => {
 
 	it("declares public GitHub Release package metadata without npm publishConfig", () => {
 		expect(pkg.name).toBe("@gyoungwe/pi-inquiry");
-		expect(pkg.version).toBe("0.1.0");
+		expect(pkg.version).toBe("0.1.1");
 		expect("private" in pkg).toBe(false);
 		expect("publishConfig" in pkg).toBe(false);
 		expect(pkg.license).toBe("MIT");

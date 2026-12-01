@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-discovery",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "Host-injected discovery algorithms and journals for Drone",
 	"license": "MIT",
 	"publishConfig": {
