@@ -16,9 +16,6 @@ export interface PiCoreContext {
         input?: (title: string, placeholder?: string, settings?: {
             signal?: AbortSignal;
         }) => Promise<string | undefined>;
-        confirm?: (title: string, message?: string, settings?: {
-            signal?: AbortSignal;
-        }) => Promise<boolean>;
     };
 }
 export interface PiCoreRegistrationOptions {
@@ -27,8 +24,6 @@ export interface PiCoreRegistrationOptions {
     /** Optional host contract for capability checks and task authorization. */
     host?: PiCoreHostPort;
 }
-/** Build a native-Pi host adapter without importing Desktop or backend code. */
-export declare function createNativePiHostPort(ctx: PiCoreContext, hostVersion?: string): PiCoreHostPort;
 /**
  * Register the portable core tools and task runtime on a Pi extension host.
  * Existing Desktop hosts can pass `ask`; native Pi hosts use `ctx.ui`.

@@ -175,7 +175,7 @@
 		"lib/knowledge/runtime/worker.mjs": "60122b4c0c336a62b3b3a87ab227f12169c9d2e8a24bfb9af6bce8c43a50366e",
 		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "d28a7a4b085b7bc09a0e9aceea71f1da821c4787c4ee7593695b9d645911d2da",
 		"ui/bundle.js": "ed433ac797c89cb23cc41c87a6d26bd51cfacb426ea3539c7dae725389687c69",
-		"ui/build-manifest.json": "eecf9771fc6b179629eb7346e380f98eae7f78eae101add0f5129bd2b6eafdef"
+		"ui/build-manifest.json": "8d114467377bbecdc0f9a3ee524c63c821544b7b061070bce4aab1e8c6100d60"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
