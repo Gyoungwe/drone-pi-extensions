@@ -1,0 +1,19 @@
+# @gyoungwe/node-runtime（内部包）
+
+`private: true`，不单独发布。扩展的构建脚本用 esbuild 把它内联进各自的产物，运行时不再 import `@gyoungwe/plugin-api/node/*`。
+
+| 子路径 | 内容 |
+|---|---|
+| `./binary-state` | 受限二进制状态文件的读、CAS 写和写后回读 |
+| `./reservations` | 同用户资源预留（租约） |
+| `./execution` | Docker/Podman 容器执行、执行回执存储与事务 |
+
+## 来源
+
+- 原样取自 Drone 仓库 `packages/plugin-api/src/node/`，版本 `@gyoungwe/plugin-api` 3.0.0（tag `plugin-api-v3.0.0`，提交 `92d4a8bcd032c5e677c6f1d3c683f1970e9d8caa`；`src/node/` 最后一次改动是 `95e91f8abcc089432f2f66b65d710c38679b908b`，与该 tag 内容相同）。
+- 许可：MIT，原文见本目录 `LICENSE`（取自 Drone 仓库）。原文件没有单独的版权头。
+- 为满足本仓 400 行结构棘轮做的拆分，行为不变：
+  - `execution.ts` 的进程、参数和运行目录辅助函数拆到 `container-process.ts`，由 `execution.ts` 原样再导出。
+  - `../runtime.js` 里用到的 6 个类型按结构复制到 `contracts.ts`，本包因此不依赖 `@gyoungwe/plugin-api`。
+
+plugin-api 已停止维护，这里的代码以后只在本仓改。

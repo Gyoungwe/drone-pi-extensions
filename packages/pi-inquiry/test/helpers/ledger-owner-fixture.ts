@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
+import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import { it as base } from "vitest";
 import {
 	type InquiryBindingState,

@@ -1,0 +1,20 @@
+{
+	"name": "@gyoungwe/node-runtime",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Internal Node helpers (binary state, resource reservations, container execution) inlined into extension bundles",
+	"license": "MIT",
+	"type": "module",
+	"exports": {
+		"./binary-state": "./src/binary-state.ts",
+		"./reservations": "./src/reservations.ts",
+		"./execution": "./src/execution.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@types/node": "^22.19.19",
+		"typescript": "^5.9.0"
+	}
+}

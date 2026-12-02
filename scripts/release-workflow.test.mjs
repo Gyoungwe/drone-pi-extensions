@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { parseDocument } from "yaml";
+import { isInternalPackage } from "./internal-packages.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const raw = readFileSync(join(root, ".github/workflows/publish.yml"), "utf8");
@@ -15,7 +16,7 @@ test("publishing dispatches one existing workspace with its exact expected versi
 	assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
 	const { package: workspace, expected_version: version } = workflow.on.workflow_dispatch.inputs;
 	const workspaces = readdirSync(join(root, "packages"), { withFileTypes: true })
-		.filter((entry) => entry.isDirectory())
+		.filter((entry) => entry.isDirectory() && !isInternalPackage(join(root, "packages", entry.name)))
 		.map((entry) => entry.name)
 		.sort();
 	assert.equal(workspaces.length, 8);

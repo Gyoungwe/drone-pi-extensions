@@ -23,7 +23,6 @@ for (const entry of ["host", "index", "runtime"]) {
 		format: "esm",
 		platform: "node",
 		packages: "bundle",
-		external: ["@gyoungwe/plugin-api/node/reservations", "@gyoungwe/plugin-api/node/execution"],
 		metafile: true,
 		write: false,
 		logLevel: "silent",
