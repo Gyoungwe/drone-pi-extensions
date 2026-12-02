@@ -25,6 +25,8 @@ const shared = {
 		name: "pi-evidence",
 		description: "Validate evidence manifests, analysis handoffs, capsules and replay proofs; never writes.",
 	},
+	// Plain Pi keeps `tool_search` off by default, so a `deferred` tool would be unreachable.
+	exposure: "direct",
 } as const satisfies Partial<ToolDefinition>;
 
 function result(details: object) {
@@ -44,7 +46,6 @@ function readObject(value: unknown, label: string): Record<string, unknown> {
 const tools: readonly ToolDefinition[] = [
 	{
 		...shared,
-		exposure: "deferred",
 		name: "evidence_validate_analysis_plan",
 		label: "Evidence · validate analysis plan",
 		description:
@@ -57,7 +58,6 @@ const tools: readonly ToolDefinition[] = [
 	},
 	{
 		...shared,
-		exposure: "direct",
 		name: "evidence_validate_manifest",
 		label: "Evidence · validate manifest",
 		description: "Validate content-addressed artifact metadata without reading files or writing state.",
@@ -71,7 +71,6 @@ const tools: readonly ToolDefinition[] = [
 	},
 	{
 		...shared,
-		exposure: "deferred",
 		name: "evidence_validate_capsule",
 		label: "Evidence · validate capsule",
 		description:
@@ -90,7 +89,6 @@ const tools: readonly ToolDefinition[] = [
 	},
 	{
 		...shared,
-		exposure: "direct",
 		name: "evidence_verify_replay",
 		label: "Evidence · verify replay",
 		description:
