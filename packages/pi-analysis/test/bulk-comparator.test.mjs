@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BulkRnaseqNumericalComparator, scientificPlanHash } from "../dist/host.mjs";
+import { BulkRnaseqNumericalComparator, scientificPlanHash } from "../dist/index.mjs";
 import { context, planned } from "./bulk-fixtures.mjs";
 
 const header = "feature_id\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj";

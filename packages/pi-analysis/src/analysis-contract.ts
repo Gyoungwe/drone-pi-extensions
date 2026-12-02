@@ -1,40 +1,128 @@
-// biome-ignore-all assist/source/organizeImports: T489 specifies the contract export order.
+import { createHash } from "node:crypto";
+
 /**
- * Host-neutral analysis contract used by this portable adapter package.
- *
- * The shared contract comes from the published plugin-api 1.2.0 dependency;
- * adapter-specific contracts remain local.
+ * Host-neutral analysis contract owned by this package (moved here from the retired
+ * plugin-api 3.0.0 ABI in T732; formats and snapshot hashes are unchanged).
  */
-import type {
-	AnalysisAdapterContract,
-	AnalysisContext,
-	AnalysisDatasetFileRef,
-	AnalysisIdentity,
-	AnalysisReadiness,
-	AnalysisReviewCheck,
-} from "@gyoungwe/plugin-api";
+export const ANALYSIS_CONTRACT_VERSION = 1 as const;
+export type AnalysisMode = "exploratory" | "inferential";
+export type AnalysisDomain = "bioinformatics" | "genomics" | "transcriptomics" | "proteomics" | "other";
+export type AnalysisResearchStage = "design" | "readiness" | "execution" | "review" | "delivery";
+export type AnalysisSideEffect =
+	| "read-only"
+	| "network"
+	| "project-write"
+	| "code-execution"
+	| "external-service";
+export type AnalysisGateSeverity = "pause" | "block";
+export type AnalysisGateCode =
+	| "scientific-ambiguity"
+	| "missing-data"
+	| "missing-biological-replicates"
+	| "reference-mismatch"
+	| "unsupported-method";
 
-export type { DroneHostPort } from "@gyoungwe/plugin-api";
+export interface AnalysisIdentity {
+	readonly id: string;
+	readonly version: string;
+}
 
-export {
-	ANALYSIS_CONTRACT_VERSION,
-	type AnalysisMode,
-	type AnalysisDomain,
-	type AnalysisResearchStage,
-	type AnalysisSideEffect,
-	type AnalysisGateCode,
-	type AnalysisGateSeverity,
-	type AnalysisIdentity,
-	type AnalysisSchemaField,
-	type AnalysisDatasetFileRef,
-	type AnalysisReviewCheck,
-	type AnalysisGate,
-	type AnalysisContext,
-	type AnalysisAdapterContract,
-	type AnalysisReadiness,
-	createAnalysisContext,
-	analysisAdapterSnapshotSha256,
-} from "@gyoungwe/plugin-api";
+export interface AnalysisGate {
+	readonly code: AnalysisGateCode;
+	readonly severity: AnalysisGateSeverity;
+	readonly message: string;
+	readonly evidenceKey: string;
+}
+
+export interface AnalysisReadiness {
+	readonly ok: boolean;
+	readonly inferentialClaimsAllowed: boolean;
+	readonly gates: readonly AnalysisGate[];
+	readonly warnings: readonly string[];
+}
+
+export interface AnalysisContext {
+	readonly version: typeof ANALYSIS_CONTRACT_VERSION;
+	readonly id: string;
+	readonly question: string;
+	readonly assay: string;
+	readonly mode: AnalysisMode;
+	readonly adapter?: AnalysisIdentity;
+}
+
+export interface AnalysisSchemaField {
+	readonly id: string;
+	readonly type: "file" | "table" | "metadata" | "metric" | "report";
+	readonly required: boolean;
+	readonly formats?: readonly string[];
+}
+
+export interface AnalysisDatasetFileRef {
+	readonly path: string;
+	readonly bytes?: number;
+	readonly sha256?: string;
+}
+
+export interface AnalysisAdapterContract {
+	readonly schemaVersion: typeof ANALYSIS_CONTRACT_VERSION;
+	readonly assay: string;
+	readonly domain: AnalysisDomain;
+	readonly researchStages: readonly AnalysisResearchStage[];
+	readonly inputs: readonly AnalysisSchemaField[];
+	readonly outputs: readonly AnalysisSchemaField[];
+	readonly capabilities: readonly string[];
+	readonly sideEffects: readonly AnalysisSideEffect[];
+	readonly evidenceTypes: readonly string[];
+	readonly workflow?: AnalysisIdentity;
+}
+
+export interface AnalysisReviewCheck {
+	readonly id: string;
+	readonly passed: boolean;
+	readonly detail: string;
+}
+
+/** Sorted-key JSON; `undefined` encodes as null so snapshot hashes match the former plugin-api. */
+function stableContractJson(value: unknown): string {
+	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+	if (Array.isArray(value)) return `[${value.map(stableContractJson).join(",")}]`;
+	const object = value as Record<string, unknown>;
+	return `{${Object.keys(object)
+		.sort()
+		.map((key) => `${JSON.stringify(key)}:${stableContractJson(object[key])}`)
+		.join(",")}}`;
+}
+
+export function analysisAdapterSnapshotSha256(
+	adapter: Pick<AnalysisAdapter, "identity" | "contract">,
+): string {
+	const json = stableContractJson({ identity: adapter.identity, contract: adapter.contract });
+	return createHash("sha256").update(json).digest("hex");
+}
+
+export function createAnalysisContext(input: {
+	id: string;
+	question: string;
+	assay: string;
+	mode: AnalysisMode;
+	adapter: AnalysisIdentity;
+}): AnalysisContext {
+	const clean = (value: string, label: string, max: number) => {
+		const text = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+		if (!text || text.length > max) throw new Error(`${label} must be a non-empty bounded string`);
+		return text;
+	};
+	const id = clean(input.id, "Analysis id", 128);
+	if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)) throw new Error("Analysis id contains unsafe characters");
+	return {
+		version: ANALYSIS_CONTRACT_VERSION,
+		id,
+		question: clean(input.question, "Analysis question", 512),
+		assay: clean(input.assay, "Assay", 128),
+		mode: input.mode,
+		adapter: input.adapter,
+	};
+}
 
 /** Host maps its ComputePreflightJobSpec into this immutable portable shape. */
 export interface AnalysisComputePlanInput {

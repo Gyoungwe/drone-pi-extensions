@@ -1,4 +1,4 @@
-import { BulkRnaseqAdapter, normalizeBulkScientificPlan } from "../dist/host.mjs";
+import { BulkRnaseqAdapter, normalizeBulkScientificPlan } from "../dist/index.mjs";
 
 export const context = {
 	version: 1,

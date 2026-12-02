@@ -66,6 +66,12 @@ jobs:
           PI_CLI_EVIDENCE: artifacts/pi-cli-regression.json
         run: npm run smoke:pi-cli
 
+      - name: Call read-only tools of pure Pi extensions through the Pi CLI
+        run: |
+          npm run --workspace @gyoungwe/pi-analysis build
+          npm run --workspace @gyoungwe/pi-evidence build
+          npm run smoke:pi-cli-extensions
+
       - name: Upload Pi CLI evidence
         if: always()
         uses: actions/upload-artifact@v4

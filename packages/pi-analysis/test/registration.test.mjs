@@ -5,30 +5,35 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const extension = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
-const host = await import(pathToFileURL(join(root, "dist/host.mjs")).href);
-const manifest = JSON.parse(await readFile(join(root, "plugin.manifest.json"), "utf8"));
+const host = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
+const extension = await import(pathToFileURL(join(root, "dist/index.readonly.mjs")).href);
 
-assert.equal(host.analysisHostLoader.contractVersion, 1);
-assert.equal(host.analysisHostLoader.load().contractVersion, 1);
 assert.deepEqual(
-	host.analysisHostLoader
-		.load()
-		.registry.list()
+	host
+		.createAnalysisAdapterRegistry()
+		.list()
 		.map((adapter) => adapter.identity.id),
 	["assembly", "bulk-rnaseq"],
 );
+// The library entry registers nothing: it is not a Pi extension.
+assert.equal(host.default, undefined);
 
 const tools = new Map();
-const registered = extension.default({
+extension.default({
 	registerTool(tool) {
 		tools.set(tool.name, tool);
 	},
 });
-assert.deepEqual(registered.tools, manifest.tools);
-assert.deepEqual([...tools.keys()], registered.tools);
+assert.deepEqual([...tools.keys()], extension.ANALYSIS_TOOLS);
+for (const tool of tools.values()) {
+	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
+	assert.equal(tool.namespace.name, "pi-analysis");
+	assert.equal(tool.exposure, "direct");
+	assert.equal("drone" in tool, false);
+}
 
 const listed = await tools.get("analysis_list_adapters").execute("list", {});
+assert.equal(listed.details.v, 1);
 assert.equal(listed.details.adapters.length, 2);
 assert.deepEqual(
 	listed.details.adapters.map((item) => item.identity.id),
@@ -127,7 +132,7 @@ assert.equal(
 	true,
 );
 
-const review = new extension.AssemblyAdapter().reviewResults(
+const review = new host.AssemblyAdapter().reviewResults(
 	{ version: 1, id: "assembly-review", question: "Review", assay: "assembly", mode: "exploratory" },
 	[
 		{ path: "assembly/contigs.fasta", text: ">contig-1\nACGT" },
@@ -163,12 +168,12 @@ const busco = {
 	missing: 3,
 	counts: { complete: 95, single: 94, duplicated: 1, fragmented: 2, missing: 3, total: 100 },
 };
-assert.equal(extension.validateBuscoEvidence(busco), true);
-assert.equal(extension.validateBuscoEvidence({ ...busco, missing: 2 }), false);
-assert.equal(extension.validateBuscoEvidence({ ...busco, duplicated: 96 }), false);
-assert.equal(extension.validateBuscoEvidence({ ...busco, tool: undefined }), false);
-assert.equal(extension.validateBuscoEvidence({ ...busco, lineage: undefined }), false);
-assert.equal(extension.validateBuscoEvidence({ ...busco, counts: { ...busco.counts, complete: 94 } }), false);
+assert.equal(host.validateBuscoEvidence(busco), true);
+assert.equal(host.validateBuscoEvidence({ ...busco, missing: 2 }), false);
+assert.equal(host.validateBuscoEvidence({ ...busco, duplicated: 96 }), false);
+assert.equal(host.validateBuscoEvidence({ ...busco, tool: undefined }), false);
+assert.equal(host.validateBuscoEvidence({ ...busco, lineage: undefined }), false);
+assert.equal(host.validateBuscoEvidence({ ...busco, counts: { ...busco.counts, complete: 94 } }), false);
 const rounded = {
 	...busco,
 	complete: 98.6,
@@ -178,7 +183,7 @@ const rounded = {
 	missing: 0.7,
 	counts: { complete: 142, single: 140, duplicated: 2, fragmented: 1, missing: 1, total: 144 },
 };
-assert.equal(extension.validateBuscoEvidence(rounded), true);
+assert.equal(host.validateBuscoEvidence(rounded), true);
 
 const bundle = await readFile(join(root, "dist/index.mjs"), "utf8");
 assert(!bundle.includes("@drone/backend"));

@@ -59,5 +59,7 @@ export function matchesPluginApiDependency(pkg, spec) {
 	const runtime = pkg.dependencies?.[pluginApiName];
 	const peer = pkg.peerDependencies?.[pluginApiName];
 	const bundled = pkg.bundleDependencies?.includes(pluginApiName);
+	// Pure Pi extensions (docs/PI-EXTENSION-CONVENTIONS.md) do not reference the retired Plugin API at all.
+	if (runtime === undefined && peer === undefined && !bundled) return true;
 	return runtime === spec && peer === undefined && bundled;
 }

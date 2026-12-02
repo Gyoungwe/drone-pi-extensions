@@ -8,6 +8,7 @@ import { approvalPermissionFailures } from "./manifest-approvals.mjs";
 import { credentialFailures, networkPolicyFailures } from "./manifest-credentials.mjs";
 import { hostDeclarationFailures } from "./manifest-host-declarations.mjs";
 import { readPluginApiPin } from "./prepare-plugin-api.mjs";
+import { packageFailures } from "./pure-extension.mjs";
 
 export const CAPABILITIES = new Set([
 	"knowledge",
@@ -378,8 +379,8 @@ export async function checkManifests(root = PACKAGES_ROOT) {
 		const packageRoot = join(root, pkg.name);
 		try {
 			const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-			const manifest = JSON.parse(await readFile(join(packageRoot, "plugin.manifest.json"), "utf8"));
-			failures.push(...validatePackageManifest(packageJson, manifest, packageRoot, apiSpec));
+			const validate = (manifest) => validatePackageManifest(packageJson, manifest, packageRoot, apiSpec);
+			failures.push(...(await packageFailures(packageRoot, packageJson, validate)));
 		} catch (error) {
 			failure(failures, pkg.name, `missing or invalid package/manifest (${error.message})`);
 		}

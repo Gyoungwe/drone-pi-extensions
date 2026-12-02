@@ -1,7 +1,7 @@
 {
 	"name": "@gyoungwe/pi-evidence",
-	"version": "0.3.1",
-	"description": "Portable evidence manifests, provenance, checkpoints and replay proofs for native Pi",
+	"version": "1.0.0",
+	"description": "Portable evidence manifests, provenance, checkpoints and replay proofs as a read-only Pi extension",
 	"keywords": [
 		"pi-package",
 		"evidence",
@@ -24,12 +24,12 @@
 		"src",
 		"package.json",
 		"README.md",
-		"build-manifest.json",
-		"plugin.manifest.json"
+		"CHANGELOG.md",
+		"build-manifest.json"
 	],
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.readonly.mjs"
 		]
 	},
 	"exports": {
@@ -37,30 +37,19 @@
 			"types": "./src/index.ts",
 			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
-		},
-		"./host": {
-			"types": "./src/host.ts",
-			"import": "./dist/host.mjs",
-			"default": "./dist/host.mjs"
 		}
 	},
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
 		"typecheck": "tsc --noEmit",
-		"test": "npm run build && node --test test/registration.test.mjs test/contracts.test.mjs test/host.test.mjs test/portable-parity.test.mjs test/portable-disclosure.test.mjs test/portable-import-replay.test.mjs test/portable-limits.test.mjs && vitest run test/failure-diagnostic.test.ts test/desktop-runtime.test.ts",
+		"test": "npm run build && node --test test/registration.test.mjs test/contracts.test.mjs test/portable-parity.test.mjs test/portable-disclosure.test.mjs test/portable-import-replay.test.mjs test/portable-limits.test.mjs && vitest run test/failure-diagnostic.test.ts",
 		"smoke": "node scripts/smoke.mjs",
 		"check": "npm run typecheck && npm run build:check && npm test && npm run smoke"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},
-	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz"
-	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"devDependencies": {
 		"typescript": "^5.9.0",
 		"esbuild": "^0.25.12"

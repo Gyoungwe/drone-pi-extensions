@@ -1,29 +1,67 @@
 # @gyoungwe/pi-analysis
 
-Portable, evidence-gated analysis adapter discovery and scientific readiness checks for native Pi.
+Portable, evidence-gated analysis adapter discovery and scientific readiness checks for Pi.
 
-**0.3.1 is an unpublished candidate.** The latest release is 0.3.0. 0.3.1 is rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
+**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
+pure Pi extension: no plugin manifest, host loader or Plugin API dependency. See
+[CHANGELOG](CHANGELOG.md).
 
-The package exposes `analysis_list_adapters`, `analysis_assess_readiness` and `analysis_prepare_evidence`. They resolve a versioned adapter, evaluate an immutable plan and prepare a host-owned evidence handoff. Remote execution, authorization, persistence, artifact collection, review and delivery remain host responsibilities.
+The tools resolve a versioned adapter, evaluate an immutable plan and prepare an evidence
+handoff. They never execute a workflow, write files, authorize, persist, collect artifacts or
+deliver; those stay with the caller (in Drone, the host's analysis pipeline).
+
+## Install and configure in plain Pi
+
+```sh
+pi install npm:@gyoungwe/pi-analysis
+```
+
+Nothing to configure: the package reads no settings or environment variables and keeps no data
+directory. It needs no Drone host.
+
+## Entries
+
+| Entry | What it is |
+|---|---|
+| `dist/index.readonly.mjs` | The only `pi.extensions` entry. Registers the three read-only tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.mjs` (package `"."` export, types `dist/index.d.ts`) | Library: `createAnalysisAdapterRegistry`, the adapters, `AnalysisAdapterRegistry`, the analysis contract types, `createAnalysisContext`, `analysisAdapterSnapshotSha256`, the bulk scientific-plan and numerical-comparator API. Registers no tools. Replaces 0.x `./host`. |
+
+There is no full (write) entry because the package has no write tools
+([conventions §5](../../docs/PI-EXTENSION-CONVENTIONS.md)).
+
+## Tools
+
+All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
+`namespace: { name: "pi-analysis" }` and `exposure: "direct"`: they are the three steps of every
+analysis planning turn (list → assess → prepare), so hiding them behind search would cost a
+round trip each time.
+
+## Contract for Drone and other consumers
+
+- **Tool results (`details`, `v: 1`).** Every result's `details` is an object whose first key is
+  `v: 1`; the text content is the same object as JSON.
+  - `analysis_list_adapters`: `{ v, adapters: [{ identity, contract, adapterSnapshotSha256 }] }`.
+  - `analysis_assess_readiness`: `{ v, status: "ready" | "blocked", adapter, method,
+    requiredOutputs, assessment, adapterSnapshotSha256, execution: "host-required" }`.
+  - `analysis_prepare_evidence`: `{ v, ...AnalysisEvidencePlan }` (`format:
+    "drone-analysis-evidence-plan"`, `version: 1`); `evidence_validate_analysis_plan` of
+    `@gyoungwe/pi-evidence` accepts it as is.
+  - Invalid input throws, so Pi returns the tool result with `isError: true`.
+- **Events.** None: the package emits and subscribes to no `pi.events` topic, writes no
+  `appendEntry` records and sends no messages. 0.x had no managed runtime, so nothing moved.
+- **Library.** The `"."` export is the API the Drone host uses to build plans, validate
+  artifacts and compare numerical results. `adapterSnapshotSha256` values are unchanged from 0.x.
 
 The first adapters cover bulk RNA-seq/DESeq2 and de novo assembly. A blocked readiness result is a real gate; it is never promoted to execution success by this package.
 
 The bulk adapter's standard DESeq2 path requires a scientific plan frozen in the authorized analysis plan. It binds raw count-file hashes, explicit sample-to-matrix columns, biological units, categorical additive design, contrast, filtering, alpha and a separate log2 fold-change threshold. Technical lanes must be aggregated before this method; repeated/paired units and unsupported formulas require another explicit method. The fixed-dispersion diagnostic path remains exploratory and cannot substitute for a replicated standard analysis.
 
-Hosts provide `AnalysisArtifactReader` for full, checksummed UTF-8 files. `validateArtifacts` checks the complete fixed `feature_id/baseMean/log2FoldChange/lfcSE/stat/pvalue/padj` result schema, numeric ranges, unique feature identifiers and versioned NA semantics. Reviewer text remains bounded and carries `textCoverage`; complete validation is a separate receipt. Standard delivery also compares an observed execution receipt with the frozen design and recomputes row, NA and thresholded result counts. Missing or mismatched evidence prevents delivery even if a model approves.
+Callers provide `AnalysisArtifactReader` for full, checksummed UTF-8 files. `validateArtifacts` checks the complete fixed `feature_id/baseMean/log2FoldChange/lfcSE/stat/pvalue/padj` result schema, numeric ranges, unique feature identifiers and versioned NA semantics. Reviewer text remains bounded and carries `textCoverage`; complete validation is a separate receipt. Standard delivery also compares an observed execution receipt with the frozen design and recomputes row, NA and thresholded result counts. Missing or mismatched evidence prevents delivery even if a model approves.
 
 The method's numerical comparator is frozen with the scientific plan before execution. It compares feature keys, NA positions, declared numerical tolerances, significance membership and direction. Numerical equivalence remains separate from byte equality, environment equality and scientific review. Counts-only `drone/deseq2-counts@1.0.0` may explicitly state that reference/annotation use is not applicable; this limits interpretation to the supplied feature identifiers and does not establish upstream alignment or annotation correctness.
 
 Assembly BUSCO evidence records tool/lineage versions, exact complete/single/duplicated/fragmented/missing counts and their one-decimal percentages. Complete includes duplicated: `C=S+D`, while `C+F+M=total`. Missing identity, inconsistent counts or percentages fail the QC gate.
 
-The published extension is a self-contained `dist/index.mjs` bundle. The package also ships `dist/host.mjs`, a versioned `AnalysisHostPort` registry/loader for Desktop composition roots. The package re-exports its shared analysis contract from the published `@gyoungwe/plugin-api` 3.0.0 ABI, bundles the runtime code it uses, and keeps adapter-specific contracts local. The Pi coding-agent API remains a peer dependency supplied by the host.
-
-```sh
-npm install @gyoungwe/pi-analysis @earendil-works/pi-coding-agent
-```
-
-Pi discovers the extension through the package metadata:
-
-```json
-{"pi":{"extensions":["./dist/index.mjs"]}}
-```
+`npm run check` runs the typecheck, deterministic build, tests and a clean tarball install that
+loads the package through Pi's resource loader. `npm run smoke:pi-cli-extensions` at the
+repository root installs it with the real Pi CLI and calls `analysis_list_adapters`.

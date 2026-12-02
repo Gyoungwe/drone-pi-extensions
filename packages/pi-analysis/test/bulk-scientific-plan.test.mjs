@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BulkRnaseqAdapter, scientificPlanHash } from "../dist/host.mjs";
+import { BulkRnaseqAdapter, scientificPlanHash } from "../dist/index.mjs";
 
 import { context, planned, scientificFixture } from "./bulk-fixtures.mjs";
 

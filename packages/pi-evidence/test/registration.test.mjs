@@ -4,17 +4,26 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const extension = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
-const manifest = JSON.parse(await readFile(join(root, "plugin.manifest.json"), "utf8"));
+const library = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
+const extension = await import(pathToFileURL(join(root, "dist/index.readonly.mjs")).href);
+// The library entry registers nothing: it is not a Pi extension.
+assert.equal(library.default, undefined);
 const tools = new Map();
-const registration = extension.default({
+extension.default({
 	registerTool(tool) {
 		tools.set(tool.name, tool);
 	},
 });
-assert.deepEqual(registration.tools, manifest.tools);
-assert.deepEqual([...tools.keys()], registration.tools);
-for (const tool of tools.values()) assert.equal(tool.drone.readOnly, true);
+assert.deepEqual([...tools.keys()], extension.EVIDENCE_TOOLS);
+for (const tool of tools.values()) {
+	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
+	assert.equal(tool.namespace.name, "pi-evidence");
+	assert.equal("drone" in tool, false);
+}
+assert.deepEqual(
+	[...tools.values()].map((tool) => tool.exposure),
+	["deferred", "direct", "deferred", "direct"],
+);
 
 const manifestResult = await tools.get("evidence_validate_manifest").execute("manifest", {
 	manifest: {
@@ -32,7 +41,15 @@ const manifestResult = await tools.get("evidence_validate_manifest").execute("ma
 		],
 	},
 });
+assert.equal(manifestResult.details.v, 1);
 assert.equal(manifestResult.details.valid, true);
+assert.equal(manifestResult.details.verifications.length, 1);
+assert.equal(JSON.parse(manifestResult.content[0].text).valid, true);
+for (const manifest of [{ version: 1 }, { version: 1, entries: "results/output.txt" }, undefined])
+	await assert.rejects(
+		() => tools.get("evidence_validate_manifest").execute("missing", { manifest }),
+		/^Error: Artifact manifest requires an entries array$/,
+	);
 
 const plan = {
 	format: "drone-analysis-evidence-plan",
@@ -57,9 +74,12 @@ await assert.rejects(
 	/relative paths/,
 );
 
-const dist = await readFile(join(root, "dist/index.mjs"), "utf8");
-assert(!dist.includes("@drone/backend"));
-assert(!dist.includes("electron"));
-assert(!dist.includes("node:fs"));
-assert(!dist.includes("../../"));
+for (const file of ["dist/index.mjs", "dist/index.readonly.mjs"]) {
+	const dist = await readFile(join(root, file), "utf8");
+	assert(!dist.includes("@drone/backend"));
+	assert(!dist.includes("electron"));
+	assert(!dist.includes("node:fs"));
+	assert(!dist.includes("../../"));
+	assert(!dist.includes("@gyoungwe/"));
+}
 console.log("pi-evidence registration and read-only boundary smoke passed");

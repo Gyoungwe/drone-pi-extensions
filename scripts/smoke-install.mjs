@@ -60,7 +60,9 @@ try {
 		const installedRoot = join(installRoot, "node_modules", ...packageJson.name.split("/"));
 		const installed = JSON.parse(await readFile(join(installedRoot, "package.json"), "utf8"));
 		assert.equal(installed.name, packageJson.name, `${name} installed under the wrong package name`);
-		await readFile(join(installedRoot, "plugin.manifest.json"));
+		// Pure Pi extensions (docs/PI-EXTENSION-CONVENTIONS.md) publish no plugin manifest.
+		if (packageJson.files?.includes("plugin.manifest.json"))
+			await readFile(join(installedRoot, "plugin.manifest.json"));
 	}
 	const suiteTarball = tarballs["research-suite"].path;
 	const suiteListing = new Set(

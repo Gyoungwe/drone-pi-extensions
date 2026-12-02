@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CAPABILITIES, validatePackageManifest } from "./check-manifests.mjs";
 import { credentialFailures } from "./manifest-credentials.mjs";
 
-const packageRoot = fileURLToPath(new URL("../packages/pi-analysis/", import.meta.url));
+const packageRoot = fileURLToPath(new URL("../packages/pi-core/", import.meta.url));
 const packageJson = {
 	name: "@example/plugin",
 	version: "1.2.3",

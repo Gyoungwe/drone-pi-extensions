@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Pack and install pi-analysis in a clean prefix, then discover the installed
-// extension through the real Pi resource loader. No model call or user state
+// Pack and install pi-analysis in a clean prefix, then load every installed
+// pi.extensions entry through the real Pi resource loader. No model call or user state
 // is used; the temporary directory is removed before the script exits.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { installPackedPlugins } from "../../../scripts/packed-plugins.mjs";
+import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -29,55 +30,35 @@ try {
 	assert(metadata?.filename?.endsWith(".tgz"), "npm pack did not produce a tarball");
 	const tarball = join(temp, metadata.filename);
 	await installPackedPlugins(installRoot, [tarball]);
-	const packageJson = JSON.parse(
-		await readFile(join(installRoot, "node_modules/@gyoungwe/pi-analysis/package.json"), "utf8"),
-	);
 	const packageDir = join(installRoot, "node_modules/@gyoungwe/pi-analysis");
-	const manifest = JSON.parse(await readFile(join(packageDir, "plugin.manifest.json"), "utf8"));
+	const { packageJson, tools } = await loadPiPackage(packageDir, installRoot);
 	assert.equal(packageJson.name, "@gyoungwe/pi-analysis");
 	assert.equal(packageJson.peerDependencies?.["@earendil-works/pi-coding-agent"], ">=1.1.0 <2.0.0");
-	assert.equal(packageJson.dependencies?.["@earendil-works/pi-coding-agent"], undefined);
-	await readFile(join(installRoot, "node_modules/@gyoungwe/pi-analysis/dist/index.d.ts"), "utf8");
-	assert.deepEqual(manifest.capabilities, ["analysis", "planning", "evidence-context", "files"]);
-	assert.equal(manifest.entrypoints.host, "./dist/host.mjs");
-	const extensionPath = join(packageDir, packageJson.pi.extensions[0]);
-	const hostPath = join(packageDir, manifest.entrypoints.host);
-	const host = await import(pathToFileURL(hostPath).href);
-	assert.equal(host.analysisHostLoader.contractVersion, 1);
-	assert.equal(host.analysisHostLoader.load().contractVersion, 1);
+	assert.deepEqual(packageJson.dependencies ?? {}, {});
+	await readFile(join(packageDir, "dist/index.d.ts"), "utf8");
+	const names = tools.map((tool) => tool.definition.name);
+	assert.deepEqual(names, [
+		"analysis_list_adapters",
+		"analysis_assess_readiness",
+		"analysis_prepare_evidence",
+	]);
+	const library = await import(pathToFileURL(join(packageDir, packageJson.exports["."].import)).href);
 	assert.deepEqual(
-		host.analysisHostLoader
-			.load()
-			.registry.list()
+		library
+			.createAnalysisAdapterRegistry()
+			.list()
 			.map((adapter) => adapter.identity.id),
 		["assembly", "bulk-rnaseq"],
 	);
-	const { DefaultResourceLoader, SettingsManager } = await import("@earendil-works/pi-coding-agent");
-	const loader = new DefaultResourceLoader({
-		cwd: installRoot,
-		agentDir: join(installRoot, "agent"),
-		settingsManager: SettingsManager.inMemory(),
-		noExtensions: true,
-		noSkills: true,
-		additionalExtensionPaths: [extensionPath],
-	});
-	await loader.reload();
-	const { extensions, errors } = loader.getExtensions();
-	assert.deepEqual(errors, [], JSON.stringify(errors));
-	const extension = extensions.find((item) => item.path === extensionPath);
-	assert(extension, "installed pi-analysis extension was not discovered");
-	assert.deepEqual(
-		[...extension.tools.keys()],
-		["analysis_list_adapters", "analysis_assess_readiness", "analysis_prepare_evidence"],
-	);
-	assert.deepEqual(manifest.tools, [...extension.tools.keys()]);
+	const listed = await tools[0].definition.execute("smoke", {});
+	assert.equal(listed.details.v, 1);
 	console.log(
 		JSON.stringify({
 			package: packageJson.name,
 			version: packageJson.version,
 			installed: true,
 			loaderDiscovered: true,
-			tools: [...extension.tools.keys()],
+			tools: names,
 		}),
 	);
 } finally {
