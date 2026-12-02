@@ -16,10 +16,15 @@
 		"src/host.ts": "492f96164728751f52012c4709ef12be1466a5fdf8861486591aadba33e433b2",
 		"src/service-kernels.ts": "304b221779679ea1c621590cb3f9cefd7bb3187b6b84b36b0819d73b0833f3fb",
 		"src/service.ts": "d3a6e7e06c1d1a9fe2844a31d202776e9c66c96aef80d61ca01bd1a3c81c0e56",
+		"../node-runtime/src/container-process.ts": "0f917c7d962353f06601350c054fa76692981d1931c085dd15f7c8ce93d75326",
+		"../node-runtime/src/execution-storage.ts": "141575d08f7f2b1c11427bed06931cd0b37ae399814d692f5633d62df1d9de43",
+		"../node-runtime/src/execution-transactions.ts": "30bf3ed30b5daf8b28e909e06622bbca27b0312bfa3a88768dbd952aa19af487",
+		"../node-runtime/src/execution.ts": "a95cc6cdee7f3a4013b6840824b0a6636c4a935a63dbaf82c215f1598152a4e2",
+		"../node-runtime/src/reservations.ts": "3499740bf7de23eb64bc010ea4c2ebd1c78c3cc2e75a6740d01b38fc0d5b0b25",
 		"src/index.ts": "efd100f7b38809e570e5f286cc4eed78fa3f95cea82b35b2ab3f040b894c6598",
 		"src/inquiry-provider.ts": "48dcd40cf5ee4748f82fd0edcd1fae251cc665e21598b1fe772fb23b81b72872",
 		"src/native-records.ts": "104f33db050b6c4b69978c1962febf36d663274bb43ff1cfa53cbe598dc18c24",
-		"src/native-runtime.ts": "376ead87cef6d2d85ef413197c267dab317a188b0f9f402b4647bcf4f0380ec4",
+		"src/native-runtime.ts": "cf8198db2f6556a5282d8ebfd9abd3e94ace17239d6ada35cce480a2e1f25d96",
 		"src/native-state.ts": "a778006388320fcbe43f17271a5dd8ac442ba21e9cdc1675347c3e57a2f9f839",
 		"src/runtime-kernels.ts": "3e35d690f5d26269fb06f8876665512e4984e94463d007c918436d03f533a9cd",
 		"src/runtime-native-session.ts": "69a069bc42ee41fda8e2383b54b21cfdc42076b336fb36f0c291edb90881cc98",
@@ -32,7 +37,7 @@
 	},
 	"outputs": {
 		"dist/host.mjs": "f4c50b34f728febf533d8ef89e724919354b0220a30ee93feb815f26987e44d6",
-		"dist/index.mjs": "0073b573c7b126a77c9a70cdc858318827690681eb1790ca8b18bc322b7e4653",
+		"dist/index.mjs": "f258e4f91832fd0ad83cc84533351e0e023d4d716410d0ae9edd18af3b72d5a4",
 		"dist/runtime.mjs": "42f87209b0b10620a274ae1768499038e4600f07f03ce4fdfbd803f9eb20d94e"
 	}
 }

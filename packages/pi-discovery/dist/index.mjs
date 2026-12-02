@@ -1,33 +1,696 @@
 // @ts-nocheck
 // src/native-runtime.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes, randomUUID as randomUUID3 } from "node:crypto";
-import { link, lstat as lstat2, mkdir, readdir, readFile as readFile2, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, isAbsolute as isAbsolute4, join as join2, relative as relative2, sep } from "node:path";
+import { randomBytes, randomUUID as randomUUID7 } from "node:crypto";
+import { link as link2, lstat as lstat4, mkdir as mkdir3, readdir, readFile as readFile2, realpath as realpath4, rename as rename2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { homedir as homedir2 } from "node:os";
+import { dirname, isAbsolute as isAbsolute6, join as join4, relative as relative3, sep } from "node:path";
+
+// ../node-runtime/src/execution.ts
+import { spawn as spawn2 } from "node:child_process";
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { realpath as realpath3 } from "node:fs/promises";
+import { isAbsolute as isAbsolute2, resolve as resolve3 } from "node:path";
+
+// ../node-runtime/src/container-process.ts
+import { spawn } from "node:child_process";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
+var DEFAULT_IMAGES = {
+  python: "python:3.12-slim",
+  r: "r-base:4.4.2"
+};
+var DEFAULT_MAX_PIDS = 128;
+var DEFAULT_MEMORY_BYTES = 1073741824;
+var DEFAULT_CPUS = 2;
+var DEFAULT_TMPFS_BYTES = 134217728;
+function outputKind(text) {
+  const lines = text.split(/\r?\n/);
+  if (lines.every((line) => !line || line.startsWith("[summary]"))) return "summary";
+  if (lines.every((line) => !line || line.startsWith("[plot]"))) return "plot";
+  return "raw";
+}
+function boundedUtf8(text, maximum) {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= maximum) return text;
+  let end = maximum;
+  while (end > 0 && (bytes.readUInt8(end) & 192) === 128) end -= 1;
+  return bytes.subarray(0, end).toString("utf8");
+}
+function commandProcess() {
+  return (command, args, options) => new Promise((resolveResult, reject) => {
+    const child = spawn(command, [...args], {
+      cwd: options.cwd,
+      shell: false,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (value) => {
+      stdout += value;
+    });
+    child.stderr.on("data", (value) => {
+      stderr += value;
+    });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolveResult({ exitCode: exitCode ?? 1, stdout, stderr }));
+  });
+}
+async function commandExists(runtime, processRunner) {
+  try {
+    const result = await processRunner(runtime, ["version", "--format", "{{.Server.Version}}"], {});
+    return result.exitCode === 0;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+async function detectContainerRuntime(requested, processRunner = commandProcess()) {
+  if (requested) return await commandExists(requested, processRunner) ? requested : void 0;
+  for (const runtime of ["docker", "podman"]) {
+    if (await commandExists(runtime, processRunner)) return runtime;
+  }
+  return void 0;
+}
+function projectRunsPath(projectRoot, runDirectory) {
+  if (isAbsolute(runDirectory) || runDirectory.includes("\0") || runDirectory.includes("\\") || runDirectory.split("/").some((part) => !part || part === "." || part === ".."))
+    throw new Error("run directory must be relative");
+  const root = resolve(projectRoot);
+  const candidate = resolve(root, runDirectory);
+  const relativePath = relative(root, candidate).replaceAll("\\", "/");
+  if (!relativePath || relativePath === ".." || relativePath.startsWith("../") || !relativePath.startsWith("runs/"))
+    throw new Error("container runner writes are restricted to project runs");
+  return candidate;
+}
+function imageFor(options, language) {
+  const image = language === "python" ? options.pythonImage ?? DEFAULT_IMAGES.python : options.rImage ?? DEFAULT_IMAGES.r;
+  if (!image || image.length > 256 || /\s/.test(image) || image.includes(String.fromCharCode(0)) || image.startsWith("-"))
+    throw new Error("invalid container image");
+  return image;
+}
+function buildContainerSandboxArgv(request, canonicalRunDirectory, options) {
+  const image = imageFor(options, request.language);
+  const command = request.language === "python" ? ["python", "-I", "-c", request.code] : ["Rscript", "--vanilla", "-e", request.code];
+  return [
+    "run",
+    "--rm",
+    "--pull=never",
+    "--network",
+    "none",
+    "--read-only",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--pids-limit",
+    String(options.maxPids),
+    "--memory",
+    String(options.memoryBytes),
+    "--cpus",
+    String(options.cpus),
+    "--tmpfs",
+    `/tmp:rw,noexec,nosuid,nodev,size=${options.tmpfsBytes}`,
+    "--mount",
+    `type=bind,src=${canonicalRunDirectory},dst=/workspace/runs`,
+    "--workdir",
+    "/workspace/runs",
+    image,
+    ...command
+  ];
+}
+async function prepareSandboxRunDirectory(projectRoot, runDirectory, signal) {
+  const hostRunDirectory = projectRunsPath(projectRoot, runDirectory);
+  const canonicalProject = await realpath(projectRoot);
+  if (canonicalProject !== projectRoot)
+    throw new Error("Container workspace root changed or contains a symlink");
+  let canonicalRun = canonicalProject;
+  for (const part of relative(canonicalProject, hostRunDirectory).split(/[\\/]/)) {
+    signal?.throwIfAborted();
+    canonicalRun = resolve(canonicalRun, part);
+    try {
+      await mkdir(canonicalRun);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const entry = await lstat(canonicalRun);
+    if (entry.isSymbolicLink() || !entry.isDirectory() || await realpath(canonicalRun) !== canonicalRun)
+      throw new Error("Container run directory contains a symlink or is not a directory");
+  }
+  return canonicalRun;
+}
+async function describeContainerExecution(options = {}) {
+  const processRunner = options.process ?? commandProcess();
+  const runtime = await detectContainerRuntime(options.runtime, processRunner);
+  const images = {};
+  if (!runtime) return { images };
+  for (const language of ["python", "r"]) {
+    const image = imageFor({ projectRoot: "/", ...options }, language);
+    const result = await processRunner(runtime, ["image", "inspect", "--format", "{{.Id}}", image], {});
+    if (result.exitCode !== 0) continue;
+    const id = result.stdout.trim();
+    if (!/^sha256:[a-f0-9]{64}$/.test(id))
+      throw new Error("Container engine returned an invalid cached image identity");
+    images[language] = id;
+  }
+  return { runtime, images };
+}
+
+// ../node-runtime/src/reservations.ts
+import { createHash, randomUUID } from "node:crypto";
 import {
-  ContainerSandboxRunner,
-  describeContainerExecution,
-  ExecutionTransactions,
-  NodeExecutionReceiptStorage,
-  prepareSandboxRunDirectory
-} from "@gyoungwe/plugin-api/node/execution";
-import { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
+  closeSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+var PluginResourceReservations = class {
+  constructor(directory = join(homedir(), ".drone", "runtime-leases")) {
+    this.directory = directory;
+  }
+  releases = /* @__PURE__ */ new Map();
+  checks = /* @__PURE__ */ new Map();
+  reserve(namespace, canonicalKeys) {
+    const directory = join(this.directory, namespace);
+    mkdirSync(directory, { recursive: true, mode: 448 });
+    const acquired = [];
+    try {
+      for (const key of canonicalKeys) {
+        const id = `${namespace}/${createHash("sha256").update(key).digest("hex")}.lock`;
+        if (this.releases.has(id)) {
+          this.assertReserved(namespace, key);
+          continue;
+        }
+        const path = join(this.directory, id);
+        let fd;
+        try {
+          fd = openSync(path, "wx", 384);
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+          throw new Error(
+            "Plugin resource writer is already reserved; stale reservations require explicit recovery",
+            { cause: error }
+          );
+        }
+        const identity = fstatSync(fd), token = `${randomUUID()}
+${process.pid}
+`;
+        try {
+          writeFileSync(fd, token, "utf8");
+        } catch (error) {
+          unlinkSync(path);
+          throw error;
+        } finally {
+          closeSync(fd);
+        }
+        const check = () => {
+          const current = lstatSync(path);
+          if (!current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino || readFileSync(path, "utf8") !== token)
+            throw new Error("Plugin resource reservation ownership changed");
+        };
+        const release = () => {
+          check();
+          unlinkSync(path);
+        };
+        this.checks.set(id, check);
+        this.releases.set(id, release);
+        acquired.push([id, release]);
+      }
+    } catch (error) {
+      const cleanup = this.release(acquired);
+      if (cleanup.length)
+        throw new AggregateError([error, ...cleanup], "Plugin resource reservation failed to unwind");
+      throw error;
+    }
+  }
+  /** Recheck this instance's real lock identity and token before committing a durable mutation. */
+  assertReserved(namespace, canonicalKey) {
+    const id = `${namespace}/${createHash("sha256").update(canonicalKey).digest("hex")}.lock`;
+    const check = this.checks.get(id);
+    if (!check) throw new Error("Plugin writer directory was not reserved by this owner");
+    check();
+  }
+  release(entries) {
+    const failures = [];
+    for (const [id, release] of entries) {
+      try {
+        release();
+        this.releases.delete(id);
+        this.checks.delete(id);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return failures;
+  }
+  /** The caller first drains accepted domain operations and confirms all resource processes exited. */
+  dispose() {
+    const failures = this.release([...this.releases]);
+    if (failures.length)
+      throw new AggregateError(failures, "Plugin resource reservations could not be released");
+  }
+};
+
+// ../node-runtime/src/execution-storage.ts
+import { createHash as createHash2, createHmac, randomUUID as randomUUID2, timingSafeEqual } from "node:crypto";
+import { constants } from "node:fs";
+import { link, lstat as lstat2, mkdir as mkdir2, open, realpath as realpath2, rename, rm, writeFile } from "node:fs/promises";
+import { join as join2, resolve as resolve2 } from "node:path";
+var hash = (bytes) => createHash2("sha256").update(bytes).digest("hex");
+var NodeExecutionReceiptStorage = class _NodeExecutionReceiptStorage {
+  constructor(directory, key, atomic) {
+    this.directory = directory;
+    this.key = key;
+    this.atomic = atomic;
+  }
+  versions = /* @__PURE__ */ new Map();
+  static async create(directory, key, atomic) {
+    await mkdir2(directory, { recursive: true, mode: 448 });
+    const canonical = await realpath2(directory);
+    if ((await lstat2(directory)).isSymbolicLink() || canonical !== resolve2(directory))
+      throw new Error("Execution receipt directory must be canonical and contain no symlink");
+    return new _NodeExecutionReceiptStorage(canonical, key, atomic);
+  }
+  signature(record) {
+    return createHmac("sha256", this.key).update(JSON.stringify(record)).digest("hex");
+  }
+  async snapshot(key) {
+    if (await realpath2(this.directory) !== this.directory || (await lstat2(this.directory)).isSymbolicLink())
+      throw new Error("Execution receipt directory changed");
+    const path = join2(this.directory, `${key}.json`);
+    let text;
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > 65536)
+          throw new Error("Execution receipt must be a private bounded JSON file");
+        text = await file.readFile("utf8");
+        if (Buffer.byteLength(text) > 65536)
+          throw new Error("Execution receipt exceeded its private JSON size bound");
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if (error.code === "ENOENT") return { record: null, version: null };
+      throw error;
+    }
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch (cause) {
+      throw Object.assign(new Error("Execution receipt needs recovery: JSON is corrupt", { cause }), {
+        code: "EXECUTION_RECEIPT_NEEDS_RECOVERY"
+      });
+    }
+    if (!value || !value.record || typeof value.signature !== "string" || !/^[a-f0-9]{64}$/.test(value.signature) || !timingSafeEqual(Buffer.from(value.signature, "hex"), Buffer.from(this.signature(value.record), "hex")))
+      throw Object.assign(
+        new Error("Execution receipt needs recovery: integrity or application key does not match"),
+        { code: "EXECUTION_RECEIPT_NEEDS_RECOVERY" }
+      );
+    return { record: value.record, version: hash(text) };
+  }
+  async read(key) {
+    const current = await this.snapshot(key);
+    this.versions.set(key, current.version);
+    return current.record;
+  }
+  async write(key, record, expected) {
+    const path = join2(this.directory, `${key}.json`);
+    const value = { record, signature: this.signature(record) };
+    const bytes = `${JSON.stringify(value, null, 2)}
+`;
+    const boundary = {
+      check: async () => {
+        const current2 = await this.snapshot(key);
+        if (!this.versions.has(key) || current2.version !== this.versions.get(key) || JSON.stringify(current2.record) !== JSON.stringify(expected))
+          throw new Error("Execution receipt version conflict");
+      },
+      readBack: async () => {
+        const current2 = await this.snapshot(key);
+        if (current2.version !== hash(bytes))
+          throw new Error("Execution receipt did not read back after write");
+        return current2;
+      }
+    };
+    if (this.atomic) await this.atomic(path, value, boundary);
+    else {
+      await boundary.check();
+      const temporary = join2(this.directory, `.execution-${randomUUID2()}.tmp`);
+      try {
+        await writeFile(temporary, bytes, { flag: "wx", mode: 384 });
+        await boundary.check();
+        if (expected === null) await link(temporary, path);
+        else await rename(temporary, path);
+      } catch (error) {
+        const [cleanup] = await Promise.allSettled([rm(temporary, { force: true })]);
+        if (cleanup.status === "rejected")
+          throw new AggregateError(
+            [error, cleanup.reason],
+            "Execution receipt write and temporary cleanup failed"
+          );
+        throw error;
+      }
+      await rm(temporary, { force: true });
+    }
+    const current = await boundary.readBack();
+    this.versions.set(key, current.version);
+  }
+};
+
+// ../node-runtime/src/execution-transactions.ts
+import { createHash as createHash3, randomUUID as randomUUID3 } from "node:crypto";
+function executionOwnerKey(identity, requestId) {
+  return createHash3("sha256").update(JSON.stringify([identity.pluginId, identity.sessionId, identity.workspaceId, requestId])).digest("hex");
+}
+function sameIdentity(a, b) {
+  return a.pluginId === b.pluginId && a.sourceIdentity === b.sourceIdentity && a.applicationId === b.applicationId && a.sessionId === b.sessionId && a.workspaceId === b.workspaceId;
+}
+var ExecutionTransactions = class {
+  constructor(storage, knownAccepted = /* @__PURE__ */ new Map()) {
+    this.storage = storage;
+    this.knownAccepted = knownAccepted;
+  }
+  pending = /* @__PURE__ */ new Set();
+  accepting = /* @__PURE__ */ new Set();
+  active = /* @__PURE__ */ new Map();
+  failure;
+  stopping = false;
+  async receipt(identity, requestId) {
+    const stored = await this.storage.read(executionOwnerKey(identity, requestId));
+    if (!stored) {
+      if (this.knownAccepted.has(executionOwnerKey(identity, requestId)))
+        throw Object.assign(new Error("Execution receipt needs recovery: an accepted record is missing"), {
+          code: "EXECUTION_RECEIPT_NEEDS_RECOVERY"
+        });
+      return { kind: "missing" };
+    }
+    if (stored.schemaVersion !== 1 || !sameIdentity(stored.identity, identity) || stored.receipt.requestId !== requestId)
+      throw Object.assign(
+        new Error("Execution receipt needs recovery: source, application or caller ownership changed"),
+        { code: "EXECUTION_RECEIPT_NEEDS_RECOVERY" }
+      );
+    return { kind: "value", receipt: stored.receipt };
+  }
+  run(input, identity, runner, signal) {
+    if (this.stopping) return Promise.reject(new Error("Execution owner is stopping"));
+    if (this.failure)
+      return Promise.reject(
+        new Error("Execution owner needs recovery before accepting another run", { cause: this.failure })
+      );
+    const key = executionOwnerKey(identity, input.requestId);
+    if (this.accepting.has(key)) return Promise.reject(new Error("Execution request is already accepted"));
+    this.accepting.add(key);
+    const abort = new AbortController();
+    const pending = this.execute(key, input, identity, runner, AbortSignal.any([signal, abort.signal]));
+    this.active.set(key, { identity: { ...identity }, abort, result: pending });
+    this.pending.add(pending);
+    const settled = () => {
+      this.pending.delete(pending);
+      this.active.delete(key);
+    };
+    void pending.then(settled, settled);
+    return pending;
+  }
+  async cancel(identity, requestId) {
+    const key = executionOwnerKey(identity, requestId);
+    const active = this.active.get(key);
+    if (active && !sameIdentity(active.identity, identity))
+      throw new Error("Execution cancellation belongs to another owner");
+    if (!active || !this.knownAccepted.has(key)) {
+      const current = await this.receipt(identity, requestId);
+      if (current.kind === "missing" || current.receipt.status !== "accepted") return current;
+    }
+    if (!active)
+      throw Object.assign(
+        new Error("Execution receipt needs recovery: accepted transaction has no live runner"),
+        { code: "EXECUTION_RECEIPT_NEEDS_RECOVERY" }
+      );
+    active.abort.abort(new Error("Execution cancelled by its creator"));
+    await Promise.allSettled([active.result]);
+    const terminal = await this.receipt(identity, requestId);
+    if (terminal.kind === "missing" || terminal.receipt.status === "accepted")
+      throw Object.assign(new Error("Execution receipt needs recovery: no confirmed terminal outcome"), {
+        code: "EXECUTION_RECEIPT_NEEDS_RECOVERY"
+      });
+    return terminal;
+  }
+  async execute(key, input, identity, runner, signal) {
+    try {
+      if ((await this.receipt(identity, input.requestId)).kind === "value")
+        throw new Error(
+          "Execution request already has a durable receipt; reconcile it before submitting a new request"
+        );
+      signal.throwIfAborted();
+      const accepted = {
+        schemaVersion: 1,
+        identity: { ...identity },
+        receipt: {
+          id: randomUUID3(),
+          requestId: input.requestId,
+          language: input.language,
+          codeSha256: createHash3("sha256").update(input.code).digest("hex"),
+          runDirectory: input.runDirectory,
+          image: input.image,
+          status: "accepted",
+          acceptedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }
+      };
+      try {
+        await this.storage.write(key, accepted, null);
+      } catch (error) {
+        this.failure = error;
+        throw error;
+      }
+      this.knownAccepted.set(key, { ...identity });
+      const [execution] = await Promise.allSettled([
+        Promise.resolve().then(() => {
+          signal.throwIfAborted();
+          return runner.run({ ...input, signal });
+        })
+      ]);
+      const cleanupFailed = execution.status === "rejected" && execution.reason instanceof Error && execution.reason.code === "DISCOVERY_CLEANUP_FAILED";
+      const terminal = {
+        ...accepted,
+        receipt: {
+          ...accepted.receipt,
+          status: cleanupFailed ? "cleanup-failed" : signal.aborted ? "cancelled" : execution.status === "fulfilled" ? execution.value.exitCode === 0 ? "succeeded" : "failed" : "failed",
+          finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          ...execution.status === "fulfilled" ? {
+            exitCode: execution.value.exitCode,
+            durationMs: execution.value.durationMs,
+            producedBytes: execution.value.producedBytes
+          } : {}
+        }
+      };
+      try {
+        await this.storage.write(key, terminal, accepted);
+      } catch (error) {
+        this.failure = error;
+        throw error;
+      }
+      if (cleanupFailed && execution.status === "rejected") this.failure = execution.reason;
+      if (execution.status === "rejected") throw execution.reason;
+      signal.throwIfAborted();
+      return { receipt: terminal.receipt, result: execution.value };
+    } finally {
+      this.accepting.delete(key);
+    }
+  }
+  async drain() {
+    this.stopping = true;
+    await Promise.allSettled([...this.pending]);
+    if (this.failure)
+      throw new Error("Execution cleanup or receipt finalization failed; owner leases must be retained", {
+        cause: this.failure
+      });
+  }
+};
+
+// ../node-runtime/src/execution.ts
+var ContainerSandboxRunner = class _ContainerSandboxRunner {
+  capabilities;
+  runtime;
+  projectRoot;
+  processRunner;
+  options;
+  constructor(runtime, options) {
+    this.runtime = runtime;
+    this.projectRoot = resolve3(options.projectRoot);
+    this.processRunner = options.process ?? commandProcess();
+    this.options = {
+      ...options,
+      maxPids: options.maxPids ?? DEFAULT_MAX_PIDS,
+      memoryBytes: options.memoryBytes ?? DEFAULT_MEMORY_BYTES,
+      cpus: options.cpus ?? DEFAULT_CPUS,
+      tmpfsBytes: options.tmpfsBytes ?? DEFAULT_TMPFS_BYTES
+    };
+    this.capabilities = {
+      kind: "container",
+      languages: ["python", "r"],
+      networkDisabled: true,
+      writesOnlyToRunDirectory: true
+    };
+  }
+  /** Returns undefined if Docker/Podman is absent or its daemon cannot be reached. */
+  static async create(options) {
+    if (!isAbsolute2(options.projectRoot)) throw new Error("projectRoot must be absolute");
+    const processRunner = options.process ?? commandProcess();
+    const runtime = await detectContainerRuntime(options.runtime, processRunner);
+    return runtime ? new _ContainerSandboxRunner(runtime, { ...options, projectRoot: await realpath3(options.projectRoot) }) : void 0;
+  }
+  get runtimeName() {
+    return this.runtime;
+  }
+  async run(request) {
+    request.signal?.throwIfAborted();
+    if (request.code.includes("\0")) throw new Error("Container code cannot contain a NUL byte");
+    const canonicalRun = await prepareSandboxRunDirectory(
+      this.projectRoot,
+      request.runDirectory,
+      request.signal
+    );
+    request.signal?.throwIfAborted();
+    const reservations = new PluginResourceReservations(this.options.reservationDirectory);
+    reservations.reserve("execution-directories", [canonicalRun]);
+    const token = randomUUID4();
+    const name = `drone-discovery-${token}`;
+    const args = [
+      "run",
+      "--name",
+      name,
+      "--label",
+      `drone.discovery.execution=${token}`,
+      ...buildContainerSandboxArgv(request, canonicalRun, this.options).slice(1)
+    ];
+    const started = Date.now();
+    return new Promise((resolveResult, reject) => {
+      const child = spawn2(this.runtime, args, {
+        cwd: this.projectRoot,
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      let producedBytes = 0;
+      let retainedBytes = 0;
+      let stopped;
+      let processError;
+      const max = request.maxOutputBytes;
+      const append = (value, target) => {
+        const text = typeof value === "string" ? value : value.toString("utf8");
+        producedBytes += Buffer.byteLength(text);
+        const retained = boundedUtf8(text, max - retainedBytes);
+        retainedBytes += Buffer.byteLength(retained);
+        if (target === "stdout") stdout += retained;
+        else stderr += retained;
+      };
+      child.stdout.on("data", (value) => append(value, "stdout"));
+      child.stderr.on("data", (value) => append(value, "stderr"));
+      const stop = (reason) => {
+        if (stopped) return;
+        stopped = reason;
+        child.kill("SIGKILL");
+      };
+      const onAbort = () => stop(
+        request.signal?.reason instanceof Error ? request.signal.reason : new Error("container-aborted")
+      );
+      const timer = setTimeout(() => stop(new Error("container-timeout")), request.timeoutMs);
+      request.signal?.addEventListener("abort", onAbort, { once: true });
+      if (request.signal?.aborted) onAbort();
+      child.once("error", (error) => {
+        processError = error;
+      });
+      child.once("close", (exitCode) => {
+        clearTimeout(timer);
+        request.signal?.removeEventListener("abort", onAbort);
+        const outputs = [];
+        if (stdout)
+          outputs.push({
+            text: stdout,
+            contentKind: outputKind(stdout),
+            classification: request.dataClassification
+          });
+        if (stderr)
+          outputs.push({ text: stderr, contentKind: "raw", classification: request.dataClassification });
+        void this.removeOwnedContainer(name, token).then(() => {
+          try {
+            reservations.dispose();
+          } catch (cause) {
+            throw Object.assign(
+              new Error("Execution directory writer lease could not be released", { cause }),
+              { code: "DISCOVERY_CLEANUP_FAILED" }
+            );
+          }
+        }).then(() => {
+          if (stopped || processError) reject(stopped ?? processError);
+          else
+            resolveResult({
+              exitCode: exitCode ?? 1,
+              outputs,
+              durationMs: Date.now() - started,
+              producedBytes
+            });
+        }, reject);
+      });
+    });
+  }
+  async removeOwnedContainer(name, token) {
+    try {
+      const inspected = await this.processRunner(
+        this.runtime,
+        [
+          "inspect",
+          "--type",
+          "container",
+          "--format",
+          '{{ index .Config.Labels "drone.discovery.execution" }}',
+          name
+        ],
+        {}
+      );
+      if (inspected.exitCode === 0) {
+        if (inspected.stdout.trim() !== token)
+          throw new Error("Container ownership label does not match this execution");
+        await this.processRunner(this.runtime, ["rm", "--force", name], {});
+      }
+      const remaining = await this.processRunner(
+        this.runtime,
+        ["container", "ls", "--all", "--filter", `name=^/${name}$`, "--format", "{{.Names}}"],
+        {}
+      );
+      if (remaining.exitCode !== 0) throw new Error("Container daemon could not verify execution cleanup");
+      if (remaining.stdout.split(/\r?\n/u).includes(name))
+        throw new Error("Owned execution container is still present after cleanup");
+    } catch (cause) {
+      throw Object.assign(new Error("Discovery container cleanup could not be verified", { cause }), {
+        code: "DISCOVERY_CLEANUP_FAILED"
+      });
+    }
+  }
+};
 
 // src/native-state.ts
-import { createHash } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-var hash = (text) => createHash("sha256").update(text).digest("hex");
+import { createHash as createHash4 } from "node:crypto";
+import { lstat as lstat3, readFile } from "node:fs/promises";
+import { isAbsolute as isAbsolute3, join as join3 } from "node:path";
+var hash2 = (text) => createHash4("sha256").update(text).digest("hex");
 var filePath = async (root, path) => {
-  if (isAbsolute(path) || path.includes("\\") || path.includes("\0") || path !== "" && path.split("/").some((part) => !part || part === "." || part === ".."))
+  if (isAbsolute3(path) || path.includes("\\") || path.includes("\0") || path !== "" && path.split("/").some((part) => !part || part === "." || part === ".."))
     throw new Error("Expected a discovery state-relative path");
-  if ((await lstat(root)).isSymbolicLink()) throw new Error("Discovery state root contains a symlink");
+  if ((await lstat3(root)).isSymbolicLink()) throw new Error("Discovery state root contains a symlink");
   let selected = root;
   for (const part of path === "" ? [] : path.split("/")) {
-    selected = join(selected, part);
+    selected = join3(selected, part);
     try {
-      if ((await lstat(selected)).isSymbolicLink())
+      if ((await lstat3(selected)).isSymbolicLink())
         throw new Error("Discovery state path contains a symlink");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
@@ -39,7 +702,7 @@ var read = async (root, path) => {
   const selected = await filePath(root, path);
   let bytes;
   try {
-    const metadata = await lstat(selected);
+    const metadata = await lstat3(selected);
     if (!metadata.isFile() || metadata.size > 1048576)
       throw new Error("Discovery JSON state must be a file of at most 1 MiB");
     bytes = await readFile(selected);
@@ -51,7 +714,7 @@ var read = async (root, path) => {
   return {
     kind: "value",
     value: JSON.parse(bytes.toString("utf8")),
-    version: hash(bytes.toString("utf8"))
+    version: hash2(bytes.toString("utf8"))
   };
 };
 
@@ -693,7 +1356,7 @@ function planOperations({ createPlan }) {
 }
 
 // src/runtime-owner.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 
 // src/domain/deadline.ts
 async function withDeadline(operation, timeoutMs, reason) {
@@ -926,7 +1589,7 @@ async function executeMultiPath(plan, executor, options = {}) {
 }
 
 // src/domain/evaluation.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 var DISCOVERY_EVALUATION_METRICS = [
   "bixbench-regression",
   "rediscovery-rate",
@@ -1012,7 +1675,7 @@ async function runEvaluation(items, evaluator, store, options = {}) {
   }
   const timeoutMs = options.timeoutMs ?? 6e4;
   assertValid(boundedInteger(timeoutMs, 1, 864e5), "evaluation timeout is invalid");
-  const runId = options.runId ?? `evaluation-${randomUUID()}`;
+  const runId = options.runId ?? `evaluation-${randomUUID5()}`;
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const observations = {};
   const blockedCases = [];
@@ -1229,7 +1892,7 @@ async function recordDiscoveryToInquiry(port, input) {
 }
 
 // src/domain/kernel.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 
 // src/domain/kernel-output.ts
 import { TextDecoder, TextEncoder } from "node:util";
@@ -1414,7 +2077,7 @@ var KernelSession = class {
     this.state = "running";
     this.executionCount += 1;
     this.armIdleTimer();
-    const id = randomUUID2();
+    const id = randomUUID6();
     const startedAt = new Date(this.now()).toISOString();
     const timer = setTimeout(
       () => controller.abort(new Error("runner-timeout")),
@@ -1593,20 +2256,20 @@ function ownerMetadata(value) {
 }
 
 // src/service.ts
-import { isAbsolute as isAbsolute3, resolve as resolve2 } from "node:path";
+import { isAbsolute as isAbsolute5, resolve as resolve5 } from "node:path";
 
 // src/service-kernels.ts
-import { isAbsolute as isAbsolute2, relative, resolve } from "node:path";
+import { isAbsolute as isAbsolute4, relative as relative2, resolve as resolve4 } from "node:path";
 function safeSessionId(value) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new Error("Invalid discovery session id");
   return value;
 }
 function safeRunDirectory(projectRoot, value) {
-  if (isAbsolute2(value) || value.includes("\0"))
+  if (isAbsolute4(value) || value.includes("\0"))
     throw new Error("Discovery run directory must be relative");
   const normalized = value.replaceAll("\\", "/");
-  const candidate = resolve(projectRoot, normalized);
-  const rel = relative(resolve(projectRoot), candidate).replaceAll("\\", "/");
+  const candidate = resolve4(projectRoot, normalized);
+  const rel = relative2(resolve4(projectRoot), candidate).replaceAll("\\", "/");
   if (!rel.startsWith("runs/") || rel.includes("../") || rel === "runs")
     throw new Error("Discovery runs are restricted to project runs");
   return normalized;
@@ -1939,8 +2602,8 @@ var DiscoveryService = class {
   kernels;
   constructor(options) {
     this.projectId = safeProjectId(options.projectId);
-    if (!isAbsolute3(options.projectRoot)) throw new Error("discovery projectRoot must be absolute");
-    this.projectRoot = resolve2(options.projectRoot);
+    if (!isAbsolute5(options.projectRoot)) throw new Error("discovery projectRoot must be absolute");
+    this.projectRoot = resolve5(options.projectRoot);
     this.options = options;
     this.sessionsStore = options.services.journal("sessions");
     this.criticsStore = options.services.journal("critics");
@@ -2262,7 +2925,7 @@ var owner = async ({
             applicationId,
             sessionId: ownership.sessionId,
             creatorSessionId: actual.sessionId,
-            codeSha256: createHash2("sha256").update(request.code).digest("hex"),
+            codeSha256: createHash5("sha256").update(request.code).digest("hex"),
             status: "pending"
           };
           await writeMetadata2((state) => ({ ...state, intents: [...state.intents, intent] }));
@@ -2342,7 +3005,7 @@ var owner = async ({
 };
 
 // src/runtime-workspace.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 var bindingPath = "workspace-binding.json";
 function createWorkspaceAccess(capabilities) {
   const caller = () => capabilities.call("caller.scope", null);
@@ -2453,7 +3116,7 @@ async function bindWorkspace({
     });
     const unique = [...new Set(ids)];
     if (unique.length > 1) throw new Error("Existing discovery plans contain conflicting project identities");
-    const projectId = unique[0] ?? `discovery-${createHash3("sha256").update(scope.workspaceId).digest("hex").slice(0, 32)}`;
+    const projectId = unique[0] ?? `discovery-${createHash6("sha256").update(scope.workspaceId).digest("hex").slice(0, 32)}`;
     await capabilities.call("state.writeJson", {
       root: input.root,
       path: bindingPath,
@@ -2552,17 +3215,17 @@ async function nativeDiscoveryExtension(pi, options = {}) {
   const active = /* @__PURE__ */ new Map();
   const pending = /* @__PURE__ */ new Set();
   let cleanupFailure;
-  const applicationId = randomUUID3();
+  const applicationId = randomUUID7();
   const executionKey = randomBytes(32);
-  const sourceIdentity = hash(await readFile2(new URL(import.meta.url), "utf8"));
+  const sourceIdentity = hash2(await readFile2(new URL(import.meta.url), "utf8"));
   let execution;
   const executionOwner = () => {
     if (!execution)
       execution = (async () => {
-        const agentRoot = process.env.PI_CODING_AGENT_DIR ?? join2(homedir(), ".pi", "agent");
-        await mkdir(agentRoot, { recursive: true, mode: 448 });
+        const agentRoot = process.env.PI_CODING_AGENT_DIR ?? join4(homedir2(), ".pi", "agent");
+        await mkdir3(agentRoot, { recursive: true, mode: 448 });
         const storage = await NodeExecutionReceiptStorage.create(
-          join2(await realpath(agentRoot), "plugin-execution-receipts"),
+          join4(await realpath4(agentRoot), "plugin-execution-receipts"),
           executionKey
         );
         return new ExecutionTransactions(storage);
@@ -2581,7 +3244,7 @@ async function nativeDiscoveryExtension(pi, options = {}) {
   });
   const assertExecutionCaller = async (caller) => {
     caller.signal.throwIfAborted();
-    const workspace = await realpath(caller.context.cwd);
+    const workspace = await realpath4(caller.context.cwd);
     const id = process.platform === "darwin" || process.platform === "win32" ? workspace.replaceAll("\\", "/").toLowerCase() : workspace;
     if (id !== caller.scope.workspaceId || caller.context.sessionManager.getSessionId() !== caller.scope.sessionId)
       throw new Error("Native execution caller or canonical workspace changed");
@@ -2681,14 +3344,14 @@ ${request.code}`,
         throw new Error("Discovery state version conflict");
     };
     await check();
-    const temporary = join2(dirname(selected), `.discovery-${randomUUID3()}.tmp`);
+    const temporary = join4(dirname(selected), `.discovery-${randomUUID7()}.tmp`);
     try {
-      await writeFile(temporary, bytes, { flag: "wx", mode: 384 });
+      await writeFile2(temporary, bytes, { flag: "wx", mode: 384 });
       await check();
-      if (input.expectedVersion === null) await link(temporary, selected);
-      else await rename(temporary, selected);
+      if (input.expectedVersion === null) await link2(temporary, selected);
+      else await rename2(temporary, selected);
     } catch (error) {
-      const [cleanup] = await Promise.allSettled([rm(temporary, { force: true })]);
+      const [cleanup] = await Promise.allSettled([rm2(temporary, { force: true })]);
       if (cleanup.status === "rejected") {
         cleanupFailure = cleanup.reason;
         throw new AggregateError([error, cleanup.reason], "Discovery write and cleanup failed");
@@ -2696,13 +3359,13 @@ ${request.code}`,
       throw error;
     }
     try {
-      await rm(temporary, { force: true });
+      await rm2(temporary, { force: true });
     } catch (error) {
       cleanupFailure = error;
       throw error;
     }
     const stored = await read(caller.root, input.path);
-    if (stored.version !== hash(bytes)) throw new Error("Discovery state did not read back after write");
+    if (stored.version !== hash2(bytes)) throw new Error("Discovery state did not read back after write");
     return stored;
   };
   const capabilities = {
@@ -2717,7 +3380,7 @@ ${request.code}`,
         if (name.startsWith("execution.")) return executeCapability(name, input, caller);
         if (name === "roots.describe") {
           try {
-            if (!(await lstat2(caller.root)).isDirectory())
+            if (!(await lstat4(caller.root)).isDirectory())
               throw new Error("Discovery state root is not a directory");
           } catch (error) {
             if (error.code === "ENOENT") return [];
@@ -2740,12 +3403,12 @@ ${request.code}`,
           return Promise.all(
             (await readdir(await filePath(caller.root, request.path))).map(async (name2) => ({
               name: name2,
-              kind: (await lstat2(join2(caller.root, request.path, name2))).isDirectory() ? "directory" : "file"
+              kind: (await lstat4(join4(caller.root, request.path, name2))).isDirectory() ? "directory" : "file"
             }))
           );
         if (name === "state.reserve") {
-          const directory = await realpath(await filePath(caller.root, request.path));
-          if (!(await lstat2(directory)).isDirectory())
+          const directory = await realpath4(await filePath(caller.root, request.path));
+          if (!(await lstat4(directory)).isDirectory())
             throw new Error("State writer requires an existing directory");
           reservations.reserve("state-writers", [directory]);
           return { reserved: true };
@@ -2767,11 +3430,11 @@ ${request.code}`,
   const native = await runtime.createNativeSession();
   const resolveCaller = async (context, signal) => {
     signal.throwIfAborted();
-    const canonical = await realpath(context.cwd);
+    const canonical = await realpath4(context.cwd);
     if (!options.stateDirectory)
-      for (const path of [join2(canonical, "runs"), join2(canonical, "runs", ".drone-discovery")]) {
+      for (const path of [join4(canonical, "runs"), join4(canonical, "runs", ".drone-discovery")]) {
         try {
-          if ((await lstat2(path)).isSymbolicLink())
+          if ((await lstat4(path)).isSymbolicLink())
             throw new Error("Discovery state path contains a symlink");
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
@@ -2781,7 +3444,7 @@ ${request.code}`,
     const workspaceId = process.platform === "darwin" || process.platform === "win32" ? canonical.replaceAll("\\", "/").toLowerCase() : canonical;
     let caller = active.get(workspaceId);
     if (!caller) {
-      const root = options.stateDirectory ? await realpath(options.stateDirectory) : join2(canonical, "runs", ".drone-discovery");
+      const root = options.stateDirectory ? await realpath4(options.stateDirectory) : join4(canonical, "runs", ".drone-discovery");
       if (options.stateDirectory) {
         const stored = await read(root, "workspace-binding.json");
         if (stored.kind === "value") {
@@ -2798,7 +3461,7 @@ ${request.code}`,
           sessionId: context.sessionManager.getSessionId()
         },
         root,
-        handle: randomUUID3(),
+        handle: randomUUID7(),
         signal,
         context
       };
@@ -2819,13 +3482,13 @@ ${request.code}`,
     const runs = dirname(caller.root);
     for (const directory of [runs, caller.root]) {
       caller.signal.throwIfAborted();
-      await mkdir(directory, { recursive: true, mode: 448 });
-      if ((await lstat2(directory)).isSymbolicLink())
+      await mkdir3(directory, { recursive: true, mode: 448 });
+      if ((await lstat4(directory)).isSymbolicLink())
         throw new Error("Discovery native state path contains a symlink");
     }
-    const canonical = await realpath(caller.root);
-    const outside = relative2(await realpath(caller.scope.workspaceDirectory), canonical);
-    if (isAbsolute4(outside) || outside === ".." || outside.startsWith(`..${sep}`))
+    const canonical = await realpath4(caller.root);
+    const outside = relative3(await realpath4(caller.scope.workspaceDirectory), canonical);
+    if (isAbsolute6(outside) || outside === ".." || outside.startsWith(`..${sep}`))
       throw new Error("Discovery native state escaped the workspace");
   };
   const adapted = Object.create(pi);
