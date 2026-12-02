@@ -25,6 +25,7 @@
 		"smoke:pi-evidence": "npm run --workspace @gyoungwe/pi-evidence smoke",
 		"smoke:install": "node scripts/smoke-install.mjs",
 		"smoke:pi-cli": "node scripts/pi-cli-regression.mjs",
+		"smoke:pi-cli-extensions": "node scripts/pi-cli-extensions.mjs",
 		"typecheck": "tsc --noEmit",
 		"pack:check": "npm pack --workspaces --dry-run",
 		"check": "npm run check:turbo",

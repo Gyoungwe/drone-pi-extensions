@@ -63,18 +63,18 @@ Drone 宿主界面按 `customType`、工具名和 `details` 选渲染组件；�
 
 ## 5. 只读入口
 
-bot 子会话只加载扩展的只读部分。扩展这样声明：
+bot 子会话只加载扩展的只读部分。扩展这样声明（T732 定）：
 
-1. `package.json` 的 `pi.extensions` 列两个入口：完整入口和只读入口，只读入口文件名以 `.readonly` 结尾（如 `dist/index.readonly.mjs`）。
-2. 只读入口只注册 `annotations.readOnlyHint: true` 的工具和不写盘的钩子，不发应答类话题以外的写操作。
-3. 普通 Pi 下完整入口已包含只读部分，只读入口默认不需要加载；用户可以用 settings 的包资源过滤二选一：
+1. **两个入口不重复注册。** 只读入口（文件名以 `.readonly` 结尾，如 `dist/index.readonly.mjs`）注册全部只读工具（`annotations.readOnlyHint: true`）和不写盘的钩子，不发应答类话题以外的写操作；完整入口（`dist/index.mjs`）**只注册非只读部分**。原因：Pi 默认加载 `pi.extensions` 列出的每个入口，`resource-loader` 的 `detectExtensionConflicts` 对不同入口注册的同名工具逐个报 `Tool "x" conflicts with …` 错误，完整入口若再包含只读工具，装上就报错。
+2. **`pi.extensions` 列法。** 既有写工具又有只读工具的包列两个入口，默认全部加载就是完整功能，普通 Pi 不用做任何过滤。全是只读工具的包（如 pi-evidence、pi-analysis）**只列只读入口**，不挂一个什么都不注册的完整入口；库导出照常放 `package.json` 的 `exports`（`dist/index.mjs` 只作库，不进 `pi.extensions`）。不要在 `pi.extensions` 里用 `!` 排除入口：被包清单排除的文件，settings 过滤也选不回来。
+3. **bot 子会话只选只读入口**，用 settings 的包资源过滤：
 
    ```json
-   { "packages": [{ "source": "npm:@gyoungwe/pi-knowledge", "extensions": ["!dist/index.readonly.mjs"] }] }
+   { "packages": [{ "source": "npm:@gyoungwe/pi-knowledge", "extensions": ["dist/index.readonly.mjs"] }] }
    ```
 
-   Drone 给主会话排除只读入口、给 bot 子会话只选只读入口，规则放在 Drone 主仓的内置扩展目录里。
-4. 包的测试要覆盖：只读入口加载后，注册的每个工具都带 `readOnlyHint: true`。
+   主会话不需要排除任何入口。这条规则放在 Drone 主仓的内置扩展目录里。
+4. 包的测试要覆盖：所有 `pi.extensions` 入口经 Pi `DefaultResourceLoader` 一起加载时没有诊断错误（即没有同名工具冲突），只读入口注册的每个工具都带 `readOnlyHint: true`。本仓 `scripts/pi-extension-load.mjs` 的 `loadPiPackage()` 同时检查这两条，包的 smoke 直接调用。
 
 ## 6. Drone harness 的接法
 

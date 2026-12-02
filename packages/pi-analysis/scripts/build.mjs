@@ -1,25 +1,22 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
-// Build the portable analysis boundary as one self-contained native Pi
-// extension. Host execution, authorization and persistence stay outside this
-// bundle; only the public plugin-api contract is embedded.
+// Build the portable analysis package: a self-contained read-only Pi extension
+// entry plus a library entry. Execution, authorization and persistence stay with
+// the caller; the bundles have no runtime dependencies.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { build } from "esbuild";
-import { stageBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
-await stageBundledPluginApi(packageRoot);
 const workspaceRoot = resolve(packageRoot, "../..");
 const sourceRoot = join(packageRoot, "src");
 const distRoot = join(packageRoot, "dist");
 const outputPath = join(distRoot, "index.mjs");
-const hostOutputPath = join(distRoot, "host.mjs");
-const manifestPath = join(packageRoot, "plugin.manifest.json");
+const readonlyOutputPath = join(distRoot, "index.readonly.mjs");
 const packageJsonPath = join(packageRoot, "package.json");
 const buildManifestPath = join(packageRoot, "build-manifest.json");
 const checkOnly = process.argv.includes("--check");
@@ -27,25 +24,16 @@ const execFileAsync = promisify(execFile);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 
 function validateMetadata() {
 	if (packageJson.name !== "@gyoungwe/pi-analysis") throw new Error("unexpected package name");
-	if (packageJson.main !== "./dist/index.mjs") throw new Error("main must point at the bundled extension");
-	if (packageJson.pi?.extensions?.[0] !== "./dist/index.mjs")
-		throw new Error("Pi extension metadata is incorrect");
+	if (packageJson.main !== "./dist/index.mjs") throw new Error("main must point at the library bundle");
+	if (JSON.stringify(packageJson.pi?.extensions) !== JSON.stringify(["./dist/index.readonly.mjs"]))
+		throw new Error("pi.extensions must list only the read-only entry");
 	if (packageJson.peerDependencies?.["@earendil-works/pi-coding-agent"] !== ">=1.1.0 <2.0.0")
 		throw new Error("Pi coding-agent must remain a peer dependency >=1.1.0 <2.0.0");
-	if (manifest.schemaVersion !== 1) throw new Error("plugin manifest schemaVersion must be 1");
-	if (manifest.id !== "drone-pi-analysis") throw new Error("plugin manifest id is incorrect");
-	if (manifest.version !== packageJson.version) throw new Error("manifest version must match package.json");
-	if (manifest.drone?.pluginApi !== 1) throw new Error("manifest plugin API must be 1");
-	if (manifest.drone?.resultContract !== "drone-result/v3")
-		throw new Error("manifest result contract is incorrect");
-	if (manifest.entrypoints?.extension !== "./dist/index.mjs")
-		throw new Error("extension entrypoint is incorrect");
-	if (manifest.entrypoints?.host !== "./dist/host.mjs") throw new Error("host entrypoint is incorrect");
-	if (!manifest.hosts?.includes("native-pi")) throw new Error("native-pi host is missing");
+	if (Object.keys(packageJson.dependencies ?? {}).length > 0)
+		throw new Error("pi-analysis must not have runtime dependencies");
 }
 
 function validateSource() {
@@ -53,7 +41,7 @@ function validateSource() {
 		"assembly.ts",
 		"bulk-rnaseq.ts",
 		"evidence-plan.ts",
-		"host.ts",
+		"index.readonly.ts",
 		"index.ts",
 		"registry.ts",
 	]) {
@@ -64,7 +52,7 @@ function validateSource() {
 function validateDeclarations() {
 	for (const file of [
 		"index.d.ts",
-		"host.d.ts",
+		"index.readonly.d.ts",
 		"assembly.d.ts",
 		"bulk-rnaseq.d.ts",
 		"registry.d.ts",
@@ -79,7 +67,8 @@ function validateBundle(output, kind) {
 		/(?:from|import\s*\(|require\s*\()\s*["']electron["']/u,
 		/(?:from|import\s*\(|require\s*\()\s*["']@drone\//u,
 		/(?:from|import\s*\(|require\s*\()\s*["']\.\.\/\.\./u,
-		/(?:from|import\s*\(|require\s*\()\s*["']@gyoungwe\/plugin-api["']/u,
+		/(?:from|import\s*\(|require\s*\()\s*["']@gyoungwe\//u,
+		/(?:from|import\s*\(|require\s*\()\s*["']@earendil-works\//u,
 	];
 	for (const pattern of forbidden) {
 		if (pattern.test(output)) throw new Error(`bundle contains forbidden import: ${pattern}`);
@@ -87,7 +76,7 @@ function validateBundle(output, kind) {
 	const markers =
 		kind === "extension"
 			? ["analysis_list_adapters", "analysis_assess_readiness", "analysis_prepare_evidence"]
-			: ["contractVersion", "bulk-rnaseq", "assembly"];
+			: ["createAnalysisAdapterRegistry", "bulk-rnaseq", "assembly"];
 	for (const marker of markers) {
 		if (!output.includes(kind === "extension" ? JSON.stringify(marker) : marker))
 			throw new Error(`${kind} bundle is missing ${marker}`);
@@ -100,7 +89,7 @@ validateSource();
 if (!checkOnly) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
-	const [extensionBuild, hostBuild] = await Promise.all([
+	const [libraryBuild, extensionBuild] = await Promise.all([
 		build({
 			entryPoints: [join(sourceRoot, "index.ts")],
 			outfile: outputPath,
@@ -113,8 +102,8 @@ if (!checkOnly) {
 			logLevel: "silent",
 		}),
 		build({
-			entryPoints: [join(sourceRoot, "host.ts")],
-			outfile: hostOutputPath,
+			entryPoints: [join(sourceRoot, "index.readonly.ts")],
+			outfile: readonlyOutputPath,
 			bundle: true,
 			format: "esm",
 			platform: "node",
@@ -128,21 +117,15 @@ if (!checkOnly) {
 		cwd: workspaceRoot,
 		maxBuffer: 8 * 1024 * 1024,
 	});
-	let output = await readFile(outputPath, "utf8");
-	if (!output.startsWith("// @ts-nocheck")) {
-		output = `// @ts-nocheck\n${output}`;
-		await writeFile(outputPath, output, "utf8");
-	}
-	let hostOutput = await readFile(hostOutputPath, "utf8");
-	if (!hostOutput.startsWith("// @ts-nocheck")) {
-		hostOutput = `// @ts-nocheck\n${hostOutput}`;
-		await writeFile(hostOutputPath, hostOutput, "utf8");
+	for (const path of [outputPath, readonlyOutputPath]) {
+		const output = await readFile(path, "utf8");
+		if (!output.startsWith("// @ts-nocheck")) await writeFile(path, `// @ts-nocheck\n${output}`, "utf8");
 	}
 	const inputHash = createHash("sha256");
 	for (const input of [
 		...new Set([
+			...Object.keys(libraryBuild.metafile?.inputs || {}),
 			...Object.keys(extensionBuild.metafile?.inputs || {}),
-			...Object.keys(hostBuild.metafile?.inputs || {}),
 		]),
 	].sort()) {
 		const normalized = input.replaceAll("\\", "/");
@@ -161,9 +144,9 @@ if (!checkOnly) {
 				inputsSha256: inputHash.digest("hex"),
 				outputs: {
 					"dist/index.mjs": sha256(await readFile(outputPath)),
-					"dist/host.mjs": sha256(await readFile(hostOutputPath)),
+					"dist/index.readonly.mjs": sha256(await readFile(readonlyOutputPath)),
 					"dist/index.d.ts": sha256(await readFile(join(distRoot, "index.d.ts"))),
-					"dist/host.d.ts": sha256(await readFile(join(distRoot, "host.d.ts"))),
+					"dist/index.readonly.d.ts": sha256(await readFile(join(distRoot, "index.readonly.d.ts"))),
 				},
 			},
 			null,
@@ -172,9 +155,7 @@ if (!checkOnly) {
 	);
 }
 
-const output = await readFile(outputPath, "utf8");
-const hostOutput = await readFile(hostOutputPath, "utf8");
 validateDeclarations();
-validateBundle(output, "extension");
-validateBundle(hostOutput, "host");
+validateBundle(await readFile(readonlyOutputPath, "utf8"), "extension");
+validateBundle(await readFile(outputPath, "utf8"), "library");
 console.log(`pi-analysis package artifacts ${checkOnly ? "are present" : "built"}`);

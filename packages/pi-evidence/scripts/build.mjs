@@ -1,59 +1,55 @@
 #!/usr/bin/env node
 
-// Build the evidence contract as a self-contained, read-only Pi extension.
-// Bytes, persistence and execution remain host-owned composition-root concerns.
+// Build the evidence contract as a self-contained read-only Pi extension entry
+// plus a library entry. Bytes, persistence and execution stay with the caller.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
-import { stageBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const packageRoot = join(root, "packages/pi-evidence");
-await stageBundledPluginApi(packageRoot);
 const distRoot = join(packageRoot, "dist");
 const check = process.argv.includes("--check");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const OUTPUTS = ["index.mjs", "index.readonly.mjs"];
 
 async function checkOutput() {
-	const outputPath = join(distRoot, "index.mjs");
-	const hostOutputPath = join(distRoot, "host.mjs");
-	const runtimeOutputPath = join(distRoot, "desktop-runtime.mjs");
-	if (!existsSync(outputPath) || !existsSync(hostOutputPath) || !existsSync(runtimeOutputPath))
-		throw new Error("pi-evidence dist/index.mjs, dist/host.mjs and dist/desktop-runtime.mjs are required");
-	const output = await readFile(outputPath, "utf8");
-	const hostOutput = await readFile(hostOutputPath, "utf8");
-	const runtimeOutput = await readFile(runtimeOutputPath, "utf8");
+	for (const file of OUTPUTS)
+		if (!existsSync(join(distRoot, file))) throw new Error(`pi-evidence dist/${file} is required`);
+	const [output, readonlyOutput] = await Promise.all(
+		OUTPUTS.map((file) => readFile(join(distRoot, file), "utf8")),
+	);
 	for (const pattern of [
 		/(?:from|import\s*\(|require\s*\()["']electron["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@drone\/(?:backend|desktop)["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@earendil-works\/pi-[^"']+["']/u,
+		/(?:from|import\s*\(|require\s*\()["']@gyoungwe\//u,
 		/(?:from|import\s*\(|require\s*\()["']node:fs(?:\/promises)?["']/u,
 		/(?:from|import\s*\(|require\s*\()["']\.\.\/\.\./u,
 	]) {
-		if (pattern.test(output)) throw new Error(`pi-evidence bundle contains forbidden import: ${pattern}`);
-		if (pattern.test(hostOutput))
-			throw new Error(`pi-evidence host bundle contains forbidden import: ${pattern}`);
-		if (pattern.test(runtimeOutput))
-			throw new Error(`pi-evidence desktop runtime bundle contains forbidden import: ${pattern}`);
+		if (pattern.test(output) || pattern.test(readonlyOutput))
+			throw new Error(`pi-evidence bundle contains forbidden import: ${pattern}`);
 	}
 	for (const name of [
 		"evidence_validate_analysis_plan",
 		"evidence_validate_manifest",
 		"evidence_validate_capsule",
 		"evidence_verify_replay",
-		"drone-evidence-capsule",
 	]) {
-		if (!output.includes(JSON.stringify(name))) throw new Error(`pi-evidence bundle is missing ${name}`);
+		if (!readonlyOutput.includes(JSON.stringify(name)))
+			throw new Error(`pi-evidence extension bundle is missing ${name}`);
 	}
+	if (!output.includes(JSON.stringify("drone-evidence-capsule")))
+		throw new Error("pi-evidence library bundle is missing the capsule format");
 }
 
 if (!check) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
 	const buildResult = await build({
-		entryPoints: ["index", "host", "desktop-runtime"].map((entry) => join(packageRoot, `src/${entry}.ts`)),
+		entryPoints: ["index", "index.readonly"].map((entry) => join(packageRoot, `src/${entry}.ts`)),
 		outdir: distRoot,
 		bundle: true,
 		format: "esm",
@@ -64,7 +60,7 @@ if (!check) {
 		sourcemap: false,
 		logLevel: "silent",
 	});
-	for (const outputFile of ["index.mjs", "host.mjs", "desktop-runtime.mjs"]) {
+	for (const outputFile of OUTPUTS) {
 		let output = await readFile(join(distRoot, outputFile), "utf8");
 		if (!output.startsWith("// @ts-nocheck")) {
 			output = `// @ts-nocheck\n${output}`;
@@ -86,11 +82,11 @@ if (!check) {
 				version: 1,
 				generator: "packages/pi-evidence/scripts/build.mjs",
 				inputsSha256: inputHash.digest("hex"),
-				outputs: {
-					"dist/index.mjs": sha256(await readFile(join(distRoot, "index.mjs"))),
-					"dist/host.mjs": sha256(await readFile(join(distRoot, "host.mjs"))),
-					"dist/desktop-runtime.mjs": sha256(await readFile(join(distRoot, "desktop-runtime.mjs"))),
-				},
+				outputs: Object.fromEntries(
+					await Promise.all(
+						OUTPUTS.map(async (file) => [`dist/${file}`, sha256(await readFile(join(distRoot, file)))]),
+					),
+				),
 			},
 			null,
 			"\t",

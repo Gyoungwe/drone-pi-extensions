@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { installPackedPlugins } from "../../../scripts/packed-plugins.mjs";
+import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -24,32 +25,18 @@ try {
 	const tarball = join(temp, metadata.filename);
 	await installPackedPlugins(installRoot, [tarball]);
 	const packageDir = join(installRoot, "node_modules/@gyoungwe/pi-evidence");
-	const packageJson = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
-	const manifest = JSON.parse(await readFile(join(packageDir, "plugin.manifest.json"), "utf8"));
-	assert.equal(packageJson.pi.extensions[0], "./dist/index.mjs");
-	assert.deepEqual(manifest.capabilities, ["evidence", "provenance", "replay", "files"]);
-	assert.deepEqual(manifest.tools, [
-		"evidence_validate_analysis_plan",
-		"evidence_validate_manifest",
-		"evidence_validate_capsule",
-		"evidence_verify_replay",
-	]);
-	const extension = await import(`file://${join(packageDir, packageJson.pi.extensions[0])}`);
-	const tools = new Map();
-	const registration = extension.default({
-		registerTool(tool) {
-			tools.set(tool.name, tool);
-		},
-	});
-	assert.deepEqual(registration.tools, [
-		"evidence_validate_analysis_plan",
-		"evidence_validate_manifest",
-		"evidence_validate_capsule",
-		"evidence_verify_replay",
-	]);
-	assert.deepEqual(manifest.tools, registration.tools);
-	assert.equal(tools.size, 4);
-	assert([...tools.values()].every((tool) => tool.drone?.readOnly === true));
+	const { packageJson, tools: loaded } = await loadPiPackage(packageDir, installRoot);
+	assert.deepEqual(packageJson.dependencies ?? {}, {});
+	const tools = new Map(loaded.map((tool) => [tool.definition.name, tool.definition]));
+	assert.deepEqual(
+		[...tools.keys()],
+		[
+			"evidence_validate_analysis_plan",
+			"evidence_validate_manifest",
+			"evidence_validate_capsule",
+			"evidence_verify_replay",
+		],
+	);
 	const result = await tools.get("evidence_validate_manifest").execute("smoke", {
 		manifest: {
 			version: 1,
@@ -82,14 +69,6 @@ try {
 		},
 	});
 	assert.equal(planResult.details.valid, true);
-	assert.equal(manifest.drone.nativeChildSessions, "read-only");
-	const desktopRuntime = await import(`file://${join(packageDir, manifest.entrypoints.desktopRuntime)}`);
-	const runtime = await desktopRuntime.default({});
-	const childTools = [];
-	const child = await runtime.createNativeSession({ kind: "child", readOnly: true, files: "none" });
-	await child.extension({ registerTool: (tool) => childTools.push(tool.name) });
-	assert.deepEqual(childTools, manifest.tools);
-	assert(Object.values(child.toolEffects).every((effect) => effect === "read"));
 	console.log(
 		JSON.stringify({
 			package: "@gyoungwe/pi-evidence",

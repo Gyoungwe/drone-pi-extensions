@@ -1,43 +1,72 @@
 # @gyoungwe/pi-evidence
 
-**0.3.1 is an unpublished patch candidate.** The latest release is 0.3.0. 0.3.1 gives
-`evidence_validate_manifest` a readable error when `entries` is missing. 0.3.0 added the
-read-only Desktop child-session entry described below; the contracts and Pi tools
-are unchanged.
+**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
+pure Pi extension: no plugin manifest, Desktop runtime, host loader or Plugin API
+dependency. See [CHANGELOG](CHANGELOG.md).
 
-Portable evidence contracts for native Pi and Drone Desktop. The package is a
-read-only boundary: it validates content-addressed artifact manifests,
-provenance and digest declarations, immutable checkpoint and branch metadata,
-evidence capsules, and replay/import proofs.
-
-The package does not read files, write a ledger, create workspaces, execute a
-workflow, or inherit execution authorization. A host supplies bytes and
-persists validated records in its composition root. Capsule blobs are passed as
-base64 strings or `Uint8Array` values, so a host can choose its own storage
-policy. Absolute paths, traversal, credential names, `.pi`/`.drone` state and
+Portable evidence contracts for Pi. The package is a read-only boundary: it validates
+content-addressed artifact manifests, provenance and digest declarations, immutable checkpoint
+and branch metadata, evidence capsules, and replay/import proofs. It does not read files, write
+a ledger, create workspaces, execute a workflow, or inherit execution authorization. The caller
+supplies bytes and persists validated records. Capsule blobs are passed as base64 strings or
+`Uint8Array` values. Absolute paths, traversal, credential names, `.pi`/`.drone` state and
 other private state labels are rejected at the contract boundary.
 
-`evidenceFailureCandidate` formats replay, artifact-manifest, and capsule-import
-failures as navigation diagnostics. The caller supplies an opaque receipt ID.
-The formatter uses fixed summaries, so validator errors, artifact paths, and
-private source data stay with the caller. Persistence is host-owned.
+## Install and configure in plain Pi
 
-The native Pi extension registers four read-only tools:
+```sh
+pi install npm:@gyoungwe/pi-evidence
+```
 
-- `evidence_validate_analysis_plan`
-- `evidence_validate_manifest`
-- `evidence_validate_capsule`
-- `evidence_verify_replay`
+Nothing to configure: the package reads no settings or environment variables and keeps no data
+directory. It needs no Drone host.
 
-In Drone Desktop the package is a managed owner (`entrypoints.desktopRuntime`,
-`dist/desktop-runtime.mjs`) with no host operations or capabilities. Its native
-session registers the same four tools, all declared `read`, for primary and
-child sessions. The manifest declares `drone.nativeChildSessions: "read-only"`,
-so host subagent child sessions, such as the review bot, can load the tools.
+## Entries
 
-`npm run check` runs the typecheck, deterministic self-contained build,
-registration tests and a clean tarball install smoke. It does not publish the
-package or call a model.
+| Entry | What it is |
+|---|---|
+| `dist/index.readonly.mjs` | The only `pi.extensions` entry. Registers the four read-only tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.mjs` (package `"."` export) | Library: every validator, `createEvidenceCapsule`, `verifyAttestation`, `evidenceFailureCandidate`, … Registers no tools. |
+
+There is no full (write) entry because the package has no write tools
+([conventions §5](../../docs/PI-EXTENSION-CONVENTIONS.md)).
+
+## Tools
+
+All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`
+and `namespace: { name: "pi-evidence" }`.
+
+| Tool | `exposure` | Why |
+|---|---|---|
+| `evidence_validate_manifest` | `direct` | Checked on every artifact delivery and replay. |
+| `evidence_verify_replay` | `direct` | The replay comparison a session runs after re-execution. |
+| `evidence_validate_analysis_plan` | `deferred` | `analysis_prepare_evidence` already emits a valid plan; re-validating an external handoff is rare. |
+| `evidence_validate_capsule` | `deferred` | Only used when importing a capsule. |
+
+## Contract for Drone and other consumers
+
+- **Tool results (`details`, `v: 1`).** Every result's `details` is an object whose first key
+  is `v: 1`; the text content is the same object as JSON.
+  - `evidence_validate_analysis_plan`: `{ v, valid: true, plan }`.
+  - `evidence_validate_manifest`: `{ v, valid, errors, entries, totalBytes, verifications }`.
+    (0.x returned the verification array with extra properties; `verifications` now holds it.)
+  - `evidence_validate_capsule`: `{ v, valid: true, checkpointId, analysisId }`.
+  - `evidence_verify_replay`: `{ v, status, detail, outputChecks, environmentMatched }`.
+  - Invalid input throws, so Pi returns the tool result with `isError: true`.
+- **Events.** None: the package emits and subscribes to no `pi.events` topic, writes no
+  `appendEntry` records and sends no messages. (0.x's managed Desktop runtime had no host
+  operations, fact delivery or projection either, so nothing moved to events.)
+- **Library.** The `"."` export's validators and the formats below (`drone-evidence-capsule`,
+  `drone-evidence-attestation`, `drone-analysis-evidence-plan` version 1) are the public API.
+
+`npm run check` runs the typecheck, deterministic self-contained build, tests and a clean
+tarball install that loads the package through Pi's resource loader. `npm run
+smoke:pi-cli-extensions` at the repository root installs it with the real Pi CLI and calls
+`evidence_validate_manifest`.
+
+`evidenceFailureCandidate` formats replay, artifact-manifest, and capsule-import failures as
+navigation diagnostics. The caller supplies an opaque receipt ID. The formatter uses fixed
+summaries, so validator errors, artifact paths, and private source data stay with the caller.
 
 ## Portable contract policy
 
@@ -95,8 +124,7 @@ Replay is comparison only: `verifyReplay` and `createReplayReceipt` compare
 host-supplied output hashes, sizes and environment fingerprints. They report
 output, unexpected-output and environment differences separately; executor,
 callback and other extra input fields are rejected. No replay API runs code.
-Host I/O, durable ownership, per-action authorization and capability degradation
-belong to the later owner/UI tickets.
+I/O, persistence and per-action authorization belong to the caller.
 
 The `test/portable-*.test.mjs` matrix covers host fixture parity, disclosure,
 verify-only policy, corruption, shared blobs, actual 64 MiB boundaries, replay
