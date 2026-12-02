@@ -4,6 +4,6 @@
 	"inputsSha256": "72b850c8d9f308987daa5ae5e81d501a79eb582558b8435db89b3bc3587d3b3e",
 	"outputs": {
 		"dist/index.mjs": "536eabdaf627468f1b0d34cf2d0dc65bdc45cb5c356144355cc5f548085e32fb",
-		"dist/index.readonly.mjs": "fd155ae8a7b629588269e3341ffe9500ee2866302f8f8d9c6333ef9a56d8e529"
+		"dist/index.readonly.mjs": "1545a4b5d9a1252efc4818f57a40760027eb961fb32bde0015196102c7a88417"
 	}
 }
