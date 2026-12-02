@@ -12,8 +12,8 @@ import {
 	ExecutionTransactions,
 	NodeExecutionReceiptStorage,
 	prepareSandboxRunDirectory,
-} from "@gyoungwe/plugin-api/node/execution";
-import { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
+} from "@gyoungwe/node-runtime/execution";
+import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import type {
 	PluginExecutionInput,
 	PluginRuntimeCapabilities,

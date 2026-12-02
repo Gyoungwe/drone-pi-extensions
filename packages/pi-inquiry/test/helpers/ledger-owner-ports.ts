@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { readBinaryStateFile, writeBinaryStateFile } from "@gyoungwe/plugin-api/node/binary-state";
-import type { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
+import { readBinaryStateFile, writeBinaryStateFile } from "@gyoungwe/node-runtime/binary-state";
+import type { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import type { PluginRuntimeCapabilities, PluginStateReadResult } from "@gyoungwe/plugin-api/runtime";
 
 export const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");

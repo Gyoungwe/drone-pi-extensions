@@ -20,7 +20,7 @@ The package owns discovery algorithms, kernel-session orchestration, critic/mult
 
 Default native state remains `<current session cwd>/runs/.drone-discovery`. Read tools create no directories and may inspect unbound existing journals. They reject symlinks, malformed JSON and journals above 1 MiB. An explicit Node adapter may use an already-selected Desktop state root; an existing binding must match the actual native canonical workspace. Native tools do not infer a HOME/application directory.
 
-Native writes use snapshot hashes, compare-and-swap, a same-directory atomic temporary file, write-back verification and the shared `@gyoungwe/plugin-api/node/reservations` implementation. This is a local Node storage adapter, not backend `JsonStore`. A cleanup error retains writer ownership for explicit recovery. The official `session_shutdown` hook drains accepted calls before disposing domain state and releasing leases. Raw `AgentSession.dispose()` alone does not emit that hook; SDK embedders must run the public extension shutdown lifecycle, as the Drone session engine does.
+Native writes use snapshot hashes, compare-and-swap, a same-directory atomic temporary file, write-back verification and the reservation helper from the internal `packages/node-runtime` (inlined at build time). This is a local Node storage adapter, not backend `JsonStore`. A cleanup error retains writer ownership for explicit recovery. The official `session_shutdown` hook drains accepted calls before disposing domain state and releasing leases. Raw `AgentSession.dispose()` alone does not emit that hook; SDK embedders must run the public extension shutdown lifecycle, as the Drone session engine does.
 
 ## Desktop runtime and panel
 

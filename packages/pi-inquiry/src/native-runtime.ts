@@ -8,8 +8,8 @@ import {
 	type BinaryStateWriteAccess,
 	readBinaryStateFile,
 	writeBinaryStateFile,
-} from "@gyoungwe/plugin-api/node/binary-state";
-import { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
+} from "@gyoungwe/node-runtime/binary-state";
+import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import type {
 	PluginBinaryStateWriteInput,
 	PluginRuntimeCapabilities,

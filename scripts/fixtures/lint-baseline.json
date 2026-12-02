@@ -1,6 +1,9 @@
 {
 	"a11y/useButtonType\tpackages/pi-discovery/ui/index.tsx": 3,
 	"a11y/useButtonType\tpackages/pi-discovery/ui/KernelPanel.tsx": 5,
+	"complexity/noExcessiveLinesPerFunction\tpackages/node-runtime/src/binary-state.ts": 2,
+	"complexity/noExcessiveLinesPerFunction\tpackages/node-runtime/src/execution-transactions.ts": 1,
+	"complexity/noExcessiveLinesPerFunction\tpackages/node-runtime/src/execution.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-analysis/src/bulk-comparator.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-analysis/src/bulk-results.ts": 2,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-analysis/src/bulk-rnaseq.ts": 1,

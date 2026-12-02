@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
 import { matchesPluginApiDependency } from "./bundled-plugin-api.mjs";
+import { isInternalPackage } from "./internal-packages.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 import { approvalPermissionFailures } from "./manifest-approvals.mjs";
 import { credentialFailures, networkPolicyFailures } from "./manifest-credentials.mjs";
@@ -370,7 +371,9 @@ export function validatePackageManifest(packageJson, manifest, packageRoot, apiS
 export async function checkManifests(root = PACKAGES_ROOT) {
 	const failures = [];
 	const { spec: apiSpec } = await readPluginApiPin(resolve(root, ".."));
-	const packages = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+	const packages = (await readdir(root, { withFileTypes: true })).filter(
+		(entry) => entry.isDirectory() && !isInternalPackage(join(root, entry.name)),
+	);
 	for (const pkg of packages) {
 		const packageRoot = join(root, pkg.name);
 		try {
