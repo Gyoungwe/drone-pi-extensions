@@ -9,7 +9,7 @@ Breaking: the package is now a pure Pi extension (T732).
 - `pi.extensions` lists only `dist/index.readonly.mjs`; `dist/index.mjs` is now a library that
   registers no tools.
 - Tools declare `annotations`, `namespace` and `exposure` instead of `drone: { readOnly, capabilities }`.
-  `evidence_validate_analysis_plan` and `evidence_validate_capsule` are `deferred`.
+  Every tool is `direct`: plain Pi keeps `tool_search` off, so `deferred` tools would be unreachable.
 - Tool `details` carry `v: 1`. `evidence_validate_manifest` returns
   `{ v, valid, errors, entries, totalBytes, verifications }` instead of the bare verification array.
 

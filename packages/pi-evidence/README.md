@@ -33,15 +33,17 @@ There is no full (write) entry because the package has no write tools
 
 ## Tools
 
-All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`
-and `namespace: { name: "pi-evidence" }`.
+All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
+`namespace: { name: "pi-evidence" }` and `exposure: "direct"`. None is `deferred`: plain Pi keeps
+`tool_search` off by default, so a deferred tool would answer "not found" until the user enables
+`"defaultTools": ["+tool_search"]`.
 
-| Tool | `exposure` | Why |
-|---|---|---|
-| `evidence_validate_manifest` | `direct` | Checked on every artifact delivery and replay. |
-| `evidence_verify_replay` | `direct` | The replay comparison a session runs after re-execution. |
-| `evidence_validate_analysis_plan` | `deferred` | `analysis_prepare_evidence` already emits a valid plan; re-validating an external handoff is rare. |
-| `evidence_validate_capsule` | `deferred` | Only used when importing a capsule. |
+| Tool | Used for |
+|---|---|
+| `evidence_validate_manifest` | Every artifact delivery and replay. |
+| `evidence_verify_replay` | The replay comparison a session runs after re-execution. |
+| `evidence_validate_analysis_plan` | Checking an `analysis_prepare_evidence` handoff before recording outputs. |
+| `evidence_validate_capsule` | Importing an evidence capsule. |
 
 ## Contract for Drone and other consumers
 

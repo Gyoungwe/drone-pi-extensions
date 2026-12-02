@@ -22,7 +22,7 @@ for (const tool of tools.values()) {
 }
 assert.deepEqual(
 	[...tools.values()].map((tool) => tool.exposure),
-	["deferred", "direct", "deferred", "direct"],
+	["direct", "direct", "direct", "direct"],
 );
 
 const manifestResult = await tools.get("evidence_validate_manifest").execute("manifest", {
@@ -41,6 +41,15 @@ const manifestResult = await tools.get("evidence_validate_manifest").execute("ma
 		],
 	},
 });
+// README contract: the 0.x array-with-properties result is split without losing a field.
+assert.deepEqual(Object.keys(manifestResult.details), [
+	"v",
+	"valid",
+	"errors",
+	"entries",
+	"totalBytes",
+	"verifications",
+]);
 assert.equal(manifestResult.details.v, 1);
 assert.equal(manifestResult.details.valid, true);
 assert.equal(manifestResult.details.verifications.length, 1);
