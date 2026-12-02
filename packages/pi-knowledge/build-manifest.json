@@ -173,7 +173,7 @@
 		"src/extension/internal-knowledge-extension.ts": "ee208900e430d3dee52ca235da79d7713b6363f4d155a6e260390e958f225515",
 		"src/extension/knowledge-extension.ts": "1fd263da47b22ad5159395aa17dd26a47958f4bc96b70c5212d15935cedb87af",
 		"src/extension/knowledge-interface-delivery.ts": "4195c0ba55bb247a3186ac31ce182260981255941413d6b8534f653cdc96dd2c",
-		"src/extension/knowledge-interface-lifecycle.ts": "1911a97b883c37de6be3bacbeca82e580ccb3e1cb06260675494a6a35e5fd9ef",
+		"src/extension/knowledge-interface-lifecycle.ts": "c25c4a18b9164ac186d9acaf7f7ace89ec085aec2d0250e2cd324a520b0cbfbc",
 		"src/extension/knowledge-interface-read-tools.ts": "bddfd1f3e2086b0f53acb79190573e5ecd15ffec3379957797522ed4f004fe00",
 		"src/extension/knowledge-interface-review-command.ts": "2eaa006c8461b617ca116c374b0838f07d1a98c5a00a66f3e758ee2c4184af0d",
 		"src/extension/knowledge-interface-session.ts": "78335671235628be55496cb33360180dec103db0fe56517cf5e54d67dc9ca78d",
@@ -192,15 +192,15 @@
 		"src/maintenance/run.ts": "4348b7e966f704713addce7eb20805d8684a3555387ed4a56d8bd81c8ddb2c3a"
 	},
 	"outputs": {
-		"dist/index.mjs": "356ca7ccd7d37f95cfa869f81af4b6adfb66671ce3192701563bebd02e33c088",
-		"dist/host.mjs": "2c369530bcc1da353c843396d96e51b7c1bb51c7e984af5e468be18fcfac5cae",
+		"dist/index.mjs": "36422ab252c71ad09512a9f7c093105de3e8e114aa48ba0d226be28a2525832a",
+		"dist/host.mjs": "313e4c1b94942cb8d38f84537401deb4397777153964858dc391e4197c257081",
 		"dist/host.d.ts": "fb78750585e1ad9c438741f6cfd689cc709c1d30bb86b07109a5fd487882b115",
-		"dist/desktop-runtime.mjs": "b9bcac63d1e139b10f5822da37d4ab053e6a8eef2a2f1b8318915beb94f0f49b",
+		"dist/desktop-runtime.mjs": "4699eedc39a57692c902ca563add8ba6ea512f3aa6d87e910c52e78d5f73e8b5",
 		"lib/knowledge/runtime/desktop-index.mjs": "f1cffa696e5608e41420d1161472308b7ea205ce72f27d19d0e70263ef40e057",
 		"lib/knowledge/runtime/worker.mjs": "59680f39138e071cbd24a7e8f24c0b5d16ff073f1dd4420bd06166d969b1451b",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "2c4108b6241a4e9112f78e78e65a2f3d534106710bd96229f49d31c8593707a6",
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "5f86a2bb73c50bd5e2204e00d2bb5d1d853edaaded290f4616e2f1dfb2ef96ad",
 		"ui/bundle.js": "ed433ac797c89cb23cc41c87a6d26bd51cfacb426ea3539c7dae725389687c69",
-		"ui/build-manifest.json": "bdf9eef129a8f72035958c649115b174ee890a343a54c0dd6e87df4790ef6f3f"
+		"ui/build-manifest.json": "226687585009f718a0b589592d4e5e9398706319d3e8b1bc38c98689850dc7ea"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",

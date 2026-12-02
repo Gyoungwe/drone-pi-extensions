@@ -1,7 +1,7 @@
 {
   "artifactSource": "ui/src/index.ts",
   "inputs": {
-    "package.json": "89b975ae1f7c498211a8ad3dd0e226ebe609f0965d71c5183bcba8898e666085",
+    "package.json": "86072ed2be8191e4d856ddb454addaabf7ad004e6ee561b55843e91993b15c99",
     "plugin.manifest.json": "cbd69c690aa0fcf22e7d86532d8f3c66e7278006730922fdc607b8681ba27e39",
     "scripts/build-ui.mjs": "1e6e3a91c4907156f3adf905e2752b188f524395ec7cc130f7879c0f077d976e",
     "ui/NativeKnowledgeCloud.tsx": "3d663e339788eb6452efdaa7eb9e087230edc1402686ccc062953d876a1569c5",

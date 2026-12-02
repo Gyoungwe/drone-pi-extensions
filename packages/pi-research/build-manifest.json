@@ -1,11 +1,11 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "4ce043ef696e657974683cb9a097e077bac09a5ac867fe6151dc565919863e7e",
+  "inputsSha256": "f734c438bed2c2a7ffa66ca297f8f5fbed176b6e10dcfebd36ac5a0431d904db",
   "outputs": {
     "dist/desktop-runtime.mjs": "a5cc83eeeb630cc2733a9e53883ff1b2c8ce998398732eecdabd7e221c3da494",
-    "dist/host.mjs": "764a2f1a2049c88f609715535379e1a77c0d8598aeaef838cb17d0ca9d1d082b",
-    "dist/index.mjs": "a40e94b8f30f0f50b2271bb9ecf5be7d01dacb483d3928b21f063cadd116b5e0",
+    "dist/host.mjs": "f51da0ebe9da380148c83aead3a9e118a4339a7dde6dbf628e1d12f32744094a",
+    "dist/index.mjs": "362f87bfad9f4728b61285876e1dc5dc708e4f5e2724dafe02e1a8fb5465972a",
     "dist/types/connectors/contracts.d.ts": "4629fabe9600eb68a4526b7283cd54ca058cb9e3e3d90c45c5d7ab1b1ca13887",
     "dist/types/connectors/descriptors.d.ts": "7edbd08d213c8aa18cd45bcb0ecc1e69f32ebfcb547b569ec6ea3a94133e9698",
     "dist/types/connectors/registry.d.ts": "e4d4a065c2283aaf734e125e86fa3af276b0819271360578ba7f9655ac1d08ea",
