@@ -20,12 +20,12 @@ const run = promisify(execFile);
 const api = await preparePluginApi();
 const packageRoot = new URL("..", import.meta.url).pathname;
 const sdkFamily = [
-	"chord",
 	"pi-agent-core",
 	"pi-ai",
 	"pi-codemode",
 	"pi-coding-agent",
 	"pi-mcp",
+	"pi-schema",
 	"pi-telemetry",
 	"pi-tui",
 ];
@@ -63,7 +63,7 @@ try {
 				type: "module",
 				dependencies: {
 					[packageJson.name]: `file:${tarball}`,
-					...Object.fromEntries(sdkFamily.map((name) => [`@earendil-works/${name}`, "1.1.0"])),
+					...Object.fromEntries(sdkFamily.map((name) => [`@earendil-works/${name}`, "1.7.0"])),
 				},
 			},
 			null,

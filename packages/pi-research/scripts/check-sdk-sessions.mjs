@@ -11,12 +11,12 @@ const packageRoot = resolve(import.meta.dirname, "..");
 const root = mkdtempSync(join(tmpdir(), "pi-research-sdk-"));
 const host = "@earendil-works/pi-coding-agent";
 const family = [
-	"chord",
 	"pi-agent-core",
 	"pi-ai",
 	"pi-codemode",
 	"pi-coding-agent",
 	"pi-mcp",
+	"pi-schema",
 	"pi-telemetry",
 	"pi-tui",
 ];
@@ -61,7 +61,7 @@ try {
 	const latest = JSON.parse(run("npm", ["view", host, "dist-tags.latest", "--json"], root, env));
 	const matrix = [];
 	for (const [target, version] of [
-		["locked", "1.1.0"],
+		["locked", "1.7.0"],
 		["latest", latest],
 	]) {
 		const prefix = join(root, target);

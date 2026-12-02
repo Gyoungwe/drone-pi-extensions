@@ -8,7 +8,7 @@ type SessionStorageReader = Pick<
 type SessionJsonlRow = Partial<Record<"id" | "type", unknown>>;
 type FsError = NodeJS.ErrnoException;
 
-/** Pinned Pi 1.1.0 public JSONL boundary. This never opens a manager or creates/flushes a file. */
+/** Pi public session JSONL (version 3, same in 1.1.0 and 1.7.0) boundary. This never opens a manager or creates/flushes a file. */
 export function readNativeSessionStorage(manager: SessionStorageReader) {
 	const branch = manager.getBranch();
 	const file = manager.getSessionFile();

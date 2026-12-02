@@ -20,6 +20,11 @@ import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
 
+// Pi 1.7's faux provider simulates per-session prompt caching, so prompt tokens may be
+// reported as cacheWrite/cacheRead instead of input.
+const promptTokens = (usage: { input: number; cacheRead: number; cacheWrite: number }) =>
+	usage.input + usage.cacheRead + usage.cacheWrite;
+
 it("real native SDK privately replays signed protocol, persists only tool calls and keeps provider metadata while rejecting an unchecked final answer", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-native-publication-")));
 	const vault = join(root, "Vault"),
@@ -164,7 +169,7 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 			model: provider.getModel().id,
 		});
 		expect(toolMessage.usage).toBeDefined();
-		expect(toolMessage.usage.input).toBeGreaterThan(0);
+		expect(promptTokens(toolMessage.usage)).toBeGreaterThan(0);
 		expect(toolMessage.diagnostics).toMatchObject([
 			{
 				type: "provider-warning",
@@ -202,7 +207,7 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 		expect(final.knowledgePublication).toBeUndefined();
 		expect(JSON.stringify(final.content)).not.toContain(unchecked);
 		expect(final.responseId).toBe("provider-final-response");
-		expect(final.usage.input).toBeGreaterThan(0);
+		expect(promptTokens(final.usage)).toBeGreaterThan(0);
 		expect(errors).toEqual([]);
 	} finally {
 		await sdk.dispose();

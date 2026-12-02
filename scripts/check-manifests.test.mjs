@@ -171,7 +171,7 @@ for (const [name, changes, expected] of cases) {
 		const pkg = { ...packageJson };
 		if (name === "dependency rule") pkg.dependencies = { ...pkg.dependencies, "@gyoungwe/pi-other": "1.0.0" };
 		if (name === "runtime peer rule")
-			pkg.dependencies = { ...pkg.dependencies, "@earendil-works/pi-ai": "1.1.0" };
+			pkg.dependencies = { ...pkg.dependencies, "@earendil-works/pi-ai": "1.7.0" };
 		assert.match(errors(manifest, pkg), new RegExp(expected));
 	});
 }

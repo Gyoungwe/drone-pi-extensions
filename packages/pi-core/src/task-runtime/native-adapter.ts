@@ -151,7 +151,8 @@ function nativePorts(pi: NativeTaskHost): WorkbenchPorts {
 			message?.role === "custom" && message.customType === AUTO_CONTINUE
 				? (message.details as { nonce?: string } | undefined)?.nonce
 				: undefined,
-		sendUserMessage: (_ctx, text, options) => pi.sendUserMessage(text, options),
+		// Without deliverAs, Pi drops a user message sent while a run is starting.
+		sendUserMessage: (_ctx, text, options) => pi.sendUserMessage(text, { ...options, deliverAs: "followUp" }),
 		decision: (record) => pi.events?.emit?.("drone:decision-record/v1", record),
 		writeRoots: resolveWriteRoots,
 		authorizeRead: (ctx, cwd, path) => authorizeRead(pi, ctx, cwd, path),

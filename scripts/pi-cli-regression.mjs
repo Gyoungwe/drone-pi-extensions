@@ -14,7 +14,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const piVersions = (process.env.PI_CLI_VERSIONS ?? "1.1.0,latest")
+const piVersions = (process.env.PI_CLI_VERSIONS ?? "1.7.0,latest")
 	.split(",")
 	.map((value) => value.trim())
 	.filter(Boolean);

@@ -171,7 +171,7 @@ try {
 	}
 	const report = {
 		status: "PASS",
-		sdk: "1.1.0",
+		sdk: "1.7.0",
 		defaultPackedExtension: true,
 		tarballSha256: createHash("sha256")
 			.update(await readFile(tarball))

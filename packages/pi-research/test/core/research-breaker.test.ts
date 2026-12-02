@@ -255,3 +255,40 @@ it("observes only current-session eviction events and assistant usage through th
 	expect(tool.parameters).not.toHaveProperty("properties.usage");
 	expect(emit).not.toHaveBeenCalled();
 });
+
+it("a Pi 1.7 custom-message run keeps the current research session and adds the focus prompt", async () => {
+	const cwd = await workspace();
+	const ctx = { cwd, sessionId: "owner" };
+	const listeners = new Map<string, Listener>();
+	const tools = new Map<string, Tool>();
+	registerResearchExtension(
+		{
+			on: (name, listener) => listeners.set(name, listener),
+			registerTool: (tool) => tools.set(tool.name, tool),
+		},
+		{
+			...portsFor(cwd),
+			resolveSessionProject: async () => ({ project: "fixture" }),
+			describeProject: (project) => project,
+			registerTool: (pi, tool) => pi.registerTool(tool),
+			run: async (work) => work(),
+		},
+	);
+	const tool = tools.get("research_loop");
+	if (!tool) throw new Error("research_loop unavailable");
+	const call = (args: Record<string, unknown>) =>
+		tool.execute("fixture-id", args, new AbortController().signal, undefined, ctx);
+	const event = (name: string, payload: unknown) => listeners.get(name)?.(payload, ctx);
+	await event("before_agent_start", { messageType: "user", prompt: "fixture", systemPrompt: "base" });
+	await event("message_start", { message: { role: "user" } });
+	await call({ action: "start", mode: "deep_research", query: "fixture" });
+	const custom = {
+		messageType: "custom",
+		message: { role: "custom", customType: "wake" },
+		systemPrompt: "base",
+	};
+	expect(await event("before_agent_start", custom)).toMatchObject({
+		systemPrompt: expect.stringMatching(/^base\n\n/),
+	});
+	expect(await call({ action: "status" })).toMatchObject({ details: { metadata: { status: "running" } } });
+});

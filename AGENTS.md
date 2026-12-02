@@ -16,7 +16,7 @@
 
 ## 架构与安全
 
-- （托管模式，退役中）依赖公开 `@gyoungwe/plugin-api`、公开结果/证据合同和声明的 Pi peer；禁止跨仓相对导入 Drone 源码或依赖 Electron、backend/renderer 私有模块及 Pi runtime 副本。基线：Pi `1.1.0`、Plugin API `1`、`drone-result/v3`。
+- （托管模式，退役中）依赖公开 `@gyoungwe/plugin-api`、公开结果/证据合同和声明的 Pi peer；禁止跨仓相对导入 Drone 源码或依赖 Electron、backend/renderer 私有模块及 Pi runtime 副本。基线：Pi `1.7.0`、Plugin API `1`、`drone-result/v3`。
 - （托管模式，退役中）`plugin.manifest.json` 声明 API、结果合同、宿主、能力、权限和入口；声明不等于授权。插件加载要区分 `compatible` / `degraded` / `incompatible` 并保留文本/JSON 路径；UI 优先 `panel.tab`、`rail.view`、`context.action` 或 `command`。只有完整持久工作区才申请 `nav.item`。
 - 外部写入、远程执行、删除或发布须获准；保留路径限制、原子写入及可验证回读。不提交凭据、Vault/会话正文、`results/` 或本地私有状态。不发布 npm、不打 tag。
 

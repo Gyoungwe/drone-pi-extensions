@@ -26,12 +26,12 @@ const tarball = resolve(args[tarballArg + 1]);
 await inspectPackedPlugin(tarball, api);
 const root = mkdtempSync(join(tmpdir(), "pi-discovery-sdk-"));
 const family = [
-	"chord",
 	"pi-agent-core",
 	"pi-ai",
 	"pi-codemode",
 	"pi-coding-agent",
 	"pi-mcp",
+	"pi-schema",
 	"pi-telemetry",
 	"pi-tui",
 ];
@@ -69,7 +69,7 @@ try {
 	);
 	const matrix = [];
 	for (const [target, version] of [
-		["locked", "1.1.0"],
+		["locked", "1.7.0"],
 		["latest", latest],
 	]) {
 		const prefix = join(root, target);

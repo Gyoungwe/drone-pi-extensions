@@ -85,7 +85,7 @@ test("packed public entries provide their own declarations to a clean TypeScript
 				blockInternalRegistry,
 				archive,
 				api.path,
-				"@earendil-works/pi-coding-agent@1.1.0",
+				"@earendil-works/pi-coding-agent@1.7.0",
 				"@types/node@22",
 				"@modelcontextprotocol/sdk@1",
 			],
