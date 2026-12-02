@@ -1,6 +1,6 @@
 # 纯 Pi extension 约定
 
-> 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.7.0`。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
+> 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.7.0`（开发依赖、锁文件与 CI 均用它，peer 下限见第 7 节）。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
 > 与 [PLUGIN-SPEC.md](PLUGIN-SPEC.md) 冲突时以本文为准；PLUGIN-SPEC 描述的托管模式（manifest、托管后台、宿主能力、UI 包）按 Drone 方案第 8 节逐单退役。
 
 ## 1. 配置：放进 Pi settings
@@ -53,7 +53,7 @@
 | 用途 | 用法 |
 |---|---|
 | 不进模型上下文的持久数据（事实、状态卡、账本条目） | `pi.appendEntry("<顶层键>.<名词>", data)`，`data` 第一层带 `v`。恢复时只读 `ctx.sessionManager.getBranch()`，不读全部条目 |
-| 工具产出的结构化结果 | 工具结果 `details`，第一层带 `v`；需要随分支回放的状态放这里 |
+| 工具产出的结构化结果 | 工具结果 `details`，必须是普通对象，第一层带 `v`；列表放进对象的字段里，不能用“数组加属性”（`{ v, ...details }` 展开和 JSON 文本都会丢掉数组上的属性）；需要随分支回放的状态放这里 |
 | 进模型上下文的提示 | `pi.sendMessage({ customType: "<顶层键>.<名词>", details })` |
 | 读写分级 | `annotations`：只读工具必须设 `readOnlyHint: true`；会删改用户数据的设 `destructiveHint: true`；访问外网设 `openWorldHint: true`。不再用 `drone: { readOnly, capabilities }` |
 | 分组 | `namespace.name` = 顶层键，`description` 一句话说明包的用途 |
@@ -93,4 +93,11 @@ harness 是 Drone 主仓里随 App 内置的几个扩展，按本文消费各扩
 
 - 扩展不得检测“是否在 Drone 里”来改变行为，只看话题有没有人应答、工具在不在 `ctx.tools`。
 - 扩展不导入 `@gyoungwe/plugin-api`、Electron、Drone 源码或 `drone:*` 话题；harness 不导入扩展源码，只按扩展 README 里的契约消费。
+- 例外：宿主可以导入包的 `"."` 库导出（如 pi-analysis 的 registry、comparator），前提是这些导出写在该包 README 的契约里，按第 3 节的版本规则维护；不得导入或调用扩展入口（`pi.extensions` 列出的文件、包的默认导出扩展工厂），也不得导入包内未导出的路径。
 - 第三方扩展像原生 Pi 一样运行，同样只能通过本文的话题和 Pi 原生接口与 harness 交互。
+
+## 7. Pi 版本与 peer 下限
+
+- 基线 Pi `1.7.0`：根目录开发依赖、overrides、锁文件和 CI 的真实 Pi CLI 回归都用它。升级基线时这几处一起改。
+- 各包 `peerDependencies["@earendil-works/pi-coding-agent"]` 的下限由包自己定：取包实际用到的 Pi 接口里最晚出现的那个版本，上限 `<2.0.0`。`annotations`、`namespace`、`exposure` 在 1.1.0 已有，只用这些的包下限保持 `>=1.1.0`；用到更新接口的包把下限提到对应版本，并在 README 写明原因。下限只升不降。
+- 写事件处理者时按 1.7 语义：`before_agent_start` 是联合类型，空闲时 `pi.sendMessage(..., { triggerTurn: true })` 起的运行 `messageType` 为 `"custom"`、没有 `prompt`，处理者要显式决定这类运行做什么（通常只保持系统提示稳定，不当成新的用户问题）。运行开始期间 `pi.sendUserMessage` 不带 `deliverAs` 会丢消息，扩展一律带 `deliverAs: "followUp"`（空闲时会立即起新运行）。

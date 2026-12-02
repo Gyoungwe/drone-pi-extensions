@@ -43,10 +43,11 @@ async function fixture(readOnly = false) {
 		appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }),
 	};
 	let publicationOptions: any;
+	const answer = { begin: vi.fn(), invalidate() {} };
 	const publication = {
 		registerAnswerPublication(_pi: unknown, options: unknown) {
 			publicationOptions = options;
-			return { begin() {}, invalidate() {} };
+			return answer;
 		},
 	};
 	const service = {
@@ -90,7 +91,7 @@ async function fixture(readOnly = false) {
 			services: { getKnowledgeService: async () => service },
 			publication,
 			delivery: {},
-			specialists: { createKnowledgeSpecialists: () => ({ close: async () => {} }) },
+			specialists: { createKnowledgeSpecialists: () => ({ begin() {}, close: async () => {} }) },
 			topics: { createTopicMemory: () => ({}) },
 			ui,
 			wiki: {},
@@ -102,7 +103,11 @@ async function fixture(readOnly = false) {
 		},
 	);
 	const registration = knowledge.registerKnowledgeInterface(pi, { readOnly });
-	const ctx = { cwd, sessionManager: { getSessionId: () => "session", getBranch: () => entries } };
+	const ctx = {
+		cwd,
+		signal: new AbortController().signal,
+		sessionManager: { getSessionId: () => "session", getBranch: () => entries },
+	};
 	const emitHook = async (name: string) => {
 		for (const handler of hooks.get(name) ?? []) await handler({}, ctx);
 	};
@@ -113,6 +118,7 @@ async function fixture(readOnly = false) {
 		service,
 		oldRegister,
 		publication: () => publicationOptions,
+		answer,
 		setJournal: (value: any) => {
 			journal = value;
 		},
@@ -206,4 +212,17 @@ it("full native interfaces publish function declarations only on their own offic
 	await first.registration.dispose();
 	await other.registration.dispose();
 	expect(first.emitter.listenerCount("drone:acceptance-verifier/request/v1")).toBe(0);
+});
+
+it("a Pi 1.7 custom-message run keeps the current knowledge turn instead of resetting it", async () => {
+	const state = await fixture();
+	try {
+		await state.emitHook("session_start");
+		await state.registration.beforeStart({ messageType: "user", prompt: "查一下笔记" }, state.ctx);
+		state.answer.begin.mockClear();
+		await expect(state.registration.beforeStart({ messageType: "custom" }, state.ctx)).resolves.toEqual({});
+		expect(state.answer.begin).not.toHaveBeenCalled();
+	} finally {
+		await state.registration.dispose();
+	}
 });

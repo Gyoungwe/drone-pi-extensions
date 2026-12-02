@@ -42,7 +42,7 @@ try {
 			type: "module",
 			dependencies: {
 				"@gyoungwe/research-suite": `file:${tarball}`,
-				"@earendil-works/pi-coding-agent": "1.1.0",
+				"@earendil-works/pi-coding-agent": "1.7.0",
 			},
 			overrides,
 		}),

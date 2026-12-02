@@ -57,9 +57,9 @@ jobs:
       - name: Install dependencies from the lockfile
         run: npm ci
 
-      - name: Run research-suite through Pi 1.1.0 and latest
+      - name: Run research-suite through Pi 1.7.0 and latest
         env:
-          PI_CLI_VERSIONS: 1.1.0,latest
+          PI_CLI_VERSIONS: 1.7.0,latest
           RESEARCH_SUITE_PACKAGE: '@gyoungwe/research-suite@0.1.5'
           RESEARCH_SUITE_LEGACY_PACKAGE: '@gyoungwe/research-suite@0.1.1'
           REQUIRE_LEGACY_REGRESSION: '1'

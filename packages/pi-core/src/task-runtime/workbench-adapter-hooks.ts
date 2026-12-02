@@ -87,6 +87,10 @@ function registerModelHooks(
 		status.start();
 		await ports.acceptance?.load(ctx.signal);
 		const remoteKinds = ports.acceptance?.kinds() || [];
+		// Pi 1.7 also starts runs for idle custom messages (our auto-continuation, other
+		// extensions' triggerTurn). They carry no user prompt: keep the system prompt stable,
+		// leave turn state to message_start (which recognises auto-continuations).
+		if (event.messageType === "custom") return taskContextMessage(event, adapter, remoteKinds);
 		if (!attachment.prepared) {
 			try {
 				await prepare(event.prompt, ctx);

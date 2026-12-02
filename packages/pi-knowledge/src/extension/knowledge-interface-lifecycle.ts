@@ -17,6 +17,8 @@ interface ContextEvent {
 	messages: { customType?: string }[];
 }
 export interface KnowledgeStartEvent {
+	/** Pi 1.7: "custom" runs start from an idle extension message and carry no prompt. */
+	messageType?: "user" | "custom";
 	prompt?: string;
 }
 /** The registration handle; the no-Vault session returns the same shape. */
@@ -50,7 +52,7 @@ const PUBLICATION_GUIDANCE =
 
 /** The user-visible query of a message that starts a turn, or null when it does not. */
 function turnQuery(s: Session, event: MessageStartEvent) {
-	// SDK custom-message turns bypass before_agent_start. Only the host-minted
+	// Custom-message runs skip the before_agent_start reset. Only the host-minted
 	// continuation nonce may reset publication/read budgets; source text cannot.
 	const taskRuntime = s.getTaskRuntime();
 	const automatic = taskRuntime?.isAutoContinuation?.(event.message) === true;
@@ -287,6 +289,8 @@ async function knowledgeStart(
 
 async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	if (s.api.session) await s.api.session.initialize(ctx);
+	// Custom-message runs keep the current turn; message_start handles task auto-continuations.
+	if (event.messageType === "custom") return {};
 	resetStartTurn(s, event, ctx);
 	if (!s.api.knowledgeAvailable()) {
 		s.publication.begin(false);

@@ -97,7 +97,7 @@ Pi is a peer dependency and is never bundled. There are no `@drone/*`, Electron,
 plugin-to-plugin, or source-checkout dependencies. `migration-sources.json` records
 original paths and reachable Git ancestry. Build with `npm run build`; `npm run
 check` runs reproducible artifact checks, unit tests, package smoke, and real SDK
-sessions on pinned Pi 1.1.0 and npm latest using isolated HOME and an offline faux
+sessions on pinned Pi 1.7.0 and npm latest using isolated HOME and an offline faux
 provider. These sessions exercise actual SDK tool dispatch without user credentials.
 
 The package also ships the API 1.3 candidate `entrypoints.desktopRuntime` at
@@ -149,7 +149,7 @@ Pi is a peer dependency and is never bundled. There are no `@drone/*`, Electron,
 plugin-to-plugin, or source-checkout dependencies. `migration-sources.json` records
 original paths and reachable Git ancestry. Build with `npm run build`; `npm run
 check` runs reproducible artifact checks, unit tests, package smoke, and real SDK
-sessions on pinned Pi 1.1.0 and npm latest using isolated HOME and an offline faux
+sessions on pinned Pi 1.7.0 and npm latest using isolated HOME and an offline faux
 provider. These sessions exercise actual SDK tool dispatch without user credentials.
 
 The package also ships the API 1.3 candidate `entrypoints.desktopRuntime` at

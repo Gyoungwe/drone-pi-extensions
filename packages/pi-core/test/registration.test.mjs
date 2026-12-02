@@ -65,7 +65,7 @@ test("drone-doctor resolves the installed Pi host and reports blocked dependenci
 	assert.equal(doctor.schemaVersion, 1);
 	assert.equal(doctor.command, "drone-doctor");
 	assert.equal(doctor.status, "pass");
-	assert.equal(doctor.host.version, "1.1.0");
+	assert.equal(doctor.host.version, "1.7.0");
 	assert.equal(doctor.host.source, "resolved-package");
 
 	const blockedDoctor = buildDoctorReport(
@@ -73,7 +73,7 @@ test("drone-doctor resolves the installed Pi host and reports blocked dependenci
 			getAllTools: () => [{ name: "ask_user" }],
 			getCommands: () => [{ name: "drone-doctor" }, { name: "drone-example" }],
 		},
-		{ hostVersion: "1.1.0" },
+		{ hostVersion: "1.7.0" },
 	);
 	assert.equal(blockedDoctor.status, "blocked");
 	assert.ok(blockedDoctor.checks.find((check) => check.id === "core-tools")?.missing.includes("task_plan"));
