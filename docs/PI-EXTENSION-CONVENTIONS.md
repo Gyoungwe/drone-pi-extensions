@@ -1,0 +1,96 @@
+# 纯 Pi extension 约定
+
+> 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.7.0`。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
+> 与 [PLUGIN-SPEC.md](PLUGIN-SPEC.md) 冲突时以本文为准；PLUGIN-SPEC 描述的托管模式（manifest、托管后台、宿主能力、UI 包）按 Drone 方案第 8 节逐单退役。
+
+## 1. 配置：放进 Pi settings
+
+- 读取：`pi.getSettings()` 返回全局与项目合并后的设置（Pi 的 settings schema 允许额外键）。扩展只读自己的键，不读别人的。
+- **键名**：顶层键 = 包名去掉 scope，例如 `@gyoungwe/pi-knowledge` → `"pi-knowledge"`。值是对象，子键用 lowerCamelCase，例如：
+
+  ```json
+  { "pi-knowledge": { "dir": "~/Vault", "reviewMode": "manual" } }
+  ```
+
+- **环境变量覆盖**：可选，名字 = 顶层键与子键转大写蛇形，例如 `pi-knowledge.dir` → `PI_KNOWLEDGE_DIR`。优先级：环境变量 > 项目 settings > 全局 settings > 默认值。
+- 每个键要有能在普通 Pi 里工作的默认值，或者在未配置时给出可读的“未配置”提示，不抛不可读错误。
+- **替换带 Drone 名字的环境变量**：旧名只兼容到该包下一个大版本，读到旧名时在 README 写明并提示改名。
+
+| 旧变量 | 使用包 | 新键 | 新环境变量 |
+|---|---|---|---|
+| `DRONE_KNOWLEDGE_DIR` | pi-knowledge、pi-core | `pi-knowledge.dir`（pi-core 改向 pi-knowledge 的读话题取，不再自己读） | `PI_KNOWLEDGE_DIR` |
+| `DRONE_REVIEW_MODE` | pi-knowledge | `pi-knowledge.reviewMode` | `PI_KNOWLEDGE_REVIEW_MODE` |
+| `DRONE_RESEARCH_WORKBENCH_ROOT` | pi-knowledge | `pi-knowledge.researchRoot` | `PI_KNOWLEDGE_RESEARCH_ROOT` |
+| `DRONE_RESEARCH_SOURCE_DIR` | pi-research | `pi-research.sourceDir` | `PI_RESEARCH_SOURCE_DIR` |
+| `DRONE_CONTACT_EMAIL` | pi-research | `pi-research.contactEmail` | `PI_RESEARCH_CONTACT_EMAIL` |
+| `DRONE_REPLY_LANGUAGE` | pi-core、pi-research | 各自 `<包>.replyLanguage` | `PI_CORE_REPLY_LANGUAGE` 等 |
+| `DRONE_TASK_WORKBENCH`、`DRONE_CONTAINER_RUNTIME` | pi-core | `pi-core.taskWorkbench`、`pi-core.containerRuntime` | 同规则 |
+
+第三方服务自己的约定名（如 `ZOTERO_API_KEY`）保留，不改名。`/drone-init`、`/drone-doctor` 这类命令同样改成包自己的名字（如 `/pi-core-init`），旧命令名随大版本删除。
+
+## 2. 数据目录
+
+| 环境 | 位置 |
+|---|---|
+| 普通 Pi | 默认 `getAgentDir()/<顶层键>/`（通常 `~/.pi/agent/pi-knowledge/`）；用户内容目录（如知识库）只来自配置，不猜 |
+| Drone | 同一路径：Drone 与 Pi CLI 共用 `~/.pi/agent/`。harness 把用户在 Drone 设置里选的目录写进 Pi settings 的对应键，扩展照常读键；旧版授权过的目录由 harness 迁移进 settings，文件不搬 |
+| 项目级数据 | `<项目>/.pi/<顶层键>/`，只在项目受信后写 |
+
+- 扩展自己负责原子写、损坏处理和写后回读（不再有宿主代写）。目录名不带 `drone`；现有 `.drone-inquiry` 一类目录随包的大版本迁移。
+- 数据目录的根必须能从 settings 推出，harness 据此做存储登记（第 6 节），不需要扩展另报。
+
+## 3. 扩展之间通信：`pi.events`
+
+`pi.events` 是同一 Pi 进程内的总线：`emit` 同步分发、无返回值，`on` 返回取消函数。各包模块根独立，跨包只走总线，不互相 import；`/reload` 会解除监听，要在 `session_start` 里重新订阅。
+
+- **话题名**：`<顶层键>:<名词>[.<动作>]`，全小写、点分，例如 `pi-knowledge:read`、`pi-core:task.authorized`、`pi-inquiry:host.compute`。前缀必须是发出方（或提供方）自己的包名，不发别人前缀的话题。
+- **载荷**：普通对象，第一层必带 `v`（整数版本）。加可选字段不升 `v`；删字段、改语义、改类型就升 `v`，并在一个大版本内同时发新旧两版或同时接受两版。接收方遇到不认识的 `v` 忽略，不抛。
+- **请求-应答**：载荷带 `reply(result)` 回调。应答方在处理函数里**同步**调用 `reply`（可以传 Promise），发出方 `emit` 返回后检查是否被应答；没人应答就走自己的回退路径（读 settings、环境变量或直接不做）。不设超时，不重试。
+- **契约归属**：话题名、载荷 schema、版本历史和“没人应答时的行为”写在**发出话题的扩展**自己的 README 里（“事件”一节）。订阅方（包括 Drone harness）只按文档消费，不在别处复制 schema。
+
+## 4. 会话记录与结果
+
+| 用途 | 用法 |
+|---|---|
+| 不进模型上下文的持久数据（事实、状态卡、账本条目） | `pi.appendEntry("<顶层键>.<名词>", data)`，`data` 第一层带 `v`。恢复时只读 `ctx.sessionManager.getBranch()`，不读全部条目 |
+| 工具产出的结构化结果 | 工具结果 `details`，第一层带 `v`；需要随分支回放的状态放这里 |
+| 进模型上下文的提示 | `pi.sendMessage({ customType: "<顶层键>.<名词>", details })` |
+| 读写分级 | `annotations`：只读工具必须设 `readOnlyHint: true`；会删改用户数据的设 `destructiveHint: true`；访问外网设 `openWorldHint: true`。不再用 `drone: { readOnly, capabilities }` |
+| 分组 | `namespace.name` = 顶层键，`description` 一句话说明包的用途 |
+| 曝光 | 常用工具 `direct`；只给编排脚本调用的 `codemode`；不常用、要搜才出现的 `deferred`；提问用户或编排其他工具的 `model-only`；撤回旧工具用 `hidden` |
+
+Drone 宿主界面按 `customType`、工具名和 `details` 选渲染组件；这些格式就是扩展对外的契约，按第 3 节的版本规则维护并写进 README。
+
+## 5. 只读入口
+
+bot 子会话只加载扩展的只读部分。扩展这样声明：
+
+1. `package.json` 的 `pi.extensions` 列两个入口：完整入口和只读入口，只读入口文件名以 `.readonly` 结尾（如 `dist/index.readonly.mjs`）。
+2. 只读入口只注册 `annotations.readOnlyHint: true` 的工具和不写盘的钩子，不发应答类话题以外的写操作。
+3. 普通 Pi 下完整入口已包含只读部分，只读入口默认不需要加载；用户可以用 settings 的包资源过滤二选一：
+
+   ```json
+   { "packages": [{ "source": "npm:@gyoungwe/pi-knowledge", "extensions": ["!dist/index.readonly.mjs"] }] }
+   ```
+
+   Drone 给主会话排除只读入口、给 bot 子会话只选只读入口，规则放在 Drone 主仓的内置扩展目录里。
+4. 包的测试要覆盖：只读入口加载后，注册的每个工具都带 `readOnlyHint: true`。
+
+## 6. Drone harness 的接法
+
+harness 是 Drone 主仓里随 App 内置的几个扩展，按本文消费各扩展的话题。下表的每一项在普通 Pi 里都没人接，扩展必须照样能工作。
+
+| harness 提供 | 扩展侧怎么用 | 普通 Pi 下没人接时 |
+|---|---|---|
+| 凭据应答：应答 `<包>:credential` 请求，密钥来自钥匙串，不进 `process.env`、不进日志 | 需要密钥时先发请求 | 读 settings 或第三方约定的环境变量（如 `ZOTERO_API_KEY`）；都没有就报“未配置” |
+| 宿主事件：发布扩展定义的话题，如 `pi-inquiry:host.compute`、`host.decision`、`host.task-terminal` | 订阅并写进自己的账本 | 账本只记录工具自己写入的内容 |
+| 任务授权：订阅 `pi-core:task.authorized`，放行任务目录内写入 | pi-core 用 `ctx.ui.confirm` 问用户，同意后发话题 | 不发也行；写入照常走 Pi 自己的确认 |
+| 计算工具：注册远程计算 / SSH 工具 | 发现 `ctx.tools` 里有约定名的工具时用 `ctx.executeTool()` 调用（经过权限门） | 只在本机执行 |
+| 存储登记：按包名登记第 2 节推出的数据目录，用于盘点和备份 | 不需要做任何事 | 无 |
+| 界面取数：订阅扩展的读话题（如 `pi-knowledge:read`），读 `appendEntry` 和 `details` | 按第 3、4 节提供读话题和结构化结果 | 无 |
+
+约束：
+
+- 扩展不得检测“是否在 Drone 里”来改变行为，只看话题有没有人应答、工具在不在 `ctx.tools`。
+- 扩展不导入 `@gyoungwe/plugin-api`、Electron、Drone 源码或 `drone:*` 话题；harness 不导入扩展源码，只按扩展 README 里的契约消费。
+- 第三方扩展像原生 Pi 一样运行，同样只能通过本文的话题和 Pi 原生接口与 harness 交互。

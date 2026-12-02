@@ -1,5 +1,7 @@
 # Drone 插件规范 v1
 
+> **已被取代（2026-12-02）**：本仓改为只发布纯 Pi extension，不依赖 Drone 宿主、不带界面。新约定见 [PI-EXTENSION-CONVENTIONS.md](PI-EXTENSION-CONVENTIONS.md)。本文描述的 manifest、托管后台、宿主能力和 UI 包随 Drone 方案第 8 节逐单退役，冲突时以新约定为准。
+
 本文是 Drone 插件（能力插件、UI 插件、组合包）格式与内容的**唯一权威规范**。UI 组件层的细节（槽位 props、样式纪律、热重载）见宿主仓库 `packages/desktop/resources/ui-plugins/SPEC.md`，本文只在需要时引用它。
 
 规范中的「必须」是硬性要求，由 `npm run check` 和验收拦截；「应当」是默认做法，偏离时要在 README 写明原因。平台能力的实现状态以 Drone `docs/pluginization/v3-evidence.md` 和对应门禁结果为准。

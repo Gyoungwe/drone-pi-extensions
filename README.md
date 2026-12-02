@@ -1,6 +1,15 @@
-# Drone Plugins
+# Drone Pi Extensions
 
-Drone 的独立插件 workspace。它承载可独立安装、升级、禁用和卸载的能力插件与 Desktop UI Pack；Drone Desktop 宿主、backend、IPC、安全边界和公开合同仍维护在主仓库。
+仓库：[Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（原 drone-plugins，旧地址自动跳转；本机目录名暂不改）。
+
+## 仓库定位（2026-12-02 负责人定）
+
+- **发布什么**：适用于所有 Pi 的 extension（扩展）。每个包是标准 Pi 包（`package.json` 的 `pi` 字段），装进普通 Pi（`pi install`）就能用，不依赖 Drone 宿主。
+- **不发布什么**：界面（扩展不带 UI，界面由 Drone 宿主自带）、Drone 宿主、科研 harness、`@gyoungwe/plugin-api`。本仓没有“插件”这个概念，只有 Pi extension。
+- **依赖关系**：本仓 → 只依赖 Pi 公开接口和声明的 Pi peer。Drone 主仓库（[Gyoungwe/Drone](https://github.com/Gyoungwe/Drone)）→ 把本仓发布的扩展随 App 内置，与宿主同进程运行；harness 通过 `pi.events` 话题、会话条目和工具结果消费扩展，不导入扩展源码。`plugin-api` 不再发版：其 Node 工具代码挪进本仓后停止维护。
+- **约定**：配置键、数据目录、话题命名、只读入口和 harness 接法见 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)。
+
+> **过渡说明**：下文及 `docs/` 里的旧记录仍把这些包叫“插件”，并描述 `plugin.manifest.json`、托管后台、宿主能力调用、`plugin-api` 依赖和 Desktop UI 包。这些属于正在退役的托管模式（Drone 方案第 8 节逐单删除），以上方定位和约定为准。
 
 ## 当前状态
 
