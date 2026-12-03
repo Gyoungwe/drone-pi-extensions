@@ -14,6 +14,13 @@ describe("semantic settings", () => {
 		);
 	});
 
+	it("keeps LAN semantic providers remote while recognizing loopback IP literals", () => {
+		for (const baseUrl of ["http://192.168.1.1", "http://10.0.0.2", "http://172.16.0.2"])
+			expect(() => validateSemanticConfig({ provider: "ollama", baseUrl, model: "m" })).toThrow("HTTPS");
+		for (const baseUrl of ["http://localhost", "http://127.255.255.255", "http://[::1]"])
+			expect(() => validateSemanticConfig({ provider: "ollama", baseUrl, model: "m" })).not.toThrow();
+	});
+
 	it("reads pi-knowledge.semantic, revision 0 when absent and a stable digest otherwise", async () => {
 		expect(await createSemanticSettingsApi(() => undefined).readSemanticSettings(vaultId)).toMatchObject({
 			revision: 0,

@@ -45,11 +45,14 @@ copies that old Drone state directory into the data directory on start (never `b
 existing files win; `legacy-migrated.json` is written after a complete copy, so an interrupted copy
 is retried).
 An unset WebDAV folder falls back to an existing pre-1.0 `Drone-Knowledge` folder until 2.0.
-The WebDAV endpoint must be a bare `https://host[:port]/` origin (no path, no `user:password@`;
-plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`, since Basic auth would travel in the clear);
-the password comes from `pi-knowledge:credential`, `webdav.password` or the environment and never
-appears in `details`. Sync never deletes; a `resolution` that overwrites a divergent note (local on
-`pull`, remote on `push`) asks the user first and is refused without a UI.
+The WebDAV endpoint must be a bare `https://host[:port]/` origin (no path, no `user:password@`). Plain
+`http://` is allowed only for `localhost`, literal `127.0.0.0/8` or `::1`, and literal IPv4 addresses
+in `192.168.0.0/16`, `10.0.0.0/8` or `172.16.0.0/12`; all other addresses and hostnames require
+HTTPS. Hostnames are never resolved. Decimal, octal, hexadecimal and IPv4-mapped IPv6 spellings are
+not accepted as local addresses. Basic auth over HTTP is therefore limited to loopback and private
+LAN hosts. The password comes from `pi-knowledge:credential`, `webdav.password` or the environment
+and never appears in `details`. Sync never deletes; a `resolution` that overwrites a divergent note
+(local on `pull`, remote on `push`) asks the user first and is refused without a UI.
 
 Data lives in `<agentDir>/pi-knowledge/` (`~/.pi/agent/pi-knowledge/`): the index per Vault,
 review records, topic memory, tidy plans, answer metrics and writer leases. The read-only entry

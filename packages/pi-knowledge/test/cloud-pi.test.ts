@@ -103,7 +103,7 @@ describe("WebDAV details and overwrites", () => {
 		expect(ok).toMatchObject({ endpoint: "https://dav.test" });
 	});
 
-	it("refuses plain http unless the endpoint is loopback, before asking for credentials", async () => {
+	it("refuses HTTP before asking for credentials and returns invalid_endpoint", async () => {
 		const status = async (endpoint: string) => {
 			const events = bus();
 			const result = await runCloudAction(
@@ -112,7 +112,7 @@ describe("WebDAV details and overwrites", () => {
 			);
 			return { result, emitted: events.emitted };
 		};
-		for (const endpoint of ["http://nas.local", "http://192.168.1.2:8080/", "http://127.0.0.1.example"])
+		for (const endpoint of ["http://nas.local", "http://172.32.1.2", "http://127.0.0.1.example"])
 			expect(await status(endpoint)).toEqual({
 				result: { status: "failed", reason: "invalid_endpoint" },
 				emitted: [],
