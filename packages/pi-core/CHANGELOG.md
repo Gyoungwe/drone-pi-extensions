@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.0.1 (unpublished)
+## 1.0.2 (unpublished)
+
+- The read-only entry registers `memory_save` (the same tool as the full entry), limited by the `pi-core:memory.context` identity: `access` decides each layer, `defaultLayer` applies, and with no identity it only reads (T758).
+
+## 1.0.1
 
 - `memory_save` (save, read, forget) works before a task plan is approved, like `todo`; other writes stay blocked until approval (T755).
 

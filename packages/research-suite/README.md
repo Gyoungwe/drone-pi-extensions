@@ -7,7 +7,7 @@ has no code of its own besides prompts.
 ## Unpublished 1.0.0 candidate
 
 1.0.0 drops the Drone plugin manifest (`plugin.manifest.json`): the suite is a plain Pi package
-(T736). It pins `pi-core@1.0.1`, `pi-knowledge@1.0.0` and `pi-research@1.0.0`. The latest release
+(T736). It pins `pi-core@1.0.2`, `pi-knowledge@1.0.0` and `pi-research@1.0.0`. The latest release
 is 0.6.1; published suites are immutable. See [CHANGELOG](CHANGELOG.md).
 
 ```sh

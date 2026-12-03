@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { requestMemoryIdentity } from "./memory/context.js";
 import { memoryIndexPrompt } from "./memory/prompt.js";
+import { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
 import { makeAskUserTool } from "./tools/ask-user.js";
 import { toolMeta, versioned } from "./tools/shared.js";
@@ -19,11 +20,19 @@ const workbenchStatus: ToolDefinition = {
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`, the one bot sessions load): `ask_user`,
- * `workbench_status` and the memory index in the system prompt. It never writes.
+ * `workbench_status`, the memory index in the system prompt and `memory_save` limited by the
+ * session identity: `access` from `pi-core:memory.context` decides each layer, and without an
+ * identity it only reads.
  */
 export default function piCoreReadOnly(pi: ExtensionAPI) {
 	pi.registerTool(makeAskUserTool());
 	pi.registerTool(workbenchStatus);
+	pi.on("session_start", () => {
+		// Pi reports a load error when two entries register one tool name, so this copy registers
+		// once loading is done and only if no memory_save exists (the full entry's or a harness's).
+		if (pi.getAllTools().some((tool) => tool.name === MEMORY_SAVE_TOOL)) return;
+		pi.registerTool(makeMemorySaveTool(pi, { writesNeedIdentity: true }));
+	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!ctx.isProjectTrusted()) return;
 		const identity = await requestMemoryIdentity(pi.events, {

@@ -126,12 +126,25 @@ function saveWorkbench(pi: Pick<ExtensionAPI, "appendEntry">, p: Params, ctx: Ex
 }
 
 /**
+ * The read-only entry writes only for a session the harness vouches for: with no
+ * `pi-core:memory.context` answer (plain Pi), every write — save, forget, undo and the workbench
+ * note — is refused and only "read" stays open. With an answer, `access` decides per layer.
+ */
+function assertIdentityForWrite(identity: MemoryIdentity | null, p: Params) {
+	if (identity || (p.action === "read" && p.target !== "workbench")) return;
+	throw new Error(
+		"memory_save from the read-only pi-core entry writes only for a session with a harness identity (pi-core:memory.context); without one it can only read.",
+	);
+}
+
+/**
  * Long-term memory in two layers (project, global) plus the session Workbench note (0.x
  * `workbench_memory_save`). The author is the session identity from `pi-core:memory.context`,
  * never a parameter; without one, only entries without an author can be changed.
  */
 export function makeMemorySaveTool(
 	pi: Pick<ExtensionAPI, "events" | "getSettings" | "appendEntry">,
+	{ writesNeedIdentity = false }: { writesNeedIdentity?: boolean } = {},
 ): ToolDefinition<typeof params> {
 	return {
 		name: MEMORY_SAVE_TOOL,
@@ -142,13 +155,18 @@ export function makeMemorySaveTool(
 		...toolMeta(false),
 		execute: async (_id, p, _signal, _update, ctx) => {
 			if (!ctx.isProjectTrusted()) throw new Error("memory_save is only available in trusted projects");
+			const asked = writesNeedIdentity || p.target !== "workbench";
+			const identity = asked
+				? await requestMemoryIdentity(pi.events, {
+						sessionId: ctx.sessionManager.getSessionId(),
+						cwd: ctx.cwd,
+					})
+				: null;
+			if (writesNeedIdentity) assertIdentityForWrite(identity, p);
 			if (p.target === "workbench") return saveWorkbench(pi, p, ctx);
-			const identity = await requestMemoryIdentity(pi.events, {
-				sessionId: ctx.sessionManager.getSessionId(),
-				cwd: ctx.cwd,
-			});
 			const layer: MemoryLayer = p.layer ?? identity?.defaultLayer ?? "project";
-			const open = () => openMemoryLayer(locationFor(pi, ctx, layer));
+			const migrate = Boolean(identity) || !writesNeedIdentity;
+			const open = () => openMemoryLayer(locationFor(pi, ctx, layer), { migrate });
 			return run(pi, { params: p, ctx, identity, layer, open });
 		},
 	};

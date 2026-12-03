@@ -1,6 +1,6 @@
 # @gyoungwe/pi-core
 
-**1.0.1 is an unpublished patch candidate** (latest release 1.0.0): `memory_save` no longer waits for plan approval. 1.0.0 turned the package
+**1.0.2 is an unpublished patch candidate** (latest release 1.0.1): the read-only entry provides `memory_save`, limited by the session identity. 1.0.0 turned the package
 into a pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
 dependency. See [CHANGELOG](CHANGELOG.md).
 
@@ -39,7 +39,7 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 | Entry | What it is |
 |---|---|
 | `dist/index.mjs` | Full entry: the task runtime (`task_*`), `todo`, `memory_save`, the commands, memory migration. |
-| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `workbench_status`, the memory index in the system prompt. Never writes. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `workbench_status`, the memory index in the system prompt, and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
 | `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
 
@@ -51,7 +51,7 @@ All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi kee
 |---|---|---|---|
 | `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full | not read-only, `direct` | One authorization per job, tracked user actions, status, recovery. `task_status` writes nothing but reads the full entry's in-memory journal, so it stays there. |
 | `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
-| `memory_save` | full | not read-only, `direct` | Long-term memory (`save`/`read`/`forget`/`undo`); `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). |
+| `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`forget`/`undo`); `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` works. When both entries load, the full entry's copy is used. |
 | `ask_user` | read-only | read-only, `model-only` | Single/multi/text questions through `ctx.ui`; no UI means `cancelled`. |
 | `workbench_status` | read-only | read-only, `direct` | The session task list and notes. |
 
@@ -159,7 +159,7 @@ No harness: no bot identity (entries have no author), no ledger of memory change
 `set_status`/`deliver_files`, and Vault deliverables only when pi-knowledge answers
 `pi-knowledge:read`. Drone's automatic observation memory stays in Drone's harness.
 
-`npm run check` runs the typecheck, build (the read-only entry may not import any write API),
+`npm run check` runs the typecheck, build (in the read-only entry only the memory store modules may import write APIs, and no module may import process APIs),
 tests and a clean tarball install through Pi's loader. `npm run smoke:pi-cli-extensions` at the
 repository root installs the package with the real Pi CLI, calls `workbench_status` and checks
 that a read-only session has no `todo`.

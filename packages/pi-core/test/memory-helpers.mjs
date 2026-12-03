@@ -42,6 +42,7 @@ export async function memoryHost({ trusted = true } = {}) {
 		getSettings: () => ({}),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
 		registerTool: (tool) => tools.set(tool.name, tool),
+		getAllTools: () => [...tools.values()].map((tool) => ({ name: tool.name })),
 		on: (name, handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
 	};
 	const ctx = {
@@ -62,5 +63,9 @@ export async function memoryHost({ trusted = true } = {}) {
 		if (!tool) throw new Error(`tool ${name} is not registered`);
 		return tool.execute("call", params, undefined, undefined, context);
 	};
-	return { pi, ctx, project, agentDir, entries, tools, handlers, events, changes, answer, call };
+	/** Fire `session_start` the way Pi does once every extension has loaded. */
+	const start = async () => {
+		for (const handler of handlers.get("session_start") ?? []) await handler({ type: "session_start" }, ctx);
+	};
+	return { start, pi, ctx, project, agentDir, entries, tools, handlers, events, changes, answer, call };
 }

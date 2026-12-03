@@ -26,11 +26,13 @@ function fakePi(events = createEventBus()) {
 }
 
 describe("entries", () => {
-	it("splits write tools and read-only tools between the two entries without overlap", () => {
+	it("keeps write tools in the full entry; the read-only entry adds only the identity-limited memory_save", async () => {
 		const full = fakePi();
 		const readOnly = fakePi();
 		piCore(full.pi);
 		piCoreReadOnly(readOnly.pi);
+		expect(readOnly.tools.map((tool) => tool.name)).not.toContain("memory_save");
+		for (const handler of readOnly.hooks.get("session_start")) await handler({ type: "session_start" }, {});
 		const fullNames = full.tools.map((tool) => tool.name).sort();
 		const readNames = readOnly.tools.map((tool) => tool.name).sort();
 		expect(fullNames).toEqual([
@@ -42,8 +44,9 @@ describe("entries", () => {
 			"task_wait",
 			"todo",
 		]);
-		expect(readNames).toEqual(["ask_user", "workbench_status"]);
-		for (const tool of readOnly.tools) expect(tool.annotations?.readOnlyHint).toBe(true);
+		expect(readNames).toEqual(["ask_user", "memory_save", "workbench_status"]);
+		const writers = readOnly.tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
+		expect(writers.map((tool) => tool.name)).toEqual(["memory_save"]);
 		for (const name of ["todo", "memory_save"])
 			expect(full.tools.find((tool) => tool.name === name)).toMatchObject({
 				annotations: { readOnlyHint: false },

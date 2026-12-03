@@ -17,14 +17,14 @@
 
 | 包 | 目的 | 状态（GitHub Release `<slug>-vX.Y.Z`，2026-11-30 核对） |
 |---|---|---|
-| `@gyoungwe/pi-core` | 任务授权与进度、`ask_user`、`todo`、两层长期记忆（纯 Pi extension，另有记忆库接口） | 已发布 1.0.0；1.0.1 候选：计划批准前可用 `memory_save`，见包 CHANGELOG |
+| `@gyoungwe/pi-core` | 任务授权与进度、`ask_user`、`todo`、两层长期记忆（纯 Pi extension，另有记忆库接口） | 已发布 1.0.1；1.0.2 候选：只读入口提供按身份限制读写的 `memory_save`，见包 CHANGELOG |
 | `@gyoungwe/pi-research` | 研究证据、来源闭环与连接器 | 已发布 0.4.1；0.5.0 候选：只读子会话，子会话 PDF 走宿主 `document.pdfText` |
 | `@gyoungwe/pi-knowledge` | 原生 Pi 知识 / Vault 与同包可选 UI | 已发布 0.5.0；0.5.1 候选：只读钩子声明为 read、无授权项目目录时按无项目检索、声明 `background-model-spend` |
 | `@gyoungwe/pi-evidence` | 可移植证据合同与只读校验工具 | 已发布 0.3.0；0.3.1 候选：`evidence_validate_manifest` 缺 `entries` 时给可读错误 |
 | `@gyoungwe/pi-analysis` | 原生 Pi 科学分析 adapter/readiness 门禁 | 已发布 0.3.0；0.3.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
 | `@gyoungwe/pi-discovery` | 原生 Pi 发现入口、可选 Drone runtime 与面板 | 已发布 0.2.0；0.2.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
 | `@gyoungwe/pi-inquiry` | 规范 Inquiry 账本、宿主事件运行时与可选 Desktop UI | 已发布 0.1.0（仅 GitHub Release，不发 npm）；0.1.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化；正式 DMG GUI 验收仍为 `NOT_RUN` |
-| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.6.1；1.0.0 候选：纯 Pi 包，捆绑 `pi-core@1.0.1`、`pi-knowledge@1.0.0` 和 `pi-research@1.0.0` |
+| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.6.1；1.0.0 候选：纯 Pi 包，捆绑 `pi-core@1.0.2`、`pi-knowledge@1.0.0` 和 `pi-research@1.0.0` |
 
 当前有 8 个工作区。升级到合并后的候选包前，卸载曾单独安装的 `@gyoungwe/desktop-ui-pack`、`@gyoungwe/pi-workbench` 和 `@gyoungwe/pi-connectors`，以免重复注册工具或界面贡献。
 
