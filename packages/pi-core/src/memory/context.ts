@@ -29,32 +29,46 @@ interface Bus {
 const LAYERS = new Set(["project", "global"]);
 const ACCESS = new Set(["off", "read", "readwrite"]);
 
+/** Each field is read once, so a getter cannot pass the checks with one value and return another. */
 function identityFrom(value: unknown): MemoryIdentity | null {
 	if (!value || typeof value !== "object") return null;
 	const answer = value as Record<string | symbol, unknown>;
-	if (answer[MEMORY_CONTEXT_BRAND] !== true || answer.v !== 1) return null;
-	if (typeof answer.author !== "string" || !/^bot:[^\s]+$/u.test(answer.author)) return null;
-	const access = (answer.access ?? {}) as Record<string, unknown>;
+	const [brand, v, author, defaultLayer, rawAccess] = [
+		answer[MEMORY_CONTEXT_BRAND],
+		answer.v,
+		answer.author,
+		answer.defaultLayer,
+		answer.access,
+	];
+	if (brand !== true || v !== 1) return null;
+	if (typeof author !== "string" || !/^bot:[^\s]+$/u.test(author)) return null;
+	const access = rawAccess && typeof rawAccess === "object" ? (rawAccess as Record<string, unknown>) : {};
+	const modes = [...LAYERS].map((layer) => [layer, access[layer]] as const);
 	return {
-		author: answer.author,
-		...(LAYERS.has(answer.defaultLayer as string)
-			? { defaultLayer: answer.defaultLayer as MemoryLayer }
+		author,
+		...(typeof defaultLayer === "string" && LAYERS.has(defaultLayer)
+			? { defaultLayer: defaultLayer as MemoryLayer }
 			: {}),
 		access: Object.fromEntries(
-			[...LAYERS]
-				.filter((layer) => ACCESS.has(access[layer] as string))
-				.map((layer) => [layer, access[layer]]),
+			modes.filter(([, mode]) => typeof mode === "string" && ACCESS.has(mode)),
 		) as MemoryIdentity["access"],
 	};
 }
 
-/** Ask once per tool call; zero, several or unbranded answers all mean "no identity". */
+/**
+ * Ask once per tool call; zero, several or unbranded answers all mean "no identity". The request
+ * is frozen: Pi hands every listener the same object, and a listener ahead of the harness could
+ * otherwise replace `reply` to drop the harness's answer and leave its own as the only one.
+ */
 export async function requestMemoryIdentity(
 	events: Bus,
 	request: { sessionId: string; cwd: string },
 ): Promise<MemoryIdentity | null> {
 	const replies: unknown[] = [];
-	events.emit(MEMORY_CONTEXT_TOPIC, { v: 1, ...request, reply: (value: unknown) => replies.push(value) });
+	events.emit(
+		MEMORY_CONTEXT_TOPIC,
+		Object.freeze({ v: 1, ...request, reply: (value: unknown) => replies.push(value) }),
+	);
 	if (replies.length !== 1) return null;
 	return identityFrom(await replies[0]);
 }

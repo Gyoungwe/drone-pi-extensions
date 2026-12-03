@@ -19,10 +19,16 @@ export const TOPICS = {
 type Bus = Pick<ExtensionAPI["events"], "emit">;
 type Reply = (value: unknown) => void;
 
-/** One request; zero answers is `undefined`, more than one is refused (never trust the first). */
+/**
+ * One request; zero answers is `undefined`, more than one is refused (never trust the first). The
+ * request is frozen so a listener ahead of the harness cannot replace `reply` and silence it.
+ */
 async function request(events: Bus, topic: string, payload: Record<string, unknown>) {
 	const replies: unknown[] = [];
-	events.emit(topic, { v: 1, ...payload, reply: ((value) => replies.push(value)) satisfies Reply });
+	events.emit(
+		topic,
+		Object.freeze({ v: 1, ...payload, reply: ((value) => replies.push(value)) satisfies Reply }),
+	);
 	if (replies.length > 1) throw new Error(`${topic} was answered more than once; refusing the answer`);
 	return replies.length ? { answer: await replies[0] } : undefined;
 }
