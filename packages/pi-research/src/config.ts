@@ -29,8 +29,13 @@ export interface ZoteroSettings {
 	localServerId?: string;
 }
 
+/** The search model when neither setting nor variable names one (owner decision E2, 2026-12-03). */
+export const DEFAULT_SEARCH_MODEL = "deepseek/deepseek-flash";
+
 export interface ResearchConfig {
 	sourceDir: string;
+	/** "provider/model" that `web_search` asks to search the web. */
+	searchModel: string;
 	contactEmail?: string;
 	replyLanguage?: string;
 	zotero: ZoteroSettings;
@@ -62,6 +67,7 @@ export function researchConfig(settings: unknown, env: Env = process.env): Resea
 	const zotero = record(own.zotero);
 	return {
 		sourceDir: value("sourceDir") ?? "research-sources",
+		searchModel: text(env.PI_RESEARCH_SEARCH_MODEL) ?? text(own.searchModel) ?? DEFAULT_SEARCH_MODEL,
 		contactEmail: value("contactEmail"),
 		replyLanguage: value("replyLanguage"),
 		zotero: {

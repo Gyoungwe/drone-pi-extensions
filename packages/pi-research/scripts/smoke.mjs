@@ -96,6 +96,8 @@ const readOnlyTools = [
 	"connector_list",
 	"connector_get",
 	"research_zotero_status",
+	"web_search",
+	"fetch_content",
 ];
 const writeTools = [
 	"research_deposit_research_note",
@@ -106,6 +108,11 @@ const writeTools = [
 assert.deepEqual([...tools.keys()].sort(), [...readOnlyTools, ...writeTools].sort());
 for (const name of readOnlyTools) assert.equal(tools.get(name).annotations.readOnlyHint, true, name);
 for (const name of writeTools) assert.equal(tools.get(name).annotations.readOnlyHint, false, name);
+// The web tools are found through tool_search under the literature-and-web domain (T768 §4.6).
+for (const name of ["web_search", "fetch_content"]) {
+	assert.equal(tools.get(name).exposure, "deferred", name);
+	assert.equal(tools.get(name).namespace.name, "domain.literature-web", name);
+}
 const connectorIds = [
 	"arxiv",
 	"browser",

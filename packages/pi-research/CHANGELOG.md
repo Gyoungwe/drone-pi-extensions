@@ -4,12 +4,18 @@
 
 Breaking: the package is now a pure Pi extension (T736).
 
+- New read-only tools `web_search` and `fetch_content` (T768f), `exposure: "deferred"` under
+  `namespace: domain.literature-web`. `web_search` asks the search model
+  (`pi-research.searchModel` / `PI_RESEARCH_SEARCH_MODEL`, default `deepseek/deepseek-flash`) to
+  search with DeepSeek's built-in web search; `fetch_content` is Drone's `webfetch` with its SSRF
+  guard.
+
 - Removed the Drone plugin manifest, the Desktop runtime (`dist/desktop-runtime.mjs`), the UI
   package (`ui/`: research home, citations, research runs and connector sections) and the Plugin API
   dependency.
 - The `./host` export is gone; its library API moved to the package root (`"."` → `dist/lib.mjs`),
   without `createDesktopFailureCandidateSink`.
-- Two `pi.extensions` entries: `dist/index.readonly.mjs` registers the seven read-only tools and
+- Two `pi.extensions` entries: `dist/index.readonly.mjs` registers the read-only tools and
   answers `pi-research:read`; `dist/index.mjs` registers only the four tools that write and the
   research-run hooks. The deposit tool finds reads in the session branch.
 - `research_zotero_status`, `research_zotero_save` and `research_zotero_update` now work in plain Pi.

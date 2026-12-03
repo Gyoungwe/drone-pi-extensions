@@ -146,6 +146,8 @@ try {
 		"connector_list",
 		"connector_get",
 		"research_zotero_status",
+		"web_search",
+		"fetch_content",
 	]);
 	const suiteRoot = join(installRoot, "node_modules", "@gyoungwe", "research-suite");
 	const suitePackage = JSON.parse(await readFile(join(suiteRoot, "package.json"), "utf8"));

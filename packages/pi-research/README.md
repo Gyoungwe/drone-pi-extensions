@@ -15,13 +15,15 @@ Zotero. Nothing here claims scientific verification (`scientificallyVerified: fa
 pi install npm:@gyoungwe/pi-research
 ```
 
-Everything works without configuration. Settings live under the `"pi-research"` key of Pi
+Everything except `web_search` works without configuration; that tool needs credentials for its
+search model's provider (by default `DEEPSEEK_API_KEY` or `/login`). Settings live under the `"pi-research"` key of Pi
 settings; an environment variable overrides each key (environment > project > global > default).
 
 | Setting | Environment | Default | Used for |
 |---|---|---|---|
 | `sourceDir` | `PI_RESEARCH_SOURCE_DIR` | `research-sources` | Workspace-relative directory `research_search_sources` reads when a call names none. |
 | `contactEmail` | `PI_RESEARCH_CONTACT_EMAIL` | none | Unpaywall / OpenAlex polite pool (library `resolveOpenAccess`). `UNPAYWALL_EMAIL` still works. |
+| `searchModel` | `PI_RESEARCH_SEARCH_MODEL` | `deepseek/deepseek-flash` | `provider/model` that `web_search` asks to search the web; see "Web tools". |
 | `replyLanguage` | `PI_RESEARCH_REPLY_LANGUAGE` | English | Language of the library's Cloudflare card (`cloudflareAskCopy`). |
 | `zotero.apiKey`, `zotero.libraryType`, `zotero.libraryId` | `ZOTERO_API_KEY`, `ZOTERO_LIBRARY_TYPE`, `ZOTERO_LIBRARY_ID` (or `ZOTERO_USER_ID`) | none | Zotero Web API. |
 | `zotero.localApiKey`, `zotero.localServerId` | `ZOTERO_LOCAL_API_KEY`, `ZOTERO_LOCAL_SERVER_ID` | none | Zotero 10 local writes. |
@@ -53,8 +55,10 @@ tool finds earlier reads in the session branch (`research_read_source` details).
 
 ## Tools
 
-All tools are `exposure: "direct"` (plain Pi keeps `tool_search` off, so a deferred tool would be
-unreachable) and `namespace: { name: "pi-research" }`.
+The research tools are `exposure: "direct"` with `namespace: { name: "pi-research" }`. The two web
+tools are `exposure: "deferred"` with `namespace: { name: "domain.literature-web" }` (literature and
+web search): Pi's `tool_search` finds them, so in plain Pi turn it on with `"defaultTools":
+["+tool_search"]` or `--tools +tool_search`.
 
 | Tool | Entry | Annotations | Used for |
 |---|---|---|---|
@@ -64,6 +68,8 @@ unreachable) and `namespace: { name: "pi-research" }`.
 | `research_status` | read-only | read-only | Session counts (searches, reads, deposits). |
 | `connector_list`, `connector_get` | read-only | read-only | Eight in-memory connector declarations. |
 | `research_zotero_status` | read-only | read-only, `openWorldHint` | Zotero desktop reachability, Web API / local write channels; never shows a key. |
+| `web_search` | read-only | read-only, `openWorldHint` | Search the web through the search model; answer plus `{title, url, snippet}` sources per query. |
+| `fetch_content` | read-only | read-only, `openWorldHint` | Readable text of one public page; refuses private, loopback and link-local targets, also after redirects. |
 | `research_deposit_research_note` | full | writes workspace | Source-linked note under `.pi/research-notes`. |
 | `research_loop` | full | writes workspace | Start/advance/complete a tracked research run (`fast_readonly` or `deep_research`). |
 | `research_zotero_save` | full | `openWorldHint` | Create one item by exact DOI (dedup first). |
@@ -76,6 +82,26 @@ only question: a harness must not ask again. Declined → `status: "cancelled"`,
 in either case. Writes go to Zotero desktop's connector when it runs, else to the Web API; updates
 use Zotero 10 local writes when configured. A pi-subagent child (`PI_SUBAGENT_CHILD=1`) gets only
 connector and Zotero status tools.
+
+### Web tools
+
+`web_search{query?, queries?, numResults?, recencyFilter?, domainFilter?}` takes the parameters of
+pi-web-access's `web_search` (without its provider, curator and proxy options), so either package
+can serve the same calls. It does not call a search API itself: it asks the search model, through
+`ctx.modelRegistry.complete`, to search with its provider's built-in web search. Only the query,
+the recency filter and the domain filter are sent, never the conversation. Supported providers:
+DeepSeek (`deepseek_web_search` server tool, Chat Completions, thinking off). The sources come
+from the provider's own search results, not from the answer text; cited ones come first.
+`details` is `{v, status: "ok", searchModel, searches: [{query, answer, results}]}`. A missing
+model, missing credentials or an unsupported provider return `status: "not-configured"` with
+`reason` and `fix`, without any request.
+
+`fetch_content{url, maxChars?}` (moved from Drone's `webfetch`) fetches one http(s) page, follows
+up to five redirects and checks every hop: the host must resolve only to public addresses
+(198.18.0.0/15, the fake-ip range of DNS proxies, also passes). HTML becomes markdown from the
+main/article region; JSON and text stay as they are; binary types are not decoded; the body is
+capped at 2 MiB and the text at `maxChars` (default 30000). The check runs before fetch resolves
+the name again, so DNS rebinding between the two lookups is not covered.
 
 ## Contract for Drone and other consumers
 
