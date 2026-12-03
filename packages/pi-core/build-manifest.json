@@ -371,7 +371,7 @@
     "node_modules/typebox/build/type/types/unsafe.mjs": "141d72b5b92600f2f2db54ce61793ee439f9e47c5303b56fd804ddc34adb26e7",
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
-    "src/commands.ts": "56759ffc630d95e72ce4599fa6c6dbe830575db689467d72e021c53a807bee59",
+    "src/commands.ts": "fb73134cba8952d194149d306b1e728caa99e5ea9a3134b5c0afdae8711b01db",
     "src/index.ts": "880fe3fd8e2f42e9869e520163646aa07d9d5fcd479e98f21405cb45e2644a3d",
     "src/memory/context.ts": "cd22dc3580588e16cad97162d59da0ffb03d65605d2921f17b44c905d8350369",
     "src/memory/entries.ts": "fe2e78c14ceeeb81c8357b5526e4e7e4ec925c64102d4d25e8c9c3f8f42c2227",
@@ -379,8 +379,8 @@
     "src/memory/locations.ts": "b55d9c19dc2bcb1acee6699dc11316048201e3f5d0a16b18e9372c78661e0eb4",
     "src/memory/migrate.ts": "80da057251be86549ebe65c4160be076a56e6994247613378569a9990a8e5253",
     "src/memory/revisions.ts": "6edc88f99e92c3275e11635e6600456b28e3b58d11f30fd2941fdb20dce22849",
-    "src/memory/store.ts": "4464b990565ff0a0a54642aedcf1b1ecf1e9bfea50e3fe65308557d18bb8e668",
-    "src/memory/tool.ts": "3c6cc2ed46dd5381e5375c98ffea3bef593f109cfc1a088b3220227a3a8682b0",
+    "src/memory/store.ts": "f7e48e9f8dfd26e2f482ba002c6620a2486b897fd6ed3974f0be5bda60635608",
+    "src/memory/tool.ts": "a57381ffe68110a78ef9e9d85c9a790c7e24ac409b9f2e7d3e3cd4ad005f8c86",
     "src/milestone-plan.ts": "519059c22f63b7f5ee692b96ccb444e01c0612a6a0e8aa257e55dbb2b3565a9b",
     "src/settings.ts": "c9327c5dbd5eeebc1915a9c53d837f7c620bb89f86eddaf1d027e8677fd1f048",
     "src/task-runtime/acceptance.ts": "dee2d3bbdada3ea44c4b09954c4a363911a8b037c0c3a5bb7a3c9234b7f3c877",
@@ -432,7 +432,7 @@
     "src/tools/shared.ts": "b71c9917c9aaec054a4ba33c476814542e7a8e90dffa4aff51bf5772cc10da18",
     "src/tools/todo.ts": "a2457a6f7649d9ab31336a9713c30a7f0d89a413afbc34eb611024f92cc4c2e8",
     "src/workbench.ts": "ed7e74afd13ae3ba9a076729df2c3d75e6dd03c2e91b7fe509e649a6f4314faf",
-    "src/index.readonly.ts": "9718599ee3f8203de09f88a0c40f8da0b7e3c0eb5af2a7f2552d189da5d6205c",
+    "src/index.readonly.ts": "6dc049940c352a855dd924c3dff51a8e2943d85bdfb1ea10b743301976384f9e",
     "src/memory/prompt.ts": "99a27f227a8e670bb60d910da1bf16053d3c851f3d24e9ddb2bf2699383a635b",
     "src/tools/ask-user.ts": "67ce6713ac6ce45732158599edb4f0ad14ae7e87d87565ade237138e01e0c8fe",
     "src/lib.ts": "47a969c4c3a9c0190d836334e75e969990b5db73f1633401ab7bfceae88f8df3",
@@ -441,9 +441,9 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "9921aa29017cc5443830ce965cc7cd2dc01cdc29d5dd1a7fee9f863171d486c7",
-    "dist/index.readonly.mjs": "8114af9233d6ed652fd740cda34e724ea4c05067dbb1814ec0feb66bca795bfa",
-    "dist/lib.mjs": "bc7fbc7440084d596409db5d736a098fb6380312671bf97428b0e28497c910e0",
+    "dist/index.mjs": "474fed2a3f0ec1577b9df3510ed5b5c48b6db0bed9fe58c10dd07da9a5f5363d",
+    "dist/index.readonly.mjs": "0c850d48d32901c96367d50c9b67aa6c52dac5775673323213741c83ed14d4ad",
+    "dist/lib.mjs": "687bc39c8f38edff0236c11f0bb3a0ff8d84e26ec579c88a0587c3275c8eb8d5",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
 }
