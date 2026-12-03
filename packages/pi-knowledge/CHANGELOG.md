@@ -2,7 +2,7 @@
 
 ## 1.0.0 (unreleased)
 
-- `pi-knowledge:credential`: the request and its `reply` are frozen; only one answer carrying `CREDENTIAL_BRAND` (`Symbol.for("@gyoungwe/pi-knowledge/credential@1")`, exported by the library) is used. A second answer or an unbranded one is refused and settings / `PI_KNOWLEDGE_WEBDAV_*` apply (T750).
+- `pi-knowledge:credential`: the request and its `reply` are frozen; only one answer carrying `CREDENTIAL_BRAND` (`Symbol.for("@gyoungwe/pi-knowledge/credential@1")`, exported by the library with the answer type `CredentialReply`) is used. A second answer or an unbranded one is refused and settings / `PI_KNOWLEDGE_WEBDAV_*` apply (T750).
 
 Breaking: pi-knowledge is a pure Pi extension. It no longer depends on Drone or `@gyoungwe/plugin-api`.
 

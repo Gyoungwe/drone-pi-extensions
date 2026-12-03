@@ -11,6 +11,7 @@ import {
 import { createNodeCloudVault } from "../src/cloud/cloud-node.js";
 import { runCloudAction } from "../src/cloud/cloud-service.js";
 import { overwriteConfirmation } from "../src/cloud/cloud-tool.js";
+import type { CredentialReply } from "../src/lib.js";
 import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
@@ -40,7 +41,8 @@ describe("WebDAV credentials", () => {
 		{},
 	);
 
-	const branded = (username: string, password: string) => ({
+	// Typed with the library's exported reply, so a host can build exactly this answer (tsc checks it).
+	const branded = (username: string, password: string): CredentialReply => ({
 		[CREDENTIAL_BRAND]: true,
 		v: 1,
 		username,
@@ -82,6 +84,11 @@ describe("WebDAV credentials", () => {
 		const unbranded = bus((payload) => payload.reply({ v: 1, username: "a", password: "1" }));
 		expect(await resolveCredential(unbranded, withPassword, "https://dav.test")).toEqual(fallback);
 		expect(await resolveCredential(unbranded, settings, "https://dav.test")).toBeNull();
+	});
+
+	it("treats a branded answer without a password as an error, not a fallback", async () => {
+		const events = bus((payload) => payload.reply({ [CREDENTIAL_BRAND]: true, v: 1, username: "a" }));
+		await expect(resolveCredential(events, settings, "https://dav.test")).rejects.toThrow("malformed");
 	});
 
 	it("freezes the request and its reply", async () => {

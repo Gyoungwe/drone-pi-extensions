@@ -14,12 +14,18 @@ export interface CloudCredential {
 	readonly password: string;
 }
 
-/** `{ v: 1, kind: "webdav", endpoint, reply }`; reply with `{ [CREDENTIAL_BRAND]: true, v: 1, username, password }` or null. */
+/** `{ v: 1, kind: "webdav", endpoint, reply }`; reply with a `CredentialReply` (or a Promise of one) or null. */
 export interface CredentialRequest {
 	readonly v: 1;
 	readonly kind: "webdav";
 	readonly endpoint: string;
 	reply(result: unknown): void;
+}
+
+/** The one answer that is used; same brand shape as pi-research's `ZoteroCredentialReply`. */
+export interface CredentialReply extends CloudCredential {
+	readonly v: 1;
+	readonly [CREDENTIAL_BRAND]: true;
 }
 
 export interface CloudSettings {
