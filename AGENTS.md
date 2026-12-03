@@ -1,5 +1,14 @@
 # Drone Pi Extensions 协作规则
 
+## 设计理念
+
+Drone 的设计理念是「除了前端，其他都是扩展包」，本仓是这些扩展包的主体。
+
+- **每个包在普通 Pi 里单独装上就能用。** 不检测是否在 Drone 里，不依赖别的包先装；缺配置时报“未配置”，不抛不可读错误。
+- **需要宿主协作的地方，一律「发请求，无人认领就降级」。** 请求走 `pi.events` 版本化话题；没人应答就读 settings、走 `ctx.ui` 对话框，或明确说缺什么。
+- **和宿主只走四条通道：** 工具结果 `details`、`pi.appendEntry` 条目、`ctx.ui`、`pi.events` 请求。不要求宿主注入对象或新增 customTools。
+- 具体写法见 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)（通道见 6.1 节）；宿主侧对应规则见 Drone 主仓 `docs/PI-INJECTION.md`。
+
 ## 仓库定位
 
 本仓（[Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)，原 drone-plugins）只发布适用于所有 Pi 的 extension（扩展）：装进普通 Pi 就能用，不依赖 Drone 宿主，不带界面。界面、科研 harness 和宿主由 Drone 主仓库发布；Drone 把本仓的扩展随 App 内置、同进程运行。用词统一为 extension（扩展），不再有“插件”概念。`plugin-api` 不再发版：Node 工具代码挪进本仓后停止维护，新代码不得新增对它的依赖。
