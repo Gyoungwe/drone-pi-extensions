@@ -8,6 +8,7 @@ import {
 	createNativeSession,
 	registerSpecialistRunner,
 } from "./extension/knowledge-extension.js";
+import { createHostWrite, registerReadTopic } from "./extension/read-topic.js";
 import {
 	answerSessionAttach,
 	type KnowledgeSessionHandle,
@@ -37,10 +38,13 @@ export default function piKnowledgeReadOnly(pi: ExtensionAPI): void {
 		execute: async (name, id, params, signal, update, ctx) =>
 			session.writeTool(name).execute(id, params, signal, update, ctx),
 		command: async (name, args, ctx) => session.command(name).handler(args, ctx),
+		hostWrite: createHostWrite(owner),
 	};
 	const stopAttach = answerSessionAttach(pi.events, handle);
+	const stopRead = registerReadTopic(pi.events, owner);
 	pi.on("session_shutdown", async () => {
 		stopAttach();
+		stopRead();
 		await owner.dispose();
 	});
 }
