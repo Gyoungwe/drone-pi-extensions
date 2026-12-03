@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it as base, expect } from "vitest";
 import { context, loadEntries, workspace } from "./helpers/fake-pi.js";
@@ -97,13 +97,16 @@ it("refuses project writes until the project is trusted", async ({ dirs }) => {
 });
 
 /** Pre-1.0 layout: the same ledger under runs/.drone-inquiry with a binding that names that path. */
-async function legacyLedger(dirs: Dirs, pi: Awaited<ReturnType<typeof loadEntries>>) {
+async function legacyLedger(dirs: Dirs, pi: Awaited<ReturnType<typeof loadEntries>>, linkedRuns = false) {
 	const ctx = context(dirs.cwd);
 	await pi.call("inquiry_bind", { acknowledgeExistingData: false }, ctx);
 	await pi.call("inquiry_record", { kind: "question", record: question("old") }, ctx);
 	const target = join(dirs.cwd, ".pi", "pi-inquiry"),
 		legacy = join(dirs.cwd, "runs", ".drone-inquiry");
-	await mkdir(join(dirs.cwd, "runs"));
+	if (linkedRuns) {
+		await mkdir(join(dirs.root, "runs-elsewhere"));
+		await symlink(join(dirs.root, "runs-elsewhere"), join(dirs.cwd, "runs"));
+	} else await mkdir(join(dirs.cwd, "runs"));
 	await rename(target, legacy);
 	const bindingFile = join(legacy, "inquiry-binding.json");
 	const binding = JSON.parse(await readFile(bindingFile, "utf8"));
@@ -139,6 +142,18 @@ it("finishes a ledger move interrupted after the rename, before the binding poin
 	const { legacy, target } = await legacyLedger(dirs, await loadEntries(dirs.leases));
 	await mkdir(join(dirs.cwd, ".pi"), { recursive: true });
 	await rename(legacy, target);
+	const pi = await loadEntries(join(dirs.root, "leases-2")),
+		ctx = context(dirs.cwd);
+	await pi.call("inquiry_record", { kind: "question", record: question("new") }, ctx);
+	expect(JSON.parse(await readFile(join(target, "inquiry-binding.json"), "utf8")).binaryPath).toBe(target);
+	expect(ids(await pi.call("inquiry_read", { action: "snapshot" }, ctx))).toEqual(["new", "old"]);
+});
+
+it("finishes an interrupted move when runs is a symlink, since the binding names the lexical legacy path", async ({
+	dirs,
+}) => {
+	const { legacy, target } = await legacyLedger(dirs, await loadEntries(dirs.leases), true);
+	await rename(await realpath(legacy), target);
 	const pi = await loadEntries(join(dirs.root, "leases-2")),
 		ctx = context(dirs.cwd);
 	await pi.call("inquiry_record", { kind: "question", record: question("new") }, ctx);
