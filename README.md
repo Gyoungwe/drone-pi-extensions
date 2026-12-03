@@ -39,7 +39,7 @@ npm run check
 
 `npm run check` 构建各包，再检查构建产物、纯 Pi extension 约束（`scripts/pure-extension.mjs`）、Pi 包格式、包级行为和干净安装。`research-suite` 捆绑锁定的扩展包。
 
-获授权的发布从 GitHub Actions 的 **Publish plugin release** 手动选择一个 workspace，填写与清单一致的 `expected_version`。工作流要求受保护的 `main` 和可公开的包，在干净安装并加载打包文件后创建 `<slug>-vX.Y.Z` 草稿，回读校验后发布 `.tgz` 与 `SHA256SUMS`。
+获授权的发布从 GitHub Actions 的 **Publish plugin release** 手动选择一个 workspace，填写与清单一致的 `expected_version`。工作流要求受保护的 `main` 和可公开的包，在干净安装并加载打包文件后创建 `<slug>-vX.Y.Z` 草稿，回读校验后发布 `.tgz` 与 `SHA256SUMS`。勾选 `prerelease` 可发成预发布（旧版 Drone 宿主不会选到）；以后可用 `gh release edit <tag> --prerelease=false` 转为正式版。
 
 Knowledge category precedence and the 0.2.1 / suite 0.1.10 source candidates are documented in [the category repair record](docs/knowledge-category-fix.md). The repair record preserves its historical scope; public release verification is recorded separately below.
 
