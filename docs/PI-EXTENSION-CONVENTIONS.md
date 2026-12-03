@@ -98,6 +98,21 @@ harness 是 Drone 主仓里随 App 内置的几个扩展，按本文消费各扩
 - 例外：宿主可以导入包的 `"."` 库导出（如 pi-analysis 的 registry、comparator），前提是这些导出写在该包 README 的契约里，按第 3 节的版本规则维护；不得导入或调用扩展入口（`pi.extensions` 列出的文件、包的默认导出扩展工厂），也不得导入包内未导出的路径。
 - 第三方扩展像原生 Pi 一样运行，同样只能通过本文的话题和 Pi 原生接口与 harness 交互。
 
+### 6.1 和宿主交互的四条通道
+
+对应 Drone 主仓 `docs/PI-INJECTION.md` 第 3 节。扩展只走这四条，不等宿主把对象塞进来。格式规则见第 3、4 节，这里只补宿主侧的约定。
+
+| 通道 | 扩展侧做法 | 宿主怎么接 |
+|---|---|---|
+| ① 工具结果 `details` | `content` 必须是模型和终端都能读的文本，`details` 给界面用；不靠 `details` 传达模型要知道的信息 | 按工具名选组件渲染；没有组件时显示 `content` |
+| ② `pi.appendEntry` | 状态卡、账本这类界面要看的数据写条目；不在 `sessions/` 下写侧车文件 | 订阅 `entry_appended` 实时收到 |
+| ③ `ctx.ui` | 只用 `select`、`confirm`、`input`、`editor`、`notify`、`setStatus`、`setWidget`（字符串数组）；先查 `ctx.hasUI`，为 false 时走无界面路径；`custom` 只作终端增强，返回 undefined 时退回逐题对话框 | 宿主实现 `ExtensionUIContext` 渲染；终端专属方法为 no-op |
+| ④ `pi.events` 请求 | 按第 3 节发版本化请求，无人认领就降级；结构化表单等富界面也走这里，宿主认领就由宿主渲染 | 宿主把自己的总线交给 loader，直接应答，不经内联扩展转发 |
+
+- 通知只在 `agent_settled` 后发；运行中的提示走 `setStatus`。
+- 包内不写「你运行在 Drone」一类提示；需要 Drone 专属文案时发请求，由宿主内联扩展注入。
+- 扩展数据目录不用 `~/.pi/agent/drone/`，那是 Drone 宿主的私有目录。
+
 ## 7. Pi 版本与 peer 下限
 
 - 基线 Pi `1.7.0`：根目录开发依赖、overrides、锁文件和 CI 的真实 Pi CLI 回归都用它。升级基线时这几处一起改。

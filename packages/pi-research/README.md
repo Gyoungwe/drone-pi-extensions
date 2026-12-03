@@ -112,6 +112,12 @@ doi, url` and `pmid` for PubMed. `details.receipts` holds one receipt per provid
 years, limit, status, total, returned, retrievedAt` and `error` when that provider failed; the
 others still answer. The call fails only when every provider fails.
 
+## Skill
+
+`skills/research-workflow` is a pinned skill (`metadata.pin: true`, `metadata.domain:
+research-planning`): the default research method in under 1.5 KB, with the domain table and the
+tool, evidence and review rules in `references/`, read on demand.
+
 ## Contract for Drone and other consumers
 
 ### Tool results (`details`, `v: 1`)

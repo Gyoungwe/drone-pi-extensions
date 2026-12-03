@@ -4,6 +4,6 @@ export default defineConfig({
 		pool: "forks",
 		maxWorkers: 4,
 		include: ["test/**/*.test.mjs"],
-		setupFiles: ["test/setup.mjs"],
+		setupFiles: ["../../scripts/test-isolated-home.mjs"],
 	},
 });

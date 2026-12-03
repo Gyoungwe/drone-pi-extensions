@@ -152,15 +152,13 @@ type ReviewPorts = Pick<WikiPorts, "previewWikiProposal"> & {
 };
 
 /**
- * 知识闭环（每轮引导）：先查本地 → 本地不够才联网 → 把联网所得按类型沉淀为新笔记（直接入库）→ 回答并标注来源。
- * 第二次问同类问题时，答案应来自上一次沉淀的本地笔记。
+ * 知识闭环（每轮引导）：先查本地 → 本地不够才用会话里已有的文献或联网工具 → 只经真实存在的写工具沉淀 → 回答并标注来源。
+ * 联网工具由 pi-research 提供（T768f 的 web_search），这里不写死工具名；1.0 没有直接写笔记的工具，只能提议 Wiki 更新。
  */
 export const LOCAL_FIRST_GUIDANCE =
 	"Knowledge loop: (1) search the local Vault first with research_search_knowledge and read the best hits; " +
-	"(2) only if local notes do not answer the question, look it up on the web (web_search / fetch); " +
-	"(3) save what you learned from the web with research_deposit_knowledge as a new note of the right type " +
-	"(paper = a publication with authors/year/DOI; software = a tool, its version, install and usage; method = a protocol or analysis method; idea = a hypothesis with its basis and how to test it; dataset = a reference genome, annotation or database with its exact version, source URL and checksum), " +
-	"putting the URLs/DOIs in source_links — new notes go straight into the Vault without review; " +
+	"(2) only if local notes do not answer the question, use the literature or web tools this session provides; if there are none, say so; " +
+	"(3) keep durable findings only through a write tool that is actually available (for example research_propose_wiki_update from Vault notes read this turn), and never claim a save that no tool reported; " +
 	"(4) answer citing the Vault note paths you used and the web sources. Say plainly which parts came from local knowledge and which from the web.";
 
 /** Wiki 候选卡：applied = 已保存（带历史），pending = 尚未进入正式知识。 */

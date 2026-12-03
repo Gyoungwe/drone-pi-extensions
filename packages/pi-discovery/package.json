@@ -37,7 +37,7 @@
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
 		"typecheck": "tsc --noEmit",
-		"test": "npm run build && node --test test/host.test.mjs test/native.test.mjs test/native-entry.test.mjs test/lifecycle.test.mjs && vitest run test/domain test/container-argv.test.ts test/native-writes.test.mjs",
+		"test": "npm run build && node --import ../../scripts/test-isolated-home.mjs --test test/host.test.mjs test/native.test.mjs test/native-entry.test.mjs test/lifecycle.test.mjs && vitest run test/domain test/container-argv.test.ts test/native-writes.test.mjs",
 		"smoke": "node scripts/smoke.mjs",
 		"check": "npm run typecheck && npm run build:check && npm test && npm run smoke"
 	},
