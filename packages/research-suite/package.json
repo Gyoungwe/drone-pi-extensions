@@ -52,14 +52,12 @@
 	"dependencies": {
 		"@gyoungwe/pi-core": "1.0.0",
 		"@gyoungwe/pi-knowledge": "1.0.0",
-		"@gyoungwe/pi-research": "1.0.0",
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz"
+		"@gyoungwe/pi-research": "1.0.0"
 	},
 	"bundleDependencies": [
 		"@gyoungwe/pi-core",
 		"@gyoungwe/pi-knowledge",
-		"@gyoungwe/pi-research",
-		"@gyoungwe/plugin-api"
+		"@gyoungwe/pi-research"
 	],
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"

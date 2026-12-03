@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { verifyBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
-import { pluginApiName, preparePluginApi } from "../../../scripts/prepare-plugin-api.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const suite = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -26,7 +24,7 @@ const RESEARCH_TOOLS = [
 
 test("every bundled entry registers its tools once, with pi-research's full and read-only entries", async () => {
 	const expected = [];
-	for (const name of suite.bundleDependencies.filter((name) => name !== pluginApiName)) {
+	for (const name of suite.bundleDependencies) {
 		const dependency = JSON.parse(await readFile(join(root, "node_modules", name, "package.json"), "utf8"));
 		for (const entry of dependency.pi.extensions)
 			expected.push(`./node_modules/${name}/${entry.replace(/^\.\//u, "")}`);
@@ -77,8 +75,7 @@ test("every bundled entry registers its tools once, with pi-research's full and 
 
 test("bundled versions and the public research library match the suite pins", async () => {
 	assert.equal(suite.version, "1.0.0");
-	await verifyBundledPluginApi(root, await preparePluginApi());
-	for (const name of suite.bundleDependencies.filter((name) => name !== pluginApiName)) {
+	for (const name of suite.bundleDependencies) {
 		const dependencyRoot = join(root, "node_modules", ...name.split("/"));
 		const dependency = JSON.parse(await readFile(join(dependencyRoot, "package.json"), "utf8"));
 		assert.equal(dependency.version, suite.dependencies[name]);

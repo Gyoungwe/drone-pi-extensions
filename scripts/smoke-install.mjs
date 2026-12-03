@@ -124,6 +124,8 @@ try {
 		"task_evidence_restore",
 		"todo",
 		"memory_save",
+		"ask_user",
+		"workbench_status",
 	]);
 	const piAnalysis = await discoverInstalled("pi-analysis", [
 		"analysis_list_adapters",
@@ -164,9 +166,13 @@ try {
 	const suiteLoaded = suiteLoader.getExtensions();
 	assert.deepEqual(suiteLoaded.errors, [], JSON.stringify(suiteLoaded.errors));
 	assert.equal(suiteLoaded.extensions.length, suitePackage.pi.extensions.length);
-	const suiteCore = suiteLoaded.extensions.find((item) =>
-		item.path.endsWith("@gyoungwe/pi-core/dist/index.mjs"),
-	);
+	const suiteCore = {
+		tools: new Map(
+			suiteLoaded.extensions
+				.filter((item) => item.path.includes("@gyoungwe/pi-core/dist/"))
+				.flatMap((item) => [...item.tools]),
+		),
+	};
 	const suiteKnowledge = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-knowledge/dist/index.readonly.mjs"),
 	);
@@ -177,7 +183,7 @@ try {
 				.flatMap((item) => [...item.tools]),
 		),
 	};
-	assert(suiteCore, "research-suite did not load bundled pi-core");
+	assert(suiteCore.tools.size, "research-suite did not load bundled pi-core");
 	assert(suiteKnowledge, "research-suite did not load bundled pi-knowledge");
 	assert(suiteResearch.tools.size, "research-suite did not load bundled pi-research");
 	assert.deepEqual([...suiteCore.tools.keys()], [...piCore.tools.keys()]);

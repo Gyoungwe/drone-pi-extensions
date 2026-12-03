@@ -8,8 +8,6 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { stageBundledPluginApi, verifyBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
-import { pluginApiName, preparePluginApi } from "../../../scripts/prepare-plugin-api.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(packageRoot, "../..");
@@ -19,7 +17,6 @@ const checkOnly = process.argv.includes("--check");
 const bundled = Object.keys(packageJson.dependencies || {}).filter((name) =>
 	(packageJson.bundleDependencies || []).includes(name),
 );
-const bundledPlugins = bundled.filter((name) => name !== pluginApiName);
 
 const fail = (message) => {
 	throw new Error(`[research-suite build] ${message}`);
@@ -30,8 +27,7 @@ if (packageJson.name !== "@gyoungwe/research-suite") fail(`unexpected package na
 const stagedRoot = join(packageRoot, "node_modules");
 if (!checkOnly) {
 	await rm(stagedRoot, { recursive: true, force: true });
-	await stageBundledPluginApi(packageRoot);
-	const copied = new Set([pluginApiName]);
+	const copied = new Set();
 	const copyDependency = async (name) => {
 		if (copied.has(name)) return;
 		copied.add(name);
@@ -42,14 +38,11 @@ if (!checkOnly) {
 		await cp(source, target, {
 			recursive: true,
 			dereference: true,
-			filter: (path) => path !== join(source, "node_modules", pluginApiName),
 		});
 		const dependency = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
 		for (const child of Object.keys(dependency.dependencies || {})) await copyDependency(child);
 	};
-	for (const name of bundledPlugins) await copyDependency(name);
-} else {
-	await verifyBundledPluginApi(packageRoot, await preparePluginApi());
+	for (const name of bundled) await copyDependency(name);
 }
 
 const packageAt = (name) => join(stagedRoot, ...name.split("/"));
@@ -92,7 +85,7 @@ if (overlap.length) fail(`duplicate skills across bundled packages: ${overlap.jo
 
 // The suite loads every entry each bundled package lists, full and read-only alike, in package order.
 const expectedExtensions = [];
-for (const name of bundledPlugins)
+for (const name of bundled)
 	for (const entry of (await readPackage(name)).pi?.extensions ?? [])
 		expectedExtensions.push(`./node_modules/${name}/${entry.replace(/^\.\//u, "")}`);
 if (JSON.stringify(packageJson.pi?.extensions) !== JSON.stringify(expectedExtensions))
