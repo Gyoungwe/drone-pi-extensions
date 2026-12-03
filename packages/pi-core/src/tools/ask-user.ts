@@ -45,6 +45,10 @@ function choices(question: Question) {
 	if (question.type !== "text" && !options.length) throw new Error(`Question ${question.id} needs options`);
 	if (new Set(options.map((option) => option.label)).size !== options.length)
 		throw new Error(`Question ${question.id} has duplicate options`);
+	// The menu returns labels only, so an option cannot share a label with a control the menu offers.
+	const controls = [...(question.allowOther ? [OTHER] : []), ...(question.type === "multi" ? [DONE] : [])];
+	const clash = options.find((option) => controls.includes(option.label));
+	if (clash) throw new Error(`Question ${question.id}: "${clash.label}" is a reserved label here; rename it`);
 	return options;
 }
 
@@ -74,11 +78,11 @@ async function ask(
 			{ signal },
 		);
 		if (picked === undefined) return multi && answer.values.length ? answer : undefined;
-		if (picked === DONE) return answer;
-		const custom =
-			picked === OTHER ? (await ui.input(question.prompt, undefined, { signal }))?.trim() : undefined;
+		if (multi && picked === DONE) return answer;
+		const other = !!question.allowOther && picked === OTHER;
+		const custom = other ? (await ui.input(question.prompt, undefined, { signal }))?.trim() : undefined;
 		const option = options.find((candidate) => candidate.label === picked);
-		if (picked === OTHER && !custom) continue;
+		if (other && !custom) continue;
 		answer.values.push(custom ?? option?.value ?? picked);
 		answer.labels.push(custom ?? picked);
 		if (!multi || left.length <= 1) return answer;
