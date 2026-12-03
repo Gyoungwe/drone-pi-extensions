@@ -79,15 +79,31 @@ export function assertLayerAccess(identity: MemoryIdentity | null, layer: Memory
 	if (op === "write" && mode === "read") throw new Error(`${layer} memory is read-only for this bot.`);
 }
 
+/** A deep-frozen JSON copy (kept local: the library type graph must not reach the Pi SDK). */
+function frozenCopy<T>(value: T): T {
+	const freeze = (node: unknown) => {
+		if (!node || typeof node !== "object") return;
+		for (const child of Object.values(node)) freeze(child);
+		Object.freeze(node);
+	};
+	const copy: T = JSON.parse(JSON.stringify(value));
+	freeze(copy);
+	return copy;
+}
+
 /** The receipt for the harness ledger: no entry text ever goes over the bus. */
 export function announceChange(
 	events: Bus,
 	change: MemoryChange,
 	scope: { sessionId: string; projectPath: string },
 ) {
-	events.emit(MEMORY_CHANGED_TOPIC, {
-		...change,
-		sessionId: scope.sessionId,
-		...(change.layer === "project" ? { projectPath: scope.projectPath } : {}),
-	});
+	// Deep-frozen: every listener gets the same object, so none can edit what the harness ledger sees.
+	events.emit(
+		MEMORY_CHANGED_TOPIC,
+		frozenCopy({
+			...change,
+			sessionId: scope.sessionId,
+			...(change.layer === "project" ? { projectPath: scope.projectPath } : {}),
+		}),
+	);
 }

@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Host events (`pi-inquiry:host.*`) are buffered as deep-frozen copies, so neither the publisher nor a later listener can change what the next approved write projects (T750).
+
 Breaking: the package is now a pure Pi extension (T737).
 
 - Removed the plugin manifest, the managed Desktop runtime (`dist/runtime.mjs`), the UI, the

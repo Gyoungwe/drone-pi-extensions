@@ -119,7 +119,7 @@ function nativePorts(pi: NativeTaskHost, localReadCheck: () => boolean): Workben
 				: undefined,
 		// Without deliverAs, Pi drops a user message sent while a run is starting.
 		sendUserMessage: (_ctx, text, options) => pi.sendUserMessage(text, { ...options, deliverAs: "followUp" }),
-		decision: (record) => pi.events.emit(TOPICS.decision, { v: 1, record }),
+		decision: (record) => pi.events.emit(TOPICS.decision, frozenCopy({ v: 1, record })),
 		authorized: (ctx, authorization) =>
 			pi.events.emit(
 				TOPICS.authorized,

@@ -89,6 +89,14 @@ function sanitizePayload(topic: HostTopic, value: unknown): BufferedPayload {
 	}
 }
 
+function deepFreeze<T>(value: T): T {
+	if (value && typeof value === "object") {
+		for (const child of Object.values(value)) deepFreeze(child);
+		Object.freeze(value);
+	}
+	return value;
+}
+
 export function normalizeProjectId(value: string | undefined): string {
 	const trimmed = (value ?? "").trim();
 	return trimmed === "/" ? trimmed : trimmed.replace(/[\\/]+$/u, "");
@@ -157,7 +165,10 @@ export class InquiryHostEventBuffer {
 			return;
 		}
 		this.seen.add(serialized);
-		this.pending.push({ ...parsed, sequence: ++this.sequence, bytes });
+		// Buffer a deep-frozen copy: the bus hands every listener the same object, so neither the
+		// publisher nor a later listener can change what the next approved write projects.
+		const payload = deepFreeze(JSON.parse(serialized).payload) as typeof parsed.payload;
+		this.pending.push({ ...parsed, payload, sequence: ++this.sequence, bytes } as BufferedEvent);
 		this.pendingBytes += bytes;
 	}
 

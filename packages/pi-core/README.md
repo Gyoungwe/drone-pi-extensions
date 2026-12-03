@@ -96,7 +96,8 @@ else project.
 
 Every extension in the process shares `pi.events`, and `Symbol.for` brands are a namespace tag, not
 a secret. pi-core freezes its requests and their `reply` (a listener cannot swap or shadow it),
-refuses several answers and sends `pi-core:task.authorized` as a deep-frozen copy, so a third
+refuses several answers and sends `pi-core:task.authorized`, `pi-core:task.decision` and
+`pi-core:memory.changed` as deep-frozen copies, so a third
 extension can block an identity or a read check over the bus, never take one over, and cannot edit
 the announcement other listeners see.
 
