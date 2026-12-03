@@ -1,4 +1,5 @@
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { researchEnv } from "../config.js";
 
 export const SOURCE_CATEGORIES = ["papers", "supplementary", "software", "manuals"] as const;
 export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
@@ -90,10 +91,10 @@ export interface CloudflareAskCopy {
 	skipNote: string;
 }
 
-/** Dialog and the two sentences written back to the model. Chinese only when the UI language is zh. */
-export function cloudflareAskCopy(): CloudflareAskCopy {
+/** Dialog and the two sentences written back to the model. Chinese only when the reply language is zh. */
+export function cloudflareAskCopy(language = researchEnv("replyLanguage")): CloudflareAskCopy {
 	if (
-		String(process.env.DRONE_REPLY_LANGUAGE || "")
+		String(language || "")
 			.toLowerCase()
 			.startsWith("zh")
 	) {

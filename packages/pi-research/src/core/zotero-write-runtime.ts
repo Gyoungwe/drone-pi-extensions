@@ -320,7 +320,7 @@ export async function prepareZoteroSave(
 	if (!channel)
 		throw new Error(
 			requested === "web"
-				? "Zotero Web API is not configured: set ZOTERO_API_KEY (write scope) and ZOTERO_LIBRARY_ID / ZOTERO_USER_ID in the host environment, never in chat."
+				? "Zotero Web API is not configured: set ZOTERO_API_KEY (write scope) and ZOTERO_LIBRARY_ID / ZOTERO_USER_ID in the environment or pi-research.zotero settings, never in chat."
 				: requested === "connector"
 					? "Zotero desktop is not reachable on 127.0.0.1:23119. Start Zotero 7 and enable Settings → Advanced → Allow other applications on this computer to communicate with Zotero."
 					: "No Zotero write channel: start Zotero desktop (connector) or configure a write-scoped ZOTERO_API_KEY with ZOTERO_LIBRARY_ID in the environment. No library was queried.",
@@ -636,7 +636,7 @@ async function webJson(
 	if (!response.ok)
 		throw new Error(
 			config.local && response.status === 401
-				? "Zotero rejected the local write key (revoked or expired); authorize local writes again in Drone Settings → Zotero"
+				? "Zotero rejected the local write key (revoked or expired); authorize local writes again and update ZOTERO_LOCAL_API_KEY (or pi-research.zotero.localApiKey)"
 				: `Zotero ${config.local ? "local" : "Web"} API HTTP ${response.status} for ${path.split("?")[0]}`,
 		);
 	return response;
@@ -772,8 +772,8 @@ export async function prepareZoteroUpdate(
 	} else {
 		if (!web.configured) {
 			plan.reason = staleLocalKey
-				? "The saved Zotero local write key belongs to a different Zotero database; authorize local writes again in Drone Settings → Zotero. No change made."
-				: "Changing an existing Zotero item needs write access: on Zotero 10+ ask the user to authorize local writes in Drone Settings → Zotero (Zotero shows a dialog; choose “Always Allow”), or to add a write-enabled API key under Settings → Zotero → Web API (or set ZOTERO_API_KEY and ZOTERO_LIBRARY_ID). No change made.";
+				? "The saved Zotero local write key belongs to a different Zotero database; authorize local writes again and update ZOTERO_LOCAL_SERVER_ID (or pi-research.zotero.localServerId). No change made."
+				: "Changing an existing Zotero item needs write access: on Zotero 10+ authorize local writes (Zotero shows a dialog; choose “Always Allow”) and set ZOTERO_LOCAL_API_KEY with ZOTERO_LOCAL_SERVER_ID, or set a write-enabled ZOTERO_API_KEY with ZOTERO_LIBRARY_ID (or the pi-research.zotero settings). Never ask for a key in chat. No change made.";
 			return plan;
 		}
 		const access = await webKeyAccess({ fetchImpl, config, signal });

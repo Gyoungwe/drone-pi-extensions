@@ -48,28 +48,6 @@ describe("source archive policy", () => {
 		expect(looksLikeChallenge(403, "text/html", "Access denied")).toBe(true);
 	});
 
-	it("writes the Cloudflare card in the UI language", () => {
-		const previous = process.env.DRONE_REPLY_LANGUAGE;
-		try {
-			delete process.env.DRONE_REPLY_LANGUAGE;
-			expect(cloudflareAskCopy().title).toBe("Browser verification needed");
-			expect(cloudflareAskCopy().continueLabel).toBe("I've finished, continue");
-			process.env.DRONE_REPLY_LANGUAGE = "zh-CN";
-			expect(cloudflareAskCopy()).toMatchObject({
-				title: "需要你完成浏览器验证",
-				body: "这是 Cloudflare 人机验证。请在已经打开的窗口里完成，程序不会绕过。",
-				continueLabel: "我已完成，继续",
-				skipLabel: "跳过这个来源",
-				retryNote: "请重新读取同一页面，不要绕过，刚才的挑战页不是证据",
-			});
-			process.env.DRONE_REPLY_LANGUAGE = "en";
-			expect(cloudflareAskCopy().skipLabel).toBe("Skip this source");
-		} finally {
-			if (previous === undefined) delete process.env.DRONE_REPLY_LANGUAGE;
-			else process.env.DRONE_REPLY_LANGUAGE = previous;
-		}
-	});
-
 	it("checks document signatures and rejects executable or unsuitable content", () => {
 		const pdf = new TextEncoder().encode("%PDF-1.7\nbody");
 		expect(hasMagic(pdf)).toBe(true);
@@ -93,4 +71,36 @@ describe("source archive policy", () => {
 			version: "v1",
 		});
 	});
+});
+
+it("writes the Cloudflare card in the explicit reply language", () => {
+	expect(cloudflareAskCopy("").title).toBe("Browser verification needed");
+	expect(cloudflareAskCopy("en").continueLabel).toBe("I've finished, continue");
+	expect(cloudflareAskCopy("zh-CN")).toMatchObject({
+		title: "需要你完成浏览器验证",
+		body: "这是 Cloudflare 人机验证。请在已经打开的窗口里完成，程序不会绕过。",
+		continueLabel: "我已完成，继续",
+		skipLabel: "跳过这个来源",
+		retryNote: "请重新读取同一页面，不要绕过，刚才的挑战页不是证据",
+	});
+});
+
+it("takes the Cloudflare card language from PI_RESEARCH_REPLY_LANGUAGE, then the legacy name", () => {
+	const previous = { next: process.env.PI_RESEARCH_REPLY_LANGUAGE, old: process.env.DRONE_REPLY_LANGUAGE };
+	try {
+		process.env.PI_RESEARCH_REPLY_LANGUAGE = "zh";
+		process.env.DRONE_REPLY_LANGUAGE = "en";
+		expect(cloudflareAskCopy().skipLabel).toBe("跳过这个来源");
+		delete process.env.PI_RESEARCH_REPLY_LANGUAGE;
+		expect(cloudflareAskCopy().skipLabel).toBe("Skip this source");
+		process.env.DRONE_REPLY_LANGUAGE = "zh-CN"; // legacy name, read until pi-research 2.0.0
+		expect(cloudflareAskCopy().skipLabel).toBe("跳过这个来源");
+	} finally {
+		for (const [key, value] of [
+			["PI_RESEARCH_REPLY_LANGUAGE", previous.next],
+			["DRONE_REPLY_LANGUAGE", previous.old],
+		] as const)
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+	}
 });

@@ -28,7 +28,7 @@ export const PMC_CLOUD_BASE = "https://pmc-oa-opendata.s3.amazonaws.com";
 const PMC_CLOUD_MAX_VERSIONS = 3;
 export const OA_DEFAULT_TIMEOUT_MS = 12_000;
 export const OA_MAX_CANDIDATES = 8;
-const DEFAULT_EMAIL_ENV = ["DRONE_CONTACT_EMAIL", "UNPAYWALL_EMAIL"];
+const DEFAULT_EMAIL_ENV = ["PI_RESEARCH_CONTACT_EMAIL", "DRONE_CONTACT_EMAIL", "UNPAYWALL_EMAIL"]; // legacy until 2.0
 
 export interface OpenAccessCandidate {
 	url: string;
@@ -322,7 +322,7 @@ export async function resolveOpenAccess({
 
 	// 4. Unpaywall（需要邮箱）
 	if (enabled.has("unpaywall") && identity.doi) {
-		if (!mail) note("unpaywall", "skipped", "no contact email (set DRONE_CONTACT_EMAIL)");
+		if (!mail) note("unpaywall", "skipped", "no contact email (set PI_RESEARCH_CONTACT_EMAIL)");
 		else {
 			const url = `https://api.unpaywall.org/v2/${encodeURIComponent(identity.doi)}?email=${encodeURIComponent(mail)}`;
 			const result = await fetchJson(fetchImpl, url, opts);

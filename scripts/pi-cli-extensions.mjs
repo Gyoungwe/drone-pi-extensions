@@ -61,6 +61,12 @@ const probes = [
 		expect: /"v":1,"scope":\{"kind":"session"/,
 	},
 	{ pkg: "pi-core", name: "workbench_status", arguments: {}, expect: /"v": 1, "todos": \[\]/ },
+	{
+		pkg: "pi-research",
+		name: "connector_get",
+		arguments: { id: "zotero" },
+		expect: /"v": 1, "contractVersion": 1/,
+	},
 ];
 
 /** Names of every read-only tool the unpacked packages register, via Pi's resource loader. */
@@ -85,6 +91,7 @@ const readOnlySessions = [
 	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
 	{ pkg: "pi-knowledge", read: "knowledge_status", args: {}, write: "research_update_topic" },
 	{ pkg: "pi-core", read: "workbench_status", args: {}, write: "todo" },
+	{ pkg: "pi-research", read: "research_status", args: {}, write: "research_loop" },
 ];
 async function readOnlySessionRun({ env, project, probe }) {
 	const file = join(env.PI_CODING_AGENT_DIR, "settings.json");
@@ -137,6 +144,17 @@ try {
 			unpacked,
 			"--strip-components=1",
 		]);
+		// `pi install <dir>` installs no dependencies; npm does what `pi install npm:…` would.
+		const { dependencies = {} } = JSON.parse(await readFile(join(unpacked, "package.json"), "utf8"));
+		if (Object.keys(dependencies).length)
+			await run(
+				"npm",
+				["install", "--omit=dev", "--omit=peer", "--ignore-scripts", "--no-audit", "--no-fund"],
+				{
+					cwd: unpacked,
+					env,
+				},
+			);
 		await run(pi, ["install", unpacked], { cwd: project, env });
 	}
 	const probe = join(root, "scripts/fixtures/pi-cli-probe-extension.mjs");

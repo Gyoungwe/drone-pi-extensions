@@ -234,8 +234,17 @@ it("observes only current-session eviction events and assistant usage through th
 	await event("tool_execution_start", { ...toolCall, args });
 	await event("tool_call", { ...toolCall, input: args });
 	await event("tool_execution_end", { ...toolCall, result: await call(args) });
-	await event("drone:context-evicted", { sessionId: "other", toolCallIds: ["ignored"] });
-	await event("drone:context-evicted", { sessionId: "owner", toolCallIds: ["first", "second"] });
+	await event("pi-research:host.context-evicted", { v: 1, sessionId: "other", toolCallIds: ["ignored"] });
+	await event("pi-research:host.context-evicted", {
+		v: 2,
+		sessionId: "owner",
+		toolCallIds: ["unknown-version"],
+	});
+	await event("pi-research:host.context-evicted", {
+		v: 1,
+		sessionId: "owner",
+		toolCallIds: ["first", "second"],
+	});
 	const usage = { input: 40, output: 10, cacheWrite: 20, cacheRead: 600 };
 	await event("message_end", { message: { role: "toolResult", usage } });
 	expect(await call({ action: "status" })).toMatchObject({ details: { metadata: { status: "running" } } });

@@ -23,6 +23,12 @@ describe("open-access package", () => {
 		);
 		expect(pmcCloudHttps("https://evil.example/PMC1.1.pdf")).toBeNull();
 		expect(contactEmail("not-an-email", { UNPAYWALL_EMAIL: "x@y.org" })).toBe("x@y.org");
+		expect(contactEmail(null, { DRONE_CONTACT_EMAIL: "old@y.org", UNPAYWALL_EMAIL: "x@y.org" })).toBe(
+			"old@y.org",
+		);
+		expect(
+			contactEmail(null, { PI_RESEARCH_CONTACT_EMAIL: "new@y.org", DRONE_CONTACT_EMAIL: "old@y.org" }),
+		).toBe("new@y.org");
 	});
 
 	it("orders repository candidates, deduplicates links and records source outcomes", async () => {
@@ -56,7 +62,7 @@ describe("open-access package", () => {
 		const result = await resolveOpenAccess({
 			doi: DOI,
 			fetchImpl,
-			env: { DRONE_CONTACT_EMAIL: "lab@example.org" },
+			env: { PI_RESEARCH_CONTACT_EMAIL: "lab@example.org" },
 			sources: ["europepmc", "pmc-cloud", "unpaywall"],
 		});
 		expect(result).toMatchObject({
@@ -87,7 +93,11 @@ describe("open-access package", () => {
 		const result = await resolveOpenAccess({ doi: DOI, fetchImpl, env: {}, sources: ["unpaywall"] });
 		expect(result.candidates).toEqual([]);
 		expect(result.queried).toEqual([
-			{ source: "unpaywall", status: "skipped", detail: "no contact email (set DRONE_CONTACT_EMAIL)" },
+			{
+				source: "unpaywall",
+				status: "skipped",
+				detail: "no contact email (set PI_RESEARCH_CONTACT_EMAIL)",
+			},
 		]);
 	});
 });

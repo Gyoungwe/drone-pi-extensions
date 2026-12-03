@@ -1,14 +1,14 @@
+import { READ_ONLY, type ToolMeta, versionedResult } from "../tool-meta.js";
 import { CONNECTOR_CONTRACT_VERSION, type ConnectorDescriptor } from "./contracts.js";
 import { type ConnectorRegistry, createConnectorRegistry, validateConnectorDescriptor } from "./registry.js";
 
 export * from "./contracts.js";
 export * from "./registry.js";
 
-interface ConnectorTool {
+interface ConnectorTool extends ToolMeta {
 	readonly name: "connector_list" | "connector_get";
 	readonly label: string;
 	readonly description: string;
-	readonly drone: { readOnly: true; recoverySafe: true; capabilities: readonly string[] };
 	readonly parameters: Record<string, unknown>;
 	execute(toolCallId: string, params: { readonly id?: unknown }): Promise<ReturnType<typeof result>>;
 }
@@ -21,12 +21,7 @@ export interface PiConnectorsRegistrationOptions {
 	readonly registry?: ConnectorRegistry;
 }
 
-function result(details: unknown) {
-	return {
-		content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }],
-		details,
-	};
-}
+const result = versionedResult;
 
 function boundedId(value: unknown): string {
 	const normalized = String(value ?? "")
@@ -59,7 +54,7 @@ export function registerPiConnectors(
 		label: "Connectors · list",
 		description:
 			"List host-neutral connector declarations, including capabilities, hosts, network scope, credentials and side effects. This performs no network or filesystem I/O.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["connectors", "research"] },
+		...READ_ONLY,
 		parameters: { type: "object", properties: {} },
 		async execute() {
 			return result({
@@ -74,7 +69,7 @@ export function registerPiConnectors(
 		label: "Connectors · inspect",
 		description:
 			"Inspect one connector declaration. Execution, credentials, browser navigation and writes remain host responsibilities.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["connectors", "research"] },
+		...READ_ONLY,
 		parameters: {
 			type: "object",
 			properties: { id: { type: "string", minLength: 2, maxLength: 64 } },

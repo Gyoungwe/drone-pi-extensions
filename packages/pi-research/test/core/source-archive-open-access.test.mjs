@@ -181,7 +181,7 @@ describe("open-access resolver", () => {
 		const result = await resolveOpenAccess({
 			doi: `https://doi.org/${DOI.toUpperCase()}`,
 			fetchImpl,
-			env: { DRONE_CONTACT_EMAIL: "lab@example.org" },
+			env: { PI_RESEARCH_CONTACT_EMAIL: "lab@example.org" },
 		});
 		expect(result).toMatchObject({
 			doi: DOI,
@@ -223,7 +223,7 @@ describe("open-access resolver", () => {
 		expect(result.queried).toEqual(
 			expect.arrayContaining([
 				{ source: "europepmc", status: "ok", detail: "no record" },
-				{ source: "unpaywall", status: "skipped", detail: expect.stringContaining("DRONE_CONTACT_EMAIL") },
+				{ source: "unpaywall", status: "skipped", detail: expect.stringContaining("PI_RESEARCH_") },
 				{ source: "openalex", status: "error", detail: "HTTP 500" },
 				{ source: "semanticscholar", status: "ok", detail: "HTTP 404" },
 			]),

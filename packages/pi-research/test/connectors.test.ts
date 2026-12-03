@@ -1,31 +1,17 @@
-import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
 	ConnectorRegistry,
 	createConnectorReceipt,
 	createConnectorReceiptChain,
+	type PiToolRegistrar,
 	planConnectorOperation,
-} from "../src/host.js";
-import piResearch, { type PiToolRegistrar, registerPiConnectors } from "../src/index.js";
-
-const manifest = JSON.parse(readFileSync(new URL("../plugin.manifest.json", import.meta.url), "utf8"));
-
-it("registers all eight declared native tools without collisions", () => {
-	const names: string[] = [];
-	piResearch({
-		registerTool(tool: { name: string }) {
-			names.push(tool.name);
-		},
-	});
-	expect(names).toHaveLength(8);
-	expect(new Set(names).size).toBe(names.length);
-	expect(names).toEqual(manifest.tools);
-});
+	registerPiConnectors,
+} from "../src/lib.js";
 
 it("lists the eight read-only declarations and inspects a connector by ID", async () => {
 	const tools: Parameters<PiToolRegistrar["registerTool"]>[0][] = [];
 	const registration = registerPiConnectors({ registerTool: (tool) => tools.push(tool) });
-	expect(registration.tools).toEqual(manifest.tools.slice(-2));
+	expect(registration.tools).toEqual(["connector_list", "connector_get"]);
 	expect(tools.map((tool) => tool.name)).toEqual(["connector_list", "connector_get"]);
 	const [list, get] = tools;
 	const listed = await list.execute("fixture", {});

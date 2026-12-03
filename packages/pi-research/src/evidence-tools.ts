@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import {
 	type EvidenceLoopFailureCode,
 	evidenceLoopFailureCandidate,
 	type FailureCandidateSink,
 	recordFailureCandidate,
 } from "./core/failure-candidates.js";
+import { branchDepositCount, workspaceLocation } from "./evidence-branch.js";
 import { createEvidenceGate } from "./evidence-gate.js";
 import {
 	citationUri,
@@ -27,10 +29,12 @@ import {
 	walkSources,
 } from "./evidence-sources.js";
 import type { Context, Tool } from "./research-loop-tool.js";
+import { READ_ONLY, versionedResult } from "./tool-meta.js";
 
 /**
- * The evidence tools that only read, shared by Pi and Drone's host child sessions. File access is
- * the caller's: this module never touches the disk itself, so the Desktop runtime bundles no PDF parser.
+ * The evidence tools that only read (the read-only entry). File access is the caller's: this module
+ * never touches the disk itself. Read receipts live in this entry's memory, per session; the
+ * deposit tool of the full entry finds them again in the session branch (README "Tool results").
  */
 
 const MAX_READ_CHARS = 12_000;
@@ -42,20 +46,18 @@ export type Loop = {
 	stateFor(ctx: Context): ResearchState;
 	report: ReportFailure;
 	files: SourceFiles;
+	/** Workspace-relative source directory used when a call names none (`pi-research.sourceDir`). */
+	sourceDir(): string;
 };
 
 export interface EvidenceToolOptions {
 	failureCandidateSink?: FailureCandidateSink;
 	/** Where sources are read from. */
 	files: SourceFiles;
+	sourceDir(): string;
 }
 
-export function result(details: unknown) {
-	return {
-		content: [{ type: "text", text: JSON.stringify(details, null, 2) }],
-		details,
-	};
-}
+export const result = versionedResult;
 
 function sessionKey(ctx: Context): string {
 	return String(ctx?.sessionManager?.getSessionId?.() || ctx?.sessionId || ctx?.cwd || "default");
@@ -73,13 +75,14 @@ function publicSource(source: SourceRecord) {
 }
 
 async function indexSources(
-	files: SourceFiles,
+	loop: Loop,
 	ctx: Context,
 	sourceDir: unknown,
 	query: string,
 	limit: number,
 ): Promise<SourceRecord[]> {
-	const root = await sourceRoot(files, ctx, sourceDir);
+	const files = loop.files;
+	const root = await sourceRoot(files, ctx, sourceDir || loop.sourceDir());
 	const words = termsFor(query);
 	const records: Array<SourceRecord & { _score: number }> = [];
 
@@ -101,7 +104,7 @@ function registerSearchTool(pi: Pi, loop: Loop) {
 		label: "Research · search sources",
 		description:
 			"Search a bounded local source directory and return traceable source identities. Search results are discovery only; read the selected sources before answering.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["research"] },
+		...READ_ONLY,
 		parameters: {
 			type: "object",
 			properties: {
@@ -119,7 +122,7 @@ function registerSearchTool(pi: Pi, loop: Loop) {
 			if (!query) throw new Error("query is required");
 			const limit = Math.max(1, Math.min(MAX_RESULTS, Number(params?.limit) || 6));
 			const state = loop.stateFor(ctx);
-			const hits = await indexSources(loop.files, ctx, params?.source_dir, query, limit);
+			const hits = await indexSources(loop, ctx, params?.source_dir, query, limit);
 			state.index.clear();
 			for (const source of hits) state.index.set(source.id, source);
 			state.searches += 1;
@@ -140,13 +143,14 @@ function registerSearchTool(pi: Pi, loop: Loop) {
 	});
 }
 
-function readSourceResult(current: SourceRecord, state: ResearchState, range: ReadRange) {
+function readSourceResult(current: SourceRecord, state: ResearchState, range: ReadRange, cwd: string) {
 	const previous = state.reads.get(current.id);
 	const sameSource = previous?.hash === current.hash;
 	const ranges = [...(sameSource ? previous.ranges : []), range].slice(-16);
 	state.reads.set(current.id, { ...current, ...range, ranges });
 	return result({
 		...publicSource(current),
+		...workspaceLocation(cwd, current),
 		content: range.readText,
 		status: sameSource ? "already-read" : "read",
 		read_receipts: ranges.map((item) => ({
@@ -171,7 +175,7 @@ function registerReadTool(pi: Pi, loop: Loop) {
 		label: "Research · read source",
 		description:
 			"Read a bounded source returned by research_search_sources and record its hash, excerpt and citation receipt for this session. PDF-derived text may include [[page:N]] markers; only pages present in this receipt may be cited with #page=N.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["research"] },
+		...READ_ONLY,
 		parameters: {
 			type: "object",
 			properties: {
@@ -194,12 +198,18 @@ function registerReadTool(pi: Pi, loop: Loop) {
 			const body = parseFrontmatter(current.text).body;
 			const lines = selectReadLines(body, params?.start_line ?? 1, maxChars);
 			const pages = pageRange(lines.readText);
-			return readSourceResult(current, state, {
-				receiptId: randomUUID(),
-				...lines,
-				...(pages ? { pageStart: pages.start, pageEnd: pages.end } : {}),
-				readAt: new Date().toISOString(),
-			});
+			const cwd = resolve(String(ctx?.cwd || process.cwd()));
+			return readSourceResult(
+				current,
+				state,
+				{
+					receiptId: randomUUID(),
+					...lines,
+					...(pages ? { pageStart: pages.start, pageEnd: pages.end } : {}),
+					readAt: new Date().toISOString(),
+				},
+				cwd,
+			);
 		},
 	});
 }
@@ -210,7 +220,7 @@ function registerAnswerTool(pi: Pi, loop: Loop) {
 		label: "Research · answer with sources",
 		description:
 			"Return a deterministic evidence packet only after at least two distinct sources were read this session. The host/model must still assess entailment and limitations.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["research"] },
+		...READ_ONLY,
 		parameters: {
 			type: "object",
 			properties: {
@@ -277,14 +287,14 @@ function registerStatusTool(pi: Pi, loop: Loop) {
 		name: "research_status",
 		label: "Research · evidence status",
 		description: "Show bounded research source and evidence receipts for the current native Pi session.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["research"] },
+		...READ_ONLY,
 		parameters: { type: "object", properties: {} },
 		async execute(_id, _params, _signal, _update, ctx) {
 			const state = loop.stateFor(ctx);
 			return result({
 				searches: state.searches,
 				reads: state.reads.size,
-				deposits: state.deposits,
+				deposits: branchDepositCount(ctx),
 				answerable: state.reads.size >= 2,
 			});
 		},
@@ -292,14 +302,14 @@ function registerStatusTool(pi: Pi, loop: Loop) {
 }
 
 /** Read receipts live only in this registration's memory, per session; nothing about them is written. */
-export function createLoop({ failureCandidateSink, files }: EvidenceToolOptions): Loop {
+export function createLoop({ failureCandidateSink, files, sourceDir }: EvidenceToolOptions): Loop {
 	const stateBySession = new Map<string, ResearchState>();
 	return {
 		stateFor(ctx) {
 			const key = sessionKey(ctx);
 			const existing = stateBySession.get(key);
 			if (existing) return existing;
-			const state: ResearchState = { index: new Map(), reads: new Map(), searches: 0, deposits: 0 };
+			const state: ResearchState = { index: new Map(), reads: new Map(), searches: 0 };
 			stateBySession.set(key, state);
 			return state;
 		},
@@ -308,16 +318,8 @@ export function createLoop({ failureCandidateSink, files }: EvidenceToolOptions)
 				await recordFailureCandidate(failureCandidateSink, evidenceLoopFailureCandidate(code, receiptId));
 		},
 		files,
+		sourceDir,
 	};
-}
-
-/** Registers search, read, answer and status in Pi's order; `between` adds a tool after read (Pi's deposit). */
-export function registerEvidenceTools(pi: Pi, loop: Loop, between?: () => void): void {
-	registerSearchTool(pi, loop);
-	registerReadTool(pi, loop);
-	between?.();
-	registerAnswerTool(pi, loop);
-	registerStatusTool(pi, loop);
 }
 
 /** The evidence tools that only read: everything except the note deposit, which writes the workspace. */
@@ -328,7 +330,11 @@ export const EVIDENCE_READ_TOOLS = Object.freeze([
 	"research_status",
 ] as const);
 
-/** Read-only evidence tools for a host child session; the caller decides whether files may be read at all. */
+/** Registers search, read, answer and status, the read-only entry's evidence tools. */
 export function registerEvidenceReadTools(pi: Pi, options: EvidenceToolOptions): void {
-	registerEvidenceTools(pi, createLoop(options));
+	const loop = createLoop(options);
+	registerSearchTool(pi, loop);
+	registerReadTool(pi, loop);
+	registerAnswerTool(pi, loop);
+	registerStatusTool(pi, loop);
 }

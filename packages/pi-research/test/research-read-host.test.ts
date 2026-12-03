@@ -4,7 +4,7 @@ import {
 	type ResearchHostPort,
 	registerResearchHost,
 	researchHostLoader,
-} from "../src/host.js";
+} from "../src/lib.js";
 
 function port(): ResearchHostPort {
 	const files = new Map<string, string>([

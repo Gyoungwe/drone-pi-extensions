@@ -1,7 +1,7 @@
 {
 	"name": "@gyoungwe/pi-research",
-	"version": "0.5.0",
-	"description": "Evidence-gated research retrieval, reading, deposition and source-grounded answer tools with optional Desktop UI",
+	"version": "1.0.0",
+	"description": "Evidence-gated research retrieval, reading, research runs and Zotero tools as a pure Pi extension",
 	"keywords": [
 		"pi-package",
 		"research",
@@ -17,20 +17,20 @@
 		"directory": "packages/pi-research"
 	},
 	"type": "module",
-	"main": "./dist/index.mjs",
+	"main": "./dist/lib.mjs",
 	"files": [
 		"dist",
 		"skills",
-		"plugin.manifest.json",
 		"package.json",
 		"README.md",
+		"CHANGELOG.md",
 		"build-manifest.json",
-		"migration-sources.json",
-		"ui"
+		"migration-sources.json"
 	],
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
 		],
 		"skills": [
 			"./skills/*"
@@ -38,14 +38,9 @@
 	},
 	"exports": {
 		".": {
-			"types": "./dist/types/index.d.ts",
-			"import": "./dist/index.mjs",
-			"default": "./dist/index.mjs"
-		},
-		"./host": {
-			"types": "./dist/types/host.d.ts",
-			"import": "./dist/host.mjs",
-			"default": "./dist/host.mjs"
+			"types": "./dist/types/lib.d.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
 		}
 	},
 	"scripts": {
@@ -58,12 +53,8 @@
 		"smoke": "node scripts/smoke.mjs"
 	},
 	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz",
 		"pdfjs-dist": "6.3.289"
 	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},

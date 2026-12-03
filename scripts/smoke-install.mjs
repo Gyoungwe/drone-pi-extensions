@@ -76,6 +76,7 @@ try {
 		"package/node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs",
 		"package/node_modules/@gyoungwe/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json",
 		"package/node_modules/@gyoungwe/pi-research/dist/index.mjs",
+		"package/node_modules/@gyoungwe/pi-research/dist/index.readonly.mjs",
 		"package/node_modules/@gyoungwe/plugin-api/package.json",
 		"package/node_modules/@gyoungwe/pi-knowledge/skills/research-vault/SKILL.md",
 		"package/node_modules/@gyoungwe/pi-research/skills/research-workflow/SKILL.md",
@@ -109,25 +110,30 @@ try {
 		"@earendil-works/pi-coding-agent"
 	);
 
+	/** Loads every `pi.extensions` entry of an installed package together, as plain Pi does. */
 	async function discoverInstalled(name, expectedTools) {
 		const packageRoot = join(installRoot, "node_modules", "@gyoungwe", name);
 		const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-		const extensionPath = join(packageRoot, packageJson.pi.extensions[0]);
+		const extensionPaths = packageJson.pi.extensions.map((entry) => join(packageRoot, entry));
 		const extensionLoader = new DefaultResourceLoader({
 			cwd: installRoot,
 			agentDir: join(installRoot, "agent"),
 			settingsManager: SettingsManager.inMemory(),
 			noExtensions: true,
 			noSkills: true,
-			additionalExtensionPaths: [extensionPath],
+			additionalExtensionPaths: extensionPaths,
 		});
 		await extensionLoader.reload();
 		const discovered = extensionLoader.getExtensions();
 		assert.deepEqual(discovered.errors, [], JSON.stringify(discovered.errors));
-		const extension = discovered.extensions.find((item) => item.path === extensionPath);
-		assert(extension, `${name} extension was not discovered by Pi loader`);
-		assert.deepEqual([...extension.tools.keys()], expectedTools);
-		return extension;
+		const tools = new Map();
+		for (const path of extensionPaths) {
+			const extension = discovered.extensions.find((item) => item.path === path);
+			assert(extension, `${name} extension ${path} was not discovered by Pi loader`);
+			for (const [toolName, tool] of extension.tools) tools.set(toolName, tool);
+		}
+		assert.deepEqual([...tools.keys()], expectedTools);
+		return { tools };
 	}
 	const piCore = await discoverInstalled("pi-core", [
 		"task_status",
@@ -150,14 +156,17 @@ try {
 		"evidence_verify_replay",
 	]);
 	const piResearch = await discoverInstalled("pi-research", [
+		"research_deposit_research_note",
+		"research_loop",
+		"research_zotero_save",
+		"research_zotero_update",
 		"research_search_sources",
 		"research_read_source",
-		"research_deposit_research_note",
 		"research_answer_sources",
 		"research_status",
-		"research_loop",
 		"connector_list",
 		"connector_get",
+		"research_zotero_status",
 	]);
 	const suiteRoot = join(installRoot, "node_modules", "@gyoungwe", "research-suite");
 	const suitePackage = JSON.parse(await readFile(join(suiteRoot, "package.json"), "utf8"));
@@ -173,20 +182,23 @@ try {
 	await suiteLoader.reload();
 	const suiteLoaded = suiteLoader.getExtensions();
 	assert.deepEqual(suiteLoaded.errors, [], JSON.stringify(suiteLoaded.errors));
-	// pi-core and pi-knowledge ship a full and a read-only entry each (1.0).
-	assert.equal(suiteLoaded.extensions.length, 5);
+	assert.equal(suiteLoaded.extensions.length, suitePackage.pi.extensions.length);
 	const suiteCore = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-core/dist/index.mjs"),
 	);
 	const suiteKnowledge = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-knowledge/dist/index.readonly.mjs"),
 	);
-	const suiteResearch = suiteLoaded.extensions.find((item) =>
-		item.path.endsWith("@gyoungwe/pi-research/dist/index.mjs"),
-	);
+	const suiteResearch = {
+		tools: new Map(
+			suiteLoaded.extensions
+				.filter((item) => item.path.includes("@gyoungwe/pi-research/dist/"))
+				.flatMap((item) => [...item.tools]),
+		),
+	};
 	assert(suiteCore, "research-suite did not load bundled pi-core");
 	assert(suiteKnowledge, "research-suite did not load bundled pi-knowledge");
-	assert(suiteResearch, "research-suite did not load bundled pi-research");
+	assert(suiteResearch.tools.size, "research-suite did not load bundled pi-research");
 	assert.deepEqual([...suiteCore.tools.keys()], [...piCore.tools.keys()]);
 	assert.deepEqual([...suiteResearch.tools.keys()], [...piResearch.tools.keys()]);
 	for (const name of ["task_status", "task_plan", "task_wait", "task_reconcile", "task_evidence_restore"])

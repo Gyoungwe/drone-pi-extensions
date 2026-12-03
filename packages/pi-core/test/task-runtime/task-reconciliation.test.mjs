@@ -1,11 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	createZoteroReconciler,
-	findZoteroItemsByIdentity,
-	lookupZoteroByDoi,
-} from "@gyoungwe/pi-research/host";
+import { createZoteroReconciler, findZoteroItemsByIdentity, lookupZoteroByDoi } from "@gyoungwe/pi-research";
 import { expect, vi } from "vitest";
 import { createTaskWorkbench, inspectTaskFile, WORKBENCH_ENTRY } from "./fixture.mjs";
 import { it } from "./scoped-test.mjs";

@@ -20,11 +20,40 @@ await writeFile(
 	join(cwd, "second.md"),
 	"# Independent SDK source\nA distinct bounded observation for SDKRESEARCH.\n",
 );
-const extensionPath = resolve("node_modules/@gyoungwe/pi-research/dist/index.mjs");
-const manifest = JSON.parse(
-	await readFile(resolve("node_modules/@gyoungwe/pi-research/plugin.manifest.json"), "utf8"),
-);
+const packageDir = resolve("node_modules/@gyoungwe/pi-research");
+const packageJson = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
+const extensionPaths = packageJson.pi.extensions.map((entry) => resolve(packageDir, entry));
+const readOnlyPath = extensionPaths.find((path) => path.endsWith(".readonly.mjs"));
+const CONNECTORS = [
+	"arxiv",
+	"browser",
+	"generic-mcp",
+	"institutional",
+	"search",
+	"semantic-scholar",
+	"webdav",
+	"zotero",
+];
+const WRITE_TOOLS = [
+	"research_deposit_research_note",
+	"research_loop",
+	"research_zotero_save",
+	"research_zotero_update",
+];
 const settingsManager = SettingsManager.inMemory({ projectTrusted: true });
+// A bot session loads the read-only entry alone: every reading tool, no writing one.
+const readOnlyLoader = new DefaultResourceLoader({
+	cwd,
+	agentDir,
+	settingsManager,
+	noExtensions: true,
+	noSkills: true,
+	additionalExtensionPaths: [readOnlyPath],
+});
+await readOnlyLoader.reload();
+assert.deepEqual(readOnlyLoader.getExtensions().errors, []);
+const readOnlyTools = readOnlyLoader.getExtensions().extensions.flatMap((item) => [...item.tools.keys()]);
+assert.equal(readOnlyTools.filter((name) => WRITE_TOOLS.includes(name)).length, 0);
 const contexts = [];
 const loader = new DefaultResourceLoader({
 	cwd,
@@ -32,7 +61,7 @@ const loader = new DefaultResourceLoader({
 	settingsManager,
 	noExtensions: true,
 	noSkills: true,
-	additionalExtensionPaths: [extensionPath],
+	additionalExtensionPaths: extensionPaths,
 	extensionFactories: [
 		(pi) => {
 			pi.on("tool_call", (_event, ctx) => {
@@ -45,8 +74,11 @@ const loader = new DefaultResourceLoader({
 });
 await loader.reload();
 assert.deepEqual(loader.getExtensions().errors, []);
-const extension = loader.getExtensions().extensions.find((item) => item.path === extensionPath);
-assert.deepEqual([...extension.tools.keys()].sort(), [...manifest.tools].sort());
+const toolNames = loader
+	.getExtensions()
+	.extensions.filter((item) => extensionPaths.includes(item.path))
+	.flatMap((item) => [...item.tools.keys()]);
+assert.deepEqual([...toolNames].sort(), [...readOnlyTools, ...WRITE_TOOLS].sort());
 const runtime = await ModelRuntime.create({
 	authPath: join(agentDir, "auth.json"),
 	modelsPath: null,
@@ -73,7 +105,7 @@ async function openSession() {
 		modelRuntime: runtime,
 		model: faux.getModel(),
 		sessionManager,
-		tools: manifest.tools,
+		tools: toolNames,
 	});
 	await session.bindExtensions({});
 	return session;
@@ -103,10 +135,7 @@ try {
 	const listed = await call(session, "connector_list", {});
 	assert.equal(listed.isError, false);
 	assert.equal(listed.result.details.contractVersion, 1);
-	assert.deepEqual(
-		listed.result.details.connectors.map(({ id }) => id).sort(),
-		manifest.connectorDeclarations.map(({ id }) => id).sort(),
-	);
+	assert.deepEqual(listed.result.details.connectors.map(({ id }) => id).sort(), CONNECTORS);
 	assert.ok(listed.result.details.connectors.every(({ permissions }) => permissions.readOnly));
 	const inspected = await call(session, "connector_get", { id: "zotero" });
 	assert.equal(inspected.isError, false);
@@ -198,7 +227,8 @@ try {
 		JSON.stringify({
 			status: emptyClaimsBlocked ? "PASS" : "FAIL",
 			dispatchCount,
-			tools: manifest.tools.length,
+			tools: toolNames.length,
+			readOnlyTools: readOnlyTools.length,
 			sessions: ids.length,
 			sameWorkspace: true,
 			sharedExtensionClosure: true,

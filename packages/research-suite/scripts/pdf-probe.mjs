@@ -5,13 +5,17 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const suiteRoot = resolve("node_modules/@gyoungwe/research-suite");
-const extension = join(suiteRoot, "node_modules/@gyoungwe/pi-research/dist/index.mjs");
+const extension = join(suiteRoot, "node_modules/@gyoungwe/pi-research/dist/index.readonly.mjs");
 const require = createRequire(extension);
 // Resolve exactly as the installed bundled extension does, never from the source tree.
 const { createCanvas } = require("@napi-rs/canvas");
 const { default: register } = await import(pathToFileURL(extension));
 const tools = new Map();
-register({ registerTool: (tool) => tools.set(tool.name, tool) });
+register({
+	registerTool: (tool) => tools.set(tool.name, tool),
+	events: { on: () => undefined },
+	getSettings: () => ({}),
+});
 
 const stream = "BT /F1 18 Tf 25 100 Td (Drone PDF acceptance) Tj ET";
 const objects = [

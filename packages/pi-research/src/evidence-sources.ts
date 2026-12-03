@@ -34,14 +34,12 @@ export type ResearchState = {
 	index: Map<string, SourceRecord>;
 	reads: Map<string, ReadReceipt>;
 	searches: number;
-	deposits: number;
 };
 
 export type SourceEntryKind = "file" | "directory" | "other";
 
 /**
- * Read-only access to source files by absolute path. Pi reads the disk directly; a Drone Desktop
- * managed session has no file access of its own and reads through the host instead.
+ * Read-only access to source files by absolute path; Pi reads the local disk (`nodeSourceFiles`).
  */
 export interface SourceFiles {
 	/** The entry's kind and size; rejects with code ENOENT when nothing exists at the path. */
@@ -104,12 +102,9 @@ export async function readSource(
 	};
 }
 
-export async function sourceRoot(files: SourceFiles, ctx: Context, sourceDir?: unknown): Promise<string> {
+export async function sourceRoot(files: SourceFiles, ctx: Context, sourceDir: unknown): Promise<string> {
 	const cwd = resolve(String(ctx?.cwd || process.cwd()));
-	const candidate = resolve(
-		cwd,
-		String(sourceDir || process.env.DRONE_RESEARCH_SOURCE_DIR || "research-sources"),
-	);
+	const candidate = resolve(cwd, String(sourceDir));
 	if (!contained(cwd, candidate)) throw new Error("source_dir must stay inside the current workspace");
 	await files.stat(candidate).catch((error: unknown) => {
 		if (errnoCode(error) === "ENOENT")

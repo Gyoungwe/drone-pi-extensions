@@ -109,6 +109,8 @@ try {
 		"research_search_sources",
 		"research_loop",
 		"connector_list",
+		"research_zotero_save",
+		"research_zotero_status",
 	])
 		assert(names.includes(name), `installed suite did not register ${name}`);
 	const receipt = {

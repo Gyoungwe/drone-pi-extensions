@@ -1,28 +1,23 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const uiManifest = JSON.parse(await readFile(join(root, "ui/plugin.json"), "utf8"));
-const uiBundle = await readFile(join(root, "ui/bundle.js"), "utf8");
-assert.deepEqual(
-	uiManifest.contributions.map((entry) => entry.region),
-	["home.section", "panel.tab", "skills.section", "panel.tab"],
-);
-for (const exportName of ["ResearchHome", "ResearchCitations", "ResearchConnectors", "ResearchRunsCard"])
-	assert.ok(uiBundle.includes(exportName));
-const { default: register } = await import(pathToFileURL(join(root, "dist/index.mjs")));
+// Pi's real loader with both entries together: no conflicts, the read-only entry only reads.
+const loadDir = await mkdtemp(join(tmpdir(), "pi-research-load-"));
+const { tools: loaded } = await loadPiPackage(root, loadDir);
+await rm(loadDir, { recursive: true, force: true });
 const {
 	createConnectorRegistry,
 	researchHostLoader,
 	registerResearchHost,
 	zoteroHostLoader,
 	registerZoteroHost,
-} = await import(pathToFileURL(join(root, "dist/host.mjs")));
-const { default: createDesktopRuntime } = await import(pathToFileURL(join(root, "dist/desktop-runtime.mjs")));
+} = await import(pathToFileURL(join(root, "dist/lib.mjs")));
 const hostFiles = new Map([
 	["workspace:.pi/research-workspace.json", JSON.stringify({ resultsRoot: "results" })],
 	[
@@ -92,25 +87,8 @@ assert.equal(zoteroHostLoader.contractVersion, 1);
 assert.equal(zoteroAdapter.contractVersion, 1);
 assert.deepEqual([...zoteroOperations.keys()], ["lookup"]);
 assert.equal((await zoteroOperations.get("lookup")({ doi: "10.1234/smoke" })).state, "found");
-const desktopRuntime = await createDesktopRuntime({
-	applicationId: "smoke",
-	signal: new AbortController().signal,
-	resources: [],
-	capabilities: {
-		call: async () => {
-			throw new Error("desktop capability was not expected during load");
-		},
-	},
-	events: { changed() {} },
-});
-assert.equal(desktopRuntime.operations.status.effect, "read");
-assert.equal(desktopRuntime.operations.listRuns.effect, "read");
-assert.equal(desktopRuntime.operations.detail.effect, "read");
-// A host child session gets only read tools, all declared read; registering them uses no capability.
-const child = await desktopRuntime.createNativeSession({ kind: "child", readOnly: true, files: "read" });
-const childTools = [];
-await child.extension({ registerTool: (tool) => childTools.push(tool.name) });
-assert.deepEqual(childTools, [
+const tools = new Map(loaded.map((tool) => [tool.definition.name, tool.definition]));
+const readOnlyTools = [
 	"research_search_sources",
 	"research_read_source",
 	"research_answer_sources",
@@ -118,29 +96,16 @@ assert.deepEqual(childTools, [
 	"connector_list",
 	"connector_get",
 	"research_zotero_status",
-]);
-assert.deepEqual(Object.keys(child.toolEffects), childTools);
-assert.ok(Object.values(child.toolEffects).every((effect) => effect === "read"));
-const tools = new Map();
-register({
-	registerTool(tool) {
-		assert.ok(!tools.has(tool.name), `duplicate tool registration: ${tool.name}`);
-		tools.set(tool.name, tool);
-	},
-});
-assert.deepEqual(
-	[...tools.keys()],
-	[
-		"research_search_sources",
-		"research_read_source",
-		"research_deposit_research_note",
-		"research_answer_sources",
-		"research_status",
-		"research_loop",
-		"connector_list",
-		"connector_get",
-	],
-);
+];
+const writeTools = [
+	"research_deposit_research_note",
+	"research_loop",
+	"research_zotero_save",
+	"research_zotero_update",
+];
+assert.deepEqual([...tools.keys()].sort(), [...readOnlyTools, ...writeTools].sort());
+for (const name of readOnlyTools) assert.equal(tools.get(name).annotations.readOnlyHint, true, name);
+for (const name of writeTools) assert.equal(tools.get(name).annotations.readOnlyHint, false, name);
 const connectorIds = [
 	"arxiv",
 	"browser",
@@ -182,9 +147,8 @@ assert.equal(run.details.evidence_gate.stage, "created");
 await rm(workspace, { recursive: true, force: true });
 console.log(
 	JSON.stringify({
-		uiContributions: uiManifest.contributions.map((entry) => entry.id),
 		registered: [...tools.keys()],
-		childTools,
+		readOnlyTools,
 		connectorIds,
 		hostOperations: [...registeredHostOperations.keys()],
 		zoteroHostOperations: [...zoteroOperations.keys()],
