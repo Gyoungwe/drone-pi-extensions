@@ -6,6 +6,7 @@ Breaking: pi-knowledge is a pure Pi extension. It no longer depends on Drone or 
 
 - Two entries: `dist/index.readonly.mjs` (search, read, cite, hooks, `pi-knowledge:read`) and `dist/index.mjs` (writes). Plain Pi loads both; bot sessions select only the read-only entry.
 - Configuration moves to Pi settings `pi-knowledge.*` (`dir`, `reviewMode`, `researchRoot`, `profile`, `depositMode`, `subagentPolicy`, `semantic`, `specialists`, `specialistModel`, `webdav`) with `PI_KNOWLEDGE_*` overrides. `DRONE_KNOWLEDGE_DIR`, `DRONE_REVIEW_MODE` and `DRONE_RESEARCH_WORKBENCH_ROOT` are still read until 2.0; the old Drone state directory is copied into `<agentDir>/pi-knowledge` once.
+- WebDAV endpoints must be `https://`; plain `http://` is refused except for loopback hosts, so Basic auth never travels in the clear.
 - Moved from the Desktop runtime into Pi: WebDAV sync (`knowledge_cloud_sync`), Wiki review apply/reject/undo (`/obsidian-review`, `/obsidian-review undo`), tidy staging, and specialist model calls through `ctx.modelRegistry`.
 - Removed: `plugin.manifest.json`, the `./host` export, the Desktop runtime, the managed index resource, delivery projection, the `ui/` package, experience search, and the `/drone-init` command (now `/pi-knowledge-init`).
 - Tools carry `annotations`, `namespace: pi-knowledge` and `exposure: direct`.

@@ -81,7 +81,13 @@ export interface CloudWriteResult {
 	reason: CloudErrorCode | "missing_strong_etag" | "write_unverified" | null;
 }
 
-/** Origin of a bare `scheme://host[:port]/` endpoint; anything else (path, user:password@) is refused. */
+/** Basic auth over plain http would send the password in the clear; only this machine may use it. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Origin of a bare `https://host[:port]/` (or loopback `http://`) endpoint; anything else (path,
+ * user:password@, http to another host) is refused.
+ */
 export function endpointOrigin(endpoint: string): string {
 	let url: URL;
 	try {
@@ -89,8 +95,8 @@ export function endpointOrigin(endpoint: string): string {
 	} catch {
 		throw new CloudError("invalid_endpoint");
 	}
-	if (!["http:", "https:"].includes(url.protocol) || url.href !== `${url.origin}/`)
-		throw new CloudError("invalid_endpoint");
+	const secure = url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+	if (!secure || url.href !== `${url.origin}/`) throw new CloudError("invalid_endpoint");
 	return url.origin;
 }
 
