@@ -95,15 +95,18 @@ else project.
 ### Trust on the bus
 
 Every extension in the process shares `pi.events`, and `Symbol.for` brands are a namespace tag, not
-a secret. pi-core freezes its requests (a listener cannot swap `reply`) and refuses several answers,
-so a third extension can block an identity or a read check, never take one over.
+a secret. pi-core freezes its requests and their `reply` (a listener cannot swap or shadow it),
+refuses several answers and sends `pi-core:task.authorized` as a deep-frozen copy, so a third
+extension can block an identity or a read check over the bus, never take one over, and cannot edit
+the announcement other listeners see.
 
 `pi-core:task.authorized` is **a claim, not a grant**: any extension can emit one with `writeRoots:
 ["/"]`. A harness that opens writes on the payload alone gives every extension unconfirmed write
 access. The harness must:
 
 - honour it only for a `ctx.ui.confirm` the harness itself rendered for that session and the user
-  answered "yes" moments before, with every `writeRoots` entry shown in that dialog's text;
+  answered "yes" moments before, with every `writeRoots` entry equal to one of the `- <root>` lines
+  that dialog listed (compare whole lines, not substrings: `"/"` occurs in any path);
 - clamp the roots to its own policy (project, trust) and never widen an earlier grant from a new event;
 - accept `authorization: null` from anyone (forging an end only takes rights away).
 

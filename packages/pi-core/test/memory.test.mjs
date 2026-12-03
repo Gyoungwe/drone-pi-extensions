@@ -172,6 +172,22 @@ describe("forged answers on the bus", () => {
 		expect(readMemory(project(h), owned.details.file).entry.author).toBe("bot:a");
 	});
 
+	it("a listener ahead of the harness cannot shadow `reply.call` to drop the genuine answer", async () => {
+		const h = await host();
+		const stop = h.answer(branded("bot:a"));
+		const owned = await h.call("memory_save", note("Owned"));
+		stop();
+		h.events.on("pi-core:memory.context", (request) => {
+			request.reply(branded("bot:a"));
+			Reflect.defineProperty(request.reply, "call", { value: () => undefined });
+		});
+		h.events.on("pi-core:memory.context", (request) => request.reply.call(request, branded("bot:b")));
+		await expect(h.call("memory_save", { action: "forget", file: owned.details.file })).rejects.toThrow(
+			"belongs to bot:a",
+		);
+		expect(readMemory(project(h), owned.details.file).entry.author).toBe("bot:a");
+	});
+
 	it("an answer whose author changes between reads cannot become the user", async () => {
 		const h = await host();
 		const stop = h.answer(branded("bot:a"));

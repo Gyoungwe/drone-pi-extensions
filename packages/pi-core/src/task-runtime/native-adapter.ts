@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveWriteRoots } from "./consent.js";
 import { contextUi } from "./context-ui.js";
-import { authorizeTaskRead, readKnowledgeBinding, TOPICS } from "./host-topics.js";
+import { authorizeTaskRead, frozenCopy, readKnowledgeBinding, TOPICS } from "./host-topics.js";
 import { readNativeSessionStorage } from "./native-storage.js";
 import { TASK_STATUS_MESSAGE } from "./task-types.js";
 import {
@@ -121,12 +121,15 @@ function nativePorts(pi: NativeTaskHost, localReadCheck: () => boolean): Workben
 		sendUserMessage: (_ctx, text, options) => pi.sendUserMessage(text, { ...options, deliverAs: "followUp" }),
 		decision: (record) => pi.events.emit(TOPICS.decision, { v: 1, record }),
 		authorized: (ctx, authorization) =>
-			pi.events.emit(TOPICS.authorized, {
-				v: 1,
-				sessionId: ctx?.sessionManager.getSessionId() ?? null,
-				cwd: ctx?.cwd ?? null,
-				authorization,
-			}),
+			pi.events.emit(
+				TOPICS.authorized,
+				frozenCopy({
+					v: 1,
+					sessionId: ctx?.sessionManager.getSessionId() ?? null,
+					cwd: ctx?.cwd ?? null,
+					authorization,
+				}),
+			),
 		writeRoots: resolveWriteRoots,
 		authorizeRead: (ctx, cwd, path, journal) =>
 			authorizeTaskRead(pi.events, journal, ctx, { cwd, path, localCheck: localReadCheck() }),

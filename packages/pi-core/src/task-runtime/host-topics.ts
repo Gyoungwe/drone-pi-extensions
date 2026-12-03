@@ -21,16 +21,31 @@ type Reply = (value: unknown) => void;
 
 /**
  * One request; zero answers is `undefined`, more than one is refused (never trust the first). The
- * request is frozen so a listener ahead of the harness cannot replace `reply` and silence it.
+ * request and its `reply` are frozen so a listener ahead of the harness cannot replace `reply` (or
+ * shadow its `call`) and silence it.
  */
 async function request(events: Bus, topic: string, payload: Record<string, unknown>) {
 	const replies: unknown[] = [];
-	events.emit(
-		topic,
-		Object.freeze({ v: 1, ...payload, reply: ((value) => replies.push(value)) satisfies Reply }),
-	);
+	const reply: Reply = Object.freeze((value: unknown) => replies.push(value));
+	events.emit(topic, Object.freeze({ v: 1, ...payload, reply }));
 	if (replies.length > 1) throw new Error(`${topic} was answered more than once; refusing the answer`);
 	return replies.length ? { answer: await replies[0] } : undefined;
+}
+
+/**
+ * A deep-frozen copy for an announcement. Pi hands every listener the same object, so a listener
+ * ahead of the harness could otherwise edit what the harness sees (for example, turn the end of a
+ * write authorization back into a grant). Announcements are JSON data.
+ */
+export function frozenCopy<T>(value: T): T {
+	const freeze = (node: unknown) => {
+		if (!node || typeof node !== "object") return;
+		for (const child of Object.values(node)) freeze(child);
+		Object.freeze(node);
+	};
+	const copy: T = JSON.parse(JSON.stringify(value));
+	freeze(copy);
+	return copy;
 }
 
 function bindingFrom(value: unknown): KnowledgeBinding | null {

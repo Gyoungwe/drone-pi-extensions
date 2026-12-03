@@ -57,18 +57,17 @@ function identityFrom(value: unknown): MemoryIdentity | null {
 
 /**
  * Ask once per tool call; zero, several or unbranded answers all mean "no identity". The request
- * is frozen: Pi hands every listener the same object, and a listener ahead of the harness could
- * otherwise replace `reply` to drop the harness's answer and leave its own as the only one.
+ * and its `reply` are frozen: Pi hands every listener the same object, and a listener ahead of the
+ * harness could otherwise replace `reply` (or shadow its `call`) to drop the harness's answer and
+ * leave its own as the only one.
  */
 export async function requestMemoryIdentity(
 	events: Bus,
 	request: { sessionId: string; cwd: string },
 ): Promise<MemoryIdentity | null> {
 	const replies: unknown[] = [];
-	events.emit(
-		MEMORY_CONTEXT_TOPIC,
-		Object.freeze({ v: 1, ...request, reply: (value: unknown) => replies.push(value) }),
-	);
+	const reply = Object.freeze((value: unknown) => replies.push(value));
+	events.emit(MEMORY_CONTEXT_TOPIC, Object.freeze({ v: 1, ...request, reply }));
 	if (replies.length !== 1) return null;
 	return identityFrom(await replies[0]);
 }
