@@ -123,19 +123,8 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 		const bTicket = await bService.prepare({ cwd: root, project: "test", query: "method" });
 		await expect(bService.check(aTicket.ticket, root)).rejects.toThrow("Read current navigation");
 		await expect(bService.check(bTicket.ticket, root)).resolves.toBeDefined();
-		const lastA = a.runtime.session.messages.filter((message) => message.role === "assistant").at(-1);
-		expect(lastA).toBeDefined();
-		if (!lastA) throw new Error("expected the session's last assistant message");
-		expect(adapters[0].publication.projectKnowledgeSnapshot([lastA])[0]).toBe(lastA);
-		expect(adapters[1].publication.projectKnowledgeSnapshot([lastA])[0]).not.toBe(lastA);
 		await a.runtime.dispose();
 		expect(live.size).toBe(1);
-		expect(() => adapters[0].publication.projectKnowledgeSnapshot([lastA])).toThrow(
-			"session has been disposed",
-		);
-		expect(() =>
-			adapters[0].publication.projectKnowledgeEvent({ type: "agent_end", messages: [lastA] }),
-		).toThrow("session has been disposed");
 		expect(() => aService.check(aTicket.ticket, root)).toThrow("session has been disposed");
 		await expect(bService.check(bTicket.ticket, root)).resolves.toBeDefined();
 		b.provider.setResponses([

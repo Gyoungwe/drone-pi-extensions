@@ -109,14 +109,11 @@ function registerAcceptance(api: KnowledgeInterfaceApi, pi: KnowledgePi, readOnl
 	if (readOnly) return undefined;
 	let removeAcceptance: (() => void) | undefined;
 	const declaration = { version: 1, kind: "wiki_review", definition: api.registerWikiReviewAcceptance() };
-	if (api.session) removeAcceptance = api.session.registerAcceptance(declaration.definition);
-	else {
-		const publishAcceptance = () => pi.events.emit("drone:acceptance-verifier/v1", declaration);
-		removeAcceptance = pi.events.on("drone:acceptance-verifier/request/v1", (payload: VersionedPayload) => {
-			if (payload?.version === 1) publishAcceptance();
-		});
-		publishAcceptance();
-	}
+	const publishAcceptance = () => pi.events.emit("drone:acceptance-verifier/v1", declaration);
+	removeAcceptance = pi.events.on("drone:acceptance-verifier/request/v1", (payload: VersionedPayload) => {
+		if (payload?.version === 1) publishAcceptance();
+	});
+	publishAcceptance();
 	pi.on("session_shutdown", () => removeAcceptance?.());
 	return removeAcceptance;
 }
@@ -127,8 +124,6 @@ function createTaskRuntimeReader(
 	readOnly: boolean,
 ): () => KnowledgeTaskRuntime | null {
 	return () => {
-		// The session port types the borrowed journal `unknown`; it is read structurally.
-		if (api.session) return api.session.taskRuntime() as KnowledgeTaskRuntime | null;
 		if (readOnly || !pi.events) return null;
 		// Asserted so control flow keeps the type the synchronous emit below may assign.
 		let taskRuntime = null as KnowledgeTaskRuntime | null;
@@ -154,12 +149,7 @@ async function saveRecovery(
 ) {
 	if (!base.recoveryScope) return;
 	const data = { scope: base.recoveryScope, records: [...base.recovery.values()].slice(-8) };
-	if (api.session) {
-		// Session ports always save with a hook context (see KnowledgeSessionBase.saveRecovery).
-		const receipt = await api.session.appendRecord(RECOVERY_TYPE, data, ctx as KnowledgeHookContext);
-		if (receipt.durability !== "durable")
-			throw new Error("Knowledge recovery checkpoint is deferred; no durable recovery was recorded");
-	} else pi.appendEntry(RECOVERY_TYPE, data);
+	pi.appendEntry(RECOVERY_TYPE, data);
 }
 
 function recoveredRecords(
@@ -189,29 +179,22 @@ async function attachRecovery(
 ) {
 	const scope = `${sessionIdentity(ctx)}:${resolve(ctx.cwd)}`;
 	if (scope === base.recoveryScope) return;
-	const result = api.session ? await api.session.readRecords(ctx) : null;
-	if (result?.state === "needs-reopen")
-		throw new Error("Session records need reopening before knowledge recovery");
-	const entries = result
-		? result.records.map((record) => ({ customType: record.type, data: record.data }))
-		: ctx.sessionManager.getBranch();
-	const next = recoveredRecords(entries, scope, ctx);
+	const next = recoveredRecords(ctx.sessionManager.getBranch(), scope, ctx);
 	base.recovery.clear();
 	for (const [id, record] of next) base.recovery.set(id, record);
 	base.recoveryScope = scope;
 }
 
 function registerRecovery(api: KnowledgeInterfaceApi, pi: KnowledgePi, base: KnowledgeSessionBase) {
-	if (!api.session)
-		pi.events.on("drone:context-evicted", async (e: { sessionId?: string; toolCallIds?: string[] }) => {
-			let changed = false;
-			for (const r of base.recovery.values())
-				if (r.sessionId === e.sessionId && e.toolCallIds?.includes(r.id)) {
-					r.evicted = true;
-					changed = true;
-				}
-			if (changed) await base.saveRecovery();
-		});
+	pi.events.on("drone:context-evicted", async (e: { sessionId?: string; toolCallIds?: string[] }) => {
+		let changed = false;
+		for (const r of base.recovery.values())
+			if (r.sessionId === e.sessionId && e.toolCallIds?.includes(r.id)) {
+				r.evicted = true;
+				changed = true;
+			}
+		if (changed) await base.saveRecovery();
+	});
 	pi.on("session_tree", async (_e: unknown, ctx: KnowledgeHookContext) => {
 		base.recoveryScope = null;
 		await base.attachRecovery(ctx);
@@ -223,9 +206,8 @@ export function registerSessionBase(api: KnowledgeInterfaceApi, host: unknown, r
 	const pi = host as KnowledgePi;
 	const removeAcceptance = registerAcceptance(api, pi, readOnly);
 	const getTaskRuntime = createTaskRuntimeReader(api, pi, readOnly);
-	if (!api.session) getTaskRuntime();
-	pi.on("session_start", async (_event: unknown, context: KnowledgeHookContext) => {
-		if (api.session) await api.session.initialize(context);
+	getTaskRuntime();
+	pi.on("session_start", () => {
 		getTaskRuntime();
 	});
 	pi.on("session_tree", getTaskRuntime);

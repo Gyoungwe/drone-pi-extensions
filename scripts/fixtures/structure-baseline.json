@@ -7,7 +7,7 @@
 	"file-lines\tpackages/pi-knowledge/src/core/experience-store.ts": 1124,
 	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 933,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-frontmatter.ts": 752,
-	"file-lines\tpackages/pi-knowledge/src/core/publication.ts": 774,
+	"file-lines\tpackages/pi-knowledge/src/core/publication.ts": 653,
 	"file-lines\tpackages/pi-knowledge/src/core/semantic-model.ts": 461,
 	"file-lines\tpackages/pi-knowledge/src/core/specialists.ts": 577,
 	"file-lines\tpackages/pi-knowledge/src/core/topic-memory.ts": 541,

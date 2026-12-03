@@ -31,19 +31,6 @@ export interface PublicationMessage {
 	responseId?: unknown;
 }
 export type SealedMessage = PublicationMessage & { knowledgePublication: PublicationProof };
-type MessageEventType = "message_start" | "message_update" | "message_end" | "turn_end";
-type OtherEventType = "agent_start" | "turn_start" | "tool_execution_start" | "tool_execution_end";
-export type PublicationEvent =
-	| { type: "agent_end"; messages: PublicationMessage[]; [key: string]: unknown }
-	| { type: MessageEventType; message?: PublicationMessage; [key: string]: unknown }
-	| { type: OtherEventType; [key: string]: unknown };
-/** What projection hands back: the event unchanged, with a projected message, or null. */
-export type ProjectedEvent = {
-	type: string;
-	message?: PublicationMessage;
-	messages?: PublicationMessage[];
-	[key: string]: unknown;
-} | null;
 export interface PublicationContext {
 	sessionManager?: { getSessionId?: () => string | null | undefined };
 	sessionId?: string | null;
@@ -110,8 +97,6 @@ export interface ReviewerFinding {
 }
 export interface PublicationSlot {
 	proofs?: WeakSet<object>;
-	projectEvent?: (event: PublicationEvent) => unknown;
-	projectSnapshot?: (messages: PublicationMessage[], persisted?: unknown[]) => unknown;
 }
 export interface PublicationRuntime {
 	scheduler?: unknown;
@@ -135,8 +120,6 @@ export type PublicationUi = Pick<
 >;
 export type PublicationState = {
 	proofs: WeakSet<object>;
-	projectEvent: (event: PublicationEvent) => unknown;
-	projectSnapshot: (messages: PublicationMessage[], persisted?: unknown[]) => unknown;
 };
 export interface PublicationPi {
 	on(
@@ -211,11 +194,6 @@ export function base(message: PublicationMessage, content: PublicationBlock[]): 
 			: {}),
 		...(errorMessage ? { errorMessage } : {}),
 	};
-}
-export function inplace<T extends object>(target: T, source: object) {
-	for (const name of Object.keys(target)) delete target[name as keyof T];
-	Object.assign(target, source);
-	return target;
 }
 /**
  * Evidence a failed check had already verified before it raised an advisory.

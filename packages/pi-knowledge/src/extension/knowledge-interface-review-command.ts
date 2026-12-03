@@ -7,20 +7,18 @@ const APPLY = "确认应用此候选";
 const REJECT = "拒绝此候选";
 const CANCEL = "取消";
 
-/** Managed sessions answer through their ports; legacy sessions post an obsidian-review message. */
-async function reply(s: Session, ctx: Context, content: string) {
-	if (s.api.session) await s.api.session.notify(content, ctx);
-	else s.pi.sendMessage({ customType: "obsidian-review", display: true, content });
+/** Review results are posted as an obsidian-review message. */
+async function reply(s: Session, _ctx: Context, content: string) {
+	s.pi.sendMessage({ customType: "obsidian-review", display: true, content });
 }
 
-function select(s: Session, ctx: Context, title: string, options: string[]) {
-	return s.api.session ? s.api.session.select(title, options, ctx) : ctx.ui.select(title, options);
+function select(_s: Session, ctx: Context, title: string, options: string[]) {
+	return ctx.ui.select(title, options);
 }
 
 /** The legacy interactive UI owns review when it can; returns true once the request was handed off. */
 function handOffToUi(s: Session, args: string, ctx: Context) {
 	const { api } = s;
-	if (api.session) return false;
 	if (!ctx.hasUI) throw new Error("Wiki review requires an interactive UI");
 	if (api.requestWikiReviewUi(ctx, args.trim())) return true;
 	if (!ctx.sessionManager?.getSessionId?.() || !api.knowledgeAvailable()) return false;

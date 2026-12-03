@@ -212,7 +212,6 @@ export function resolveKnowledgeInterfaceApi(
 	const core = widenedCorePorts(dependencies);
 	const api = {
 		legacyRuntimeHandshake,
-		session: dependencies.session,
 		publishExplainer,
 		// Pi may omit a start prompt; the host lookup still receives the raw value.
 		deliveryContract: deliveryContract as KnowledgeDeliveryLookup,

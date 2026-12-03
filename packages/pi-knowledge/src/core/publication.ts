@@ -16,12 +16,9 @@ import {
 	base,
 	type DeliveryReceipt,
 	type FlowContext,
-	inplace,
 	isUserAbortError,
-	type ProjectedEvent,
 	type PublicationBlock,
 	type PublicationContext,
-	type PublicationEvent,
 	type PublicationMessage,
 	type PublicationPi,
 	type PublicationReviewer,
@@ -48,14 +45,12 @@ import { runtimeSlot } from "./runtime-host.js";
 
 export { advisoryLine, advisoryNotice, knowledgeFailure };
 
-import type { PluginRuntimeContext } from "@gyoungwe/plugin-api/runtime";
 import type { createKnowledgeUi } from "./ui-state.js";
 import * as compatibilityUi from "./ui-state.js";
 
 interface PublicationPorts {
 	available(): boolean;
 	registerFinalizer(pi: any, handler: (event: any, context: any) => Promise<any>): void;
-	persisted(message: any, saved: any[]): boolean;
 }
 
 function createPublicationApi(
@@ -67,11 +62,7 @@ function createPublicationApi(
 ) {
 	const { publicationKnowledgeFlow, updateKnowledgeFlow } = ui;
 	const { readReviewMode } = reviewPolicy;
-	const state = createState(() => ({
-		proofs: new WeakSet(),
-		projectEvent: projectKnowledgeEvent,
-		projectSnapshot: projectKnowledgeSnapshot,
-	}));
+	const state = createState(() => ({ proofs: new WeakSet() }));
 	const FIELD = "knowledgePublication" as const;
 	function seal(
 		message: PublicationMessage,
@@ -111,63 +102,6 @@ function createPublicationApi(
 			},
 		);
 	}
-	function isSealed(message: PublicationMessage, restore = false) {
-		const proof = message?.[FIELD];
-		return (
-			proof?.version === 1 &&
-			(state.proofs.has(proof) || restore) &&
-			[
-				"released",
-				"no-hits",
-				"blocked",
-				"tool-only",
-				"unconfigured",
-				"evidence-only",
-				"setup-complete",
-				"operational",
-			].includes(proof.status) &&
-			proof.contentHash === publicationHash(message.content)
-		);
-	}
-	function projectUnsealed(message: PublicationMessage) {
-		if (message.stopReason === "error" && !isUserAbortError(message))
-			return seal(message, [], { status: "blocked", reason: "model-error", scientificallyVerified: false });
-		if (["aborted", "length", "pending"].includes(message.stopReason ?? "") || isUserAbortError(message))
-			return blocked(message, "interrupted");
-		return blocked(message);
-	}
-	function projectKnowledgeEvent(event: PublicationEvent): ProjectedEvent {
-		signal?.throwIfAborted();
-		if (!ports.available()) return event;
-		if (event.type === "message_update") return null; // no draft text/thinking/partial snapshots cross the delivery boundary
-		if (event.type === "message_start" && event.message?.role === "assistant")
-			return { ...event, message: base(event.message, []) };
-		if (event.type === "message_end" && event.message?.role === "assistant") {
-			if (!isSealed(event.message)) inplace(event.message, projectUnsealed(event.message)); // runs before SDK persistence
-			return event;
-		}
-		if (event.type === "turn_end" && event.message?.role === "assistant")
-			return { ...event, message: isSealed(event.message) ? event.message : projectUnsealed(event.message) };
-		if (event.type === "agent_end")
-			return {
-				...event,
-				messages: event.messages.map((m) =>
-					m.role === "assistant" && !isSealed(m) ? projectUnsealed(m) : m,
-				),
-			};
-		return event;
-	}
-	function projectKnowledgeSnapshot(messages: PublicationMessage[], persisted: unknown[] = []) {
-		signal?.throwIfAborted();
-		if (!ports.available()) return messages;
-
-		return messages.map((m) => {
-			if (m.role !== "assistant" || isSealed(m)) return m;
-			const saved = ports.persisted(m, persisted);
-			if (saved && (!m[FIELD] || isSealed(m, true))) return m; // legacy history is not retroactively certified
-			return projectUnsealed(m);
-		});
-	}
 	function registerAnswerPublication(
 		pi: unknown,
 		{
@@ -197,9 +131,6 @@ function createPublicationApi(
 			// create a second service/UI state and detach validation from the turn
 			// that prepared it.  The host runtime still receives an explicit bridge;
 			// no process-global mutable handoff is needed.
-			slot.projectEvent = (event: PublicationEvent) => projectKnowledgeEvent(event);
-			slot.projectSnapshot = (messages: PublicationMessage[], persisted?: unknown[]) =>
-				projectKnowledgeSnapshot(messages, persisted);
 			next.knowledge.publication = slot;
 			attachReviewer(next.knowledge.reviewer);
 			return true;
@@ -690,7 +621,7 @@ function createPublicationApi(
 			},
 		};
 	}
-	return { projectKnowledgeEvent, projectKnowledgeSnapshot, registerAnswerPublication };
+	return { registerAnswerPublication };
 }
 
 /** 0.3 never reconstructs history authority from content hashes or timestamps. */
@@ -698,58 +629,6 @@ function localPublicationPorts(config: Pick<KnowledgeConfigApi, "knowledgeDirect
 	return {
 		available: () => Boolean(config.knowledgeDirectory()),
 		registerFinalizer: (pi, handler) => pi.on("message_end", handler),
-		persisted: (message, saved) => saved.includes(message),
-	};
-}
-
-/** Same publication algorithm, finalized only at the host's actual after-all-hooks boundary. */
-export function createManagedKnowledgePublication(
-	ui: Pick<ReturnType<typeof createKnowledgeUi>, "publicationKnowledgeFlow" | "updateKnowledgeFlow">,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
-	signal: AbortSignal,
-) {
-	let finalizer: ((event: any, context: any) => Promise<any>) | undefined;
-	const publication = createPublicationApi(
-		ui,
-		reviewPolicy,
-		{
-			available: () => true,
-			registerFinalizer(_pi, handler) {
-				if (finalizer) throw new Error("Knowledge publication is already registered");
-				finalizer = handler;
-			},
-			// Only the host's private SDK-origin courier can preserve this identity across IPC.
-			// History display never enrolls a recovered proof in the live WeakSet.
-			persisted: (message, saved) => saved.includes(message),
-		},
-		(create) => create(),
-		signal,
-	);
-	return {
-		...publication,
-		projection: {
-			async finalize(event: any, context: PluginRuntimeContext) {
-				if (!finalizer) throw new Error("Knowledge publication has not been registered");
-				const scope = context.scope;
-				if (scope.kind !== "session") throw new Error("Knowledge publication requires its live session");
-				context.signal.throwIfAborted();
-				const result = await finalizer(event, {
-					cwd: scope.workspaceDirectory,
-					sessionManager: { getSessionId: () => scope.sessionId },
-					signal: context.signal,
-				});
-				context.signal.throwIfAborted();
-				return result?.message ? { ...event, message: result.message } : event;
-			},
-			event: (event: any, signal?: AbortSignal) => {
-				signal?.throwIfAborted();
-				return publication.projectKnowledgeEvent(event);
-			},
-			snapshot: (messages: any[], persisted: any[], signal?: AbortSignal) => {
-				signal?.throwIfAborted();
-				return publication.projectKnowledgeSnapshot(messages, persisted);
-			},
-		},
 	};
 }
 
@@ -771,4 +650,4 @@ const compatibility = createPublicationApi(
 	localPublicationPorts(compatibilityConfig),
 	(create) => runtimeSlot("knowledge", "publication", create),
 );
-export const { projectKnowledgeEvent, projectKnowledgeSnapshot, registerAnswerPublication } = compatibility;
+export const { registerAnswerPublication } = compatibility;
