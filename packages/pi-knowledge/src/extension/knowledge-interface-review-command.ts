@@ -2,6 +2,7 @@ import type { KnowledgeBinding } from "../core/config.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type { KnowledgeHookContext as Context, KnowledgeServicePort } from "./knowledge-interface-shared.js";
 
+const UNDO = "撤销这次 Wiki 修改";
 const APPLY = "确认应用此候选";
 const REJECT = "拒绝此候选";
 const CANCEL = "取消";
@@ -60,8 +61,36 @@ function reviewText(
 	].join("\n\n");
 }
 
+/** `/obsidian-review undo [id]`: pick an applied update from history and restore the page. */
+async function undoWikiReview(s: Session, id: string, ctx: Context) {
+	const { api } = s;
+	const binding = await api.readKnowledgeBinding();
+	if (!binding) throw new Error("No knowledge Vault is configured");
+	const service = await api.getKnowledgeService(binding),
+		project = await api.currentProject(ctx.cwd, ctx);
+	const history = await api.wikiHistory(service, project);
+	const candidates = id ? history.filter((item) => item.id === id) : history;
+	if (!candidates.length) {
+		await reply(s, ctx, JSON.stringify({ status: "nothing-to-undo", id: id || null }));
+		return;
+	}
+	const options = candidates.map((item) => `${item.id} · ${item.path}`);
+	const selected = await select(s, ctx, "Obsidian · 选择要撤销的 Wiki 修改", options);
+	const item = selected ? candidates.find((entry) => selected.startsWith(entry.id)) : undefined;
+	if (!item) return;
+	const choice = await select(s, ctx, `Obsidian · ${UNDO}\n\n页面：${item.path}`, [UNDO, CANCEL]);
+	if (choice !== UNDO) return;
+	await reply(
+		s,
+		ctx,
+		JSON.stringify(await api.undoWikiUpdate(service, project, item.id, item.afterHash), null, 2),
+	);
+}
+
 async function reviewWikiProposal(s: Session, args: string, ctx: Context) {
 	const { api } = s;
+	const [verb, ...rest] = args.trim().split(/\s+/);
+	if (verb === "undo") return undoWikiReview(s, rest.join(" "), ctx);
 	if (handOffToUi(s, args, ctx)) return;
 	const binding = await api.readKnowledgeBinding();
 	if (!binding) throw new Error("No application Vault is bound");
@@ -91,7 +120,7 @@ async function reviewWikiProposal(s: Session, args: string, ctx: Context) {
 /** The /obsidian-review command; registered only for writable sessions. */
 export function registerReviewCommand(s: Session) {
 	s.pi.registerCommand("obsidian-review", {
-		description: "Obsidian MCP · 审核 Wiki 修改候选（research-vault skill）",
+		description: "Obsidian · 审核 Wiki 修改候选；`/obsidian-review undo [id]` 撤销已应用的修改",
 		handler: (args: string, ctx: Context) => reviewWikiProposal(s, args, ctx),
 	});
 }

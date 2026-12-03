@@ -15,8 +15,8 @@ export type KnowledgeDepositMode = "run-only" | "verified" | "rich";
 export type KnowledgeSubagentPolicy = "none" | "read-local";
 
 /**
- * The Vault selected by `pi-knowledge.dir`. It is derived from settings on every read; the
- * revision stays 1 because a different directory yields a different `vaultId`.
+ * The Vault selected by `pi-knowledge.dir`, derived from settings on every read. `revision` is a
+ * digest of the bound settings, so any change to them is a different revision.
  */
 export interface KnowledgeBinding {
 	version: 1;
@@ -94,6 +94,13 @@ async function legacyVault(stateDir: string): Promise<string | null> {
 	return vault;
 }
 
+/** Positive safe integer that changes whenever the bound Vault or its binding settings change. */
+export function bindingRevision(parts: readonly string[]): number {
+	return (
+		Number.parseInt(createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12), 16) + 1
+	);
+}
+
 async function bindingFromSettings(settings: KnowledgeSettings): Promise<KnowledgeBinding | null> {
 	const configured =
 		settings.dir ?? (settings.legacyStateDir ? await legacyVault(settings.legacyStateDir) : null);
@@ -110,7 +117,7 @@ async function bindingFromSettings(settings: KnowledgeSettings): Promise<Knowled
 		version: 1,
 		vault,
 		vaultId: vaultIdentity(vault),
-		revision: 1,
+		revision: bindingRevision([vault, settings.profile, settings.depositMode, settings.subagentPolicy]),
 		profile: settings.profile,
 		depositMode: settings.depositMode,
 		subagentPolicy: settings.subagentPolicy,

@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
-import type { PluginRuntimeCapabilities } from "@gyoungwe/plugin-api/runtime";
 import type { KnowledgeBinding } from "../../src/core/config.js";
 import type { KnowledgeIndexFiles } from "../../src/core/index-runtime-ports.js";
+import type { HostMoveResult, TidyVaultPorts } from "../../src/core/kb-tidy-apply.js";
 import { runTidyPlan } from "../../src/core/kb-tidy-plan.js";
-import { createKnowledgeTidy } from "../../src/desktop/tidy-service.js";
+import type { WikiReviewPorts } from "../../src/core/wiki-review-ports.js";
+import { createKnowledgeTidy } from "../../src/tidy/tidy-service.js";
 
 /**
- * A fake host for the tidy runtime that behaves like the broker: `files.writeText` enforces
- * `expectedHash`, `files.moveBatch` / `files.undoMoveBatch` exist only when asked for and really
- * move the in-memory files, and plugin state is versioned JSON. No real Vault.
+ * Fake tidy ports over an in-memory Vault: writes enforce `expectedHash`, batch moves exist only
+ * when asked for and really move the in-memory files, and package state is versioned JSON. Each
+ * port call is recorded under the name of the operation it stands for.
  */
 export const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 export const NOW = Date.now();
@@ -29,7 +30,8 @@ export interface FakeHost {
 	calls: Array<{ name: string; input: Record<string, unknown> }>;
 	/** Runs after a successful text write, like a sync tool touching the file right away. */
 	afterWrite?: (path: string) => void;
-	capabilities: PluginRuntimeCapabilities;
+	call(name: string, input: object): Promise<unknown>;
+	handlers: Record<string, unknown>;
 }
 
 function fail(message: string, code?: string): never {
@@ -85,10 +87,9 @@ export function fakeHost(
 		Object.entries(vault).map(([path, text]) => [path, { bytes: Buffer.from(text), mtimeMs: OLD }]),
 	);
 	const state = new Map<string, unknown>();
-	const host: FakeHost = { files, calls: [], capabilities: { call: async () => undefined } };
+	const host: FakeHost = { files, calls: [], call: async () => undefined, handlers: {} };
 	const version = (value: unknown) => sha(JSON.stringify(value));
 	const handlers: Record<string, (input: HostInput) => unknown> = {
-		"roots.resolve": () => ({ handle: "vault-root" }),
 		"state.readJson": ({ path }) =>
 			state.has(path)
 				? { kind: "value", value: state.get(path), version: version(state.get(path)) }
@@ -124,12 +125,11 @@ export function fakeHost(
 		"files.ensureDirectory": () => ({ created: true }),
 	};
 	if (options.moveBatch) Object.assign(handlers, moveHandlers(files));
-	host.capabilities = {
-		async call(name, input) {
-			host.calls.push({ name, input: input as Record<string, unknown> });
-			const handler = handlers[name] ?? fail(`Plugin capability is not registered: ${name}`);
-			return handler(input as HostInput);
-		},
+	host.handlers = handlers;
+	host.call = async (name, input) => {
+		host.calls.push({ name, input: input as Record<string, unknown> });
+		const handler = handlers[name] ?? fail(`Fake port has no ${name}`);
+		return handler(input as HostInput);
 	};
 	return host;
 }
@@ -169,7 +169,66 @@ export function tidyFor(host: FakeHost) {
 			}),
 		},
 	};
-	return createKnowledgeTidy(owner as never, host.capabilities, "state-root");
+	return createKnowledgeTidy(owner as never, statePorts(host), async (_binding, withMoves) =>
+		vaultPorts(host, withMoves),
+	);
+}
+
+function statePorts(host: FakeHost): WikiReviewPorts["state"] {
+	return {
+		async read(path) {
+			const result = (await host.call("state.readJson", { path })) as {
+				kind: string;
+				value?: unknown;
+				version?: string;
+			};
+			return result.kind === "missing" ? null : { value: result.value, version: String(result.version) };
+		},
+		async list(path) {
+			return ((await host.call("state.list", { path })) as { name: string }[]).map((entry) => entry.name);
+		},
+		async write(path, value, expectedVersion) {
+			await host.call("state.writeJson", { path, value, expectedVersion });
+		},
+		async remove() {
+			fail("tidy never removes state");
+		},
+	};
+}
+
+function vaultPorts(host: FakeHost, withMoves: boolean): TidyVaultPorts {
+	const moves = withMoves && "files.moveBatch" in host.handlers;
+	return {
+		async read(path) {
+			try {
+				const result = (await host.call("files.readBinary", { path })) as {
+					base64: string;
+					sha256: string;
+					version: { mtimeMs: number };
+				};
+				return {
+					bytes: Buffer.from(result.base64, "base64"),
+					sha256: result.sha256,
+					mtimeMs: result.version.mtimeMs,
+				};
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+				throw error;
+			}
+		},
+		async write(path, text, expectedHash) {
+			await host.call("files.writeText", { path, text, expectedHash });
+		},
+		async ensureDirectory(path) {
+			await host.call("files.ensureDirectory", { path });
+		},
+		moveBatch: moves
+			? async (list) => (await host.call("files.moveBatch", { moves: list })) as HostMoveResult
+			: null,
+		undoMoveBatch: moves
+			? async (batchId) => (await host.call("files.undoMoveBatch", { batchId })) as HostMoveResult
+			: null,
+	};
 }
 
 export const text = (host: FakeHost, path: string) => host.files.get(path)?.bytes.toString("utf8");

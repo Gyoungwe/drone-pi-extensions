@@ -56,8 +56,8 @@ describe("tidy move undo", () => {
 
 	it("puts restored links forward again when the host refuses one restore", async () => {
 		const { host, tidy, moveBatch } = await movedAndRelinked();
-		const call = host.capabilities.call;
-		host.capabilities.call = async (name, input) => {
+		const call = host.call;
+		host.call = async (name: string, input: object) => {
 			if (name === "files.writeText" && (input as { path: string }).path === "Library/b.md")
 				throw new Error("denied");
 			return call(name, input);
@@ -72,8 +72,8 @@ describe("tidy move undo", () => {
 
 	it("puts the links forward again when the host refuses the move undo", async () => {
 		const { host, tidy, moveBatch } = await movedAndRelinked();
-		const call = host.capabilities.call;
-		host.capabilities.call = async (name, input) => {
+		const call = host.call;
+		host.call = async (name: string, input: object) => {
 			if (name === "files.undoMoveBatch" && (input as { batchId?: string }).batchId)
 				throw new Error("declined");
 			return call(name, input);

@@ -1,16 +1,41 @@
-import type {
-	PluginModelSelection,
-	PluginModelToolDeclaration,
-	PluginModelToolMessage,
-	PluginModelToolStepInput,
-	PluginModelToolStepResult,
-} from "@gyoungwe/plugin-api/runtime";
+import type { AssistantMessage, Message, Tool as ModelTool } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { specialistContract } from "./specialist-contract.js";
 import { type KnowledgeSpecialistRole, PROTECTED_KNOWLEDGE_AGENTS } from "./specialist-profiles.js";
 
-type Tool = PluginModelToolDeclaration;
+type Tool = ModelTool;
+
+/** The resolved model for one specialist run. */
+export interface ModelSelection {
+	readonly provider: string;
+	readonly model: string;
+	readonly thinkingLevel: string;
+}
+/** One isolated tool-calling step; no parent transcript or executable tools are inherited. */
+export interface ModelToolStepInput {
+	readonly selection: ModelSelection;
+	readonly systemPrompt: string;
+	readonly messages: readonly Message[];
+	readonly tools: readonly Tool[];
+	readonly maxTokens: number;
+}
+/** Missing telemetry stays null and is absent from `reportedFields`, never an invented zero. */
+export interface ModelToolStepUsage {
+	readonly inputTokens: number | null;
+	readonly outputTokens: number | null;
+	readonly cacheReadTokens: number | null;
+	readonly cacheWriteTokens: number | null;
+	readonly reasoningTokens: number | null;
+	readonly totalTokens: number | null;
+	readonly cost: number | null;
+	readonly reportedFields: readonly string[];
+}
+export interface ModelToolStepResult {
+	readonly selection: ModelSelection;
+	readonly reply: AssistantMessage;
+	readonly usage: ModelToolStepUsage;
+}
 
 export interface SpecialistCapability extends Tool {
 	execute(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
@@ -56,8 +81,8 @@ export interface SpecialistResult {
 	elapsedMs?: number;
 }
 export interface SpecialistRunnerDeps {
-	select(profile: string): Promise<PluginModelSelection>;
-	step(input: PluginModelToolStepInput, signal: AbortSignal): Promise<PluginModelToolStepResult>;
+	select(profile: string): Promise<ModelSelection>;
+	step(input: ModelToolStepInput, signal: AbortSignal): Promise<ModelToolStepResult>;
 }
 const ROLES: Record<KnowledgeSpecialistRole, string> = {
 	navigator:
@@ -159,7 +184,7 @@ export async function runKnowledgeSpecialist(
 		const thinkingLevel = selection.thinkingLevel;
 		const modelRef = `${selection.provider}/${selection.model}`;
 		request.progress({ model: modelRef, thinkingLevel });
-		const messages: PluginModelToolMessage[] = [
+		const messages: Message[] = [
 			{
 				role: "user",
 				content: [{ type: "text", text: JSON.stringify({ task: request.task, sourceData: request.packet }) }],

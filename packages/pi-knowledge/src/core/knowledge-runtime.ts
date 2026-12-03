@@ -1,4 +1,3 @@
-import type { KnowledgeExtensionHost } from "@gyoungwe/plugin-api/knowledge";
 import type { KnowledgeConfigApi } from "./config.js";
 import { createKnowledgeOwnerLifecycle } from "./owner-lifecycle.js";
 import { createKnowledgeReviewPolicy } from "./review-policy.js";
@@ -15,6 +14,11 @@ import { createLocalWikiReviewPorts } from "./wiki-review-node.js";
 import { createKnowledgeWorkerTransportFactory } from "./worker-transport.js";
 import { acquireKnowledgeWriterLease } from "./writer-lease.js";
 import { createKnowledgeWriterLeaseGroup } from "./writer-lease-group.js";
+
+/** Test and embedding hook: wraps tool registration (tests use it to stub one tool's execute). */
+export interface KnowledgeExtensionHost {
+	readonly registerTool?: (pi: unknown, definition: unknown) => void;
+}
 
 /** Plugin-owned application resources. Publication identities live in session adapters. */
 export function createKnowledgeRuntime(

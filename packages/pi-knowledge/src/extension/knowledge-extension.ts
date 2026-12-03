@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { CloudRequest } from "../cloud/cloud-service.js";
+import { CLOUD_TOOL, executeCloudTool } from "../cloud/cloud-tool.js";
 import { createKnowledgeConfigApi } from "../core/config.js";
 import { currentProject, result } from "../core/extension-helpers.js";
 import { createKnowledgeRuntime, type KnowledgeRuntime } from "../core/knowledge-runtime.js";
@@ -8,6 +10,7 @@ import { createKnowledgePublication, createManagedKnowledgePublication } from ".
 import { createKnowledgeRuntimeHost } from "../core/runtime-host.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
 import { knowledgeDataDirectory, UNCONFIGURED_HINT } from "../core/settings.js";
+import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
 import { healthRequest, registerHealthTool } from "./health-tool.js";
 import {
 	createKnowledgeInterface,
@@ -121,6 +124,16 @@ function registerNativeStatusTools(
 		await local.service.request("reconcile");
 		const plan = await local.service.request("tidyPlan", { project: local.project, ...input });
 		return stageLocalTidyPlan(local.binding.vaultId, plan);
+	});
+
+	pi.registerTool({
+		...CLOUD_TOOL,
+		execute: (_id: string, params: CloudRequest, signal: AbortSignal) =>
+			executeCloudTool(
+				{ config: owner.config, events: pi.events, settings: () => pi.getSettings() },
+				params,
+				signal,
+			),
 	});
 
 	pi.registerCommand?.("pi-knowledge-init", {
@@ -325,6 +338,19 @@ export function createNativeSession(owner: KnowledgeRuntime) {
 	return composeNativeSession(owner);
 }
 
+/** Specialists call the session's Pi model; one runner per live session. */
+function registerSpecialistRunner(pi: any, owner: KnowledgeRuntime): void {
+	let unregister: (() => void) | undefined;
+	pi.on("session_start", (_event: unknown, ctx: any) => {
+		unregister?.();
+		unregister = owner.specialists.registerKnowledgeSpecialistHost(
+			ctx.sessionManager.getSessionId(),
+			createPiSpecialistRunner(ctx, () => owner.config.settings().specialistModel),
+		);
+	});
+	pi.on("session_shutdown", () => unregister?.());
+}
+
 /** Desktop uses the same complete knowledge interface and publication algorithm in its actual package owner. */
 export function createManagedNativeSession(
 	owner: KnowledgeSessionOwner,
@@ -346,5 +372,6 @@ export default function registerPiKnowledge(pi: any): void {
 	const owner = createKnowledgeRuntime(config, createKnowledgeRuntimeHost());
 	configureWorker(owner);
 	createNativeExtension(owner)(pi);
+	registerSpecialistRunner(pi, owner);
 	pi.on("session_shutdown", () => owner.dispose());
 }

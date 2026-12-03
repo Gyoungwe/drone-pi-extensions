@@ -1,11 +1,7 @@
 import { expect, it } from "vitest";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
-import { createKnowledgeSpecialistHost } from "../src/core/specialist-host.js";
-import { createTopicMemoryApi } from "../src/core/topic-memory.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import type { WikiReviewPorts } from "../src/core/wiki-review-ports.js";
-import { createBrokerSpecialistSettingsStorage } from "../src/desktop/specialist-settings-storage.js";
-import { createBrokerTopicMemoryStorage } from "../src/desktop/topic-storage.js";
 
 function stateStore() {
 	const values = new Map<string, { value: unknown; version: string }>();
@@ -48,57 +44,6 @@ const searchHit = {
 	revision: 1,
 	previews: [],
 };
-
-it("uses topic storage without a synthetic OS directory and refuses corrupt persisted state", async () => {
-	const { state, values } = stateStore();
-	const topics = createTopicMemoryApi(
-		createKnowledgeRuntimeHost(),
-		undefined,
-		createBrokerTopicMemoryStorage({
-			state,
-			files: {
-				async read() {
-					throw new Error("No source read requested");
-				},
-				async write() {
-					throw new Error("No Vault write requested");
-				},
-				async remove() {
-					throw new Error("No Vault removal requested");
-				},
-			},
-		}),
-	);
-	const memory = topics.createTopicMemory({ binding, project: "project" });
-	expect((await memory.list()).revision).toBe(0);
-	values.set(`${binding.vaultId}/topic-memory/project.json`, { value: { corrupt: true }, version: "1" });
-	await expect(memory.list()).rejects.toThrow("refusing overwrite");
-	expect(values.get(`${binding.vaultId}/topic-memory/project.json`)?.value).toEqual({ corrupt: true });
-});
-
-it("keeps specialist configuration validation and optimistic revision checks on broker state", async () => {
-	const { state } = stateStore();
-	const specialists = createKnowledgeSpecialistHost(
-		createKnowledgeRuntimeHost(),
-		{
-			async readKnowledgeBinding() {
-				return binding;
-			},
-			async withKnowledgeBinding(_binding, work) {
-				return work();
-			},
-		},
-		{ invalidateKnowledgeUi() {} },
-		createBrokerSpecialistSettingsStorage(state),
-	);
-	expect(await specialists.specialistSettings()).toMatchObject({ mode: "automatic", revision: 0 });
-	await specialists.setSpecialistSettings({ mode: "manual", revision: 0, bindingRevision: 1 });
-	expect(await specialists.specialistSettings()).toMatchObject({ mode: "manual", revision: 1 });
-	await expect(
-		specialists.setSpecialistSettings({ mode: "off", revision: 0, bindingRevision: 1 }),
-	).rejects.toThrow("settings changed");
-	await specialists.dispose();
-});
 
 it("awaits metrics persistence and serializes two sessions without losing a counted answer", async () => {
 	const { state } = stateStore();
