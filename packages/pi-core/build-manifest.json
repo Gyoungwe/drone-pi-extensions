@@ -371,7 +371,7 @@
     "node_modules/typebox/build/type/types/unsafe.mjs": "141d72b5b92600f2f2db54ce61793ee439f9e47c5303b56fd804ddc34adb26e7",
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
-    "src/commands.ts": "821d3324c8b422023585ee7b9192791ce3f3b5e32285cd40d77ba5a13d92f63b",
+    "src/commands.ts": "56759ffc630d95e72ce4599fa6c6dbe830575db689467d72e021c53a807bee59",
     "src/index.ts": "880fe3fd8e2f42e9869e520163646aa07d9d5fcd479e98f21405cb45e2644a3d",
     "src/memory/context.ts": "cd22dc3580588e16cad97162d59da0ffb03d65605d2921f17b44c905d8350369",
     "src/memory/entries.ts": "fe2e78c14ceeeb81c8357b5526e4e7e4ec925c64102d4d25e8c9c3f8f42c2227",
@@ -420,7 +420,7 @@
     "src/task-runtime/workbench-command.ts": "915cf450d815c297c936a8b6dacae0a4e6d05e368f36de307521548eee1beb3a",
     "src/task-runtime/workbench-continuation.ts": "bc428b676ea14ca1e3b69dca4f4905f7a6acb722fb9d0cf320a678d56702fe9c",
     "src/task-runtime/workbench-files.ts": "3d81b0a1a1b9eadb9b8f29b629a04f5a734e89f1b1d14b3ad72984ca34f8ec8a",
-    "src/task-runtime/workbench-guard.ts": "ce865050390352a558319b779301e76811477a08e0905b269e606341c926b350",
+    "src/task-runtime/workbench-guard.ts": "f25b8da30d8c8f24d85eedc351fd5c611162395e13152446335e2aa2b5b5cdda",
     "src/task-runtime/workbench-handoff.ts": "dabde1429c36f6b137363e53b2e35a9ee93ffb2ea1d88103526dd4e37b2849cc",
     "src/task-runtime/workbench-observation.ts": "b2cbae4bd843adc18d0374e7e823d5e2f9af989be060de61d9a84324ec73665c",
     "src/task-runtime/workbench-planning.ts": "2d7864acfa46015a170ba0dfef4bcbb89a59e17f34ea382ed19b7ce209cac002",
@@ -441,7 +441,7 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "21756293c87666bedbbcf3dc17c113480d8b1eb2b50a0cc86e67561bcb42a64f",
+    "dist/index.mjs": "9921aa29017cc5443830ce965cc7cd2dc01cdc29d5dd1a7fee9f863171d486c7",
     "dist/index.readonly.mjs": "8114af9233d6ed652fd740cda34e724ea4c05067dbb1814ec0feb66bca795bfa",
     "dist/lib.mjs": "bc7fbc7440084d596409db5d736a098fb6380312671bf97428b0e28497c910e0",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
