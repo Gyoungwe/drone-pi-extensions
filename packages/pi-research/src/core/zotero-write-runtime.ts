@@ -1,9 +1,19 @@
-import { createHash, randomUUID } from "node:crypto";
-import { open, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
 import { externalEffectKey } from "./external-effect-key.js";
 import { exactDoiItems, normalizeDoi } from "./literature-receipt.js";
-import { zoteroLibraryPath } from "./zotero-library.js";
+import {
+	authHeaders,
+	connectorPost,
+	localServerId,
+	probeZoteroConnector,
+	readJson,
+	timeoutSignal,
+	webKeyAccess,
+	ZOTERO_ENDPOINTS,
+	zoteroLocalWriteConfig,
+	zoteroWebApiConfig,
+} from "./zotero-channels.js";
+import { inspectLocalPdf, readLocalFile } from "./zotero-local-pdf.js";
 import {
 	connectorTargetId,
 	normalizeZoteroAttachment,
@@ -13,6 +23,14 @@ import {
 	toWebApiItem,
 } from "./zotero-write.js";
 
+export {
+	localServerId,
+	probeZoteroConnector,
+	webKeyAccess,
+	ZOTERO_ENDPOINTS,
+	zoteroLocalWriteConfig,
+	zoteroWebApiConfig,
+} from "./zotero-channels.js";
 export {
 	connectorTargetId,
 	normalizeZoteroAttachment,
@@ -29,66 +47,9 @@ export {
  * Every write is dedup-checked by exact DOI first, written at most once, then read back by DOI. Nothing here retries,
  * merges, moves or deletes items; an uncertain outcome stays "unverified" for a human or a later reconcile.
  */
-export const ZOTERO_ENDPOINTS = Object.freeze({
-	connector: "http://127.0.0.1:23119",
-	localApi: "http://127.0.0.1:23119/api",
-	webApi: "https://api.zotero.org",
-});
-
 const KEY = /^[A-Z0-9]{8}$/;
 
-function timeoutSignal(ms: number, signal?: AbortSignal) {
-	const timer = AbortSignal.timeout(ms);
-	return signal ? AbortSignal.any([signal, timer]) : timer;
-}
-async function readJson(response: Response, limit = 2 * 1024 * 1024): Promise<any> {
-	const body = await response.text();
-	if (body.length > limit) throw new Error("Zotero response too large; outcome remains unknown.");
-	if (!body.trim()) return null;
-	try {
-		return JSON.parse(body);
-	} catch {
-		return { text: body.slice(0, 2000) };
-	}
-}
-
 // --- Connector channel (Zotero desktop) -------------------------------------------------------
-async function connectorPost(
-	fetchImpl: typeof fetch,
-	path: string,
-	body: unknown,
-	{ timeoutMs = 20000, signal }: Record<string, any> = {},
-) {
-	const response = await fetchImpl(`${ZOTERO_ENDPOINTS.connector}${path}`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", Accept: "application/json" },
-		body: JSON.stringify(body),
-		signal: timeoutSignal(timeoutMs, signal),
-		redirect: "error",
-	});
-	return {
-		status: response.status,
-		ok: response.ok,
-		headers: response.headers,
-		json: await readJson(response),
-	};
-}
-export async function probeZoteroConnector({
-	fetchImpl = fetch,
-	signal,
-	timeoutMs = 3000,
-}: Record<string, any> = {}) {
-	try {
-		const response = await connectorPost(fetchImpl, "/connector/ping", {}, { timeoutMs, signal });
-		return {
-			reachable: response.ok,
-			status: response.status,
-			version: response.headers?.get?.("X-Zotero-Version") || null,
-		};
-	} catch (error: any) {
-		return { reachable: false, error: error.name === "TimeoutError" ? "timeout" : "unreachable" };
-	}
-}
 /** The library/collection Zotero desktop currently has selected; the connector saves there unless a target is given. */
 export async function connectorSaveTarget({ fetchImpl = fetch, signal }: Record<string, any> = {}) {
 	const response = await connectorPost(fetchImpl, "/connector/getSelectedCollection", {}, { signal });
@@ -144,51 +105,6 @@ export async function localApiChildren({ fetchImpl = fetch, key, signal }: Recor
 }
 
 // --- Web API channel ----------------------------------------------------------------------------
-export function zoteroWebApiConfig(env: Record<string, string | undefined> = process.env) {
-	// Accept both `user`/`group` (pyzotero / zotero-mcp, what Drone injects) and `users`/`groups`.
-	const path = zoteroLibraryPath(env.ZOTERO_LIBRARY_TYPE);
-	const libraryType: string = path ?? String(env.ZOTERO_LIBRARY_TYPE);
-	const libraryId = env.ZOTERO_LIBRARY_ID || env.ZOTERO_USER_ID || "";
-	const apiKey = env.ZOTERO_API_KEY || "";
-	const configured = path !== null && /^\d+$/.test(libraryId) && apiKey.length > 0;
-	return { libraryType, libraryId, apiKey, configured };
-}
-/**
- * Zotero 10+ local write channel: same v3 routes as the Web API on the desktop's local API (personal
- * library = users/0), authenticated by a local key that Zotero grants through its own dialog plus the
- * Zotero-Server-ID of the database the key belongs to.
- */
-export function zoteroLocalWriteConfig(env: Record<string, string | undefined> = process.env) {
-	const apiKey = env.ZOTERO_LOCAL_API_KEY || "";
-	const serverId = env.ZOTERO_LOCAL_SERVER_ID || "";
-	return {
-		libraryType: "users",
-		libraryId: "0",
-		apiKey,
-		serverId,
-		base: ZOTERO_ENDPOINTS.localApi,
-		local: true,
-		configured: apiKey.length > 0 && /^[A-Za-z0-9]{1,64}$/.test(serverId),
-	};
-}
-/** The Zotero-Server-ID the running desktop reports (null when unreachable or older than Zotero 10). */
-export async function localServerId({ fetchImpl = fetch, signal }: Record<string, any> = {}) {
-	try {
-		const response = await fetchImpl(`${ZOTERO_ENDPOINTS.localApi}/`, {
-			headers: { "Zotero-API-Version": "3" },
-			signal: timeoutSignal(3000, signal),
-			redirect: "error",
-		});
-		return response.headers.get("zotero-server-id") || null;
-	} catch {
-		return null;
-	}
-}
-function authHeaders(config: Record<string, any>): Record<string, string> {
-	return config.local
-		? { "Zotero-API-Key": config.apiKey, "Zotero-Server-ID": config.serverId }
-		: { "Zotero-API-Key": config.apiKey };
-}
 export async function webRequest(
 	fetchImpl: typeof fetch,
 	config: Record<string, any>,
@@ -216,24 +132,6 @@ export async function webRequest(
 		ok: response.ok,
 		json: await readJson(response),
 		total: Number(response.headers.get("Total-Results")),
-	};
-}
-export async function webKeyAccess({ fetchImpl = fetch, config, signal }: Record<string, any> = {}) {
-	const response = await webRequest(fetchImpl, config, "/keys/current", { signal });
-	if (!response.ok)
-		throw new Error(`Zotero Web API rejected the key (HTTP ${response.status}); no write performed.`);
-	const access = response.json?.access || {};
-	const scope =
-		config.libraryType === "groups"
-			? access.groups?.[config.libraryId] || access.groups?.all || {}
-			: String(response.json?.userID ?? "") === config.libraryId
-				? access.user || {}
-				: {};
-	return {
-		userID: response.json?.userID ?? null,
-		username: typeof response.json?.username === "string" ? response.json.username.slice(0, 100) : null,
-		library: scope.library === true,
-		write: scope.write === true,
 	};
 }
 export async function webSearchByDoi({ fetchImpl = fetch, config, doi, signal }: Record<string, any> = {}) {
@@ -624,8 +522,6 @@ export function describeZoteroSavePlan(plan: Record<string, any>) {
 // Zotero 7's local API is read-only (PATCH → 501) and the connector only creates items. Zotero 10 adds
 // local write endpoints (Zotero-Server-ID + a dialog-granted local key); otherwise the Web API is used.
 
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
-
 async function webJson(
 	fetchImpl: typeof fetch,
 	config: Record<string, any>,
@@ -696,39 +592,6 @@ async function webWrite(
 		redirect: "error",
 	});
 	return { status: response.status, ok: response.ok, json: await readJson(response) };
-}
-
-/** Local PDF to upload: must live inside the project, be a real PDF and at most 100 MB. */
-async function inspectLocalPdf(cwd: string, rawPath: unknown) {
-	const path = textField(rawPath, 1000, "local_file");
-	if (!path) return null;
-	const root = await realpath(cwd);
-	const full = await realpath(isAbsolute(path) ? path : resolve(root, path));
-	const rel = relative(root, full);
-	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-		throw new Error("local_file must be inside the current project");
-	const info = await stat(full);
-	if (!info.isFile()) throw new Error("local_file is not a file");
-	if (info.size > MAX_UPLOAD_BYTES) throw new Error("local_file is larger than 100 MB");
-	const handle = await open(full, "r");
-	const hash = createHash("md5");
-	const head = Buffer.alloc(5);
-	try {
-		await handle.read(head, 0, 5, 0);
-		const stream = handle.createReadStream({ autoClose: false, start: 0 });
-		for await (const chunk of stream) hash.update(chunk as Buffer);
-	} finally {
-		await handle.close();
-	}
-	if (head.toString("latin1") !== "%PDF-") throw new Error("local_file is not a PDF");
-	return {
-		path: full,
-		relativePath: rel.split(sep).join("/"),
-		filename: basename(full),
-		size: info.size,
-		mtime: Math.round(info.mtimeMs),
-		md5: hash.digest("hex"),
-	};
 }
 
 /**
@@ -904,13 +767,7 @@ async function uploadAttachment(
 			error: `upload authorization HTTP ${auth.status}${auth.json?.text ? `: ${auth.json.text.slice(0, 200)}` : ""}`,
 		};
 	if (auth.json?.exists === 1) return { key, error: null, deduplicated: true };
-	const handle = await open(file.path, "r");
-	let bytes: Buffer;
-	try {
-		bytes = await handle.readFile();
-	} finally {
-		await handle.close();
-	}
+	const bytes = await readLocalFile(file.path);
 	const body = Buffer.concat([
 		Buffer.from(auth.json.prefix || "", "utf8"),
 		bytes,

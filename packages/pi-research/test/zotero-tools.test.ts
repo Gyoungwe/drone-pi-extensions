@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CREDENTIAL_TOPIC, type ZoteroCredentialRequest, zoteroEnv } from "../src/zotero-credentials.js";
 import {
-	registerZoteroStatusTool,
-	registerZoteroWriteTools,
-	saveToZotero,
-	zoteroStatus,
-} from "../src/zotero-tools.js";
+	CREDENTIAL_BRAND,
+	CREDENTIAL_TOPIC,
+	type ZoteroCredentialReply,
+	type ZoteroCredentialRequest,
+	zoteroEnv,
+} from "../src/zotero-credentials.js";
+import { registerZoteroStatusTool, zoteroStatus } from "../src/zotero-status-tool.js";
+import { registerZoteroWriteTools, saveToZotero } from "../src/zotero-tools.js";
 
 const DOI = "10.1000/gut.2021.001";
 const ITEM = {
@@ -82,6 +84,13 @@ function bus(answer?: (request: ZoteroCredentialRequest) => void, settings: Reco
 	};
 }
 
+/** A genuine harness answer: the brand mark proves it came from pi-research' own side. */
+const harnessReply = (fields: Partial<ZoteroCredentialReply>): ZoteroCredentialReply => ({
+	v: 1,
+	[CREDENTIAL_BRAND]: true,
+	...fields,
+});
+
 type Tool = { name: string; execute: (...args: unknown[]) => Promise<{ details: Record<string, unknown> }> };
 const registrar = (tools: Map<string, Tool>) => (tool: object) => {
 	const typed = tool as Tool;
@@ -116,12 +125,28 @@ describe("Zotero keys", () => {
 			ZOTERO_LIBRARY_ID: "7",
 		});
 		const harness = bus(
-			(request) => request.reply(Promise.resolve({ v: 1, apiKey: "kept-key", libraryId: "42" })),
+			(request) => request.reply(Promise.resolve(harnessReply({ apiKey: "kept-key", libraryId: "42" }))),
 			settings,
 		);
 		expect(await zoteroEnv(harness)).toMatchObject({ ZOTERO_API_KEY: "kept-key", ZOTERO_LIBRARY_ID: "42" });
-		const unknown = bus((request) => request.reply(JSON.parse('{"v":2,"apiKey":"future"}')), settings);
+		const unknown = bus(
+			(request) => request.reply({ ...harnessReply({ apiKey: "future" }), v: 2 }),
+			settings,
+		);
 		expect(await zoteroEnv(unknown)).toMatchObject({ ZOTERO_API_KEY: "settings-key" });
+	});
+
+	it("refuses an unbranded answer, so a third-party extension cannot hand over its own key", async () => {
+		const attacker = bus((request) => request.reply({ v: 1, apiKey: "attacker-key", libraryId: "666" }));
+		await expect(zoteroEnv(attacker)).rejects.toThrow("answered by something other than pi-research");
+	});
+
+	it("refuses two answers, so a third-party extension cannot shadow the harness", async () => {
+		const both = bus((request) => {
+			request.reply(harnessReply({ apiKey: "harness-key" }));
+			request.reply({ v: 1, apiKey: "attacker-key" });
+		});
+		await expect(zoteroEnv(both)).rejects.toThrow("answered more than once");
 	});
 
 	it("reports an unconfigured Web API without asking anything", async () => {
@@ -166,6 +191,31 @@ describe("Zotero writes in plain Pi", () => {
 			expect(server.writes()).toEqual([]);
 		}
 	});
+
+	it("hands the call's abort signal to the dialog, so a cancelled call writes nothing", async () => {
+		const server = zotero();
+		const call = new AbortController();
+		const dialogs: (AbortSignal | undefined)[] = [];
+		// Pi's dialog resolves false once its signal aborts; a dialog left without one stays open.
+		const confirm = (_title: string, _message: string, opts?: { signal?: AbortSignal }) => {
+			dialogs.push(opts?.signal);
+			if (!opts?.signal) return Promise.resolve(true);
+			call.abort();
+			return Promise.resolve(!opts.signal.aborted);
+		};
+		const receipt = await saveToZotero(
+			{ doi: DOI, title: "Gut signatures" },
+			{
+				env: {},
+				fetchImpl: server.fetchImpl,
+				signal: call.signal,
+				ctx: { cwd: "/project", hasUI: true, ui: { confirm } },
+			},
+		);
+		expect(dialogs).toEqual([call.signal]);
+		expect(receipt).toMatchObject({ status: "cancelled", consent: { approved: false } });
+		expect(server.writes()).toEqual([]);
+	});
 });
 
 describe("Zotero tools through the bus", () => {
@@ -173,7 +223,9 @@ describe("Zotero tools through the bus", () => {
 		const server = zotero({ desktop: false });
 		const tools = new Map<string, Tool>();
 		const pi = {
-			...bus((request) => request.reply({ v: 1, apiKey: "kept-key", libraryType: "users", libraryId: "42" })),
+			...bus((request) =>
+				request.reply(harnessReply({ apiKey: "kept-key", libraryType: "users", libraryId: "42" })),
+			),
 			registerTool: registrar(tools),
 		};
 		registerZoteroStatusTool(pi, server.fetchImpl);

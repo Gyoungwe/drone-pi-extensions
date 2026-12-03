@@ -316,6 +316,7 @@ export {
 export { READ_TOPIC, type ResearchReadRequest } from "./research-read-topic.js";
 export { RESEARCH_DETAILS_VERSION } from "./tool-meta.js";
 export {
+	CREDENTIAL_BRAND,
 	CREDENTIAL_TOPIC,
 	type ZoteroCredentialReply,
 	type ZoteroCredentialRequest,

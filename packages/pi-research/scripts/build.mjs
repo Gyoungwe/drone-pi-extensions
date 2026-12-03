@@ -41,6 +41,9 @@ const compiled = await build({
 	write: false,
 });
 const forbidden = /(?:@drone\/|@gyoungwe\/|["']electron(?:\/|["'])|["']drone:)/u;
+// Source text gets the same ban; only the brand of a bus answer (`Symbol.for("@gyoungwe/pi-research/<topic>@<major>")`,
+// README "Events") may name the package, since it is a registry key and not an import.
+const BRAND = /Symbol\.for\("@gyoungwe\/pi-research\/[a-z-]+@\d+"\)/gu;
 const inputs = Object.keys(compiled.metafile.inputs).sort();
 for (const input of inputs) {
 	const metadata = compiled.metafile.inputs[input];
@@ -49,7 +52,7 @@ for (const input of inputs) {
 	}
 	if (input.startsWith("src/")) {
 		const source = await readFile(join(packageRoot, input), "utf8");
-		if (forbidden.test(source)) fail(`forbidden source dependency in ${input}`);
+		if (forbidden.test(source.replace(BRAND, ""))) fail(`forbidden source dependency in ${input}`);
 	}
 }
 const artifacts = new Map(
@@ -77,10 +80,44 @@ for (const [file, names] of Object.entries(TOOLS))
 	for (const name of names)
 		if (!bundle(file).includes(JSON.stringify(name))) fail(`${file} is missing ${name}`);
 // The bot entry only reads: it may import no write API of the filesystem and no child process.
-const WRITE_APIS = new Set(["writeFile", "rename", "rm", "mkdir", "appendFile", "spawn", "exec", "execFile"]);
+// Every fs API that can change the disk counts, including the ones that write through a handle
+// (`open`) or that only remove (`unlink`, `truncate`, `rmdir`).
+const WRITE_APIS = new Set([
+	"appendFile",
+	"chmod",
+	"chown",
+	"copyFile",
+	"cp",
+	"createWriteStream",
+	"exec",
+	"execFile",
+	"link",
+	"lchmod",
+	"lchown",
+	"lutimes",
+	"mkdir",
+	"mkdtemp",
+	"open",
+	"rename",
+	"rm",
+	"rmdir",
+	"spawn",
+	"symlink",
+	"truncate",
+	"unlink",
+	"utimes",
+	"writeFile",
+]);
 const readOnlyBundle = bundle("dist/index.readonly.mjs");
 if (/from\s*["']node:child_process["']|import\s*\*\s*as\s*\w+\s*from\s*["']node:fs/u.test(readOnlyBundle))
 	fail("dist/index.readonly.mjs imports child processes or all of node:fs");
+// A default, `promises`, dynamic or required node:fs hides every write API behind a property access.
+if (
+	/import\s+[A-Za-z_$][\w$]*\s*from\s*["']node:fs(?:\/promises)?["']/u.test(readOnlyBundle) ||
+	/import\s*\{[^}]*\bpromises\b[^}]*\}\s*from\s*["']node:fs["']/u.test(readOnlyBundle) ||
+	/(?:require|import)\s*\(\s*["']node:(?:fs|child_process)(?:\/promises)?["']\s*\)/u.test(readOnlyBundle)
+)
+	fail("dist/index.readonly.mjs imports node:fs as a whole");
 for (const [, names] of readOnlyBundle.matchAll(
 	/import\s*\{([^}]*)\}\s*from\s*["']node:fs(?:\/promises)?["']/gu,
 ))
