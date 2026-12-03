@@ -99,7 +99,7 @@ try {
 	await loader.reload();
 	const loaded = loader.getExtensions();
 	assert.deepEqual(loaded.errors, [], JSON.stringify(loaded.errors));
-	assert.equal(loaded.extensions.length, 3);
+	assert.equal(loaded.extensions.length, installed.pi.extensions.length);
 	const names = loaded.extensions.flatMap((extension) => [...extension.tools.keys()]);
 	for (const name of [
 		"task_plan",
