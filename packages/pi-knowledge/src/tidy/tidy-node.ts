@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { atomicReplace } from "../core/files.js";
 import type { TidyVaultPorts } from "../core/kb-tidy-apply.js";
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -45,14 +46,7 @@ export async function createNodeTidyVault(vault: string): Promise<TidyVaultPorts
 			});
 			if ((current ? sha256(current) : null) !== expectedHash)
 				throw new Error("Vault file changed; reread before writing");
-			const temporary = `${target}.${randomUUID()}.tmp`;
-			await writeFile(temporary, text, { flag: "wx" });
-			try {
-				await rename(temporary, target);
-			} catch (error) {
-				await unlink(temporary);
-				throw error;
-			}
+			await atomicReplace(target, text);
 		},
 		async ensureDirectory(path) {
 			await mkdir(dirname(inside(root, `${path}/.keep`)), { recursive: true });

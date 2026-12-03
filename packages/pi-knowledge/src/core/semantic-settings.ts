@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { endpointHostScope } from "./endpoint-host-scope.js";
-import { ENV_NAME } from "./semantic-provider.js";
 
 export type SemanticProvider = "none" | "ollama" | "openai-compatible";
 
@@ -26,6 +25,7 @@ export interface SemanticSettingsApi {
 	readSemanticSettings(vaultId: string): Promise<SemanticSettings>;
 }
 
+const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const CONFIG_KEYS = new Set([
 	"enabled",
 	"provider",
@@ -38,6 +38,7 @@ const CONFIG_KEYS = new Set([
 	"minSimilarity",
 ]);
 
+/** Sole semantic config validator: settings reads and provider requests both go through it. */
 export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): SemanticConfig {
 	if (!input || typeof input !== "object" || Array.isArray(input))
 		throw new Error("Semantic settings must be an object");
