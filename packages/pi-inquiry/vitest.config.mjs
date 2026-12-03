@@ -3,6 +3,6 @@ export default {
 		pool: "forks",
 		maxWorkers: 1,
 		minWorkers: 1,
-		include: ["test/**/*.test.ts"],
+		include: ["test/**/*.test.{ts,mjs}"],
 	},
 };

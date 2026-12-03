@@ -6,7 +6,8 @@
 	"license": "MIT",
 	"type": "module",
 	"exports": {
-		"./binary-state": "./src/binary-state.ts",
+		"./binary-state-read": "./src/binary-state-read.ts",
+		"./binary-state-write": "./src/binary-state-write.ts",
 		"./reservations": "./src/reservations.ts",
 		"./execution": "./src/execution.ts"
 	},

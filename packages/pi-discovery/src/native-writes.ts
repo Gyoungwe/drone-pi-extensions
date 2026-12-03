@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir, realpath, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { writeJsonStateFile } from "@gyoungwe/node-runtime/binary-state-write";
 import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import { createExecutionPorts } from "./native-execution.js";
 import { type DiscoverySettings, HANDLE, type NativeCaller, type PortHandler } from "./native-host.js";
-import { filePath, hash, read } from "./native-state.js";
+import { filePath } from "./native-state.js";
 import type { StateWriteInput } from "./runtime-ports.js";
 
 const untrusted =
@@ -17,41 +17,28 @@ interface WriteState {
 	cleanupFailure?: unknown;
 }
 
-async function writeState(state: WriteState, caller: NativeCaller, input: StateWriteInput) {
+/**
+ * CAS JSON write through node-runtime's writer. Discovery keeps its own semantics: no write queue, no lease
+ * assertion on the target (reservation is a separate port), abort checks only, and its own error wording.
+ */
+function writeState(state: WriteState, caller: NativeCaller, input: StateWriteInput) {
 	if (input.root !== HANDLE) throw new Error("Discovery state root was not granted for this caller");
 	if (!input.path.endsWith(".json")) throw new Error("Discovery state writes require JSON files");
-	const selected = await filePath(caller.root, input.path);
-	const bytes = `${JSON.stringify(input.value, null, 2)}\n`;
-	if (Buffer.byteLength(bytes) > 1048576) throw new Error("Discovery JSON state exceeds 1 MiB");
-	const check = async () => {
-		caller.signal.throwIfAborted();
-		if ((await read(caller.root, input.path)).version !== input.expectedVersion)
-			throw new Error("Discovery state version conflict");
-	};
-	await check();
-	const temporary = join(dirname(selected), `.discovery-${randomUUID()}.tmp`);
-	try {
-		await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-		await check();
-		if (input.expectedVersion === null) await link(temporary, selected);
-		else await rename(temporary, selected);
-	} catch (error) {
-		const [cleanup] = await Promise.allSettled([rm(temporary, { force: true })]);
-		if (cleanup.status === "rejected") {
-			state.cleanupFailure = cleanup.reason;
-			throw new AggregateError([error, cleanup.reason], "Discovery write and cleanup failed");
-		}
-		throw error;
-	}
-	try {
-		await rm(temporary, { force: true });
-	} catch (error) {
-		state.cleanupFailure = error;
-		throw error;
-	}
-	const stored = await read(caller.root, input.path);
-	if (stored.version !== hash(bytes)) throw new Error("Discovery state did not read back after write");
-	return stored;
+	return writeJsonStateFile(input, {
+		tooLarge: "Discovery JSON state exceeds 1 MiB",
+		signal: caller.signal,
+		serialize: (operation) => operation(),
+		prepare: () => ({
+			resolvePath: (path) => filePath(caller.root, path),
+			checkRoot: async () => undefined,
+			checkWrite: async () => caller.signal.throwIfAborted(),
+			assertReserved: () => undefined,
+			conflictError: () => new Error("Discovery state version conflict"),
+			cleanupFailed: (error) => {
+				state.cleanupFailure = error;
+			},
+		}),
+	});
 }
 
 async function reserve(state: WriteState, caller: NativeCaller, input: { root: string; path: string }) {

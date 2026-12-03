@@ -2,7 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { type BinaryStateWriteAccess, writeBinaryStateFile } from "@gyoungwe/node-runtime/binary-state";
+import {
+	type BinaryStateWriteAccess,
+	writeBinaryStateFile,
+	writeJsonStateFile,
+} from "@gyoungwe/node-runtime/binary-state-write";
 import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import { inquiryBindingPath } from "./ledger-owner.js";
 import { filesPort } from "./native-files.js";
@@ -121,40 +125,19 @@ async function reserve(state: WriteState, caller: Caller, input: { root: string;
 	return { reserved: true };
 }
 
-async function writeJson(
-	state: WriteState,
-	caller: Caller,
-	value: StateWriteInput,
-): Promise<StateReadResult> {
+function writeJson(state: WriteState, caller: Caller, value: StateWriteInput): Promise<StateReadResult> {
 	if (value.root !== HANDLES.json) throw new Error("Native Inquiry root handle was not granted");
 	if (!value.path.endsWith(".json")) throw new Error("Native Inquiry JSON writes require a .json file");
-	const text = `${JSON.stringify(value.value, null, 2)}\n`;
-	if (Buffer.byteLength(text) > 1024 * 1024) throw new Error("Native Inquiry JSON metadata exceeds 1 MiB");
-	await approve(
-		state,
-		caller,
-		"Write Inquiry JSON metadata",
-		`Root-relative path: ${JSON.stringify(value.path)}\nExpected SHA: ${JSON.stringify(value.expectedVersion)}\nProposed JSON:\n${text}`,
-	);
-	const raw = await writeBinaryStateFile(
-		{
-			path: value.path,
-			base64: Buffer.from(text).toString("base64"),
-			expectedVersion: value.expectedVersion,
-			assertAbsent: [],
+	const detail = `Root-relative path: ${JSON.stringify(value.path)}\nExpected SHA: ${JSON.stringify(value.expectedVersion)}\nProposed JSON:\n${JSON.stringify(value.value, null, 2)}\n`;
+	return writeJsonStateFile(value, {
+		tooLarge: "Native Inquiry JSON metadata exceeds 1 MiB",
+		signal: caller.signal,
+		serialize: async (operation) => {
+			await approve(state, caller, "Write Inquiry JSON metadata", detail);
+			return mutate(state, caller, operation);
 		},
-		{
-			signal: caller.signal,
-			serialize: (operation) => mutate(state, caller, operation),
-			prepare: () => access(state, caller),
-		},
-	);
-	if (raw.kind !== "value") throw new Error("Native Inquiry JSON write has no readback");
-	return {
-		kind: "value",
-		value: JSON.parse(Buffer.from(raw.base64, "base64").toString("utf8")),
-		version: raw.version,
-	};
+		prepare: () => access(state, caller),
+	});
 }
 
 function writeBinary(state: WriteState, caller: Caller, value: BinaryStateWriteInput) {

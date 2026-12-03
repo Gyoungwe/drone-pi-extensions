@@ -4,7 +4,8 @@
 
 | 子路径 | 内容 |
 |---|---|
-| `./binary-state` | 受限二进制状态文件的读、CAS 写和写后回读 |
+| `./binary-state-read` | 受限二进制状态文件的只读快照（不含写 API，只读入口可用） |
+| `./binary-state-write` | 二进制状态的 CAS 写与写后回读；`writeJsonStateFile` 在其上做 1 MiB JSON CAS 写 |
 | `./reservations` | 同用户资源预留（租约） |
 | `./execution` | Docker/Podman 容器执行、执行回执存储与事务 |
 
@@ -14,6 +15,7 @@
 - 许可：MIT，原文见本目录 `LICENSE`（取自 Drone 仓库）。原文件没有单独的版权头。
 - 为满足本仓 400 行结构棘轮做的拆分，行为不变：
   - `execution.ts` 的进程、参数和运行目录辅助函数拆到 `container-process.ts`，由 `execution.ts` 原样再导出。
+  - `binary-state.ts` 拆成读、写两个模块（T748），只读入口打包时不带写 API。
   - `../runtime.js` 里用到的 6 个类型按结构复制到 `contracts.ts`，本包因此不依赖 `@gyoungwe/plugin-api`。
 
 plugin-api 已停止维护，这里的代码以后只在本仓改。
