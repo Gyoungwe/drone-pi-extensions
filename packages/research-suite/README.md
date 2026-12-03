@@ -38,8 +38,5 @@ checks tool ownership and the research evidence gate; `test:pdf` installs the pa
 reads a PDF through the bundled pi-research; `smoke:install` loads the installed suite through Pi's
 resource loader.
 
-The suite still carries `@gyoungwe/plugin-api` while `pi-core` and `pi-knowledge` depend on it;
-it goes with the last of them.
-
 Before upgrading from 0.x, remove any separately installed `@gyoungwe/desktop-ui-pack`,
 `@gyoungwe/pi-workbench` and `@gyoungwe/pi-connectors` to avoid duplicate tools.
