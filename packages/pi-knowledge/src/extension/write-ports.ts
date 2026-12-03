@@ -1,3 +1,4 @@
+import type { TidyVaultPorts } from "../core/kb-tidy-apply.js";
 import type { runNavigationMaintenance } from "../core/maintenance.js";
 import type { createSpecialistDelivery } from "../core/specialist-delivery.js";
 import type { TopicMemoryStorageFactory } from "../core/topic-memory.js";
@@ -15,6 +16,7 @@ export interface KnowledgeWritePorts {
 	readonly runNavigationMaintenance: typeof runNavigationMaintenance;
 	stageTidyPlan(vaultId: string, plan: object): Promise<object>;
 	writeAnswerMetrics(value: unknown, expectedVersion: string | null): Promise<void>;
+	tidyVault(vault: string, withMoves: boolean): Promise<TidyVaultPorts>;
 }
 
 /** The read-only entry's view of the writer: absent until the full entry attaches. */

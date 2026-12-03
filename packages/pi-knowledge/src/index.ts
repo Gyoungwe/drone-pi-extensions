@@ -8,6 +8,7 @@ import { createKnowledgeWritePorts } from "./extension/full-write-ports.js";
 import { type KnowledgeSessionHandle, requestSessionHandle } from "./extension/session-attach.js";
 import { piTool, withMeta, writeAnnotations } from "./extension/tool-meta.js";
 import { REVIEW_COMMAND, WRITE_TOOL_SPECS } from "./extension/write-tool-specs.js";
+import { registerWriteTopics } from "./extension/write-topics.js";
 
 /**
  * Full entry (`dist/index.mjs`): only the tools, command and topics that write. It owns every
@@ -63,6 +64,8 @@ export default function piKnowledge(pi: ExtensionAPI): void {
 			await session().command(REVIEW_COMMAND.name, args, ctx);
 		},
 	});
+	const stopTopics = registerWriteTopics(pi.events, session);
+	pi.on("session_shutdown", () => stopTopics());
 	pi.on("session_start", async (_event, ctx) => {
 		// Hook-driven writes (topic memory, automatic Wiki candidates) need the writer from the start.
 		try {

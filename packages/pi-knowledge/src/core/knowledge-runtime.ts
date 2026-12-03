@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { delegatingWikiPorts, type WriterSlot } from "../extension/write-ports.js";
+import { createKnowledgeTidy } from "../tidy/tidy-service.js";
 import { readAnswerMetrics } from "./answer-metrics.js";
 import type { KnowledgeConfigApi } from "./config.js";
 import { createKnowledgeOwnerLifecycle } from "./owner-lifecycle.js";
@@ -70,14 +71,14 @@ function createRuntimeStores(
 	ui: ReturnType<typeof createKnowledgeUi>,
 	reviewPolicy: ReturnType<typeof createKnowledgeReviewPolicy>,
 ) {
-	const reader = createLocalWikiReviewReader(config);
-	const wiki = createKnowledgeWikiReview(host, config, reviewPolicy, ui, delegatingWikiPorts(reader, writer));
+	const ports = delegatingWikiPorts(createLocalWikiReviewReader(config), writer);
+	const wiki = createKnowledgeWikiReview(host, config, reviewPolicy, ui, ports);
 	const readTopics = localTopicMemoryStorage(config.knowledgeDirectory(), null);
 	const topics = createTopicMemoryApi(host, (binding, project) =>
 		(writer.current()?.topicStorage ?? readTopics)(binding, project),
 	);
 	const delivery = { saveSpecialistExplainer: forwardExplainer(writer) };
-	return { wiki, topics, delivery };
+	return { wiki, topics, delivery, reviewState: ports.state };
 }
 
 /**
@@ -115,7 +116,7 @@ export function createKnowledgeRuntime(
 	);
 	const specialists = createKnowledgeSpecialistHost(host, config, ui);
 	const specialistTools = createKnowledgeSpecialistTools(host, config, specialists, ui);
-	const { wiki, topics, delivery } = createRuntimeStores(config, host, writer, ui, reviewPolicy);
+	const { wiki, topics, delivery, reviewState } = createRuntimeStores(config, host, writer, ui, reviewPolicy);
 	const lifecycle = createKnowledgeOwnerLifecycle({
 		beforeDrain: () => specialists.dispose(),
 		async dispose() {
@@ -134,7 +135,7 @@ export function createKnowledgeRuntime(
 				);
 		},
 	});
-	return {
+	const owner = {
 		config,
 		host,
 		extensionHost,
@@ -150,6 +151,10 @@ export function createKnowledgeRuntime(
 		writer,
 		...lifecycle,
 	};
+	const tidy = createKnowledgeTidy(owner, reviewState, (binding, withMoves) =>
+		writer.require().tidyVault(binding.vault, withMoves),
+	);
+	return { ...owner, tidy };
 }
 
 export type KnowledgeRuntime = ReturnType<typeof createKnowledgeRuntime>;

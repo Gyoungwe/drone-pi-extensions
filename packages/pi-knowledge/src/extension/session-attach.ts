@@ -6,7 +6,7 @@ import type { KnowledgeWritePorts } from "./write-ports.js";
  */
 export const ATTACH_TOPIC = "pi-knowledge:session.attach";
 /** Brand of a genuine handle: package name plus major version. */
-export const SESSION_BRAND = Symbol.for("@gyoungwe/pi-knowledge/session@2");
+export const SESSION_BRAND = Symbol.for("@gyoungwe/pi-knowledge/session@1");
 export const MISSING_READONLY_ENTRY =
 	"The pi-knowledge full entry (dist/index.mjs) needs the read-only entry (dist/index.readonly.mjs) in the same session; load both.";
 
@@ -23,6 +23,8 @@ export interface KnowledgeSessionHandle {
 		ctx: unknown,
 	): Promise<unknown>;
 	command(name: string, args: string, ctx: unknown): Promise<unknown>;
+	/** A host UI write (`pi-knowledge:review` / `pi-knowledge:tidy`) run on the session's runtime. */
+	hostWrite(topic: "review" | "tidy", action: string, input: unknown, cwd: string | null): Promise<unknown>;
 }
 
 interface AttachRequest {

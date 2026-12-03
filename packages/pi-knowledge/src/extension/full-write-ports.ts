@@ -8,6 +8,7 @@ import { createSpecialistDelivery } from "../core/specialist-delivery.js";
 import { localTopicMemoryStorage } from "../core/topic-memory-store.js";
 import { writeTopicDocument } from "../core/topic-memory-write.js";
 import { createLocalWikiReviewPorts } from "../core/wiki-review-node.js";
+import { createNodeTidyVault } from "../tidy/tidy-node.js";
 import type { KnowledgeWritePorts } from "./write-ports.js";
 
 /** The full entry's writer: every node:fs write the package performs lives behind these ports. */
@@ -24,6 +25,8 @@ export function createKnowledgeWritePorts(config: KnowledgeConfigApi): Knowledge
 			if (!directory) throw new Error("No pi-knowledge data directory");
 			await writeAnswerMetrics(directory, value, expectedVersion);
 		},
+		// Plain Pi has no undoable batch-move port, so moves stay suggestions.
+		tidyVault: (vault) => createNodeTidyVault(vault),
 		async stageTidyPlan(vaultId, plan) {
 			const staged = await createTidyStore(wiki.state, vaultId).stage(plan as TidyPlan, Date.now());
 			return { ...staged.summary, staged: true, alreadyStaged: staged.alreadyStaged };
