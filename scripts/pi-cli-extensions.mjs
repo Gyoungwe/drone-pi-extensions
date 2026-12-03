@@ -144,17 +144,15 @@ try {
 			unpacked,
 			"--strip-components=1",
 		]);
-		// `pi install <dir>` installs no dependencies; npm does what `pi install npm:…` would.
-		const { dependencies = {} } = JSON.parse(await readFile(join(unpacked, "package.json"), "utf8"));
-		if (Object.keys(dependencies).length)
-			await run(
-				"npm",
-				["install", "--omit=dev", "--omit=peer", "--ignore-scripts", "--no-audit", "--no-fund"],
-				{
-					cwd: unpacked,
-					env,
-				},
-			);
+		// `pi install <dir>` installs no dependencies; npm does what `pi install npm:…` would. A registry
+		// install never resolves the package's devDependencies (workspace-only ones would 404), so drop them.
+		const manifestFile = join(unpacked, "package.json");
+		const { devDependencies: _dev, ...manifest } = JSON.parse(await readFile(manifestFile, "utf8"));
+		if (Object.keys(manifest.dependencies ?? {}).length) {
+			await writeFile(manifestFile, JSON.stringify(manifest, null, 2));
+			const flags = ["--omit=dev", "--omit=peer", "--ignore-scripts", "--no-audit", "--no-fund"];
+			await run("npm", ["install", ...flags], { cwd: unpacked, env });
+		}
 		await run(pi, ["install", unpacked], { cwd: project, env });
 	}
 	const probe = join(root, "scripts/fixtures/pi-cli-probe-extension.mjs");
