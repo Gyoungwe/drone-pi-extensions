@@ -1,8 +1,28 @@
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 // build.mjs uses this scan to keep write APIs out of the read-only entry; it is plain .mjs.
 const scanPath = new URL("../scripts/write-scan.mjs", import.meta.url).href;
-const { writeApiUses }: { writeApiUses(text: string): string[] } = await import(scanPath);
+const {
+	writeApiUses,
+	readOnlyWriteImports,
+}: {
+	writeApiUses(text: string): string[];
+	readOnlyWriteImports(packageRoot: string): Promise<{ scanned: string[]; offenders: string[] }>;
+} = await import(scanPath);
+
+it("scans the read-only entry's own sources and finds no write API (T749 review)", async () => {
+	const { scanned, offenders } = await readOnlyWriteImports(fileURLToPath(new URL("..", import.meta.url)));
+	// files.ts is bundled by the read-only entry, so the shared atomic replace must live elsewhere.
+	expect(scanned).toEqual(expect.arrayContaining(["src/index.readonly.ts", "src/core/files.ts"]));
+	expect(offenders).toEqual([]);
+});
+
+it("does not take a method named require for a module loader (T749 review)", () => {
+	expect(
+		writeApiUses("interface Slot { require(): Ports }\nconst slot = { require() { return ports; } };"),
+	).toEqual([]);
+});
 
 it("passes read-only fs imports and type-only imports", () => {
 	expect(
