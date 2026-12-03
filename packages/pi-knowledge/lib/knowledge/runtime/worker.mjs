@@ -14156,9 +14156,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 
 // src/core/files.ts
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 var MAX_NOTE_BYTES = 1024 * 1024;
 var OMIT = /* @__PURE__ */ new Set([
