@@ -3,7 +3,7 @@
 	"generator": "packages/pi-knowledge/scripts/build.mjs",
 	"artifactSource": "source",
 	"sourceHashes": {
-		"src/cloud/cloud-config.ts": "147189a07d64f002036e0a65b6fabe5210ee2c603607b104063edcdb09c92cf4",
+		"src/cloud/cloud-config.ts": "f5e82ea32bf17b5f40fa2bff2421ed7378e3fe1ad1121208d28b399ad8906280",
 		"src/cloud/cloud-dav.ts": "eaa26586dcf1dbcc5d428c611d49c44f802561b83a4dcfb7e37a1985002f4aef",
 		"src/cloud/cloud-node.ts": "0e3b5a9a76925495d7723ffce183792cd6e678cba1e769f22afa262513bcddbd",
 		"src/cloud/cloud-paths.ts": "a59ba5d5ce10280a6455decb04cf5d672951d8cf3bbfdabf6645444150c79074",
@@ -157,7 +157,7 @@
 		"src/extension/write-topics.ts": "270f602bba0ce24241c445d4ded2a1f98aa6f28162b6eced4918938f9e70e83a",
 		"src/index.readonly.ts": "405a3687635bd24a3009dda4b6c67b3c288df01d073435a49dd75170699b509d",
 		"src/index.ts": "0a510e5f24f2a08d4e3547f4564a14ab44d44e5ec18fe05b53fddd4de3fadda4",
-		"src/lib.ts": "f59b7e64e2875a6f03273a39e9b0b640dcc5062fc174f5aa58fe2521656d1f81",
+		"src/lib.ts": "338a500e81f31bc7eb07ac375fde75c6696084fb01be2e238efa7f126b621b0f",
 		"src/read/contract.ts": "03718d3495e1818297f114fcc0ef6bc859e4cf5c3628f31e2bddc172b00dcdea",
 		"src/read/read-model.ts": "921b6caf948b189c75a3cbe9e89748d0127377ebe070061c772dd12647448b3a",
 		"src/read/reviews.ts": "40f03b4f51ced76cb45aacfebb51d525188fcc108eb5e641868b1e2eeb6f0b62",
@@ -169,7 +169,7 @@
 		"dist/index.readonly.mjs": "a7f26f5468853fd94ba7515dfed87eee0764d2148c059edcb18a35b022bf3833",
 		"dist/lib.mjs": "443cc8d8e4815f524185fc89e7629285cceba489edc245ca017632b9c13b685b",
 		"lib/knowledge/runtime/worker.mjs": "e101f3a4537eebe51d04c19d048feaac5001d2cc1e9a22dfd6a19cac68e832a3",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "4b5e6ff4db5c8701a1941f8807f172014487eef2c5f0962a4dc74249dc0598ea"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "1522bc3c7b554e600a2aac0e939c2c6940bd4f370ebcbd2c5c51173e6366841d"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
