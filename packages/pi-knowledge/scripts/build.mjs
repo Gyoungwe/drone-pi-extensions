@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { build } from "esbuild";
+import { writeApiUses } from "./write-scan.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(packageRoot, "../..");
@@ -27,8 +28,6 @@ const outputs = [
 	"lib/knowledge/runtime/.knowledge-worker-manifest.json",
 ];
 const expectedSkills = ["research-vault", "research-show-me"];
-/** Write APIs the read-only entry must not reach (T732 review). */
-const WRITE_API = /\b(?:writeFile|rename|rm|mkdir|appendFile|spawn|cp|unlink|rmdir|link|symlink)(?:Sync)?\b/u;
 /** The index cache and writer leases: the only writes the read-only entry performs, under <agentDir>/pi-knowledge. */
 const READONLY_WRITE_ALLOWLIST = new Set(["src/core/worker-transport.ts", "src/core/writer-lease.ts"]);
 
@@ -73,20 +72,8 @@ async function readOnlyWriteImports() {
 	for (const input of Object.keys(result.metafile.inputs)) {
 		const path = relative(packageRoot, resolve(workspaceRoot, input)).replaceAll("\\", "/");
 		if (!path.startsWith("src/") || READONLY_WRITE_ALLOWLIST.has(path)) continue;
-		const text = await readFile(join(packageRoot, path), "utf8");
-		for (const match of text.matchAll(
-			/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["'](?:node:)?(fs|fs\/promises|child_process)["']/gu,
-		)) {
-			if (/^import\s*type/u.test(match[0])) continue;
-			const names = match[1].split(",").map((name) =>
-				name
-					.trim()
-					.split(/\s+as\s+/u)[0]
-					.replace(/^type\s+/u, ""),
-			);
-			const writes = names.filter((name) => WRITE_API.test(name));
-			if (writes.length) offenders.push(`${path}: ${writes.join(", ")}`);
-		}
+		const writes = writeApiUses(await readFile(join(packageRoot, path), "utf8"));
+		if (writes.length) offenders.push(`${path}: ${writes.join(", ")}`);
 	}
 	return offenders;
 }
