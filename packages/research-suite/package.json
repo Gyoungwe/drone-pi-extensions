@@ -28,7 +28,7 @@
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
 		"typecheck": "node -e \"process.exit(0)\"",
-		"test": "node --test test/suite.test.mjs",
+		"test": "node --import ../../scripts/test-isolated-home.mjs --test test/suite.test.mjs",
 		"test:pdf": "node scripts/check-pdf.mjs",
 		"smoke:install": "node scripts/smoke-install.mjs"
 	},
