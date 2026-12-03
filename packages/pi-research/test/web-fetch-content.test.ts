@@ -32,6 +32,8 @@ describe("SSRF guard", () => {
 			"::ffff:102:304",
 			"64:ff9b::102:304",
 			"::102:304",
+			"2002:102:304::1",
+			"2001:0:102:304::fefd:fcfb",
 		])
 			expect(isPublicIp(ip), ip).toBe(true);
 		for (const ip of [
@@ -53,6 +55,11 @@ describe("SSRF guard", () => {
 			"64:ff9b::7f00:1",
 			"64:ff9b::127.0.0.1",
 			"::7f00:1",
+			"64:ff9b:1::a00:1",
+			"2002:7f00:1::1",
+			"2002:a9fe:a9fe::",
+			"2001:0:4136:e378:8000:63bf:f5ff:fffe",
+			"2001:0:a00:1::fefd:fcfb",
 			"not-an-ip",
 		])
 			expect(isPublicIp(ip), ip).toBe(false);
@@ -79,6 +86,19 @@ describe("assertPublicUrl", () => {
 		await expect(assertPublicUrl("http://127.0.0.1/x")).rejects.toThrow(/private address/);
 		await expect(assertPublicUrl("http://[::1]/x")).rejects.toThrow(/private address/);
 		await expect(assertPublicUrl("http://169.254.169.254/latest")).rejects.toThrow(/private address/);
+		for (const literal of [
+			"http://2130706433/",
+			"http://017700000001/",
+			"http://0x7f.1/",
+			"http://127.1/",
+			"http://0.0.0.0/",
+			"http://0/",
+			"http://[::]/",
+			"http://[::ffff:127.0.0.1]/",
+			"http://[::ffff:a9fe:a9fe]/",
+			"http://[2002:7f00:1::1]/",
+		])
+			await expect(assertPublicUrl(literal), literal).rejects.toThrow(/private address/);
 		expect(lookup).not.toHaveBeenCalled();
 	});
 

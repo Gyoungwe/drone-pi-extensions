@@ -72,7 +72,8 @@ function isPublicV4(ip: string): boolean {
 /**
  * Whether an address is public. Private, loopback, link-local, CGNAT, multicast and reserved
  * ranges are not, nor are IPv6 loopback, ULA, link-local, site-local and multicast, nor IPv4
- * embedded in v4-mapped, v4-compatible (::/96) or NAT64 (64:ff9b::/96) forms.
+ * embedded in v4-mapped, v4-compatible (::/96), NAT64 (64:ff9b::/32, which also covers the local-use
+ * 64:ff9b:1::/48), 6to4 (2002::/16) or Teredo (2001:0::/32) forms.
  */
 export function isPublicIp(ip: string): boolean {
 	if (isIP(ip) === 4) return isPublicV4(ip);
@@ -84,11 +85,19 @@ export function isPublicIp(ip: string): boolean {
 	if ((first & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
 	if ((first & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
 	if ((first & 0xffc0) === 0xfec0) return false; // fec0::/10 site-local
+	const [g0 = "0", g1 = "0", g2 = "0", g3 = "0", , , g6 = "0", g7 = "0"] = groups;
+	// 6to4 (2002::/16) carries its IPv4 in groups 1-2; Teredo (2001:0::/32) the server in groups 2-3
+	// and the client, bit-inverted, in groups 6-7.
+	if (g0 === "2002") return isPublicV4(v4FromLastGroups(g1, g2));
+	if (g0 === "2001" && g1 === "0000")
+		return isPublicV4(v4FromLastGroups(g2, g3)) && isPublicV4(v4FromLastGroups(invert(g6), invert(g7)));
 	const embedsV4 =
 		(groups.slice(0, 5).every((g) => g === "0000") && (groups[5] === "0000" || groups[5] === "ffff")) ||
-		(groups[0] === "0064" && groups[1] === "ff9b");
-	return embedsV4 ? isPublicV4(v4FromLastGroups(groups[6] ?? "0", groups[7] ?? "0")) : true;
+		(g0 === "0064" && g1 === "ff9b");
+	return embedsV4 ? isPublicV4(v4FromLastGroups(g6, g7)) : true;
 }
+
+const invert = (group: string) => (0xffff ^ Number.parseInt(group, 16)).toString(16).padStart(4, "0");
 
 /** Parses "a.b.c.d/n". */
 export function parseCidr(cidr: string): Cidr {
