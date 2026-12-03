@@ -61,7 +61,7 @@ export interface CloudVault {
 
 /** Remote folder for synced notes when `pi-knowledge.webdav.folder` is not set. */
 export const DEFAULT_WEBDAV_FOLDER = "Pi-Knowledge";
-/** Folder used by Drone before 2.0; read as a fallback until pi-knowledge 3.0. */
+/** Folder used by Drone before pi-knowledge 1.0; read as a fallback until 2.0. */
 export const LEGACY_WEBDAV_FOLDER = "Drone-Knowledge";
 
 export interface CloudNote {

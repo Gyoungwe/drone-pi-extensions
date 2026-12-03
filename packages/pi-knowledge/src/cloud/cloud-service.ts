@@ -48,7 +48,7 @@ async function connect(deps: CloudDependencies, signal?: AbortSignal): Promise<C
 	if (!resolved) throw new CloudError("not_configured");
 	const http = createFetchCloudHttp(settings.endpoint.replace(/\/+$/, ""), resolved.credential, signal);
 	const cloud = new CloudService({ http, endpoint: settings.endpoint, folder: settings.folder ?? undefined });
-	// An unset folder keeps reading the pre-2.0 Drone folder when only that one exists (until 3.0).
+	// An unset folder keeps reading the pre-1.0 Drone folder when only that one exists (until 2.0).
 	if (settings.folder || (await cloud.hasFolder()) || !(await cloud.hasFolder(LEGACY_WEBDAV_FOLDER)))
 		return cloud;
 	return new CloudService({ http, endpoint: settings.endpoint, folder: LEGACY_WEBDAV_FOLDER });

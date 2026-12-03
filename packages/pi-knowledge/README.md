@@ -40,8 +40,10 @@ and `/pi-knowledge-init` prints the same hint. Nothing guesses a Vault.
 Precedence: environment > project settings > global settings > default. **Renamed variables:**
 `DRONE_KNOWLEDGE_DIR` (the old Drone state directory; its `binding.json` names the Vault),
 `DRONE_REVIEW_MODE` and `DRONE_RESEARCH_WORKBENCH_ROOT` are still read until 2.0 — rename them to
-the keys above. On first start the full entry copies the old Drone state directory into the data
-directory once (never `binding.json`; existing files win; `legacy-migrated.json` marks it done).
+the keys above. While `DRONE_KNOWLEDGE_DIR` is set (even next to `pi-knowledge.dir`), the full entry
+copies that old Drone state directory into the data directory on start (never `binding.json`;
+existing files win; `legacy-migrated.json` is written after a complete copy, so an interrupted copy
+is retried).
 An unset WebDAV folder falls back to an existing pre-1.0 `Drone-Knowledge` folder until 2.0.
 
 Data lives in `<agentDir>/pi-knowledge/` (`~/.pi/agent/pi-knowledge/`): the index per Vault,

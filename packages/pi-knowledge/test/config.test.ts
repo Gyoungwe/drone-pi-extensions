@@ -139,7 +139,9 @@ describe("knowledge binding", () => {
 			null,
 			source({ dir: join(root, "Vault") }, { DRONE_KNOWLEDGE_DIR: legacy }),
 		);
-		expect(configured.settings().legacyStateDir).toBeNull();
+		// The Vault comes from `dir`, but the old state directory is still migrated.
+		expect((await configured.readKnowledgeBinding())?.vault).toBe(vault);
+		expect(configured.settings().legacyStateDir).toBe(legacy);
 	});
 
 	it("derives stable project identities", () => {
