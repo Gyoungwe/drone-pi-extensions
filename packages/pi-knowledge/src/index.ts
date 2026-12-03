@@ -10,6 +10,37 @@ import { piTool, withMeta, writeAnnotations } from "./extension/tool-meta.js";
 import { REVIEW_COMMAND, WRITE_TOOL_SPECS } from "./extension/write-tool-specs.js";
 import { registerWriteTopics } from "./extension/write-topics.js";
 
+/** `knowledge_cloud_sync`: WebDAV sync that asks the user before overwriting a divergent note. */
+function registerCloudTool(pi: ExtensionAPI, config: ReturnType<typeof createKnowledgeConfigApi>): void {
+	pi.registerTool(
+		piTool(
+			withMeta(
+				{
+					...CLOUD_TOOL,
+					execute: (
+						_id: string,
+						params: CloudRequest,
+						signal: AbortSignal | undefined,
+						_update: unknown,
+						ctx: ExtensionContext,
+					) =>
+						executeCloudTool(
+							{
+								config,
+								events: pi.events,
+								settings: () => pi.getSettings(),
+								confirmOverwrite: overwriteConfirmation(ctx),
+							},
+							params,
+							signal,
+						),
+				},
+				writeAnnotations(CLOUD_TOOL.name),
+			),
+		),
+	);
+}
+
 /**
  * Full entry (`dist/index.mjs`): only the tools, command and topics that write. It owns every
  * node:fs write (the writer ports) and borrows the session from the read-only entry, which must be
@@ -46,33 +77,7 @@ export default function piKnowledge(pi: ExtensionAPI): void {
 				),
 			),
 		);
-	pi.registerTool(
-		piTool(
-			withMeta(
-				{
-					...CLOUD_TOOL,
-					execute: (
-						_id: string,
-						params: CloudRequest,
-						signal: AbortSignal | undefined,
-						_update: unknown,
-						ctx: ExtensionContext,
-					) =>
-						executeCloudTool(
-							{
-								config,
-								events: pi.events,
-								settings: () => pi.getSettings(),
-								confirmOverwrite: overwriteConfirmation(ctx),
-							},
-							params,
-							signal,
-						),
-				},
-				writeAnnotations(CLOUD_TOOL.name),
-			),
-		),
-	);
+	registerCloudTool(pi, config);
 	pi.registerCommand(REVIEW_COMMAND.name, {
 		description: REVIEW_COMMAND.description,
 		handler: async (args, ctx) => {
