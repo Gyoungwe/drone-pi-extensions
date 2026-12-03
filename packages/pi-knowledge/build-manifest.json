@@ -140,7 +140,7 @@
 		"src/extension/knowledge-interface-read-tools.ts": "8c4825b7fbb22005215420452399ed3f8f3bec87f5c26f5d40d16dc891123edb",
 		"src/extension/knowledge-interface-review-command.ts": "7cef077111400e89241f9c800c8b81d2fd3022c81455e43391ec575af5f8bcfa",
 		"src/extension/knowledge-interface-session.ts": "d46087e6df9fb71aefb6bb24d1572d4736d21f900e0052d27acfe7d0473658cc",
-		"src/extension/knowledge-interface-shared.ts": "24aadd64f36b9e38f8ac7f7d009732a880a17a942da7e729b3e7f0fde5158050",
+		"src/extension/knowledge-interface-shared.ts": "8c885516edc8eccdecb8541ee88fd0b8c36de44a73dfd8b6341a769cdd2a6df6",
 		"src/extension/knowledge-interface-topic-tools.ts": "f29997420b508acce5a2b90973334800476724e4617a7899dcae7a1c63188dbd",
 		"src/extension/knowledge-interface-turn.ts": "556c29fe74d861a2dc5d77b32234873539496ca8c366c1f8028b86e6436b5c64",
 		"src/extension/knowledge-interface-wiki-delivery.ts": "b043a4ee033318220f73cdef77d6cce7b6aa4b6ab62873ac890dcfe2e6b8ed59",
@@ -166,10 +166,10 @@
 	},
 	"outputs": {
 		"dist/index.mjs": "40e8924478cb85fab6d0433a97daf97e09fda5d5e9ea5034c96a5a59ad805038",
-		"dist/index.readonly.mjs": "a7f26f5468853fd94ba7515dfed87eee0764d2148c059edcb18a35b022bf3833",
+		"dist/index.readonly.mjs": "0c8f3e6144669abc70a745ec50c6b2084692a20c46162b6b92f54544a730419e",
 		"dist/lib.mjs": "443cc8d8e4815f524185fc89e7629285cceba489edc245ca017632b9c13b685b",
 		"lib/knowledge/runtime/worker.mjs": "e101f3a4537eebe51d04c19d048feaac5001d2cc1e9a22dfd6a19cac68e832a3",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "1522bc3c7b554e600a2aac0e939c2c6940bd4f370ebcbd2c5c51173e6366841d"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "4d50799f0d3c7d96e48aec12ac7ffb332f3d1dc9e51da615a0de33d3b1343e39"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
