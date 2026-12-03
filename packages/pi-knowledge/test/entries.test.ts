@@ -5,6 +5,7 @@ import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	ATTACH_TOPIC,
+	HANDLE_TAKEN,
 	MISSING_READONLY_ENTRY,
 	requestSessionHandle,
 	SESSION_BRAND,
@@ -119,6 +120,38 @@ describe("two entries share one session", () => {
 		await host.emit("session_start");
 		expect(host.notices[0]).toContain("answered more than once");
 		await expect(run(host.tools.get("research_update_topic"), host.ctx)).rejects.toThrow("more than once");
+	});
+});
+
+describe("session.attach handle is single-use", () => {
+	const ask = (bus: ReturnType<typeof createEventBus>) => {
+		const replies: unknown[] = [];
+		bus.emit(ATTACH_TOPIC, { v: 1, reply: (value: unknown) => replies.push(value) });
+		return replies;
+	};
+
+	it("gives a later impostor nothing once the full entry holds the handle", async () => {
+		const host = fakePi();
+		piKnowledgeReadOnly(host.pi as never);
+		piKnowledge(host.pi as never);
+		await host.emit("session_start");
+		expect(host.notices).toEqual([]);
+		expect(ask(host.pi.events)).toEqual([HANDLE_TAKEN]);
+		await host.emit("session_shutdown");
+	});
+
+	it("makes the full entry refuse when an impostor asked first", async () => {
+		const host = fakePi();
+		piKnowledgeReadOnly(host.pi as never);
+		const stolen = ask(host.pi.events);
+		expect(stolen).toHaveLength(1);
+		piKnowledge(host.pi as never);
+		await host.emit("session_start");
+		expect(host.notices[0]).toContain("already given to another requester");
+		await expect(run(host.tools.get("research_update_topic"), host.ctx)).rejects.toThrow(
+			"already given to another requester",
+		);
+		await host.emit("session_shutdown");
 	});
 });
 
