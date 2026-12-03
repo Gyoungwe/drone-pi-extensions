@@ -1,122 +1,152 @@
-import assert from "node:assert/strict";
-import test, { describe } from "node:test";
-import { formatTodoList, makeStatusTool, makeTodoTool, normalizeTodos } from "../dist/host.mjs";
+import { describe, expect, it, vi } from "vitest";
+import piCoreReadOnly from "../src/index.readonly.ts";
+import { makeMemorySaveTool } from "../src/memory/tool.ts";
+import { makeTodoTool, normalizeTodos } from "../src/tools/todo.ts";
+import { formatTodoList } from "../src/workbench.ts";
+import { memoryHost } from "./memory-helpers.mjs";
 
-describe("normalizeTodos", () => {
-	test("多 in_progress：保留第一个、其余降 pending", () => {
-		assert.deepEqual(
+async function host() {
+	const h = await memoryHost();
+	h.pi.registerTool(makeTodoTool(h.pi));
+	h.pi.registerTool(makeMemorySaveTool(h.pi));
+	piCoreReadOnly(h.pi);
+	return h;
+}
+
+describe("todo", () => {
+	it("keeps one in_progress, drops empty items and caps the list", () => {
+		expect(
 			normalizeTodos([
 				{ content: "a", status: "in_progress" },
-				{ content: "b", status: "in_progress" },
-				{ content: "c", status: "pending" },
-			]),
-			[
-				{ content: "a", status: "in_progress" },
-				{ content: "b", status: "pending" },
-				{ content: "c", status: "pending" },
-			],
-		);
-	});
-
-	test("空 content 过滤（含纯空白）", () => {
-		assert.deepEqual(
-			normalizeTodos([
 				{ content: "  ", status: "pending" },
-				{ content: "", status: "completed" },
-				{ content: "ok", status: "pending" },
+				{ content: "b", status: "in_progress" },
 			]),
-			[{ content: "ok", status: "pending" }],
-		);
+		).toEqual([
+			{ content: "a", status: "in_progress" },
+			{ content: "b", status: "pending" },
+		]);
+		const many = Array.from({ length: 60 }, (_, i) => ({ content: `t${i}`, status: "pending" }));
+		expect(normalizeTodos(many)).toHaveLength(50);
+		expect(formatTodoList([{ content: "a", status: "completed" }])).toBe("1. [completed] a");
 	});
 
-	test("上限 50 条截断", () => {
-		const raw = Array.from({ length: 60 }, (_, i) => ({ content: `t${i}`, status: "pending" }));
-		assert.equal(normalizeTodos(raw).length, 50);
-	});
-
-	test("空数组保持空（清空语义）", () => {
-		assert.deepEqual(normalizeTodos([]), []);
+	it("replaces the Workbench task list (the former workbench_plan/workbench_todo) and workbench_status reads it", async () => {
+		const h = await host();
+		const result = await h.call("todo", { todos: [{ content: "Read data", status: "in_progress" }] });
+		expect(result.details).toEqual({ v: 1, todos: [{ content: "Read data", status: "in_progress" }] });
+		await h.call("todo", { todos: [{ content: "Read data", status: "completed" }] });
+		const status = await h.call("workbench_status", {});
+		expect(status.details).toMatchObject({
+			v: 1,
+			todos: [{ content: "Read data", status: "completed" }],
+			memory: [],
+		});
+		expect(h.entries.filter((entry) => entry.customType === "pi-core.workbench")).toHaveLength(2);
 	});
 });
 
-describe("formatTodoList", () => {
-	test("编号 + 状态标记文本", () => {
-		assert.equal(
-			formatTodoList([
-				{ content: "重构", status: "in_progress" },
-				{ content: "测试", status: "completed" },
-			]),
-			"1. [in_progress] 重构\n2. [completed] 测试",
-		);
+describe("memory_save target workbench (the former workbench_memory_save)", () => {
+	it("adds a session note next to the task list without touching long-term memory", async () => {
+		const h = await host();
+		await h.call("todo", { todos: [{ content: "Plan", status: "pending" }] });
+		const saved = await h.call("memory_save", { target: "workbench", name: "Batch", body: "Use batch B2" });
+		expect(saved.details).toMatchObject({
+			v: 1,
+			target: "workbench",
+			memory: { title: "Batch", body: "Use batch B2" },
+		});
+		const status = await h.call("workbench_status", {});
+		expect(status.details.todos).toHaveLength(1);
+		expect(status.details.memory.map((note) => note.title)).toEqual(["Batch"]);
+		expect(h.changes).toEqual([]);
+		await expect(
+			h.call("memory_save", { target: "workbench", action: "forget", file: "x.md" }),
+		).rejects.toThrow("only supports");
 	});
 });
 
-describe("makeTodoTool execute", () => {
-	test("content 为文本清单、details 为规整后的 todos", async () => {
-		const tool = makeTodoTool();
-		const result = await tool.execute(
-			"c1",
+describe("ask_user through ctx.ui", () => {
+	it("asks single, multi and text questions and marks the recommendation", async () => {
+		const h = await host();
+		const select = vi
+			.fn()
+			.mockResolvedValueOnce("GB/T 7714 (recommended)")
+			.mockResolvedValueOnce("CSV")
+			.mockResolvedValueOnce("Done");
+		const input = vi.fn().mockResolvedValue("Lab A");
+		const ctx = { ...h.ctx, hasUI: true, ui: { select, input } };
+		const result = await h.call(
+			"ask_user",
 			{
-				todos: [
-					{ content: "重构", status: "in_progress" },
-					{ content: "测试", status: "pending" },
+				questions: [
+					{
+						id: "style",
+						prompt: "Citation style?",
+						options: [
+							{ value: "gbt", label: "GB/T 7714" },
+							{ value: "apa", label: "APA" },
+						],
+						recommended: "gbt",
+					},
+					{
+						id: "formats",
+						prompt: "Formats?",
+						type: "multi",
+						options: [
+							{ value: "csv", label: "CSV" },
+							{ value: "xlsx", label: "Excel" },
+						],
+					},
+					{ id: "lab", prompt: "Which lab?", type: "text" },
 				],
 			},
-			undefined,
-			undefined,
-			undefined,
+			ctx,
 		);
-		assert.deepEqual(result.details, {
-			todos: [
-				{ content: "重构", status: "in_progress" },
-				{ content: "测试", status: "pending" },
-			],
+		expect(select.mock.calls[0][1]).toEqual(["GB/T 7714 (recommended)", "APA"]);
+		expect(result.details).toEqual({
+			v: 1,
+			cancelled: false,
+			answers: {
+				style: { values: ["gbt"], labels: ["GB/T 7714 (recommended)"] },
+				formats: { values: ["csv"], labels: ["CSV"] },
+				lab: { values: ["Lab A"], labels: ["Lab A"] },
+			},
 		});
-		assert.equal(result.content[0].type, "text");
-		assert.equal(result.content[0].text, "Current task list:\n1. [in_progress] 重构\n2. [pending] 测试");
 	});
 
-	test("空数组：content 提示已清空、details 空列表", async () => {
-		const tool = makeTodoTool();
-		const result = await tool.execute("c1", { todos: [] }, undefined, undefined, undefined);
-		assert.equal(result.content[0].type, "text");
-		assert.equal(result.content[0].text, "Todo list cleared (empty).");
-		assert.deepEqual(result.details, { todos: [] });
+	it("dismissing a question cancels; without a UI nothing is asked", async () => {
+		const h = await host();
+		const params = { questions: [{ id: "q", prompt: "?", options: [{ value: "a" }] }] };
+		const dismissed = await h.call("ask_user", params, { ...h.ctx, ui: { select: async () => undefined } });
+		expect(dismissed.details).toMatchObject({ cancelled: true });
+		const headless = await h.call("ask_user", params, { ...h.ctx, hasUI: false });
+		expect(headless.details).toMatchObject({ cancelled: true, reason: "no-ui" });
+	});
+
+	it("keeps the definition small (about 500-600 tokens)", async () => {
+		const h = await host();
+		const tool = h.tools.get("ask_user");
+		const chars = JSON.stringify({
+			name: tool.name,
+			description: tool.description,
+			parameters: tool.parameters,
+		}).length;
+		expect(chars / 4).toBeLessThan(650);
 	});
 });
 
-describe("set_status", () => {
-	const run = (params) => makeStatusTool().execute("id", params, undefined, undefined, undefined);
-
-	test('accepts kind "progress" as an alias of "update"', async () => {
-		assert.equal((await run({ text: "检索文献", kind: "progress" })).details.kind, "update");
-		assert.equal((await run({ text: "检索文献", kind: "summary" })).details.kind, "summary");
-		assert.equal("kind" in (await run({ text: "检索文献" })).details, false);
-	});
-
-	test("asks for the user's language and localizes the host result", async (t) => {
-		const savedLanguage = process.env.DRONE_REPLY_LANGUAGE;
-		t.after(() => {
-			if (savedLanguage === undefined) delete process.env.DRONE_REPLY_LANGUAGE;
-			else process.env.DRONE_REPLY_LANGUAGE = savedLanguage;
-		});
-		delete process.env.DRONE_REPLY_LANGUAGE;
-		const schema = JSON.stringify(makeStatusTool().parameters);
-		assert.ok(schema.includes("user's language"));
-		assert.equal((await run({ text: "Searching" })).content[0].text, "Status updated: Searching");
-		process.env.DRONE_REPLY_LANGUAGE = "zh";
-		assert.equal((await run({ text: "正在检索  文献" })).content[0].text, "状态已更新：正在检索 文献");
-	});
-});
-
-describe("public summary → tools → next summary timeline", () => {
-	test("preserves the public summary kind in the real status tool result", async () => {
-		const tool = makeStatusTool();
-		const result = await tool.execute("s", {
-			text: "Evidence gap remains",
-			kind: "summary",
-			detail: "The queried source did not resolve the parameter version.",
-		});
-		assert.equal(result.details.kind, "summary");
+describe("memory index in the system prompt", () => {
+	it("the read-only entry adds the project and global index in trusted projects only", async () => {
+		const h = await host();
+		await h.call("memory_save", { type: "feedback", name: "Tables", body: "Prefer tables" });
+		await h.call("memory_save", { type: "user", name: "Role", body: "PI", layer: "global" });
+		const [handler] = h.handlers.get("before_agent_start");
+		const out = await handler({ systemPrompt: "base" }, h.ctx);
+		expect(out.systemPrompt).toContain("Project memory");
+		expect(out.systemPrompt).toContain("[Tables](feedback_tables.md)");
+		expect(out.systemPrompt).toContain("[Role](user_role.md)");
+		expect(
+			await handler({ systemPrompt: "base" }, { ...h.ctx, isProjectTrusted: () => false }),
+		).toBeUndefined();
 	});
 });

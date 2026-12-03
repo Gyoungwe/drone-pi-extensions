@@ -9,7 +9,6 @@ export interface HandoffState {
 	automaticTurn: boolean;
 	continuationToken: string | null;
 	continuationPending: boolean;
-	pendingAsk: string | null;
 }
 
 type Attachment = { context?: ExtensionContext; prepared: boolean };
@@ -59,7 +58,7 @@ function continueTask(
 		if (!taskId || !isCurrent() || !journal.authorization()) return;
 		let idle: boolean;
 		try {
-			idle = ports.inlineHandoff || (await ports.idle(ctx));
+			idle = await ports.idle(ctx);
 		} catch {
 			cancel();
 			return;
@@ -95,7 +94,6 @@ function continueTask(
 			);
 		}
 	};
-	if (ports.inlineHandoff) return handoff().catch(cancel);
 	state.timer = setTimeout(() => void handoff().catch(cancel), 0);
 }
 
@@ -106,7 +104,6 @@ export function createHandoff(scope: HandoffPorts) {
 		automaticTurn: false,
 		continuationToken: null,
 		continuationPending: false,
-		pendingAsk: null,
 	};
 	const cancel = () => {
 		state.generation++;
@@ -114,7 +111,6 @@ export function createHandoff(scope: HandoffPorts) {
 		state.automaticTurn = false;
 		state.continuationToken = null;
 		state.continuationPending = false;
-		state.pendingAsk = null;
 	};
 	return {
 		state,

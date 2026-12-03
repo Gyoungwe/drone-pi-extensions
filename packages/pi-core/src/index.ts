@@ -1,164 +1,44 @@
-import type { DroneHostPort } from "@gyoungwe/plugin-api";
-import type { AskQuestion, AskRequest, AskResponse } from "./contracts";
-import { registerDroneCommands } from "./drone-commands";
-import { registerNativeTaskReadback } from "./native-task-readback";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { registerCoreCommands } from "./commands.js";
+import { memoryDirs } from "./memory/locations.js";
+import { migrateLegacyMemory } from "./memory/migrate.js";
+import { makeMemorySaveTool } from "./memory/tool.js";
+import { readCoreSettings } from "./settings.js";
+import { useLanguageSettings } from "./task-runtime/host-language.js";
 import { createTaskApplication } from "./task-runtime/owner.js";
-import { type AskUserToolDeps, makeAskUserTool } from "./tools/ask-user";
-import { makeDeliverFilesTool } from "./tools/deliver-files";
-import { makeMemorySaveTool } from "./tools/memory-save";
-import { makeStatusTool } from "./tools/status";
-import { makeTodoTool } from "./tools/todo";
-import { registerPiWorkbench } from "./workbench";
+import { makeTodoTool } from "./tools/todo.js";
 
-/** The deliberately small host seam used by pi-core. */
-export type PiCoreHostPort = Pick<DroneHostPort, "host" | "capabilities" | "requestAuthorization">;
-
-export interface PiCoreContext {
-	readonly cwd?: string;
-	readonly hasUI?: boolean;
-	readonly sessionManager?: { getSessionId(): string };
-	readonly signal?: AbortSignal;
-	readonly ui?: {
-		select?: (
-			title: string,
-			options: string[],
-			settings?: { signal?: AbortSignal },
-		) => Promise<string | undefined>;
-		input?: (
-			title: string,
-			placeholder?: string,
-			settings?: { signal?: AbortSignal },
-		) => Promise<string | undefined>;
-	};
-}
-
-export interface PiCoreRegistrationOptions {
-	/** Desktop injects its existing ask gate through this callback. */
-	ask?: AskUserToolDeps["ask"];
-	/** Optional host contract for capability checks and task authorization. */
-	host?: PiCoreHostPort;
-}
-
-function summarizeQuestion(question: AskQuestion): string {
-	const options = question.options.map((option) => option.label).join(" / ");
-	return options ? `${question.prompt}\n${options}` : question.prompt;
-}
-
-/** Native Pi fallback for the structured ask_user tool. */
-async function askWithNativeUi(
-	request: Omit<AskRequest, "id" | "sessionId">,
-	signal: AbortSignal | undefined,
-	ctx: PiCoreContext | undefined,
-): Promise<AskResponse> {
-	if (!ctx?.ui?.select && !ctx?.ui?.input) return { kind: "cancel" };
-	const answers: Record<string, { values: string[] }> = {};
-	for (const question of request.questions) {
-		if (signal?.aborted) return { kind: "cancel" };
-		if (question.type === "text") {
-			const value = await ctx.ui?.input?.(question.prompt, "Type your answer", { signal });
-			if (value?.trim()) answers[question.id] = { values: [value.trim()] };
-			continue;
-		}
-		const selected = await ctx.ui?.select?.(
-			`${question.label || question.id}\n\n${summarizeQuestion(question)}`,
-			question.options.map((option) => option.label),
-			{ signal },
-		);
-		if (selected) {
-			const option = question.options.find((candidate) => candidate.label === selected);
-			if (option) answers[question.id] = { values: [option.value] };
-		}
-	}
-	return { kind: "answer", mode: "submit", answers };
+/** Copy 0.x memory (`.pi/memory`, `<agentDir>/memory/global`) once; the old directories stay. */
+function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const globalDir = readCoreSettings(pi.getSettings()).globalMemoryDir;
+	const global = memoryDirs({ layer: "global", globalDir });
+	migrateLegacyMemory(global.legacy, global.dir);
+	if (!ctx.isProjectTrusted()) return;
+	const project = memoryDirs({ layer: "project", projectPath: ctx.cwd });
+	migrateLegacyMemory(project.legacy, project.dir);
 }
 
 /**
- * Register the portable core tools and task runtime on a Pi extension host.
- * Existing Desktop hosts can pass `ask`; native Pi hosts use `ctx.ui`.
+ * Full entry (`dist/index.mjs`): everything that writes — the task runtime (task_plan, task_wait,
+ * task_status, …), `todo`, `memory_save` and the `/pi-core-*` commands. The read-only tools live
+ * in `dist/index.readonly.mjs`; load both (Pi does by default).
  */
-export function registerPiCore(pi: any, options: PiCoreRegistrationOptions = {}) {
-	if (options.host) {
-		const capabilities = options.host.capabilities();
-		if (!capabilities.capabilities.includes("requestAuthorization"))
-			throw new Error("pi-core host must provide requestAuthorization");
-	}
-	let activeContext: PiCoreContext | undefined;
-	const rememberContext = (_event: unknown, context: PiCoreContext) => {
-		activeContext = context;
-	};
-	pi.on?.("session_start", rememberContext);
-	pi.on?.("session_tree", rememberContext);
-	pi.on?.("session_shutdown", () => {
-		activeContext = undefined;
+export default function piCore(pi: ExtensionAPI) {
+	useLanguageSettings(() => pi.getSettings());
+	// Settings are read when used: Pi does not allow action methods while the extension loads.
+	createTaskApplication([], {
+		localReadCheck: () => readCoreSettings(pi.getSettings()).taskWorkbench,
+	}).attach(pi);
+	registerCoreCommands(pi);
+	pi.registerTool(makeTodoTool(pi));
+	pi.registerTool(makeMemorySaveTool(pi));
+	pi.on("session_start", (_event, ctx) => {
+		migrateMemory(pi, ctx);
+		const { legacy } = readCoreSettings(pi.getSettings());
+		if (legacy.length && ctx.hasUI)
+			ctx.ui.notify(
+				`pi-core: rename ${legacy.join(", ")} to the PI_CORE_* names (old names go away in pi-core 2.0).`,
+				"warning",
+			);
 	});
-
-	const taskOwner = createTaskApplication();
-	const journal = taskOwner.attach(pi);
-	if (options.host?.host !== "drone-desktop" && process.env.DRONE_TASK_WORKBENCH !== "off")
-		registerNativeTaskReadback(pi, journal, () => activeContext);
-	registerDroneCommands(pi, {
-		hostKind: options.host?.host === "drone-desktop" ? "drone-desktop" : "native-pi",
-	});
-	const ask =
-		options.ask ||
-		((request, signal, context) =>
-			askWithNativeUi(request, signal, (context as PiCoreContext | undefined) || activeContext));
-	pi.registerTool(makeAskUserTool({ ask }));
-	pi.registerTool(makeStatusTool());
-	pi.registerTool(makeTodoTool());
-	pi.registerTool(makeDeliverFilesTool());
-	pi.registerTool(makeMemorySaveTool() as any);
-	registerPiWorkbench(pi);
-	return {
-		host: options.host,
-		tools: ["ask_user", "set_status", "todo", "deliver_files", "memory_save"],
-	};
 }
-
-export type {
-	AskAnswer,
-	AskDecision,
-	AskDecisionProposal,
-	AskOption,
-	AskQuestion,
-	AskQuestionType,
-	AskRecommendation,
-	AskRecommendationConfidence,
-	AskRequest,
-	AskRequestKind,
-	AskResponse,
-	TodoItem,
-	TodoStatus,
-} from "./contracts";
-export {
-	askDecisionHash,
-	MAX_DELIVERED_FILES,
-	TODO_TOOL_NAME,
-} from "./contracts";
-export {
-	buildDoctorReport,
-	buildExampleReport,
-	DRONE_COMMAND_SCHEMA_VERSION,
-	PI_CORE_PACKAGE_VERSION,
-	PI_HOST_RANGE,
-	parseExampleArgs,
-	registerDroneCommands,
-} from "./drone-commands";
-export { forgetMemory, memoryIndexPrompt, writeMemory } from "./memory";
-export { makeAskUserTool } from "./tools/ask-user";
-export { deliverFilesParams, makeDeliverFilesTool } from "./tools/deliver-files";
-export { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./tools/memory-save";
-export { makeStatusTool } from "./tools/status";
-export { formatTodoList, makeTodoTool, normalizeTodos } from "./tools/todo";
-export {
-	emptyWorkbenchSnapshot,
-	type PiToolRegistrar,
-	registerPiWorkbench,
-	type TaskState,
-	type WorkbenchMemory,
-	type WorkbenchSnapshot,
-	WorkbenchStore,
-	type WorkbenchTask,
-} from "./workbench";
-
-export default registerPiCore;

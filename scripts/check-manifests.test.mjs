@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { CAPABILITIES, validatePackageManifest } from "./check-manifests.mjs";
+import { manifestPackageRoot } from "./fixtures/manifest-package-root.mjs";
 import { credentialFailures } from "./manifest-credentials.mjs";
 
-const packageRoot = fileURLToPath(new URL("../packages/pi-core/", import.meta.url));
+const packageRoot = manifestPackageRoot();
 const packageJson = {
 	name: "@example/plugin",
 	version: "1.2.3",
@@ -177,7 +177,6 @@ for (const [name, changes, expected] of cases) {
 }
 
 test("allows a UI-only package to omit tools", () => {
-	const uiRoot = fileURLToPath(new URL("../packages/pi-core/", import.meta.url));
 	const manifest = {
 		...valid,
 		entrypoints: { ui: "./ui/plugin.json" },
@@ -185,7 +184,7 @@ test("allows a UI-only package to omit tools", () => {
 		tools: undefined,
 	};
 	const pkg = { ...packageJson, version: "1.2.3", files: ["ui", "plugin.manifest.json"] };
-	assert.equal(errors(manifest, pkg, uiRoot), "");
+	assert.equal(errors(manifest, pkg), "");
 });
 
 test("rejects contradictory external write declarations", () => {

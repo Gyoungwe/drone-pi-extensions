@@ -12,7 +12,7 @@ const assistant = {
 };
 const a = { role: "toolResult", toolCallId: "a", content: [] },
 	b = { role: "toolResult", toolCallId: "b", content: [] };
-const status = { role: "custom", customType: "drone-task-status", content: "observed" };
+const status = { role: "custom", customType: "pi-core.task-status", content: "observed" };
 it.each([
 	[assistant, status, a, b],
 	[assistant, a, status, b],
@@ -27,6 +27,10 @@ it.each([
 	expect(out[2]).toBe(b);
 	expect(input).toEqual(original);
 	expect(repair(out)).toEqual(out);
+});
+it("repairs a 0.x status card the same way", () => {
+	const legacy = { ...status, customType: "drone-task-status" };
+	expect(repair([assistant, legacy, a, b])).toEqual([assistant, a, b, legacy]);
 });
 it.each([
 	[assistant, status, a],

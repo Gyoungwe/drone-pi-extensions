@@ -1,7 +1,7 @@
 {
 	"name": "@gyoungwe/pi-core",
-	"version": "0.3.1",
-	"description": "Portable task, authorization, status, delivery and memory tools for native Pi",
+	"version": "1.0.0",
+	"description": "Task authorization and progress, structured questions, the task list and two-layer long-term memory as a pure Pi extension",
 	"keywords": [
 		"pi-package"
 	],
@@ -15,65 +15,43 @@
 		"directory": "packages/pi-core"
 	},
 	"type": "module",
-	"main": "./dist/index.mjs",
+	"main": "./dist/lib.mjs",
+	"types": "./src/lib.ts",
 	"files": [
+		"src",
 		"dist",
-		"package.json",
-		"plugin.manifest.json",
-		"README.md",
 		"build-manifest.json",
-		"ui/plugin.json",
-		"ui/bundle.js",
-		"ui/build-manifest.json"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
 		]
 	},
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.mjs",
-			"default": "./dist/index.mjs"
-		},
-		"./host": {
-			"types": "./dist/host.d.ts",
-			"import": "./dist/host.mjs",
-			"default": "./dist/host.mjs"
-		},
-		"./tools/*": {
-			"types": "./dist/tools/*.d.ts",
-			"import": "./dist/tools/*.mjs",
-			"default": "./dist/tools/*.mjs"
-		},
-		"./memory": {
-			"types": "./dist/memory.d.ts",
-			"import": "./dist/memory.mjs",
-			"default": "./dist/memory.mjs"
+			"types": "./src/lib.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
 		}
 	},
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
-		"typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
-		"test": "npm run build && node --test test/*.test.mjs && vitest run",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run",
 		"smoke": "node scripts/smoke.mjs",
-		"check": "npm run typecheck && npm run build:check && npm run smoke && npm test"
+		"check": "npm run typecheck && npm run build:check && npm run build && npm test && npm run smoke"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},
-	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz",
-		"typebox": "1.3.7"
-	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"devDependencies": {
 		"esbuild": "^0.25.12",
+		"pdfjs-dist": "6.3.289",
+		"typebox": "1.3.7",
 		"typescript": "^5.9.0"
-	},
-	"types": "./dist/index.d.ts"
+	}
 }

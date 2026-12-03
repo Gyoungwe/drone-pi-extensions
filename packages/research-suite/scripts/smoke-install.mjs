@@ -103,7 +103,8 @@ try {
 	const names = loaded.extensions.flatMap((extension) => [...extension.tools.keys()]);
 	for (const name of [
 		"task_plan",
-		"workbench_plan",
+		"todo",
+		"workbench_status",
 		"knowledge_status",
 		"research_search_sources",
 		"research_loop",

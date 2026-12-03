@@ -1,28 +1,21 @@
-import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { formatTodoList, TODO_TOOL_NAME, type TodoItem } from "../contracts";
+import { formatTodoList, readWorkbench, type TodoItem, WORKBENCH_ENTRY } from "../workbench.js";
+import { toolMeta } from "./shared.js";
 
-export { formatTodoList } from "../contracts";
-
-/** 单次调用最多任务数（全量替换协议，防滥用） */
+export const TODO_TOOL_NAME = "todo";
+/** Items per call (the whole list is replaced each time). */
 const MAX_TODOS = 50;
 
-/**
- * 规整 todo 输入：去空 content；同时最多保留一个 in_progress（保留第一个、其余降 pending）；
- * 超出上限截断。返回规范后的列表。
- */
-export function normalizeTodos(raw: TodoItem[]): TodoItem[] {
+/** Drop empty items, keep at most one `in_progress` (the first), cap the length. */
+export function normalizeTodos(raw: readonly TodoItem[]): TodoItem[] {
 	const out: TodoItem[] = [];
 	let inProgressSeen = false;
 	for (const item of raw) {
 		const content = item.content.trim();
-		if (!content) continue;
-		if (out.length >= MAX_TODOS) break;
-		let status = item.status;
-		if (status === "in_progress") {
-			if (inProgressSeen) status = "pending";
-			else inProgressSeen = true;
-		}
+		if (!content || out.length >= MAX_TODOS) continue;
+		const status = item.status === "in_progress" && inProgressSeen ? "pending" : item.status;
+		if (status === "in_progress") inProgressSeen = true;
 		out.push({ content, status });
 	}
 	return out;
@@ -34,40 +27,31 @@ const todoParams = Type.Object({
 			content: Type.String({ minLength: 1, description: "Task description" }),
 			status: Type.Union([Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed")]),
 		}),
-		{
-			maxItems: MAX_TODOS,
-			description: "The FULL updated task list (this call replaces the previous list entirely)",
-		},
+		{ maxItems: MAX_TODOS, description: "The FULL updated task list (replaces the previous list)" },
 	),
 });
 
 /**
- * 内置 todo 工具：维护复杂多步任务的任务清单（全量替换协议，Claude Code TodoWrite 同款）。
- * 不做 todo_read：模型可见的 content 即当前清单（tool result 回显在上下文里），
- * compaction 后由 todo-reminder 扩展自动重新注入。
+ * The task list of complex multi-step work, kept as the session Workbench's tasks (it replaced
+ * 0.x `workbench_plan`/`workbench_todo`). Full-replace protocol: the latest list is in the result.
  */
-export function makeTodoTool(): ToolDefinition<typeof todoParams> {
+export function makeTodoTool(pi: Pick<ExtensionAPI, "appendEntry">): ToolDefinition<typeof todoParams> {
 	return {
 		name: TODO_TOOL_NAME,
 		label: "Todo",
 		description:
-			"Maintain a task list for complex multi-step work (long refactors, multi-file features, multi-step investigations). Call with the FULL updated list on every change — the list fully replaces the previous one (there is no read tool; the latest list is always visible in this result). Keep at most ONE item in_progress at a time, mark items completed as soon as they are done, and pass an empty list when the whole task is finished.",
+			"Maintain the task list for complex multi-step work. Call with the FULL updated list on every change; it replaces the previous list. Keep at most ONE item in_progress, mark items completed as soon as they are done, and pass an empty list when the whole task is finished.",
 		promptSnippet: "todo({todos})",
 		parameters: todoParams,
-		execute: async (
-			_toolCallId,
-			params,
-			_signal,
-			_onUpdate,
-			_ctx,
-		): Promise<AgentToolResult<{ todos: TodoItem[] }>> => {
+		...toolMeta(false),
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const todos = normalizeTodos(params.todos);
-			const content =
-				todos.length === 0 ? "Todo list cleared (empty)." : `Current task list:\n${formatTodoList(todos)}`;
-			return {
-				content: [{ type: "text", text: content }],
-				details: { todos },
-			};
+			const current = readWorkbench(ctx.sessionManager.getBranch());
+			pi.appendEntry(WORKBENCH_ENTRY, { ...current, todos, updatedAt: new Date().toISOString() });
+			const text = todos.length
+				? `Current task list:\n${formatTodoList(todos)}`
+				: "Todo list cleared (empty).";
+			return { content: [{ type: "text", text }], details: { v: 1 as const, todos } };
 		},
 	};
 }

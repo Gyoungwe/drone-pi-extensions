@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { manifestPackageRoot } from "./fixtures/manifest-package-root.mjs";
 import { credentialFailures, networkPolicyFailures } from "./manifest-credentials.mjs";
 
-const packageRoot = fileURLToPath(new URL("../packages/pi-core/", import.meta.url));
+const packageRoot = manifestPackageRoot();
 const packageJson = {
 	name: "@example/plugin",
 	version: "1.2.3",

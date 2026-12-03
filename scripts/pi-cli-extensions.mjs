@@ -60,6 +60,7 @@ const probes = [
 		arguments: {},
 		expect: /"v":1,"scope":\{"kind":"session"/,
 	},
+	{ pkg: "pi-core", name: "workbench_status", arguments: {}, expect: /"v": 1, "todos": \[\]/ },
 ];
 
 /** Names of every read-only tool the unpacked packages register, via Pi's resource loader. */
@@ -83,6 +84,7 @@ const readOnlySessions = [
 	{ pkg: "pi-inquiry", read: "inquiry_read", args: { action: "status" }, write: "inquiry_bind" },
 	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
 	{ pkg: "pi-knowledge", read: "knowledge_status", args: {}, write: "research_update_topic" },
+	{ pkg: "pi-core", read: "workbench_status", args: {}, write: "todo" },
 ];
 async function readOnlySessionRun({ env, project, probe }) {
 	const file = join(env.PI_CODING_AGENT_DIR, "settings.json");
@@ -97,7 +99,7 @@ async function readOnlySessionRun({ env, project, probe }) {
 	await writeFile(file, JSON.stringify(settings, null, 2));
 	const calls = readOnlySessions.flatMap(({ read, args, write }) => [
 		{ name: read, arguments: args },
-		{ name: write, arguments: { acknowledgeExistingData: false } },
+		{ name: write, arguments: {} },
 	]);
 	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const result = await run(pi, args, {

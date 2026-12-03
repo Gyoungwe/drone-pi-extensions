@@ -1,12 +1,12 @@
-import type { PluginSessionRecordReadResult } from "@gyoungwe/plugin-api/runtime";
 import type { createEvidenceRecovery } from "./evidence.js";
 import { hostLanguage } from "./host-language.js";
+import type { TaskStorage as StoredTaskStorage } from "./task-types.js";
 import type { createTaskWorkbench } from "./workbench.js";
 import { type TaskEntry, WORKBENCH_ENTRY } from "./workbench-state.js";
 
 export const TASK_SESSION_ENTRY = "drone-task-session-v1";
 const EVIDENCE_ENTRY = "drone-task-evidence-v1";
-export type TaskStorage = Pick<PluginSessionRecordReadResult, "mode" | "state">;
+export type TaskStorage = StoredTaskStorage;
 export type TaskStorageRead = TaskStorage & { code: string | null; entries: readonly TaskEntry[] };
 type StorageStatus = TaskStorage | { mode?: undefined; state: "needs-reopen" };
 type Journal = ReturnType<typeof createTaskWorkbench>;

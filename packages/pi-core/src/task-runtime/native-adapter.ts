@@ -4,7 +4,9 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveWriteRoots } from "./consent.js";
 import { contextUi } from "./context-ui.js";
+import { authorizeTaskRead, readKnowledgeBinding, TOPICS } from "./host-topics.js";
 import { readNativeSessionStorage } from "./native-storage.js";
+import { TASK_STATUS_MESSAGE } from "./task-types.js";
 import {
 	registerWorkbenchAdapter,
 	type WorkbenchAdapterOptions,
@@ -12,45 +14,8 @@ import {
 } from "./workbench-adapter.js";
 import { inspectTaskFile } from "./workbench-files.js";
 
-const AUTO_CONTINUE = "drone-task-autocontinue";
-export type NativeTaskHost = ExtensionAPI & { drone?: Pick<WorkbenchPorts, "readKnowledgeBinding"> };
-
-async function authorizeRead(
-	pi: NativeTaskHost,
-	ctx: ExtensionContext | undefined,
-	cwd: string,
-	path: string,
-) {
-	if (!ctx || !pi.events?.emit)
-		throw new Error("Current read-permission adapter unavailable; refusing recovery read.");
-	const signal = ctx.signal;
-	signal?.throwIfAborted();
-	let handled = false;
-	const allowed = await new Promise<boolean>((resolveResult, reject) => {
-		const stop = () => signal?.removeEventListener("abort", abort);
-		const respond = (allowed: boolean) => {
-			stop();
-			resolveResult(allowed);
-		};
-		const abort = () => {
-			stop();
-			reject(signal?.reason);
-		};
-		signal?.addEventListener("abort", abort, { once: true });
-		pi.events.emit("drone:task-read-check", {
-			cwd,
-			path: resolve(cwd, path),
-			sessionId: ctx.sessionManager.getSessionId(),
-			resolve: respond,
-			claim: () => {
-				handled = true;
-			},
-		});
-		if (!handled) respond(false);
-	});
-	signal?.throwIfAborted();
-	if (!allowed) throw new Error("Current permission policy denied this read.");
-}
+const AUTO_CONTINUE = "pi-core.task-continue";
+export type NativeTaskHost = ExtensionAPI;
 
 const inspect: WorkbenchPorts["inspect"] = async (
 	_ctx,
@@ -104,9 +69,9 @@ function sessionCapabilities(ctx: ExtensionContext) {
 	return data?.capabilities || [];
 }
 
-function nativePorts(pi: NativeTaskHost): WorkbenchPorts {
+function nativePorts(pi: NativeTaskHost, localReadCheck: () => boolean): WorkbenchPorts {
 	return {
-		readKnowledgeBinding: () => pi?.drone?.readKnowledgeBinding?.() || null,
+		readKnowledgeBinding: () => readKnowledgeBinding(pi.events),
 		onHostEvent: (name, handler) => pi.events?.on?.(name, handler),
 		readOnlyHint: (name) => pi.getAllTools().find((tool) => tool.name === name)?.annotations?.readOnlyHint,
 		storage: (ctx) => readNativeSessionStorage((ctx as ExtensionContext).sessionManager),
@@ -124,10 +89,11 @@ function nativePorts(pi: NativeTaskHost): WorkbenchPorts {
 		post: (_ctx, { content, command, view, storage }) =>
 			pi.sendMessage(
 				{
-					customType: "drone-task-status",
+					customType: TASK_STATUS_MESSAGE,
 					display: true,
 					content,
 					details: {
+						v: 1,
 						operational: true,
 						reportId: randomUUID(),
 						command,
@@ -142,7 +108,7 @@ function nativePorts(pi: NativeTaskHost): WorkbenchPorts {
 		capabilities: sessionCapabilities,
 		continueTask: (_ctx, { taskId, prompt, nonce }) => {
 			pi.sendMessage(
-				{ customType: AUTO_CONTINUE, display: false, details: { taskId, nonce }, content: prompt },
+				{ customType: AUTO_CONTINUE, display: false, details: { v: 1, taskId, nonce }, content: prompt },
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
 			return nonce;
@@ -153,14 +119,26 @@ function nativePorts(pi: NativeTaskHost): WorkbenchPorts {
 				: undefined,
 		// Without deliverAs, Pi drops a user message sent while a run is starting.
 		sendUserMessage: (_ctx, text, options) => pi.sendUserMessage(text, { ...options, deliverAs: "followUp" }),
-		decision: (record) => pi.events?.emit?.("drone:decision-record/v1", record),
+		decision: (record) => pi.events.emit(TOPICS.decision, { v: 1, record }),
+		authorized: (ctx, authorization) =>
+			pi.events.emit(TOPICS.authorized, {
+				v: 1,
+				sessionId: ctx?.sessionManager.getSessionId() ?? null,
+				cwd: ctx?.cwd ?? null,
+				authorization,
+			}),
 		writeRoots: resolveWriteRoots,
-		authorizeRead: (ctx, cwd, path) => authorizeRead(pi, ctx, cwd, path),
+		authorizeRead: (ctx, cwd, path, journal) =>
+			authorizeTaskRead(pi.events, journal, ctx, { cwd, path, localCheck: localReadCheck() }),
 		inspect,
 		evidenceFiles: { inspect: inspectTaskFile, readText: (path) => readFile(path, "utf8") },
 	};
 }
 
-export function registerWorkbench(pi: NativeTaskHost, options: WorkbenchAdapterOptions) {
-	return registerWorkbenchAdapter(pi, nativePorts(pi), options);
+/** `localReadCheck: false` (setting `pi-core.taskWorkbench: "off"`) refuses unanswered read checks. */
+export function registerWorkbench(
+	pi: NativeTaskHost,
+	options: WorkbenchAdapterOptions & { localReadCheck?: () => boolean },
+) {
+	return registerWorkbenchAdapter(pi, nativePorts(pi, options.localReadCheck ?? (() => true)), options);
 }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, parse, relative, resolve } from "node:path";
-import type { TaskPlanMilestone } from "@gyoungwe/plugin-api/tasks";
+import type { TaskPlanMilestone } from "./task-types.js";
 
 interface TaskContract {
 	id: string;
@@ -26,6 +26,8 @@ export interface ConsentTask extends TaskContract {
 }
 
 const MAX_AUTO_RESUMES = 19;
+/** Lifetime tool-call budget one task authorization covers. */
+export const TASK_TOTAL_CALLS = 192;
 function contractHash(task: TaskContract) {
 	const contract: unknown[] = [
 		task.id,

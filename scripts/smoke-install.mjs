@@ -87,21 +87,16 @@ try {
 	);
 
 	const installedUis = await Promise.all(
-		// pi-knowledge 1.0 ships no UI; Drone draws its knowledge views from pi-knowledge:read.
-		["pi-core", "pi-research"].map(async (name) =>
+		// pi-core and pi-knowledge 1.0 ship no UI; Drone draws their views from their pi.events topics.
+		["pi-research"].map(async (name) =>
 			JSON.parse(
 				await readFile(join(installRoot, "node_modules", "@gyoungwe", name, "ui/plugin.json"), "utf8"),
 			),
 		),
 	);
-	const [coreUi] = installedUis;
 	assert.deepEqual(
 		installedUis.map((ui) => ui.name),
-		["drone-task-ui", "drone-research-ui"],
-	);
-	assert.deepEqual(
-		coreUi.contributions.filter((entry) => entry.region === "panel.tab").map((entry) => entry.id),
-		["tasks", "workbench", "research-status"],
+		["drone-research-ui"],
 	);
 	const contributionIds = installedUis.flatMap((ui) => ui.contributions.map((entry) => entry.id));
 	assert.equal(
@@ -140,15 +135,8 @@ try {
 		"task_wait",
 		"task_reconcile",
 		"task_evidence_restore",
-		"ask_user",
-		"set_status",
 		"todo",
-		"deliver_files",
 		"memory_save",
-		"workbench_plan",
-		"workbench_status",
-		"workbench_todo",
-		"workbench_memory_save",
 	]);
 	const piAnalysis = await discoverInstalled("pi-analysis", [
 		"analysis_list_adapters",
@@ -185,7 +173,8 @@ try {
 	await suiteLoader.reload();
 	const suiteLoaded = suiteLoader.getExtensions();
 	assert.deepEqual(suiteLoaded.errors, [], JSON.stringify(suiteLoaded.errors));
-	assert.equal(suiteLoaded.extensions.length, 4);
+	// pi-core and pi-knowledge ship a full and a read-only entry each (1.0).
+	assert.equal(suiteLoaded.extensions.length, 5);
 	const suiteCore = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-core/dist/index.mjs"),
 	);

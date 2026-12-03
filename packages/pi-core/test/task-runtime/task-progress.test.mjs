@@ -30,7 +30,11 @@ function fixture(approved = true, kind = "file") {
 		prepareRemaining: prepare,
 		send,
 	});
-	const ctx = { cwd: "/fixture", isIdle: () => true, ui: { select: vi.fn(), input: vi.fn() } };
+	const ctx = {
+		cwd: "/fixture",
+		isIdle: () => true,
+		ui: { select: vi.fn(), input: vi.fn(), confirm: vi.fn() },
+	};
 	const input = () => ({ taskId: j.snapshot().id, revision: j.view().revision, action: "progress" });
 	return { j, run, ctx, input, next, checkBinding };
 }
@@ -81,10 +85,11 @@ it("read-only check never launches execution", async () => {
 });
 it("unapproved task uses exact native authorization rather than generic proceed", async () => {
 	const f = fixture(false);
-	f.ctx.ui.select.mockResolvedValue("同意本次请求");
+	f.ctx.ui.confirm.mockResolvedValue(true);
 	await f.run(f.input(), f.ctx);
 	expect(f.j.authorization()).toBeTruthy();
-	expect(f.ctx.ui.select).toHaveBeenCalledOnce();
+	expect(f.ctx.ui.confirm).toHaveBeenCalledOnce();
+	expect(f.ctx.ui.select).not.toHaveBeenCalled();
 	expect(f.next).toHaveBeenCalledOnce();
 });
 it("stale revision after the popup is rejected", async () => {

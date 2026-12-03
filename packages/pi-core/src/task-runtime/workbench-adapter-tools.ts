@@ -1,5 +1,6 @@
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { acceptanceSchema, openAcceptanceSchema } from "./acceptance.js";
+import { toolMeta } from "../tools/shared.js";
+import { acceptanceSchema } from "./acceptance.js";
 import type { createTaskAuthorization } from "./ask-authorization.js";
 import { taskProgressContext } from "./failure-feedback.js";
 import type { PlanInput } from "./workbench.js";
@@ -16,7 +17,7 @@ const objectSchema = (properties: Record<string, object>, required: string[]) =>
 	additionalProperties: false,
 });
 
-function planProperties(remote: boolean) {
+function planProperties() {
 	return {
 		goal: { ...str, maxLength: 180 },
 		summary: { type: "string", minLength: 1, maxLength: 1200 },
@@ -55,7 +56,7 @@ function planProperties(remote: boolean) {
 					title: str,
 					dependsOn: { type: "array", maxItems: 24, items: str },
 					// Native Pi reads the live registry when later-loaded verifiers add fields.
-					acceptance: remote ? openAcceptanceSchema() : acceptanceSchema(),
+					acceptance: acceptanceSchema(),
 				},
 				["id", "title", "acceptance"],
 			),
@@ -131,13 +132,16 @@ function toolRegistrar({ pi, bind, attach }: WorkbenchAdapter) {
 			const result = await execute(input as Input, ctx, signal);
 			return {
 				content: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }],
-				details: { operational: true },
+				details: { v: 1, operational: true },
 			};
 		};
+		// task_status writes nothing, but it reads this entry's in-memory journal, so every task tool
+		// stays in the full entry and none claims readOnlyHint (conventions §5).
 		pi.registerTool({
 			name,
 			label: name,
 			description,
+			...toolMeta(false),
 			parameters: objectSchema(properties, required),
 			execute: bind(run, (_id, _input, _signal, _update, ctx) => ctx),
 		});
@@ -145,7 +149,7 @@ function toolRegistrar({ pi, bind, attach }: WorkbenchAdapter) {
 }
 
 export function registerWorkbenchTools(adapter: WorkbenchAdapter, ask: Authorization) {
-	const { journal, ports, evidence, bindingKey } = adapter;
+	const { journal, evidence, bindingKey } = adapter;
 	const tool = toolRegistrar(adapter);
 	tool(
 		"task_status",
@@ -158,7 +162,7 @@ export function registerWorkbenchTools(adapter: WorkbenchAdapter, ask: Authoriza
 	tool<ToolPlan>(
 		"task_plan",
 		"Prepare one task authorization per contract after read-only discovery: original goal, understandable scope, existing write directories, and immutable deliverables. Bundle necessary choices here instead of asking about each step. Call task_plan again only for a separate goal; that opens a new task and preserves the previous checkpoint. The host opens ask_user automatically; only its explicit approval authorizes the shown task revision. The user authorizes once per task; normal stages and bounded recovery then proceed automatically. No authorization of new risks, arbitrary commands, credentials or scientific conclusions.",
-		planProperties(!!ports.acceptance),
+		planProperties(),
 		["goal", "summary", "milestones"],
 		(input, ctx, signal) => authorizePlan(adapter, ask, input, ctx, signal),
 	);

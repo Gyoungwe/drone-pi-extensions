@@ -242,49 +242,16 @@ it("the rebind confirmation card shows old and new DOI and only the exact approv
 		actionId: action.id,
 	});
 	let shown = "";
-	const select = async (text) => {
-		shown = text;
-		return "yes";
+	const confirm = async (title, message) => {
+		shown = `${title}\n${message}`;
+		return false;
 	};
-	expect(await ask(input(), { ui: { select } })).toBe(false);
+	expect(await ask(input(), { ui: { confirm } })).toBe(false);
 	expect(shown).toContain("更换这一项对应的文献");
 	expect(shown).toContain("原来的 DOI：10.1/planned-wrong");
 	expect(shown).toContain("换成的 DOI：10.1/real");
 	expect(j.snapshot().milestones[0].bound).toBeUndefined();
-	expect(await ask(input(), { ui: { select: async () => "同意本次请求" } })).toBe(true);
+	expect(await ask(input(), { ui: { confirm: async () => true } })).toBe(true);
 	expect(j.snapshot().milestones[0].bound).toMatchObject({ fields: { doi: "10.1/real" }, via: "rebind" });
 	expect(j.snapshot().actions[0].state).toBe("acknowledged");
-});
-
-it("a host that keeps the authorization renders a rebind through amendAllowance; only its yes applies", async () => {
-	const { j } = setup([zoteroMilestone("p1", { doi: "10.1/planned-wrong" })]);
-	const action = j.wait({ kind: "rebind", title: "换", reason: "r", milestoneId: "p1", doi: "10.1/real" });
-	const amended = [];
-	let answer = false;
-	const ui = {
-		hasUI: () => true,
-		select: async () => {
-			throw new Error("The plugin's own card must not open when the host renders the rebind");
-		},
-		amendAllowance: async (_ctx, task, milestone, next) => {
-			amended.push({ taskId: task.id, milestoneId: milestone.id, doi: next.doi, kind: next.kind });
-			return answer;
-		},
-	};
-	const ask = createTaskAuthorization(j, async () => null, ui);
-	const request = () => ({
-		taskId: j.snapshot().id,
-		revision: j.view().revision,
-		action: "ask-authorization",
-		actionId: action.id,
-	});
-	expect(await ask(request(), {})).toBe(false);
-	expect(j.snapshot().milestones[0].bound).toBeUndefined();
-	answer = true;
-	expect(await ask(request(), {})).toBe(true);
-	expect(amended).toEqual([
-		{ taskId: j.snapshot().id, milestoneId: "p1", doi: "10.1/real", kind: "zotero_item" },
-		{ taskId: j.snapshot().id, milestoneId: "p1", doi: "10.1/real", kind: "zotero_item" },
-	]);
-	expect(j.snapshot().milestones[0].bound).toMatchObject({ fields: { doi: "10.1/real" }, via: "rebind" });
 });

@@ -14,6 +14,7 @@
 	"entrypoints": {
 		"extensions": [
 			"./node_modules/@gyoungwe/pi-core/dist/index.mjs",
+			"./node_modules/@gyoungwe/pi-core/dist/index.readonly.mjs",
 			"./node_modules/@gyoungwe/pi-knowledge/dist/index.mjs",
 			"./node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs",
 			"./node_modules/@gyoungwe/pi-research/dist/index.mjs"
@@ -30,19 +31,14 @@
 	],
 	"tools": [
 		"ask_user",
-		"set_status",
 		"todo",
-		"deliver_files",
 		"memory_save",
 		"task_status",
 		"task_plan",
 		"task_wait",
 		"task_reconcile",
 		"task_evidence_restore",
-		"workbench_plan",
 		"workbench_status",
-		"workbench_todo",
-		"workbench_memory_save",
 		"knowledge_status",
 		"knowledge_search",
 		"knowledge_health_check",

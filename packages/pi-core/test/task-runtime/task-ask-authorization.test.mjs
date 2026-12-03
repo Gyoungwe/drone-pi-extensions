@@ -54,23 +54,23 @@ it("shows the approved compute host and budget in the ask_user contract", async 
 		workflows: ["rnaseq"],
 		budget: { maxCoreHours: 10, maxWalltimeMinutes: 60, maxConcurrentJobs: 2, maxDiskGb: 20 },
 	});
-	const selected = vi.fn(async () => "暂不授权");
-	await f.ask(f.input(), { ui: { select: selected } });
-	expect(selected).toHaveBeenCalledWith(
+	const confirmed = vi.fn(async () => false);
+	await f.ask(f.input(), { ui: { confirm: confirmed } });
+	expect(confirmed).toHaveBeenCalledWith(
+		expect.any(String),
 		expect.stringContaining("slurm-a"),
-		expect.any(Array),
 		expect.any(Object),
 	);
-	expect(selected.mock.calls[0][0]).toContain("60");
+	expect(confirmed.mock.calls[0][1]).toContain("60");
 });
 it("rejects a task revision changed while the form is open", async () => {
 	const f = fixture();
 	await expect(
 		f.ask(f.input(), {
 			ui: {
-				select: async () => {
+				confirm: async () => {
 					f.journal.command({ ...f.input(), action: "cancel" });
-					return "同意本次请求";
+					return true;
 				},
 			},
 		}),
@@ -84,9 +84,9 @@ it("does not approve a changed binding or a cancelled signal", async () => {
 	await expect(
 		ask(f.input(), {
 			ui: {
-				select: async () => {
+				confirm: async () => {
 					binding = "two";
-					return "同意本次请求";
+					return true;
 				},
 			},
 		}),
@@ -97,9 +97,9 @@ it("does not approve a changed binding or a cancelled signal", async () => {
 			f.input(),
 			{
 				ui: {
-					select: async () => {
+					confirm: async () => {
 						controller.abort();
-						return "同意本次请求";
+						return true;
 					},
 				},
 			},
@@ -116,45 +116,45 @@ it("authorization handoffs use ask_user and do not mint directory permissions", 
 		reason: "Needs a user decision",
 	});
 	const input = { ...f.input(), action: "ask-authorization", actionId: action.id };
-	expect(await f.ask(input, { ui: { select: async () => "同意本次请求" } })).toBe(true);
+	expect(await f.ask(input, { ui: { confirm: async () => true } })).toBe(true);
 	expect(f.journal.snapshot().actions[0].state).toBe("acknowledged");
 	expect(f.journal.authorization()).toBeFalsy();
 });
 it("deduplicates simultaneous requests for the same revision", async () => {
 	const f = fixture();
 	let resolve;
-	const select = vi.fn(
+	const confirm = vi.fn(
 		() =>
 			new Promise((r) => {
 				resolve = r;
 			}),
 	);
 	const input = f.input(),
-		ctx = { ui: { select } };
+		ctx = { ui: { confirm } };
 	const a = f.ask(input, ctx),
 		b = f.ask(input, ctx);
-	await vi.waitFor(() => expect(select).toHaveBeenCalledOnce());
-	resolve("同意本次请求");
+	await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+	resolve(true);
 	expect(await a).toBe(true);
 	expect(await b).toBe(true);
 });
 
 it("does not reopen the task authorization dialog after consent exists", async () => {
 	const f = fixture();
-	const select = vi.fn(async () => "同意本次请求");
-	const ctx = { ui: { select } };
+	const confirm = vi.fn(async () => true);
+	const ctx = { ui: { confirm } };
 	expect(await f.ask(f.input(), ctx)).toBe(true);
-	expect(select).toHaveBeenCalledOnce();
+	expect(confirm).toHaveBeenCalledOnce();
 	// A replayed authorize-task command is idempotent and must not look like a
 	// second authorization request to the user.
 	expect(await f.ask(f.input(), ctx)).toBe(true);
-	expect(select).toHaveBeenCalledOnce();
+	expect(confirm).toHaveBeenCalledOnce();
 });
 
 it("reopens authorization when the persisted contract no longer matches consent", async () => {
 	const original = persistedFixture();
-	const select = vi.fn(async () => "同意本次请求");
-	expect(await original.ask(original.input(), { ui: { select } })).toBe(true);
+	const confirm = vi.fn(async () => true);
+	expect(await original.ask(original.input(), { ui: { confirm } })).toBe(true);
 
 	const replay = structuredClone(original.entries);
 	replay.at(-1).data.tasks[0].authorizationSummary = "A different scope";
@@ -166,20 +166,20 @@ it("reopens authorization when the persisted contract no longer matches consent"
 		revision: changed.view().revision,
 		action: "authorize-task",
 	};
-	const replaySelect = vi.fn(async () => "暂不授权");
-	expect(await changedAsk(changedInput, { ui: { select: replaySelect } })).toBe(false);
-	expect(replaySelect).toHaveBeenCalledOnce();
+	const replayConfirm = vi.fn(async () => false);
+	expect(await changedAsk(changedInput, { ui: { confirm: replayConfirm } })).toBe(false);
+	expect(replayConfirm).toHaveBeenCalledOnce();
 });
 
 it("reopens authorization when the live knowledge binding changed", async () => {
 	let binding = "vault-a";
 	const f = persistedFixture(binding);
-	const select = vi.fn(async () => "同意本次请求");
+	const confirm = vi.fn(async () => true);
 	const ask = createTaskAuthorization(f.journal, async () => binding);
-	expect(await ask(f.input(), { ui: { select } })).toBe(true);
+	expect(await ask(f.input(), { ui: { confirm } })).toBe(true);
 
 	binding = "vault-b";
-	const replaySelect = vi.fn(async () => "暂不授权");
-	expect(await ask(f.input(), { ui: { select: replaySelect } })).toBe(false);
-	expect(replaySelect).toHaveBeenCalledOnce();
+	const replayConfirm = vi.fn(async () => false);
+	expect(await ask(f.input(), { ui: { confirm: replayConfirm } })).toBe(false);
+	expect(replayConfirm).toHaveBeenCalledOnce();
 });

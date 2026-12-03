@@ -7,6 +7,7 @@ import {
 	toolResultFailed,
 } from "./failure-feedback.js";
 import { hostLanguage } from "./host-language.js";
+import { TOPICS } from "./host-topics.js";
 import type { createTaskProgression } from "./progress-action.js";
 import { isTaskStatusQuery } from "./status-query.js";
 import { restoreTaskToolOrder } from "./tool-protocol.js";
@@ -15,24 +16,16 @@ import type { WorkbenchAdapter } from "./workbench-adapter.js";
 import { clean, type TaskToolResult } from "./workbench-state.js";
 
 type Progress = ReturnType<typeof createTaskProgression>;
-type AcceptanceKinds = ReturnType<NonNullable<WorkbenchAdapter["ports"]["acceptance"]>["kinds"]>;
 type Publication = { knowledgePublication?: { status: string; reason: string } };
 
-function taskContextMessage(
-	event: BeforeAgentStartEvent,
-	adapter: WorkbenchAdapter,
-	remoteKinds: AcceptanceKinds,
-) {
-	const listed = remoteKinds
-		.map(({ kind, fields }) => `${kind} (${fields.join(", ") || "no fields"})`)
-		.join("; ");
+function taskContextMessage(event: BeforeAgentStartEvent, adapter: WorkbenchAdapter) {
 	return {
 		systemPrompt: `${event.systemPrompt || ""}\n\n${FAILURE_EXPLANATION_POLICY}\n\n${TASK_HANDOFF_POLICY}`,
 		message: {
-			customType: "drone-task-context",
+			customType: "pi-core.task-context",
 			display: false,
 			content: `${adapter.journal.render()}
-${listed ? `Acceptance kinds from installed plugins (task_plan acceptance.kind and fields): ${listed}.\n` : ""}${hostLanguage() === "zh" ? "（以下为宿主约束，写给用户看的内容一律用简体中文。）\n" : ""}Host observations only. For substantial execution, first do read-only preparation, consolidate necessary choices/assumptions and call task_plan ONCE with the original user goal, a plain-language scope summary, existing write directories, and file-based deliverables. task_plan automatically opens the host ask_user form for task execution, directory writes, acceptance and automatic stage continuation. Task cards are status and request-entry UI, not consent. Do not duplicate the host question or treat free text as authorization. If declined, stop at the checkpoint. Additional authorization actions from task_wait also open ask_user. Within approved scope, perform routine steps and bounded recovery autonomously; only new risk/scope, credentials, genuinely unavailable user data or actual required human review need intervention. Never claim human/scientific review happened automatically. Prefer machine-checkable deliverables over unnecessary human-review milestones. Preserve prior refusals. File/command denies, sensitive files, unknown effects, total call budget and provenance checks remain binding. task_status delivers host-only results.`,
+${hostLanguage() === "zh" ? "（以下为宿主约束，写给用户看的内容一律用简体中文。）\n" : ""}Host observations only. For substantial execution, first do read-only preparation, consolidate necessary choices/assumptions and call task_plan ONCE with the original user goal, a plain-language scope summary, existing write directories, and file-based deliverables. task_plan then asks the user once to confirm task execution, directory writes, acceptance and automatic stage continuation. Task cards are status and request-entry UI, not consent. Do not duplicate the host question or treat free text as authorization. If declined, stop at the checkpoint. Additional authorization actions from task_wait are confirmed the same way. Within approved scope, perform routine steps and bounded recovery autonomously; only new risk/scope, credentials, genuinely unavailable user data or actual required human review need intervention. Never claim human/scientific review happened automatically. Prefer machine-checkable deliverables over unnecessary human-review milestones. Preserve prior refusals. File/command denies, sensitive files, unknown effects, total call budget and provenance checks remain binding. task_status delivers host-only results.`,
 		},
 	};
 }
@@ -82,15 +75,13 @@ function registerModelHooks(
 	adapter: WorkbenchAdapter,
 	prepare: (query: string, ctx: ExtensionContext) => ReturnType<WorkbenchAdapter["journal"]["begin"]>,
 ) {
-	const { on, status, ports, attachment, handoff, journal, bindingKey } = adapter;
+	const { on, status, attachment, handoff, journal, bindingKey } = adapter;
 	on("before_agent_start", async (event, ctx) => {
 		status.start();
-		await ports.acceptance?.load(ctx.signal);
-		const remoteKinds = ports.acceptance?.kinds() || [];
 		// Pi 1.7 also starts runs for idle custom messages (our auto-continuation, other
 		// extensions' triggerTurn). They carry no user prompt: keep the system prompt stable,
 		// leave turn state to message_start (which recognises auto-continuations).
-		if (event.messageType === "custom") return taskContextMessage(event, adapter, remoteKinds);
+		if (event.messageType === "custom") return taskContextMessage(event, adapter);
 		if (!attachment.prepared) {
 			try {
 				await prepare(event.prompt, ctx);
@@ -101,7 +92,7 @@ function registerModelHooks(
 		attachment.prepared = false;
 		attachment.awaitingUser = !handoff.state.automaticTurn;
 		handoff.state.automaticTurn = false;
-		return taskContextMessage(event, adapter, remoteKinds);
+		return taskContextMessage(event, adapter);
 	});
 	on("message_start", async (event, ctx) => {
 		if (journal.isAutoContinuation(event.message)) {
@@ -145,7 +136,7 @@ function registerToolHooks(adapter: WorkbenchAdapter) {
 	});
 	on("turn_start", status.start);
 	on("turn_end", () => {
-		if (!ports.statusAfterRun) status.flush();
+		status.flush();
 	});
 	on("tool_call", async (event, ctx) => {
 		status.start();
@@ -162,14 +153,6 @@ function registerToolHooks(adapter: WorkbenchAdapter) {
 			return { block: true, reason: clean((error as Error).message) };
 		}
 	});
-	const acceptance = ports.acceptance;
-	if (acceptance)
-		on("tool_execution_end", async (event, ctx) => {
-			const task = journal.snapshot();
-			if (!task) return;
-			for (const { kind, identity } of await acceptance.identify(task.milestones, ctx.signal))
-				await journal.identified({ toolCallId: event.toolCallId, toolName: event.toolName, kind, identity });
-		});
 	on("tool_result", async (event, ctx) => {
 		const result = event as TaskToolResult;
 		await journal.observe(result, ctx.cwd);
@@ -191,7 +174,7 @@ async function endTurn(
 	adapter: WorkbenchAdapter,
 	progress: Progress,
 ) {
-	const { attachment, ports, status, handoff, journal } = adapter;
+	const { attachment, status, handoff, journal } = adapter;
 	const turnContext = attachment.context,
 		turnSessionId = attachment.sessionId;
 	const sessionId =
@@ -199,7 +182,7 @@ async function endTurn(
 	if (!turnContext || !turnSessionId || turnSessionId !== sessionId) return;
 	const currentTurn = () => attachment.sessionId === turnSessionId && attachment.context === turnContext;
 	const last = [...(event.messages || [])].reverse().find((message) => message.role === "assistant");
-	if (!ports.statusAfterRun) status.flush();
+	status.flush();
 	if (
 		last?.stopReason === "aborted" ||
 		ctx?.signal?.aborted ||
@@ -210,6 +193,8 @@ async function endTurn(
 		return void (await status.send());
 	}
 	await journal.settle();
+	// A turn without any task leaves no card: in plain Pi's print mode the card would replace the reply.
+	if (!journal.snapshot()) return;
 	if (!journal.authorization()) return void (await status.send());
 	await journal.reconcile(turnContext.cwd);
 	if (last?.stopReason === "error") return void (await status.send());
@@ -233,8 +218,7 @@ async function endTurn(
 		shouldAskToContinue(journal.view().tasks.find((task) => task.id === snapshot.id))
 	) {
 		await status.send();
-		if (ports.statusAfterRun) handoff.state.pendingAsk = snapshot.id;
-		else if (currentTurn()) {
+		if (currentTurn()) {
 			try {
 				await progress({ taskId: snapshot.id, revision: journal.view().revision }, turnContext);
 			} catch {
@@ -247,27 +231,14 @@ async function endTurn(
 }
 
 export function registerWorkbenchHooks(adapter: WorkbenchAdapter, progress: Progress) {
-	const { on, bind, attachment, attach, ports, status, handoff, journal, evidence } = adapter;
+	const { on, bind, attachment, attach, ports, status, handoff, evidence } = adapter;
 	on("session_shutdown", () => {
 		handoff.cancel();
 		attachment.sessionId = attachment.context = undefined;
 	});
-	ports.onHostEvent?.(
-		"drone:task-write-consent",
-		bind(
-			(value: unknown, _ctx?: ExtensionContext) => {
-				const request = value as { cwd: string; sessionId: string; respond?(authorization: unknown): void };
-				const ctx = attachment.context;
-				if (ctx && request.cwd === ctx.cwd && request.sessionId === ctx.sessionManager?.getSessionId?.())
-					request.respond?.(journal.authorization(true));
-			},
-			(_event, ctx) => ctx,
-		),
-	);
 	on("session_start", async (_event, ctx) => {
 		handoff.cancel();
 		status.reset();
-		await ports.acceptance?.load(ctx.signal);
 		await attach(ctx, true);
 		attachment.prepared = attachment.awaitingUser = false;
 	});
@@ -279,19 +250,12 @@ export function registerWorkbenchHooks(adapter: WorkbenchAdapter, progress: Prog
 	});
 	registerInputHooks(adapter);
 	registerToolHooks(adapter);
-	if (ports.statusAfterRun)
-		on("agent_settled", async (_event, ctx) => {
-			await status.flush();
-			const taskId = handoff.state.pendingAsk;
-			handoff.state.pendingAsk = null;
-			if (taskId && journal.snapshot()?.id === taskId)
-				await progress({ taskId, revision: journal.view().revision }, ctx);
-		});
 	ports.onHostEvent?.(
-		"drone:context-evicted",
+		TOPICS.contextEvicted,
 		bind(
 			async (value: unknown, _ctx?: ExtensionContext) => {
-				const event = value as { sessionId: string; toolCallIds: readonly string[] };
+				const event = value as { v?: unknown; sessionId?: unknown; toolCallIds?: unknown } | null;
+				if (event?.v !== 1 || !Array.isArray(event.toolCallIds)) return;
 				if (event.sessionId === attachment.sessionId) await evidence.evict(event.toolCallIds);
 			},
 			(_event, ctx) => ctx,
