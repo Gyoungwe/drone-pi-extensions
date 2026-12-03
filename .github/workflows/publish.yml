@@ -20,6 +20,11 @@ on:
         description: Exact stable version in the workspace package.json
         required: true
         type: string
+      prerelease:
+        description: 发成预发布（旧版 Drone 宿主不会选到）
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -100,6 +105,7 @@ jobs:
       PACKAGE_SLUG: ${{ needs.build.outputs.slug }}
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
       BUILD_SHA256: ${{ needs.build.outputs.sha256 }}
+      PRERELEASE: ${{ inputs.prerelease }}
     steps:
       - name: Check out the exact release commit
         uses: actions/checkout@v6
@@ -184,7 +190,7 @@ jobs:
             [[ "$draft_commit" == "$GITHUB_SHA" ]] || echo "Expected draft tag commit $GITHUB_SHA, got $draft_commit" >&2
             test "$draft_commit" = "$GITHUB_SHA"
           fi
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRERELEASE" --latest=false
 
       - name: Verify the public release and its tag commit
         run: |
@@ -200,6 +206,12 @@ jobs:
             cmp "$asset_dir/$name" "$public_dir/$name"
           done
           (cd "$public_dir" && sha256sum --check --strict -- SHA256SUMS)
+
+          release_metadata="$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 45 --retry 5 --retry-all-errors --retry-delay 2 \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+          jq -e --argjson expected_prerelease "$PRERELEASE" \
+            '.draft == false and .prerelease == $expected_prerelease' <<< "$release_metadata" >/dev/null
 
           tag_ref="refs/tags/$tag"
           published_commit=""

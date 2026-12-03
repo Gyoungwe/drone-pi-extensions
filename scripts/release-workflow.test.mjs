@@ -14,7 +14,7 @@ test("publishing dispatches one existing workspace with its exact expected versi
 	assert.deepEqual(document.errors, []);
 	const workflow = document.toJS();
 	assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-	const { package: workspace, expected_version: version } = workflow.on.workflow_dispatch.inputs;
+	const { package: workspace, expected_version: version, prerelease } = workflow.on.workflow_dispatch.inputs;
 	const workspaces = readdirSync(join(root, "packages"), { withFileTypes: true })
 		.filter((entry) => entry.isDirectory() && !isInternalPackage(join(root, "packages", entry.name)))
 		.map((entry) => entry.name)
@@ -25,6 +25,10 @@ test("publishing dispatches one existing workspace with its exact expected versi
 	assert.deepEqual([...workspace.options].sort(), workspaces);
 	assert.equal(version.type, "string");
 	assert.equal(version.required, true);
+	assert.equal(prerelease.type, "boolean");
+	assert.equal(prerelease.default, false);
+	assert.match(prerelease.description, /旧版 Drone 宿主不会选到/u);
+	assert.equal(workflow.jobs.release.env.PRERELEASE, `\${{ inputs.prerelease }}`);
 	assert.equal(workflow.concurrency["cancel-in-progress"], false);
 	assert.doesNotMatch(raw, /npm\s+publish|id-token|registry-url|all-pending|plugin-api/iu);
 });
@@ -107,7 +111,7 @@ test("the build hands off a smoke-tested archive and the writer verifies state a
 		'cmp "$asset_dir/$asset" "$verified/$asset"',
 		'test "$draft_commit" = "$GITHUB_SHA"',
 		'gh release edit "$tag"',
-		"--draft=false --latest=false",
+		'--draft=false --prerelease="$PRERELEASE" --latest=false',
 	);
 	assert.match(writer, /matching-refs\/tags/u);
 	assert.match(writer, /gh api --paginate .*\/releases\?/u);
@@ -119,6 +123,8 @@ test("the build hands off a smoke-tested archive and the writer verifies state a
 		"https://github.com/$GITHUB_REPOSITORY/releases/download/$tag",
 		"curl -q",
 		"SHA256SUMS",
+		"api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag",
+		".draft == false and .prerelease == $expected_prerelease",
 		"ls-remote",
 		'test "$published_commit" = "$GITHUB_SHA"',
 	);
