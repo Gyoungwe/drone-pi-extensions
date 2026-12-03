@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- `research-workflow` is rewritten as a pinned skill (T768g): default research method, domain
+  expansion, local-first lookup, evidence and review before delivery, with details in
+  `references/`. Frontmatter adds `metadata.pin: true` and `metadata.domain: research-planning`;
+  `alwaysWith` stays only until the Drone cutover (T768e).
+
 Breaking: the package is now a pure Pi extension (T736).
 
 - Removed the Drone plugin manifest, the Desktop runtime (`dist/desktop-runtime.mjs`), the UI
