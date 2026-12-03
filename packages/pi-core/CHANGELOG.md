@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (unpublished)
+
+- `memory_save` (save, read, forget) works before a task plan is approved, like `todo`; other writes stay blocked until approval (T755).
+
 ## 1.0.0 (unpublished)
 
 - `pi-core:memory.changed` and `pi-core:task.decision` go out as deep-frozen copies, like `pi-core:task.authorized` (T750).

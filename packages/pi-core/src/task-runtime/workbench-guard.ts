@@ -12,10 +12,13 @@ import {
 	terminal,
 } from "./workbench-state.js";
 
-/** pi-core's own control tools. Status/UI-only tools of other extensions (e.g. a harness `set_status`)
+/** pi-core's own control tools, usable before a plan is approved. `memory_save` is one (T755): the
+ * memory index in the prompt points at entry bodies, so reading them must not wait for approval.
+ * Status/UI-only tools of other extensions (e.g. a harness `set_status`)
  * are recognised by `readOnlyHint` before execution and by `details.uiOnly` afterwards, never by name. */
 export const controls = /* @__PURE__ */ new Set([
 	"todo",
+	"memory_save",
 	"capability_load",
 	"task_status",
 	"task_plan",

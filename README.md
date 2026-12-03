@@ -17,7 +17,7 @@
 
 | 包 | 目的 | 状态（GitHub Release `<slug>-vX.Y.Z`，2026-11-30 核对） |
 |---|---|---|
-| `@gyoungwe/pi-core` | 任务授权与进度、`ask_user`、`todo`、两层长期记忆（纯 Pi extension，另有记忆库接口） | 已发布 0.3.0；1.0.0 候选：去掉托管模式与界面包，见包 CHANGELOG |
+| `@gyoungwe/pi-core` | 任务授权与进度、`ask_user`、`todo`、两层长期记忆（纯 Pi extension，另有记忆库接口） | 已发布 1.0.0；1.0.1 候选：计划批准前可用 `memory_save`，见包 CHANGELOG |
 | `@gyoungwe/pi-research` | 研究证据、来源闭环与连接器 | 已发布 0.4.1；0.5.0 候选：只读子会话，子会话 PDF 走宿主 `document.pdfText` |
 | `@gyoungwe/pi-knowledge` | 原生 Pi 知识 / Vault 与同包可选 UI | 已发布 0.5.0；0.5.1 候选：只读钩子声明为 read、无授权项目目录时按无项目检索、声明 `background-model-spend` |
 | `@gyoungwe/pi-evidence` | 可移植证据合同与只读校验工具 | 已发布 0.3.0；0.3.1 候选：`evidence_validate_manifest` 缺 `entries` 时给可读错误 |

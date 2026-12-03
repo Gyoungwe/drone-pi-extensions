@@ -1,7 +1,7 @@
 # @gyoungwe/pi-core
 
-**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
-pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
+**1.0.1 is an unpublished patch candidate** (latest release 1.0.0): `memory_save` no longer waits for plan approval. 1.0.0 turned the package
+into a pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
 dependency. See [CHANGELOG](CHANGELOG.md).
 
 Task authorization and progress for long jobs, structured questions to the user, the session
