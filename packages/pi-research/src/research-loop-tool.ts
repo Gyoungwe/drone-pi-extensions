@@ -4,6 +4,7 @@ import { FAST_PATH_ESCALATION_REASONS, type ResearchExecutionMode } from "./core
 import type { createResearchLoop } from "./core/research-loop.js";
 import { recordOf } from "./core/research-loop-state.js";
 import type { ResearchExtensionPorts } from "./extension.js";
+import { type ToolMeta, versionedResult, WRITES_WORKSPACE } from "./tool-meta.js";
 
 export type Context = {
 	cwd: string;
@@ -14,12 +15,11 @@ type Loop = ReturnType<typeof createResearchLoop>;
 type Journal = ReturnType<typeof createResearchReceiptJournal>;
 
 type Args = Record<string, unknown>;
-export type Tool = {
+export type Tool = ToolMeta & {
 	name: string;
 	label: string;
 	description: string;
 	parameters: Args;
-	drone: Args;
 	executionMode: "sequential";
 	execute(id: string, params: Args, signal: AbortSignal, update: unknown, ctx: Context): Promise<unknown>;
 };
@@ -87,9 +87,7 @@ type LoopParams = {
 	reason?: string;
 };
 
-function resultOf<T>(details: T, visible: unknown = details) {
-	return { content: [{ type: "text", text: JSON.stringify(visible, null, 2) }], details };
-}
+const resultOf = versionedResult;
 
 export function researchLoopTool(
 	ports: ResearchExtensionPorts,
@@ -100,12 +98,7 @@ export function researchLoopTool(
 		name: "research_loop",
 		label: "Research evidence loop",
 		executionMode: "sequential",
-		drone: {
-			libraryMode: true,
-			recoverySafe: true,
-			capabilities: ["research"],
-			activity: { text: "正在检查研究证据链…", phase: "verification" },
-		},
+		...WRITES_WORKSPACE,
 		description:
 			"Start, inspect or complete a tracked research run. Fast mode uses local search, read and identity verification followed by complete with structured claim_bindings. Escalate explicitly when needed. The host advances evidence from observed tools and supplies source hashes and read receipt IDs. result_slug determines the topic ID.",
 		parameters: TOOL_PARAMETERS,

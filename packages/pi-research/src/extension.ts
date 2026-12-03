@@ -63,6 +63,8 @@ export interface ResearchExtensionHandle {
 	): Promise<{ value: T; receipt: ResearchDeliveryReceipt; claims: readonly Record<string, unknown>[] }>;
 }
 
+export const CONTEXT_EVICTED_TOPIC = "pi-research:host.context-evicted";
+
 const USER_QUESTION_FOCUS =
 	"Answer the current question. Use evidence for factual research claims. For simple questions with local literature tools, start a fast_readonly run and complete from verified local excerpts. If evidence is insufficient or a write is required, explicitly escalate before using deep research tools. For substantive tasks, do bounded read-only preparation and consolidate scope, permissions and deliverables into one task_plan for user approval. Carry out authorized steps within that scope and respect prior decisions. Request approval for new risks or scope. Link actual outputs, distinguish execution from validation, and keep internal counters out of the answer.";
 
@@ -198,10 +200,11 @@ function subscribeTelemetry(
 			if (runDir) await loop.observeUsage(ctx.cwd, runDir, sample);
 		}),
 	);
-	const eviction = (raw: unknown) =>
+	// Host event (README "Events"): a harness reports tool results it evicted from the context.
+	pi.events?.on?.(CONTEXT_EVICTED_TOPIC, (raw: unknown) =>
 		ports.run(async () => {
 			const event = recordOf(raw);
-			if (typeof event.sessionId !== "string" || !Array.isArray(event.toolCallIds)) return;
+			if (event.v !== 1 || typeof event.sessionId !== "string" || !Array.isArray(event.toolCallIds)) return;
 			const session = sessions.get(event.sessionId);
 			const runDir = session?.journal.currentRun();
 			if (session && runDir)
@@ -209,12 +212,8 @@ function subscribeTelemetry(
 					toolCallIds: event.toolCallIds,
 					observedAt: new Date().toISOString(),
 				});
-		});
-	if (pi.events?.on) pi.events.on("drone:context-evicted", eviction);
-	else
-		pi.on?.("drone:context-evicted", (raw, ctx) =>
-			recordOf(raw).sessionId === sessionKey(ctx) ? eviction(raw) : undefined,
-		);
+		}),
+	);
 }
 
 function subscribeTurns(

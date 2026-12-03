@@ -10,21 +10,40 @@ import { pluginApiName, preparePluginApi } from "../../../scripts/prepare-plugin
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const suite = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const manifest = JSON.parse(await readFile(join(root, "plugin.manifest.json"), "utf8"));
+const RESEARCH_TOOLS = [
+	"connector_get",
+	"connector_list",
+	"research_answer_sources",
+	"research_deposit_research_note",
+	"research_loop",
+	"research_read_source",
+	"research_search_sources",
+	"research_status",
+	"research_zotero_save",
+	"research_zotero_status",
+	"research_zotero_update",
+];
 
-test("manifest tools equal the tools registered by every bundled extension", async () => {
-	assert.deepEqual(suite.pi.extensions, manifest.entrypoints.extensions);
-	assert.equal(suite.pi.extensions.length, 5);
+test("every bundled entry registers its tools once, with pi-research's full and read-only entries", async () => {
+	const expected = [];
+	for (const name of suite.bundleDependencies.filter((name) => name !== pluginApiName)) {
+		const dependency = JSON.parse(await readFile(join(root, "node_modules", name, "package.json"), "utf8"));
+		for (const entry of dependency.pi.extensions)
+			expected.push(`./node_modules/${name}/${entry.replace(/^\.\//u, "")}`);
+	}
+	assert.deepEqual(suite.pi.extensions, expected);
 	const knowledgeDir = await mkdtemp(join(tmpdir(), "drone-research-suite-tools-"));
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = knowledgeDir;
-	const names = [];
+	const owners = new Map();
 	const events = new EventEmitter();
+	let current;
 	const pi = {
 		registerTool(tool) {
-			names.push(tool.name);
+			assert(!owners.has(tool.name), `${tool.name} is registered by ${owners.get(tool.name)} and ${current}`);
+			owners.set(tool.name, current);
 		},
-		registerCommand() {},
+		registerCommand: () => undefined,
 		events: {
 			on(name, handler) {
 				events.on(name, handler);
@@ -34,19 +53,21 @@ test("manifest tools equal the tools registered by every bundled extension", asy
 				events.emit(name, data);
 			},
 		},
-		on() {},
+		on: () => undefined,
+		appendEntry: () => undefined,
+		sendMessage: () => undefined,
+		sendUserMessage: () => undefined,
 		getSettings: () => ({}),
-		appendEntry() {},
-		sendMessage() {},
-		sendUserMessage() {},
 	};
 	try {
 		for (const entry of suite.pi.extensions) {
+			current = entry;
 			const module = await import(pathToFileURL(join(root, entry)).href);
 			module.default(pi);
 		}
-		assert.equal(new Set(names).size, names.length, "bundled extension tools must not collide");
-		assert.deepEqual([...names].sort(), [...manifest.tools].sort());
+		const research = [...owners].filter(([, entry]) => entry.includes("/pi-research/")).map(([name]) => name);
+		assert.deepEqual(research.sort(), RESEARCH_TOOLS);
+		assert(owners.has("task_plan") && owners.has("knowledge_status"), "core and knowledge tools are missing");
 	} finally {
 		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previous;
@@ -54,9 +75,8 @@ test("manifest tools equal the tools registered by every bundled extension", asy
 	}
 });
 
-test("bundled versions and public research host resources match the suite pins", async () => {
-	assert.equal(suite.version, "0.6.1");
-	assert.equal(manifest.version, suite.version);
+test("bundled versions and the public research library match the suite pins", async () => {
+	assert.equal(suite.version, "1.0.0");
 	await verifyBundledPluginApi(root, await preparePluginApi());
 	for (const name of suite.bundleDependencies.filter((name) => name !== pluginApiName)) {
 		const dependencyRoot = join(root, "node_modules", ...name.split("/"));
@@ -67,20 +87,14 @@ test("bundled versions and public research host resources match the suite pins",
 	}
 	const researchRoot = join(root, "node_modules/@gyoungwe/pi-research");
 	const research = JSON.parse(await readFile(join(researchRoot, "package.json"), "utf8"));
-	assert.equal(research.version, "0.5.0");
-	const host = await import(pathToFileURL(join(researchRoot, research.exports["./host"].import)).href);
-	assert.equal(typeof host.createResearchLoop, "function");
-	assert.equal(typeof host.registerResearchExtension, "function");
+	assert.equal(research.version, "1.0.0");
+	const library = await import(pathToFileURL(join(researchRoot, research.exports["."].import)).href);
+	assert.equal(typeof library.createResearchLoop, "function");
+	assert.equal(typeof library.registerResearchExtension, "function");
+	assert.equal(library.default, undefined);
 	assert.ok(
-		(await readFile(join(researchRoot, research.exports["./host"].types), "utf8")).includes(
-			"createResearchLoop",
-		),
+		(await readFile(join(researchRoot, research.exports["."].types), "utf8")).includes("createResearchLoop"),
 	);
-	const bundledManifest = JSON.parse(await readFile(join(researchRoot, "plugin.manifest.json"), "utf8"));
-	for (const key of ["filesystem", "network", "subprocess", "credentials", "externalSideEffects"])
-		for (const value of bundledManifest.permissions[key])
-			assert.ok(manifest.permissions[key].includes(value));
-	assert.equal(manifest.permissions.externalWrites, bundledManifest.permissions.externalWrites);
 });
 
 test("the aggregate includes the full research gate rather than the former stage-only lifecycle", async () => {
@@ -90,7 +104,12 @@ test("the aggregate includes the full research gate rather than the former stage
 			pathToFileURL(join(root, "node_modules/@gyoungwe/pi-research/dist/index.mjs")).href
 		);
 		const tools = new Map();
-		research.default({ registerTool: (tool) => tools.set(tool.name, tool), on() {} });
+		research.default({
+			registerTool: (tool) => tools.set(tool.name, tool),
+			on: () => undefined,
+			events: { on: () => undefined, emit: () => undefined },
+			getSettings: () => ({}),
+		});
 		const tool = tools.get("research_loop");
 		const ctx = { cwd: workspace, sessionId: "suite-research" };
 		const start = await tool.execute(

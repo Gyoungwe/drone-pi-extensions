@@ -14,9 +14,7 @@ import { pluginApiName, preparePluginApi } from "../../../scripts/prepare-plugin
 const packageRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(packageRoot, "../..");
 const packageJsonPath = join(packageRoot, "package.json");
-const manifestPath = join(packageRoot, "plugin.manifest.json");
 const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 const checkOnly = process.argv.includes("--check");
 const bundled = Object.keys(packageJson.dependencies || {}).filter((name) =>
 	(packageJson.bundleDependencies || []).includes(name),
@@ -28,11 +26,6 @@ const fail = (message) => {
 };
 
 if (packageJson.name !== "@gyoungwe/research-suite") fail(`unexpected package name: ${packageJson.name}`);
-if (manifest.id !== "drone-research-suite") fail("plugin.manifest id is incorrect");
-if (manifest.version !== packageJson.version) fail("plugin.manifest version must match package.json");
-if (manifest.drone?.pluginApi !== 1) fail("plugin.manifest drone.pluginApi must be 1");
-if (manifest.drone?.resultContract !== "drone-result/v3")
-	fail("plugin.manifest resultContract must be drone-result/v3");
 
 const stagedRoot = join(packageRoot, "node_modules");
 if (!checkOnly) {
@@ -83,16 +76,6 @@ for (const name of bundledPlugins) {
 	}
 }
 
-// pi-knowledge 1.0 is a pure Pi extension: a full entry plus a read-only entry, no manifest or UI.
-const knowledgePackage = await readPackage("@gyoungwe/pi-knowledge");
-if (
-	JSON.stringify(knowledgePackage.pi?.extensions) !==
-	JSON.stringify(["./dist/index.mjs", "./dist/index.readonly.mjs"])
-)
-	fail("pi-knowledge must list its full and read-only entries");
-if (!packageJson.pi.extensions.includes("./node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs"))
-	fail("research-suite must load the pi-knowledge read-only entry");
-
 const knowledgeSkills = await readdir(join(packageAt("@gyoungwe/pi-knowledge"), "skills"), {
 	withFileTypes: true,
 });
@@ -107,19 +90,19 @@ if (!researchNames.includes("research-workflow")) fail("pi-research must provide
 const overlap = knowledgeNames.filter((name) => researchNames.includes(name));
 if (overlap.length) fail(`duplicate skills across bundled packages: ${overlap.join(", ")}`);
 
-// Every bundled package contributes all of its own `pi.extensions` (pi-core and pi-knowledge 1.0 have a read-only entry too).
+// The suite loads every entry each bundled package lists, full and read-only alike, in package order.
 const expectedExtensions = [];
 for (const name of bundledPlugins)
-	for (const entry of (await readPackage(name)).pi?.extensions || [])
+	for (const entry of (await readPackage(name)).pi?.extensions ?? [])
 		expectedExtensions.push(`./node_modules/${name}/${entry.replace(/^\.\//u, "")}`);
-if (JSON.stringify(manifest.entrypoints?.extensions) !== JSON.stringify(expectedExtensions))
-	fail("manifest extensions do not match bundled package dependencies");
+if (JSON.stringify(packageJson.pi?.extensions) !== JSON.stringify(expectedExtensions))
+	fail(`pi.extensions must list every bundled entry: ${JSON.stringify(expectedExtensions)}`);
 const expectedSkills = [
-	"./node_modules/@gyoungwe/pi-knowledge/skills",
-	"./node_modules/@gyoungwe/pi-research/skills",
+	"./node_modules/@gyoungwe/pi-knowledge/skills/*",
+	"./node_modules/@gyoungwe/pi-research/skills/*",
 ];
-if (JSON.stringify(manifest.entrypoints?.skills) !== JSON.stringify(expectedSkills))
-	fail("manifest skills do not match bundled package dependencies");
+if (JSON.stringify(packageJson.pi?.skills) !== JSON.stringify(expectedSkills))
+	fail("pi.skills do not match bundled package skills");
 
 const hash = createHash("sha256");
 for (const name of bundled) {

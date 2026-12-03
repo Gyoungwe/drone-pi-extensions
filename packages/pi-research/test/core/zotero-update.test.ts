@@ -144,7 +144,7 @@ describe("zotero update of an existing item", () => {
 		const plan = await prepareZoteroUpdate({ doi: DOI, collection_name: "x" }, { env: {}, cwd });
 		expect(plan.action).toBe("blocked");
 		expect(plan.reason).toMatch(/authorize local writes/);
-		expect(plan.reason).toMatch(/Settings → Zotero → Web API/);
+		expect(plan.reason).toMatch(/ZOTERO_API_KEY with ZOTERO_LIBRARY_ID/);
 		expect(receiptWithoutUpdate(plan)).toMatchObject({ status: "blocked", write: { performed: false } });
 	});
 

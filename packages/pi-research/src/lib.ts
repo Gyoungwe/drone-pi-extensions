@@ -1,6 +1,10 @@
+/**
+ * Library export (`"."`, README "Library API"). Hosts inject workspace, project, authorization and
+ * transport ports. Never an extension entry: Pi loads `index.mjs` and `index.readonly.mjs`.
+ */
+export { type ResearchConfig, researchConfig, researchEnv, type ZoteroSettings } from "./config.js";
 export * from "./connectors/tools.js";
 export * as claimBindings from "./core/claim-bindings.js";
-/** Research domain implementation. Hosts inject workspace, project, authorization and transport ports. */
 export {
 	CLAIM_BINDING_SCHEMA,
 	type ClaimBinding,
@@ -266,9 +270,9 @@ export {
 	zoteroLocalWriteConfig,
 	zoteroWebApiConfig,
 } from "./core/zotero-write-runtime.js";
-export { createDesktopFailureCandidateSink } from "./desktop/failure-candidate-client.js";
 export * from "./evidence-gate.js";
 export {
+	CONTEXT_EVICTED_TOPIC,
 	type FailureCandidateInput,
 	type FailureCandidateSink,
 	type ResearchExtensionHandle,
@@ -309,6 +313,13 @@ export {
 	researchHostLoader,
 	researchWriteAdapterHostLoader,
 } from "./research-host.js";
+export { READ_TOPIC, type ResearchReadRequest } from "./research-read-topic.js";
+export { RESEARCH_DETAILS_VERSION } from "./tool-meta.js";
+export {
+	CREDENTIAL_TOPIC,
+	type ZoteroCredentialReply,
+	type ZoteroCredentialRequest,
+} from "./zotero-credentials.js";
 export {
 	createZoteroConnectorHost,
 	createZoteroHost,

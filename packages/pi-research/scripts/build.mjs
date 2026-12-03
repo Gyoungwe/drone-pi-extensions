@@ -6,28 +6,24 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { stageBundledPluginApi, verifyBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
-const pluginApi = await stageBundledPluginApi(packageRoot);
 const checkOnly = process.argv.includes("--check");
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const fail = (message) => {
 	throw new Error(`[pi-research build] ${message}`);
 };
 const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-const manifest = JSON.parse(await readFile(join(packageRoot, "plugin.manifest.json"), "utf8"));
 if (packageJson.name !== "@gyoungwe/pi-research") fail("unexpected package name");
-if (manifest.version !== packageJson.version) fail("manifest version must match package version");
-if (manifest.entrypoints?.extension !== "./dist/index.mjs") fail("extension entrypoint is incorrect");
-if (manifest.entrypoints?.host !== "./dist/host.mjs") fail("host entrypoint is incorrect");
-if (manifest.entrypoints?.desktopRuntime !== "./dist/desktop-runtime.mjs")
-	fail("desktop runtime entrypoint is incorrect");
-if (manifest.entrypoints?.ui !== "./ui/plugin.json") fail("UI entrypoint is incorrect");
+const ENTRIES = ["./dist/index.mjs", "./dist/index.readonly.mjs"];
+if (JSON.stringify(packageJson.pi?.extensions) !== JSON.stringify(ENTRIES))
+	fail("pi.extensions must list both entries");
+if (packageJson.exports?.["."]?.import !== "./dist/lib.mjs") fail("the library export must be dist/lib.mjs");
 
+// pdf.js stays a runtime dependency (installed next to the package) instead of being copied into each entry.
 const compiled = await build({
 	absWorkingDir: packageRoot,
-	entryPoints: { index: "src/index.ts", host: "src/host.ts", "desktop-runtime": "src/desktop/runtime.ts" },
+	entryPoints: { index: "src/index.ts", "index.readonly": "src/index.readonly.ts", lib: "src/lib.ts" },
 	bundle: true,
 	format: "esm",
 	platform: "node",
@@ -40,11 +36,11 @@ const compiled = await build({
 	minifyWhitespace: true,
 	keepNames: true,
 	preserveSymlinks: true,
-	external: ["node:*"],
+	external: ["node:*", "pdfjs-dist", "pdfjs-dist/*", "@earendil-works/*"],
 	metafile: true,
 	write: false,
 });
-const forbidden = /(?:@drone\/|@gyoungwe\/(?!plugin-api(?:["'/]|$))|["']electron(?:\/|["']))/u;
+const forbidden = /(?:@drone\/|@gyoungwe\/|["']electron(?:\/|["'])|["']drone:)/u;
 const inputs = Object.keys(compiled.metafile.inputs).sort();
 for (const input of inputs) {
 	const metadata = compiled.metafile.inputs[input];
@@ -59,11 +55,39 @@ for (const input of inputs) {
 const artifacts = new Map(
 	compiled.outputFiles.map((file) => [relative(packageRoot, file.path), Buffer.from(file.contents)]),
 );
-const extension = artifacts.get("dist/index.mjs").toString("utf8");
-for (const name of manifest.tools)
-	if (!extension.includes(JSON.stringify(name))) fail(`bundle is missing ${name}`);
+const bundle = (file) => artifacts.get(file).toString("utf8");
+const TOOLS = {
+	"dist/index.mjs": [
+		"research_deposit_research_note",
+		"research_loop",
+		"research_zotero_save",
+		"research_zotero_update",
+	],
+	"dist/index.readonly.mjs": [
+		"research_search_sources",
+		"research_read_source",
+		"research_answer_sources",
+		"research_status",
+		"connector_list",
+		"connector_get",
+		"research_zotero_status",
+	],
+};
+for (const [file, names] of Object.entries(TOOLS))
+	for (const name of names)
+		if (!bundle(file).includes(JSON.stringify(name))) fail(`${file} is missing ${name}`);
+// The bot entry only reads: it may import no write API of the filesystem and no child process.
+const WRITE_APIS = new Set(["writeFile", "rename", "rm", "mkdir", "appendFile", "spawn", "exec", "execFile"]);
+const readOnlyBundle = bundle("dist/index.readonly.mjs");
+if (/from\s*["']node:child_process["']|import\s*\*\s*as\s*\w+\s*from\s*["']node:fs/u.test(readOnlyBundle))
+	fail("dist/index.readonly.mjs imports child processes or all of node:fs");
+for (const [, names] of readOnlyBundle.matchAll(
+	/import\s*\{([^}]*)\}\s*from\s*["']node:fs(?:\/promises)?["']/gu,
+))
+	for (const name of names.split(",").map((item) => item.trim().split(/\s+as\s+/u)[0]))
+		if (WRITE_APIS.has(name.replace(/Sync$/u, ""))) fail(`dist/index.readonly.mjs imports ${name}`);
 for (const marker of ["drone-connector-receipt/v1", "browser-navigation"])
-	if (!extension.includes(JSON.stringify(marker))) fail(`bundle is missing ${marker}`);
+	if (!bundle("dist/lib.mjs").includes(JSON.stringify(marker))) fail(`dist/lib.mjs is missing ${marker}`);
 
 async function filesUnder(root, prefix = "") {
 	const files = [];
@@ -92,7 +116,6 @@ const buildInputs = [
 		...inputs,
 		...(await filesUnder(join(packageRoot, "src")).then((files) => files.map((file) => `src/${file}`))),
 		"package.json",
-		"plugin.manifest.json",
 		"tsconfig.build.json",
 		"scripts/build.mjs",
 	]),
@@ -131,10 +154,4 @@ if (checkOnly) {
 	}
 	await writeFile(manifestPath, `${JSON.stringify(buildManifest, null, 2)}\n`);
 }
-execFileSync(
-	process.execPath,
-	[join(packageRoot, "scripts/build-ui.mjs"), ...(checkOnly ? ["--check"] : [])],
-	{ cwd: packageRoot, stdio: "inherit" },
-);
-await verifyBundledPluginApi(packageRoot, pluginApi);
 console.log(`pi-research source artifacts ${checkOnly ? "match a clean rebuild" : "built"}`);

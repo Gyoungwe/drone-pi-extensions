@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LiteratureReceipt } from "../../src/core/literature-receipt.js";
 import { createResearchLoop } from "../../src/core/research-loop.js";
-import { registerEvidenceLoop } from "../../src/evidence-loop.js";
+import { nodeSourceFiles } from "../../src/evidence-node-files.js";
+import { registerEvidenceReadTools } from "../../src/evidence-tools.js";
 import type { Context, Tool } from "../../src/research-loop-tool.js";
 
 const directories: string[] = [];
@@ -175,9 +176,9 @@ it("reports local evidence failures while preserving tool results and errors whe
 	}
 	await mkdir(sourceDir);
 	await writeFile(sourceFile, `---\nid: sample\nurl: ${privateQuery}\n---\nA searchable source.\n`);
-	registerEvidenceLoop(
+	registerEvidenceReadTools(
 		{ registerTool: (tool: Omit<Tool, "executionMode">) => tools.set(tool.name, tool) },
-		{ failureCandidateSink: { record } },
+		{ failureCandidateSink: { record }, files: nodeSourceFiles, sourceDir: () => "research-sources" },
 	);
 	record.mockRejectedValue(new Error("Diagnostic service unavailable"));
 	await expect(execute("search_sources", { query: "nomatch" })).resolves.toMatchObject({
