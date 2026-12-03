@@ -2,7 +2,7 @@
 	"version": 1,
 	"generator": "packages/pi-discovery/scripts/build.mjs",
 	"inputs": {
-		"../node-runtime/src/container-process.ts": "0f917c7d962353f06601350c054fa76692981d1931c085dd15f7c8ce93d75326",
+		"../node-runtime/src/container-process.ts": "bcd9379fafdbd882579cb36ae32a3d21c40e310f753cb6e02c4fb5161b4bcf00",
 		"../node-runtime/src/execution-storage.ts": "141575d08f7f2b1c11427bed06931cd0b37ae399814d692f5633d62df1d9de43",
 		"../node-runtime/src/execution-transactions.ts": "30bf3ed30b5daf8b28e909e06622bbca27b0312bfa3a88768dbd952aa19af487",
 		"../node-runtime/src/execution.ts": "a95cc6cdee7f3a4013b6840824b0a6636c4a935a63dbaf82c215f1598152a4e2",
@@ -24,7 +24,7 @@
 		"src/native-host.ts": "8fc015e3fa8494c569077b23f2367c81b9a256dccae3cab30e8040909ca52435",
 		"src/native-records.ts": "035e6a666596cf905c0b4bee3b39029464bcf7745f948c6519c940b6f2118e53",
 		"src/native-state.ts": "18433a248f4d9f785fe1a931e1e031b0b009296d124ed04b430ba9f50323cf9c",
-		"src/native-writes.ts": "69e07f2fcf0c52bb011f9758adcf235af01621fc36e42b7e1086b56435dcca1b",
+		"src/native-writes.ts": "3ab05f1d8af8f3510ee7528abbbadbf9774abdd047a9d56345813e4c638b5ab4",
 		"src/runtime-kernels.ts": "6db243141b1b0e1c0fb5a77c1f22371e301390ccb458fc2fe23edaa4d642e20e",
 		"src/runtime-owner.ts": "7d988cb57cf12a46822c3783975aeecb1f8ce20a3f2874c029aea8e4ff99f315",
 		"src/runtime-schemas.ts": "6c9b921c1d333c4b9d7ef298360ee59e89cdf030cb2f134b0372c5db67afd72b",
@@ -38,7 +38,7 @@
 		"src/lib.ts": "1de8b9193bbebb7a92f200dc99b66217817dccafc3c3fe450b21a63fad9d015c"
 	},
 	"outputs": {
-		"dist/index.mjs": "137977e1738f6f293cfb2a92923027248e49dca0795385fb2a7949a78dd58ea9",
+		"dist/index.mjs": "ca3e923b2f943ff723746c407c22df8760c1e700a42b1d84bd3297bb939927dc",
 		"dist/index.readonly.mjs": "b5793fa2a0dad7d46198e67e19f23069f81491717bad2d0ed2131ea80b254da4",
 		"dist/lib.mjs": "de2b8969503e17c8127035d7ebe99df2e3d5de68eb39787492c27b7219a705d2"
 	}
