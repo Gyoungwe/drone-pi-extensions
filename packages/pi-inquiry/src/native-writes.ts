@@ -9,6 +9,7 @@ import { filesPort } from "./native-files.js";
 import {
 	type Caller,
 	HANDLES,
+	legacyDirectory,
 	liveCaller,
 	type PortHandler,
 	type Root,
@@ -25,7 +26,12 @@ async function requireTrusted(context: ExtensionToolContext): Promise<void> {
 	if (!context.isProjectTrusted()) throw new Error(untrusted);
 }
 
-async function repointBinding(file: string, previous: readonly string[], target: string): Promise<void> {
+async function repointBinding(
+	file: string,
+	previous: readonly string[],
+	target: string,
+	beforeWrite: () => Promise<void> = async () => undefined,
+): Promise<void> {
 	let text: string;
 	try {
 		text = await readFile(file, "utf8");
@@ -35,6 +41,7 @@ async function repointBinding(file: string, previous: readonly string[], target:
 	}
 	const binding = JSON.parse(text) as { binaryPath?: unknown };
 	if (!previous.includes(binding.binaryPath as string)) return;
+	await beforeWrite();
 	const updated = `${JSON.stringify({ ...binding, binaryPath: target }, null, 2)}\n`;
 	const temporary = join(dirname(file), `.binding-${randomUUID()}.tmp`);
 	await writeFile(temporary, updated, { flag: "wx", mode: 0o600 });
@@ -170,7 +177,18 @@ function writeBinary(state: WriteState, caller: Caller, value: BinaryStateWriteI
  */
 async function migrate(state: WriteState, root: Root, context: ExtensionToolContext): Promise<Root> {
 	const target = root.migrateTo;
-	if (!target) return root;
+	if (!target) {
+		// Finish a move interrupted between the rename and the binding update; otherwise the moved
+		// ledger stays bound to the vanished legacy path and every call refuses it.
+		if (!root.explicit)
+			await repointBinding(
+				join(root.path, inquiryBindingPath()),
+				[legacyDirectory(root.workspace)],
+				root.path,
+				() => requireTrusted(context),
+			);
+		return root;
+	}
 	await requireTrusted(context);
 	const legacy = await realpath(root.path);
 	const detail = `Move the Inquiry ledger directory\n${legacy}\nto\n${target}\n(one rename; the binding is updated to the new path).`;

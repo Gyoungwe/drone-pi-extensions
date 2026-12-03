@@ -96,10 +96,20 @@ export async function detectContainerRuntime(
 	return undefined;
 }
 
+/**
+ * `--mount` is a CSV list, so a comma or quote in the bind source would add fields: a later
+ * `src=` wins and could bind any host path. Such paths are refused rather than quoted, because
+ * Podman splits on commas without honouring CSV quotes.
+ */
+function assertMountSource(path: string): void {
+	if ([...path].some((char) => char === "," || char === '"' || char.charCodeAt(0) < 0x20))
+		throw new Error("container run directory cannot contain commas, quotes or control characters");
+}
+
 function projectRunsPath(projectRoot: string, runDirectory: string): string {
+	assertMountSource(runDirectory);
 	if (
 		isAbsolute(runDirectory) ||
-		runDirectory.includes("\u0000") ||
 		runDirectory.includes("\\") ||
 		runDirectory.split("/").some((part) => !part || part === "." || part === "..")
 	)
@@ -144,6 +154,7 @@ export function buildContainerSandboxArgv(
 		readonly tmpfsBytes: number;
 	},
 ): readonly string[] {
+	assertMountSource(canonicalRunDirectory);
 	const image = imageFor(options, request.language);
 	const command =
 		request.language === "python"

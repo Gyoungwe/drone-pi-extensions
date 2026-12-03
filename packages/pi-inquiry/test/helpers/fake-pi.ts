@@ -47,7 +47,12 @@ export function context(cwd: string, overrides: Record<string, unknown> = {}) {
 	};
 }
 
-export async function loadEntries(leases: string, settings: Record<string, unknown> = {}) {
+/** `session` is the ExtensionContext Pi hands to `session_start` handlers. */
+export async function loadEntries(
+	leases: string,
+	settings: Record<string, unknown> = {},
+	session: unknown = {},
+) {
 	const tools = new Map<string, FakeTool>(),
 		handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>(),
 		events = hostBus(),
@@ -70,8 +75,8 @@ export async function loadEntries(leases: string, settings: Record<string, unkno
 		await factory(pi, { leaseDirectory: leases });
 		loaded[name] = [...tools.keys()].filter((tool) => !before.has(tool));
 	}
-	const fire = async (name: string) => {
-		for (const handler of handlers.get(name) ?? []) await handler({ type: name }, {});
+	const fire = async (name: string, ctx: unknown = session) => {
+		for (const handler of handlers.get(name) ?? []) await handler({ type: name }, ctx);
 	};
 	await fire("session_start");
 	const call = async (name: string, params: unknown, ctx: unknown) => {

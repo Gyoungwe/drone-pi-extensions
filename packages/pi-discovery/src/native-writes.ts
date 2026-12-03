@@ -62,7 +62,7 @@ async function reserve(state: WriteState, caller: NativeCaller, input: { root: s
 	return { reserved: true };
 }
 
-/** pi-inquiry answers `pi-inquiry:record` v1 with this caller's context; nobody answering means it is not loaded. */
+/** pi-inquiry answers `pi-inquiry:record` v1 under its own session context; nobody answering means it is not loaded. */
 async function recordInquiry(
 	pi: ExtensionAPI,
 	caller: NativeCaller,
@@ -73,7 +73,6 @@ async function recordInquiry(
 		v: 1,
 		kind: input.kind,
 		record: input.record,
-		context: caller.context,
 		signal: caller.signal,
 		reply: (value: Promise<unknown>) => {
 			reply = value;

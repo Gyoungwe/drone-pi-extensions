@@ -46,6 +46,7 @@
 - **话题名**：`<顶层键>:<名词>[.<动作>]`，全小写、点分，例如 `pi-knowledge:read`、`pi-core:task.authorized`、`pi-inquiry:host.compute`。前缀必须是发出方（或提供方）自己的包名，不发别人前缀的话题。
 - **载荷**：普通对象，第一层必带 `v`（整数版本）。加可选字段不升 `v`；删字段、改语义、改类型就升 `v`，并在一个大版本内同时发新旧两版或同时接受两版。接收方遇到不认识的 `v` 忽略，不抛。
 - **请求-应答**：载荷带 `reply(result)` 回调。应答方在处理函数里**同步**调用 `reply`（可以传 Promise），发出方 `emit` 返回后检查是否被应答；没人应答就走自己的回退路径（读 settings、环境变量或直接不做）。不设超时，不重试。
+- **发出方不可验证**：任何已加载的扩展都能发任何话题。订阅方把载荷当未验证的断言；审批、项目信任和 cwd 只用自己 `session_start` 拿到的 `ctx`，不用载荷里传来的。
 - **契约归属**：话题名、载荷 schema、版本历史和“没人应答时的行为”写在**发出话题的扩展**自己的 README 里（“事件”一节）。订阅方（包括 Drone harness）只按文档消费，不在别处复制 schema。
 
 ## 4. 会话记录与结果
@@ -74,7 +75,8 @@ bot 子会话只加载扩展的只读部分。扩展这样声明（T732 定）�
    ```
 
    主会话不需要排除任何入口。这条规则放在 Drone 主仓的内置扩展目录里。
-4. 包的测试要覆盖：所有 `pi.extensions` 入口经 Pi `DefaultResourceLoader` 一起加载时没有诊断错误（即没有同名工具冲突），只读入口注册的每个工具都带 `readOnlyHint: true`。本仓 `scripts/pi-extension-load.mjs` 的 `loadPiPackage()` 同时检查这两条，包的 smoke 直接调用。
+4. 不写盘、但依赖完整入口进程内状态（所有权、密钥、租约）的工具放在完整入口，不标 `readOnlyHint`，如 pi-discovery 的 `discovery_list_kernels`。
+5. 包的测试要覆盖：所有 `pi.extensions` 入口经 Pi `DefaultResourceLoader` 一起加载时没有诊断错误（即没有同名工具冲突），只读入口注册的每个工具都带 `readOnlyHint: true`。本仓 `scripts/pi-extension-load.mjs` 的 `loadPiPackage()` 同时检查这两条，包的 smoke 直接调用。
 
 ## 6. Drone harness 的接法
 
@@ -85,7 +87,7 @@ harness 是 Drone 主仓里随 App 内置的几个扩展，按本文消费各扩
 | 凭据应答：应答 `<包>:credential` 请求，密钥来自钥匙串，不进 `process.env`、不进日志 | 需要密钥时先发请求 | 读 settings 或第三方约定的环境变量（如 `ZOTERO_API_KEY`）；都没有就报“未配置” |
 | 宿主事件：发布扩展定义的话题，如 `pi-inquiry:host.compute`、`host.decision`、`host.task-terminal` | 订阅并写进自己的账本 | 账本只记录工具自己写入的内容 |
 | 任务授权：订阅 `pi-core:task.authorized`，放行任务目录内写入 | pi-core 用 `ctx.ui.confirm` 问用户，同意后发话题 | 不发也行；写入照常走 Pi 自己的确认 |
-| 计算工具：注册远程计算 / SSH 工具 | 发现 `ctx.tools` 里有约定名的工具时用 `ctx.executeTool()` 调用（经过权限门） | 只在本机执行 |
+| 计算工具：注册远程计算 / SSH 工具。约定名 `compute_rerun`（pi-inquiry 重跑）、`compute_sandbox_run`（pi-discovery 沙箱运行），参数与 `details` 写在各包 README | 发现 `ctx.tools` 里有约定名的工具时用 `ctx.executeTool()` 调用（经过权限门） | 只在本机执行，不能本机执行就明确报缺哪个工具 |
 | 存储登记：按包名登记第 2 节推出的数据目录，用于盘点和备份 | 不需要做任何事 | 无 |
 | 界面取数：订阅扩展的读话题（如 `pi-knowledge:read`），读 `appendEntry` 和 `details` | 按第 3、4 节提供读话题和结构化结果 | 无 |
 
