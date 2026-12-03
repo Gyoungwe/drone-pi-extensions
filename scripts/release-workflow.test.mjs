@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { parseDocument } from "yaml";
@@ -131,4 +132,43 @@ test("the build hands off a smoke-tested archive and the writer verifies state a
 		"ls-remote",
 		'test "$published_commit" = "$GITHUB_SHA"',
 	);
+});
+
+/** Runs the public readback's metadata check with a stub `gh` that fails `failures` times first. */
+function readMetadata(failures) {
+	const run = document.toJS().jobs.release.steps.at(-1).run;
+	const start = run.indexOf("SHA256SUMS)\n") + "SHA256SUMS)\n".length;
+	const end = run.indexOf('tag_ref="refs/tags/$tag"');
+	const bin = mkdtempSync(join(tmpdir(), "release-readback-"));
+	const stub = (name, body) => {
+		writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+		chmodSync(join(bin, name), 0o755);
+	};
+	stub(
+		"gh",
+		`n=$(($(cat "${bin}/calls" 2>/dev/null || echo 0) + 1)); printf %s "$n" > "${bin}/calls"
+[ "$n" -gt ${failures} ] || { echo "HTTP 502" >&2; exit 1; }
+printf '{"draft":false,"prerelease":true}'`,
+	);
+	stub("sleep", "true");
+	try {
+		const result = spawnSync("bash", ["-c", `set -euo pipefail\n${run.slice(start, end)}`], {
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${bin}:${process.env.PATH}`,
+				GITHUB_REPOSITORY: "o/r",
+				tag: "t",
+				PRERELEASE: "true",
+			},
+		});
+		return { status: result.status, calls: Number(readFileSync(join(bin, "calls"), "utf8")) };
+	} finally {
+		rmSync(bin, { recursive: true, force: true });
+	}
+}
+
+test("the public metadata readback retries transient API errors like the curl it replaced (T755 review)", () => {
+	assert.deepEqual(readMetadata(5), { status: 0, calls: 6 });
+	assert.deepEqual(readMetadata(6), { status: 1, calls: 6 });
 });
