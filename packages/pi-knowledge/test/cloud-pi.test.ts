@@ -102,6 +102,24 @@ describe("WebDAV details and overwrites", () => {
 		expect(ok).toMatchObject({ endpoint: "https://dav.test" });
 	});
 
+	it("refuses plain http unless the endpoint is loopback, before asking for credentials", async () => {
+		const status = async (endpoint: string) => {
+			const events = bus();
+			const result = await runCloudAction(
+				{ config: settingsConfig(null), events, settings: webdav(endpoint), env: {} },
+				{ action: "status" },
+			);
+			return { result, emitted: events.emitted };
+		};
+		for (const endpoint of ["http://nas.local", "http://192.168.1.2:8080/", "http://127.0.0.1.example"])
+			expect(await status(endpoint)).toEqual({
+				result: { status: "failed", reason: "invalid_endpoint" },
+				emitted: [],
+			});
+		for (const endpoint of ["http://localhost:8080", "http://127.0.0.1", "http://[::1]:5005/"])
+			expect((await status(endpoint)).result).toMatchObject({ endpoint: endpoint.replace(/\/$/u, "") });
+	});
+
 	it("asks before a resolution overwrites divergent notes and refuses without a yes", async () => {
 		const pull = {
 			action: "pull" as const,
