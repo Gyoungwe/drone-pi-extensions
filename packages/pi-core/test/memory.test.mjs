@@ -80,6 +80,8 @@ describe("memory_save: layers, claims and the library", () => {
 			sessionId: "session-1",
 		});
 		expect(JSON.stringify(h.changes)).not.toContain("Secret preference body");
+		// The receipt is deep-frozen: no listener can edit what the next one sees.
+		expect(Object.isFrozen(h.changes[0])).toBe(true);
 	});
 
 	it("is unavailable in untrusted projects", async () => {

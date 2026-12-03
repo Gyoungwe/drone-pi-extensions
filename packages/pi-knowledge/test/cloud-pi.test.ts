@@ -2,7 +2,12 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CREDENTIAL_TOPIC, cloudSettings, resolveCredential } from "../src/cloud/cloud-config.js";
+import {
+	CREDENTIAL_BRAND,
+	CREDENTIAL_TOPIC,
+	cloudSettings,
+	resolveCredential,
+} from "../src/cloud/cloud-config.js";
 import { createNodeCloudVault } from "../src/cloud/cloud-node.js";
 import { runCloudAction } from "../src/cloud/cloud-service.js";
 import { overwriteConfirmation } from "../src/cloud/cloud-tool.js";
@@ -35,10 +40,15 @@ describe("WebDAV credentials", () => {
 		{},
 	);
 
-	it("asks pi-knowledge:credential first and uses the answer", async () => {
-		const events = bus((payload) =>
-			payload.reply(Promise.resolve({ v: 1, username: "host", password: "secret" })),
-		);
+	const branded = (username: string, password: string) => ({
+		[CREDENTIAL_BRAND]: true,
+		v: 1,
+		username,
+		password,
+	});
+
+	it("asks pi-knowledge:credential first and uses the one branded answer", async () => {
+		const events = bus((payload) => payload.reply(Promise.resolve(branded("host", "secret"))));
 		expect(await resolveCredential(events, settings, "https://dav.test")).toEqual({
 			credential: { username: "host", password: "secret" },
 			source: "bus",
@@ -58,12 +68,31 @@ describe("WebDAV credentials", () => {
 		});
 	});
 
-	it("refuses more than one answer", async () => {
-		const events = bus((payload) => {
-			payload.reply({ v: 1, username: "a", password: "1" });
-			payload.reply({ v: 1, username: "b", password: "2" });
+	it("refuses a second answer and an unbranded one, and falls back to settings", async () => {
+		const withPassword = cloudSettings(
+			{ "pi-knowledge": { webdav: { endpoint: "https://dav.test", username: "me" } } },
+			{ PI_KNOWLEDGE_WEBDAV_PASSWORD: "pw" },
+		);
+		const fallback = { credential: { username: "me", password: "pw" }, source: "settings" };
+		const twice = bus((payload) => {
+			payload.reply(branded("a", "1"));
+			payload.reply(branded("b", "2"));
 		});
-		await expect(resolveCredential(events, settings, "https://dav.test")).rejects.toThrow("More than one");
+		expect(await resolveCredential(twice, withPassword, "https://dav.test")).toEqual(fallback);
+		const unbranded = bus((payload) => payload.reply({ v: 1, username: "a", password: "1" }));
+		expect(await resolveCredential(unbranded, withPassword, "https://dav.test")).toEqual(fallback);
+		expect(await resolveCredential(unbranded, settings, "https://dav.test")).toBeNull();
+	});
+
+	it("freezes the request and its reply", async () => {
+		const seen: { reply(value: unknown): void }[] = [];
+		await resolveCredential(
+			bus((payload) => seen.push(payload)),
+			settings,
+			"https://dav.test",
+		);
+		expect(Object.isFrozen(seen[0])).toBe(true);
+		expect(Object.isFrozen(seen[0]?.reply)).toBe(true);
 	});
 
 	it("reports an unconfigured endpoint readably without contacting a server", async () => {

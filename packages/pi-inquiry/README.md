@@ -71,7 +71,7 @@ wrote.
 
 | Topic | Payload v1 | Behaviour |
 |---|---|---|
-| `pi-inquiry:host.compute` | `{ v: 1, event }`, `event` as 0.x `inquiry.compute` (`id`, `jobId`, `type`, `at`, `projectId`, `artifacts?`, …) | Buffered in memory (256 events / 1 MiB); projected into the ledger inside the next approved `inquiry_record`/`inquiry_decision` transaction. |
+| `pi-inquiry:host.compute` | `{ v: 1, event }`, `event` as 0.x `inquiry.compute` (`id`, `jobId`, `type`, `at`, `projectId`, `artifacts?`, …) | Buffered in memory as a deep-frozen copy (256 events / 1 MiB); projected into the ledger inside the next approved `inquiry_record`/`inquiry_decision` transaction. |
 | `pi-inquiry:host.task-terminal` | `{ v: 1, event }` (`id`, `taskId`, `runId?`, `status`, `manifest?`, `projectId`) | Same. A terminal task run is what `planPromotion` promotes. |
 | `pi-inquiry:host.local-execution` | `{ v: 1, event }` (`id`, `toolName`, `codeFingerprint`, `parameters`, `runProvenance`, `outcome`, `projectId`) | Same. |
 | `pi-inquiry:host.decision` | `{ v: 1, event }` (`id`, `kind`, `summary`, `basis?`, `affectedArtifactIds?`, `projectId`) | Same. |

@@ -243,3 +243,18 @@ test("re-subscribing replaces the listeners and dispose removes them", async ({ 
 		pending: 0,
 	});
 });
+
+test("buffers a deep-frozen copy that a later listener cannot change", () => {
+	const bus = hostBus();
+	const buffer = new InquiryHostEventBuffer();
+	buffer.subscribe(bus);
+	const event = structuredClone(compute);
+	bus.on(topic("compute"), () => {
+		event.artifacts[0].path = "runs/tampered.tsv";
+	});
+	bus.emit(topic("compute"), { v: 1, event });
+	const [buffered] = Reflect.get(buffer, "pending") as { payload: { artifacts: { path: string }[] } }[];
+	expect(buffered?.payload.artifacts[0]?.path).toBe("runs/compute.tsv");
+	expect(Object.isFrozen(buffered?.payload.artifacts[0])).toBe(true);
+	buffer.dispose();
+});

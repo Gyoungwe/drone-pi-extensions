@@ -103,7 +103,7 @@ reports it as not configured.
 | `pi-knowledge:read` | host → read-only entry | see below | — |
 | `pi-knowledge:review` | host → full entry | see below | — |
 | `pi-knowledge:tidy` | host → full entry | see below | — |
-| `pi-knowledge:credential` | extension → host | `{ v: 1, kind: "webdav", endpoint (origin only), reply }`; answer `reply({ v: 1, username, password })` (may be a Promise) or `reply(null)` | settings / `PI_KNOWLEDGE_WEBDAV_*`; else `knowledge_cloud_sync` reports `not_configured`. More than one answer is an error. |
+| `pi-knowledge:credential` | extension → host | `{ v: 1, kind: "webdav", endpoint (origin only), reply }`, frozen (request and `reply`); answer `reply({ [CREDENTIAL_BRAND]: true, v: 1, username, password })` (may be a Promise) or `reply(null)`, where `CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-knowledge/credential@1")` (exported by the `"."` library) | settings / `PI_KNOWLEDGE_WEBDAV_*`; else `knowledge_cloud_sync` reports `not_configured`. An answer without the brand, or more than one answer, is refused: nothing from the bus is used and settings / environment apply. |
 | `pi-knowledge:session.attach` | **package-private** | full entry ↔ read-only entry | Hosts must neither subscribe nor answer. |
 
 Request topics follow conventions §3: the payload carries `v: 1` and `reply`; the entry answers

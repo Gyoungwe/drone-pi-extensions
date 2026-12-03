@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- `pi-knowledge:credential`: the request and its `reply` are frozen; only one answer carrying `CREDENTIAL_BRAND` (`Symbol.for("@gyoungwe/pi-knowledge/credential@1")`, exported by the library) is used. A second answer or an unbranded one is refused and settings / `PI_KNOWLEDGE_WEBDAV_*` apply (T750).
+
 Breaking: pi-knowledge is a pure Pi extension. It no longer depends on Drone or `@gyoungwe/plugin-api`.
 
 - Two entries: `dist/index.readonly.mjs` (search, read, cite, hooks, `pi-knowledge:read`) and `dist/index.mjs` (writes). Plain Pi loads both; bot sessions select only the read-only entry.

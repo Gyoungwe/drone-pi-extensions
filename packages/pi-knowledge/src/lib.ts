@@ -3,7 +3,7 @@
  * nothing; the Pi entries are `dist/index.mjs` and `dist/index.readonly.mjs` (README "Contract").
  */
 
-export { CREDENTIAL_TOPIC, type CredentialRequest } from "./cloud/cloud-config.js";
+export { CREDENTIAL_BRAND, CREDENTIAL_TOPIC, type CredentialRequest } from "./cloud/cloud-config.js";
 export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
 export { READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC, type TopicRequest } from "./extension/topic-request.js";
 export type * from "./read/contract.js";

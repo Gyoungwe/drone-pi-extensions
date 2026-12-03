@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unpublished)
 
+- `pi-core:memory.changed` and `pi-core:task.decision` go out as deep-frozen copies, like `pi-core:task.authorized` (T750).
+
 pi-core becomes a pure Pi extension (T738). Breaking changes:
 
 - Removed the Drone managed mode: `plugin.manifest.json`, `./host`, `./memory`, `./tools/*`,

@@ -79,6 +79,7 @@ it("an approved task is confirmed with ctx.ui.confirm and announced on pi-core:t
 		cwd: t.cwd,
 		authorization: { taskId: t.j.snapshot().id, writeRoots: [t.cwd] },
 	});
+	for (const decision of t.seen.decisions) expect(Object.isFrozen(decision.record)).toBe(true);
 	expect(t.seen.decisions).toEqual([
 		{ v: 1, record: expect.objectContaining({ kind: "task-authorization" }) },
 	]);
