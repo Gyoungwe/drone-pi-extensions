@@ -12,8 +12,9 @@ import {
 	terminal,
 } from "./workbench-state.js";
 
+/** pi-core's own control tools. Status/UI-only tools of other extensions (e.g. a harness `set_status`)
+ * are recognised by `readOnlyHint` before execution and by `details.uiOnly` afterwards, never by name. */
 export const controls = /* @__PURE__ */ new Set([
-	"set_status",
 	"todo",
 	"capability_load",
 	"task_status",

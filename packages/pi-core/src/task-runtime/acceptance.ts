@@ -1,8 +1,7 @@
-import type { PluginRuntimeSchema } from "@gyoungwe/plugin-api/runtime";
-import type { TaskAcceptanceDefinition, TaskAcceptanceVerifier } from "@gyoungwe/plugin-api/tasks";
 import { currentRuntime, type RuntimeHost, runtimeSlot, withRuntime } from "./runtime-bridge.ts";
+import type { TaskAcceptanceDefinition, TaskAcceptanceVerifier } from "./task-types.js";
 
-export type { TaskAcceptanceVerifier } from "@gyoungwe/plugin-api/tasks";
+export type { TaskAcceptanceVerifier } from "./task-types.js";
 
 export type Acceptance = Readonly<Record<string, unknown>> & { readonly kind?: string };
 
@@ -22,7 +21,7 @@ type Verifiers = Map<string | undefined, TaskAcceptanceVerifier>;
 interface AcceptanceRegistry {
 	verifiers: Verifiers;
 	kinds: string[];
-	properties: Record<string, PluginRuntimeSchema>;
+	properties: Record<string, object>;
 }
 
 const CORE_ACCEPTANCE_KINDS = Object.freeze(["file", "human_review"]);
@@ -149,21 +148,6 @@ function acceptanceSchema() {
 		additionalProperties: false,
 	};
 }
-/** Managed tool schemas are serialized when registered, before remote checkers load: any kind and extra
- * string fields pass here, and task_plan validates them against the checkers actually loaded. */
-function openAcceptanceSchema() {
-	return {
-		type: "object",
-		properties: {
-			kind: { type: "string", minLength: 2, maxLength: 41 },
-			path: stringField,
-			sha256: stringField,
-			rootKind: { type: "string", enum: ["workspace", "vault", "research-run"], minLength: 1, maxLength: 32 },
-		},
-		required: ["kind"],
-		additionalProperties: stringField,
-	};
-}
 function normalizeAcceptance(
 	input: Acceptance,
 	clean: (value: unknown, max?: number) => string,
@@ -218,7 +202,6 @@ export {
 	describeAcceptance,
 	effectiveAcceptance,
 	normalizeAcceptance,
-	openAcceptanceSchema,
 	registerAcceptanceVerifier,
 	resetAcceptanceVerifiers,
 };

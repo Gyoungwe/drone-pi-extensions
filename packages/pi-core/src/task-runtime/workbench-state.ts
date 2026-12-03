@@ -1,8 +1,8 @@
-import type { TaskMilestoneInput } from "@gyoungwe/plugin-api/tasks";
 import type { ConsentTask } from "./consent.js";
 import type { FailureObservation, ToolResult } from "./failure-feedback.js";
 import type { TaskFileDescriptor, TaskFileExpectation, TaskFileInspection } from "./file-inspection.js";
 import type { WorkbenchAction, WorkbenchMilestone, WorkbenchOperation } from "./remaining.js";
+import type { TaskMilestoneInput } from "./task-types.js";
 
 export const WORKBENCH_ENTRY = "drone-task-workbench-v2";
 export const LIMITS = Object.freeze({

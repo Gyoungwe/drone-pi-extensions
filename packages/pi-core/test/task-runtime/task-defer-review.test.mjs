@@ -69,7 +69,7 @@ it("a new topic does not dismiss the review", async () => {
 it("does not release the stage when the stage made no new progress", async () => {
 	const j = setup();
 	for (let i = 0; i < LIMITS.stageCalls; i++)
-		expect(j.guard({ toolName: "set_status", toolCallId: `status-${i}`, input: {} })).toBeNull();
+		expect(j.guard({ toolName: "todo", toolCallId: `status-${i}`, input: {} })).toBeNull();
 	review(j);
 	j.begin("继续");
 	const task = j.snapshot();

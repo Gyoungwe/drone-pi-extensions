@@ -99,9 +99,9 @@ it("status spam and fabricated result events cannot buy automatic stages", async
 	act(j, "authorize-task");
 	await j.observe({ toolName: "read", toolCallId: "never-allowed", input: { path: "fake" } });
 	for (let i = 0; i < 48; i++)
-		expect(j.guard({ toolName: "set_status", toolCallId: String(i), input: {} })).toBeNull();
+		expect(j.guard({ toolName: "todo", toolCallId: String(i), input: {} })).toBeNull();
 	expect(j.advanceStage()).toBe(false);
-	expect(j.guard({ toolName: "set_status", input: {} })).toMatchObject({ block: true });
+	expect(j.guard({ toolName: "todo", input: {} })).toMatchObject({ block: true });
 });
 it("recovery is bounded and never triggered for aborts, model failures or repeated non-progress", async () => {
 	const { j } = setup();
@@ -168,7 +168,7 @@ async function registered({ withPlan = true } = {}) {
 	// 可切换的空闲状态：回合执行中为 false（模型已发出 tool_calls，结果未回）
 	const idle = { value: true };
 	const pi = {
-		drone: { readKnowledgeBinding: vi.fn(async () => null) },
+		knowledge: vi.fn(async () => null),
 		on: (name, cb) => {
 			events[name] = cb;
 		},
@@ -182,9 +182,13 @@ async function registered({ withPlan = true } = {}) {
 		sendUserMessage: vi.fn(),
 		events: { on: vi.fn(), emit: vi.fn() },
 	};
+	// pi-knowledge answers its read topic with the overview; the fixture counts the reads.
+	pi.events.emit.mockImplementation((name, request) => {
+		if (name === "pi-knowledge:read") request.reply(pi.knowledge());
+	});
 	const ctx = {
 		cwd: dir,
-		ui: { select: vi.fn(async () => "同意本次请求") },
+		ui: { select: vi.fn(async () => "同意本次请求"), confirm: vi.fn(async () => true) },
 		isIdle: () => idle.value,
 		sessionManager: {
 			getSessionFile: () => undefined,
@@ -227,7 +231,7 @@ it("授权后停在半路且本回合有进展：agent_end 按同一份授权自
 	await vi.runOnlyPendingTimersAsync();
 	expect(ctx.ui.select).not.toHaveBeenCalled();
 	expect(hostRuns(pi)).toHaveLength(1);
-	expect(hostRuns(pi)[0][0].customType).toBe("drone-task-autocontinue");
+	expect(hostRuns(pi)[0][0].customType).toBe("pi-core.task-continue");
 	expect(j.snapshot()).toMatchObject({ reason: "automatic-handoff", budget: { autoHandoffs: 1 } });
 	// 接续后的回合若没有任何新进展就收口：不再接续也不弹窗（不让模型原地打转）
 	pi.sendMessage.mockClear();
@@ -297,7 +301,7 @@ it("one card approval starts one hidden host continuation, not a forged user rep
 	await vi.runOnlyPendingTimersAsync();
 	const runs = pi.sendMessage.mock.calls.filter(([, o]) => o?.triggerTurn);
 	expect(runs).toHaveLength(1);
-	expect(runs[0][0]).toMatchObject({ customType: "drone-task-autocontinue", display: false });
+	expect(runs[0][0]).toMatchObject({ customType: "pi-core.task-continue", display: false });
 	expect(pi.sendUserMessage).not.toHaveBeenCalled();
 	expect(j.snapshot().id).toBe(id);
 	expect(j.isAutoContinuation({ ...runs[0][0], role: "custom" })).toBe(true);
@@ -348,7 +352,7 @@ it("a status card held during the turn is still delivered at agent_end", async (
 	// 回合结束：挂起的卡片必须补发，内容不丢
 	idle.value = true;
 	await events.agent_end({ messages: [{ role: "assistant", stopReason: "endTurn" }] }, ctx);
-	const cards = pi.sendMessage.mock.calls.filter(([m]) => m?.customType === "drone-task-status");
+	const cards = pi.sendMessage.mock.calls.filter(([m]) => m?.customType === "pi-core.task-status");
 	expect(cards.length).toBeGreaterThan(0);
 });
 it.each(["input", "session_shutdown", "abort"])(
@@ -402,10 +406,9 @@ it("readback can verify a user-approved data directory outside the session cwd, 
 		events: {
 			on() {},
 			emit(name, request) {
-				if (name === "drone:task-read-check") {
+				if (name === "pi-core:task.read-check") {
 					readChecks++;
-					request.claim();
-					request.resolve(true);
+					request.reply(true);
 				}
 			},
 		},
@@ -428,10 +431,7 @@ it("readback can verify a user-approved data directory outside the session cwd, 
 	expect(j.snapshot().milestones[0].state).toBe("completed");
 	expect(j.snapshot().milestones[0].evidence.kind).toBe("file-observed");
 	pi.events.emit = (name, request) => {
-		if (name === "drone:task-read-check") {
-			request.claim();
-			request.resolve(false);
-		}
+		if (name === "pi-core:task.read-check") request.reply(false);
 	};
 	await j.reconcile(project);
 	expect(j.snapshot().milestones[0].state).not.toBe("completed");
@@ -442,7 +442,7 @@ it("a late preparation failure cannot reopen a task cancelled during the async h
 	vi.useFakeTimers();
 	let rejectBinding;
 	// Authorization checks the binding before and after the user answer; the third read is the handoff under test.
-	pi.drone.readKnowledgeBinding
+	pi.knowledge
 		.mockResolvedValueOnce(null)
 		.mockResolvedValueOnce(null)
 		.mockImplementationOnce(
@@ -455,7 +455,7 @@ it("a late preparation failure cannot reopen a task cancelled during the async h
 	vi.advanceTimersByTime(0);
 	// The handoff first asks the adapter whether the session is idle (a host port may be async).
 	for (let i = 0; i < 3; i++) await Promise.resolve();
-	expect(pi.drone.readKnowledgeBinding).toHaveBeenCalledTimes(3);
+	expect(pi.knowledge).toHaveBeenCalledTimes(3);
 	await commands["task-action"].handler(
 		Buffer.from(
 			JSON.stringify({ taskId: j.snapshot().id, revision: j.view().revision, action: "cancel" }),
@@ -472,7 +472,7 @@ it("a late preparation failure cannot reopen a task cancelled during the async h
 
 it.each([true, false])("task_plan opens ask_user immediately; approved=%s", async (approved) => {
 	const { j, pi, ctx } = await registered({ withPlan: false });
-	ctx.ui.select.mockResolvedValue(approved ? "同意本次请求" : undefined);
+	ctx.ui.confirm.mockResolvedValue(approved);
 	const tool = pi.registerTool.mock.calls.map(([tool]) => tool).find((tool) => tool.name === "task_plan");
 	expect(tool.parameters.required).toEqual(expect.arrayContaining(["goal", "summary", "milestones"]));
 	const result = await tool.execute(
@@ -486,7 +486,7 @@ it.each([true, false])("task_plan opens ask_user immediately; approved=%s", asyn
 		undefined,
 		ctx,
 	);
-	expect(ctx.ui.select).toHaveBeenCalledOnce();
+	expect(ctx.ui.confirm).toHaveBeenCalledOnce();
 	expect(JSON.parse(result.content[0].text).authorized).toBe(approved);
 	expect(!!j.authorization()).toBe(approved);
 	expect(pi.sendUserMessage).not.toHaveBeenCalled();
@@ -496,7 +496,7 @@ it.each([false, true])(
 	async (exhausted) => {
 		const { j, pi, ctx, events } = await registered({ withPlan: false });
 		let prompts = 0;
-		ctx.ui.select.mockImplementation(async () => (++prompts === 1 ? "同意本次请求" : undefined));
+		ctx.ui.confirm.mockImplementation(async () => ++prompts === 1);
 		const tool = pi.registerTool.mock.calls.map(([tool]) => tool).find((tool) => tool.name === "task_plan");
 		const input = (goal) => ({
 			goal,
@@ -508,7 +508,7 @@ it.each([false, true])(
 		if (exhausted)
 			for (let i = 0; i < LIMITS.stageCalls; i++)
 				expect(
-					await events.tool_call({ toolName: "set_status", toolCallId: `status-${i}`, input: {} }, ctx),
+					await events.tool_call({ toolName: "todo", toolCallId: `status-${i}`, input: {} }, ctx),
 				).toBeUndefined();
 		const previous = j.snapshot();
 		expect(
@@ -543,7 +543,7 @@ it("an invalid second plan keeps the existing task and checkpoint unchanged", ()
 });
 it("task_wait authorization opens ask_user rather than leaving an inert authorization card", async () => {
 	const { j, pi, ctx } = await registered();
-	ctx.ui.select.mockResolvedValue(undefined);
+	ctx.ui.confirm.mockResolvedValue(false);
 	const tool = pi.registerTool.mock.calls.map(([tool]) => tool).find((tool) => tool.name === "task_wait");
 	await tool.execute(
 		"wait",
@@ -552,7 +552,7 @@ it("task_wait authorization opens ask_user rather than leaving an inert authoriz
 		undefined,
 		ctx,
 	);
-	expect(ctx.ui.select).toHaveBeenCalledOnce();
+	expect(ctx.ui.confirm).toHaveBeenCalledOnce();
 	expect(j.snapshot().actions[0].state).toBe("pending");
 	expect(j.authorization()).toBeFalsy();
 });
@@ -565,12 +565,12 @@ it.each(["ask-authorization", "acknowledge"])(
 		await approve();
 		await vi.runOnlyPendingTimersAsync();
 		pi.sendMessage.mockClear();
-		ctx.ui.select.mockClear();
+		ctx.ui.confirm.mockClear();
 		const pending = await j.wait({ kind: "authorization", title: "新增范围确认", reason: "只确认这一项" });
 		const input = { taskId: j.snapshot().id, revision: j.view().revision, action, actionId: pending.id };
 		await commands["task-action"].handler(Buffer.from(JSON.stringify(input)).toString("base64url"), ctx);
 		await vi.runOnlyPendingTimersAsync();
-		expect(ctx.ui.select).toHaveBeenCalledOnce();
+		expect(ctx.ui.confirm).toHaveBeenCalledOnce();
 		expect(j.snapshot().actions.find((a) => a.id === pending.id).state).toBe("acknowledged");
 		expect(pi.sendMessage.mock.calls.filter(([, options]) => options?.triggerTurn)).toHaveLength(1);
 	},

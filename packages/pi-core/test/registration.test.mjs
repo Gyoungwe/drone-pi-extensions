@@ -1,202 +1,154 @@
-import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import test from "node:test";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
+import { describe, expect, it, vi } from "vitest";
+import { buildDoctorReport, buildExampleReport, parseExampleArgs } from "../src/commands.ts";
+import piCoreReadOnly from "../src/index.readonly.ts";
+import piCore from "../src/index.ts";
+import * as lib from "../src/lib.ts";
 
-process.env.DRONE_TASK_WORKBENCH = "off";
-const piCore = await import("../dist/index.mjs");
-const { registerPiCore } = piCore;
-
-test("registerPiCore exposes the portable tools and task runtime", () => {
+function fakePi(events = createEventBus()) {
 	const tools = [];
 	const commands = new Map();
+	const hooks = new Map();
 	const pi = {
-		on() {},
-		registerTool(tool) {
-			tools.push(tool);
-		},
-		registerCommand(name, definition) {
-			commands.set(name, definition);
-		},
-		getAllTools() {
-			return tools.map((tool) => ({ name: tool.name }));
-		},
-		getCommands() {
-			return [...commands.keys()].map((name) => ({ name }));
-		},
-		appendEntry() {},
-		sendMessage() {},
-		events: createEventBus(),
+		events,
+		on: (name, handler) => hooks.set(name, [...(hooks.get(name) ?? []), handler]),
+		registerTool: (tool) => tools.push(tool),
+		registerCommand: (name, definition) => commands.set(name, definition),
+		getAllTools: () => tools.map((tool) => ({ name: tool.name })),
+		getCommands: () => [...commands.keys()].map((name) => ({ name })),
+		getSettings: () => ({}),
+		appendEntry: () => undefined,
+		sendMessage: () => undefined,
+		sendUserMessage: vi.fn(),
 	};
-	const result = registerPiCore(pi);
-	assert.deepEqual(result.tools.slice(-5), [
-		"ask_user",
-		"set_status",
-		"todo",
-		"deliver_files",
-		"memory_save",
-	]);
-	for (const name of ["ask_user", "set_status", "todo", "deliver_files", "memory_save", "task_status"])
-		assert.ok(
-			tools.some((tool) => tool.name === name),
-			`missing ${name}`,
-		);
-	assert.ok(commands.has("drone-doctor"));
-	assert.ok(commands.has("drone-example"));
-});
+	return { pi, tools, commands, hooks };
+}
 
-test("drone-doctor resolves the installed Pi host and reports blocked dependencies", async () => {
-	const { buildDoctorReport, buildExampleReport, parseExampleArgs } = await import("../dist/index.mjs");
-	const doctor = buildDoctorReport({
-		getAllTools: () => [
-			{ name: "ask_user" },
-			{ name: "set_status" },
-			{ name: "todo" },
-			{ name: "deliver_files" },
-			{ name: "memory_save" },
-			{ name: "task_plan" },
-			{ name: "task_status" },
-			{ name: "task_wait" },
-			{ name: "task_reconcile" },
-			{ name: "task_evidence_restore" },
-		],
-		getCommands: () => [{ name: "drone-doctor" }, { name: "drone-example" }],
+describe("entries", () => {
+	it("splits write tools and read-only tools between the two entries without overlap", () => {
+		const full = fakePi();
+		const readOnly = fakePi();
+		piCore(full.pi);
+		piCoreReadOnly(readOnly.pi);
+		const fullNames = full.tools.map((tool) => tool.name).sort();
+		const readNames = readOnly.tools.map((tool) => tool.name).sort();
+		expect(fullNames).toEqual([
+			"memory_save",
+			"task_evidence_restore",
+			"task_plan",
+			"task_reconcile",
+			"task_status",
+			"task_wait",
+			"todo",
+		]);
+		expect(readNames).toEqual(["ask_user", "workbench_status"]);
+		for (const tool of readOnly.tools) expect(tool.annotations?.readOnlyHint).toBe(true);
+		for (const name of ["todo", "memory_save"])
+			expect(full.tools.find((tool) => tool.name === name)).toMatchObject({
+				annotations: { readOnlyHint: false },
+				namespace: { name: "pi-core" },
+				exposure: "direct",
+			});
+		for (const tool of [...full.tools, ...readOnly.tools]) expect(tool).not.toHaveProperty("drone");
+		for (const removed of [
+			"set_status",
+			"deliver_files",
+			"workbench_plan",
+			"workbench_todo",
+			"workbench_memory_save",
+		])
+			expect([...fullNames, ...readNames]).not.toContain(removed);
 	});
-	assert.equal(doctor.schemaVersion, 1);
-	assert.equal(doctor.command, "drone-doctor");
-	assert.equal(doctor.status, "pass");
-	assert.equal(doctor.host.version, "1.7.0");
-	assert.equal(doctor.host.source, "resolved-package");
 
-	const blockedDoctor = buildDoctorReport(
-		{
-			getAllTools: () => [{ name: "ask_user" }],
-			getCommands: () => [{ name: "drone-doctor" }, { name: "drone-example" }],
-		},
-		{ hostVersion: "1.7.0" },
-	);
-	assert.equal(blockedDoctor.status, "blocked");
-	assert.ok(blockedDoctor.checks.find((check) => check.id === "core-tools")?.missing.includes("task_plan"));
-	const incompatibleDoctor = buildDoctorReport(
-		{
-			getAllTools: () => [],
-			getCommands: () => [{ name: "drone-doctor" }, { name: "drone-example" }],
-		},
-		{ hostVersion: "2.0.0" },
-	);
-	assert.equal(incompatibleDoctor.status, "blocked");
-	assert.equal(
-		incompatibleDoctor.checks.find((check) => check.id === "pi-host-version")?.status,
-		"incompatible",
-	);
-
-	const example = buildExampleReport({ getAllTools: () => [] });
-	assert.equal(example.command, "drone-example");
-	assert.equal(example.status, "blocked");
-	assert.ok(example.missingTools.includes("research_search_sources"));
-	assert.equal(parseExampleArgs("analysis --run assess RNA-seq inputs").example, "analysis");
-	assert.equal(parseExampleArgs("analysis --run assess RNA-seq inputs").mode, "run");
-	assert.equal(parseExampleArgs("analysis --run assess RNA-seq inputs").question, "assess RNA-seq inputs");
-
-	const allTools = [
-		"knowledge_status",
-		"knowledge_search",
-		"research_search_sources",
-		"research_read_source",
-		"research_answer_sources",
-		"analysis_list_adapters",
-		"analysis_assess_readiness",
-		"evidence_validate_manifest",
-		"evidence_validate_capsule",
-		"evidence_verify_replay",
-	].map((name) => ({ name }));
-	const fakePi = { getAllTools: () => allTools };
-	assert.equal(
-		buildExampleReport(fakePi, "preview", undefined, { example: "knowledge" }).status,
-		"unconfigured",
-	);
-	assert.equal(
-		buildExampleReport(fakePi, "preview", "find sources", { example: "research" }).title,
-		"Evidence-gated local research example",
-	);
-	assert.equal(
-		buildExampleReport(fakePi, "preview", undefined, { example: "analysis" }).title,
-		"Analysis readiness example",
-	);
-	assert.equal(
-		buildExampleReport(fakePi, "preview", "assess inputs", { example: "analysis" }).status,
-		"needs-container",
-	);
-	assert.equal(
-		buildExampleReport(fakePi, "preview", "assess inputs", { example: "analysis", containerAvailable: true })
-			.status,
-		"ready",
-	);
-	assert.equal(
-		buildExampleReport(fakePi, "preview", undefined, { example: "evidence" }).title,
-		"Evidence validation example",
-	);
+	it("the library exports no extension factory and no Pi registration", () => {
+		expect(lib).not.toHaveProperty("default");
+		expect(typeof lib.listMemories).toBe("function");
+	});
 });
 
-test("pi-core opens no confirm of its own; authorization stays with the host capability layer (T691)", () => {
-	assert.equal("createNativePiHostPort" in piCore, false);
-	assert.throws(
-		() =>
-			registerPiCore(
-				{ registerTool: () => undefined },
-				{ host: { host: "native-pi", capabilities: () => ({ capabilities: [] }) } },
-			),
-		/pi-core host must provide requestAuthorization/,
-	);
+describe("commands", () => {
+	it("registers /pi-core-doctor and /pi-core-example, and the 0.x names as warned aliases", async () => {
+		const { pi, commands } = fakePi();
+		piCore(pi);
+		expect([...commands.keys()].filter((name) => /doctor|example/.test(name)).sort()).toEqual([
+			"drone-doctor",
+			"drone-example",
+			"pi-core-doctor",
+			"pi-core-example",
+		]);
+		const notify = vi.fn();
+		await commands.get("drone-doctor").handler("", { mode: "interactive", ui: { notify } });
+		expect(JSON.parse(notify.mock.calls[0][0])).toMatchObject({
+			schemaVersion: 2,
+			command: "pi-core-doctor",
+		});
+		expect(notify.mock.calls[1][0]).toContain("renamed to /pi-core-doctor");
+	});
+
+	it("doctor resolves the Pi host and reports missing tools; example reports blockers", () => {
+		const { pi } = fakePi();
+		piCore(pi);
+		piCoreReadOnly(pi);
+		const doctor = buildDoctorReport(pi);
+		expect(doctor).toMatchObject({ status: "pass", host: { version: "1.7.0" } });
+		expect(buildDoctorReport({ getAllTools: () => [], getCommands: () => [] }, "1.7.0").status).toBe(
+			"blocked",
+		);
+		expect(buildDoctorReport(pi, "2.0.0").checks.find((check) => check.id === "pi-host-version").status).toBe(
+			"incompatible",
+		);
+		expect(buildExampleReport({ getAllTools: () => [] })).toMatchObject({
+			command: "pi-core-example",
+			status: "blocked",
+		});
+		expect(parseExampleArgs("analysis --run assess inputs")).toEqual({
+			mode: "run",
+			example: "analysis",
+			question: "assess inputs",
+		});
+		const all = {
+			getAllTools: () => ["analysis_list_adapters", "analysis_assess_readiness"].map((name) => ({ name })),
+		};
+		expect(buildExampleReport(all, "preview", "q", { example: "analysis" }).status).toBe("needs-container");
+		expect(
+			buildExampleReport(all, "preview", "q", { example: "analysis", containerAvailable: true }).status,
+		).toBe("ready");
+	});
 });
 
-test("task session attachment never borrows another owner from a session-manager property", async () => {
-	function host() {
-		const emitter = new EventEmitter(),
-			hooks = new Map(),
-			tools = [];
-		const pi = {
-			events: {
+describe("task session ownership", () => {
+	it("a restored session never borrows another owner from a session-manager property", async () => {
+		function host() {
+			const emitter = new EventEmitter();
+			const events = {
 				on(name, handler) {
 					emitter.on(name, handler);
 					return () => emitter.off(name, handler);
 				},
 				emit: (name, value) => emitter.emit(name, value),
-			},
-			on(name, handler) {
-				hooks.set(name, [...(hooks.get(name) || []), handler]);
-			},
-			registerTool(tool) {
-				tools.push(tool);
-			},
-			registerCommand() {},
-			getAllTools: () => tools,
-			getCommands: () => [],
-			appendEntry() {},
-			sendMessage() {},
-		};
-		registerPiCore(pi);
-		const readJournal = () => {
-			let journal;
-			const remove = pi.events.on("drone:task-runtime/v1", (value) => {
-				journal = value.registry.journal;
-			});
-			pi.events.emit("drone:task-runtime/request/v1", { version: 1 });
-			remove();
-			return journal;
-		};
-		return { hooks, readJournal };
-	}
-	const first = host(),
-		restored = host();
-	const original = first.readJournal();
-	assert.notEqual(restored.readJournal(), original);
-	const manager = { getSessionFile: () => undefined, getSessionId: () => "restored", getBranch: () => [] };
-	Object.defineProperty(manager, "__drone_task_workbench_v2", { value: { version: 2, journal: original } });
-	for (const handler of restored.hooks.get("session_start") || [])
-		await handler({}, { cwd: process.cwd(), sessionManager: manager });
-	assert.notEqual(restored.readJournal(), original);
-	for (const handler of restored.hooks.get("session_tree") || [])
-		await handler({}, { cwd: process.cwd(), sessionManager: manager });
-	assert.notEqual(restored.readJournal(), original);
+			};
+			const { pi, hooks } = fakePi(events);
+			piCore(pi);
+			const readJournal = () => {
+				let journal;
+				const remove = pi.events.on("drone:task-runtime/v1", (value) => {
+					journal = value.registry.journal;
+				});
+				pi.events.emit("drone:task-runtime/request/v1", { version: 1 });
+				remove();
+				return journal;
+			};
+			return { hooks, readJournal };
+		}
+		const first = host();
+		const restored = host();
+		const original = first.readJournal();
+		expect(restored.readJournal()).not.toBe(original);
+		const manager = { getSessionFile: () => undefined, getSessionId: () => "restored", getBranch: () => [] };
+		Object.defineProperty(manager, "__drone_task_workbench_v2", { value: { version: 2, journal: original } });
+		const ctx = { cwd: process.cwd(), sessionManager: manager, isProjectTrusted: () => false, hasUI: false };
+		for (const handler of restored.hooks.get("session_start") ?? []) await handler({}, ctx);
+		expect(restored.readJournal()).not.toBe(original);
+	});
 });

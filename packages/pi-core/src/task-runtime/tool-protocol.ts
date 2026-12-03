@@ -1,3 +1,8 @@
+import { TASK_STATUS_MESSAGE } from "./task-types.js";
+
+/** Cards written by pi-core 0.x stay in old sessions; they are repaired the same way until 2.0. */
+const STATUS_MESSAGES = new Set([TASK_STATUS_MESSAGE, "drone-task-status"]);
+
 interface TaskToolMessage {
 	role: string;
 	content?: string | { type: string; id?: unknown }[];
@@ -20,7 +25,7 @@ function restoreTaskToolOrder<Message extends TaskToolMessage>(messages: readonl
 		let j = i + 1;
 		for (; j < messages.length && pending.size; j++) {
 			const next = messages[j];
-			if (next.role === "custom" && next.customType === "drone-task-status") statuses.push(next);
+			if (next.role === "custom" && STATUS_MESSAGES.has(next.customType ?? "")) statuses.push(next);
 			else if (next.role === "toolResult" && pending.has(next.toolCallId)) {
 				pending.delete(next.toolCallId);
 				results.push(next);

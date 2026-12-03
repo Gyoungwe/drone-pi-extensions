@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
-import { normalizeTaskMilestones, taskHostLoader } from "../dist/host.mjs";
+import { test } from "vitest";
+import piCore from "../src/index.ts";
+import { normalizeTaskMilestones } from "../src/milestone-plan.ts";
 
 const catalog = {
 	kinds: ["file", "human_review", "zotero_item"],
@@ -28,7 +29,7 @@ test("normalizes a bounded plan without mutating model input", () => {
 		}),
 	];
 	const before = structuredClone(input);
-	const normalized = taskHostLoader.load().normalizeMilestones(input, catalog);
+	const normalized = normalizeTaskMilestones(input, catalog);
 	assert.deepEqual(input, before);
 	assert.equal(normalized[1].state, "pending");
 	assert.equal(normalized[1].evidence, null);
@@ -107,7 +108,6 @@ for (const path of [".pi/mcp.json", "C:\\proj\\.mcp.json", "mcp.json", ".pi/mcp-
 }
 
 test("native task_plan executes the plugin policy before appending task state", async () => {
-	const { registerPiCore } = await import("../dist/index.mjs");
 	const { tmpdir } = await import("node:os");
 	const tools = new Map();
 	const checkpoints = [];
@@ -127,15 +127,10 @@ test("native task_plan executes the plugin policy before appending task state", 
 			checkpoints.push({ customType, data });
 		},
 		sendMessage() {},
+		getSettings: () => ({}),
 		events: createEventBus(),
 	};
-	registerPiCore(pi, {
-		host: {
-			host: "drone-desktop",
-			capabilities: () => ({ capabilities: ["requestAuthorization"] }),
-			requestAuthorization: async () => ({ granted: false }),
-		},
-	});
+	piCore(pi);
 	const ctx = {
 		cwd: tmpdir(),
 		sessionManager: {

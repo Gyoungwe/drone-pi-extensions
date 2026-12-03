@@ -7,7 +7,6 @@ import { createTaskAuthorization } from "./ask-authorization.js";
 import type { createEvidenceRecovery } from "./evidence.js";
 import type { TaskFileInspection } from "./file-inspection.js";
 import { createTaskProgression } from "./progress-action.js";
-import type { createRemoteAcceptance } from "./remote-acceptance.js";
 import { currentRuntime, type RuntimeHost, withHostRuntime } from "./runtime-bridge.js";
 import { createTaskController } from "./task-controller.js";
 import { createTaskSession } from "./task-session.js";
@@ -68,9 +67,6 @@ interface StatusCard {
 }
 
 export interface WorkbenchPorts extends TaskUi {
-	acceptance?: ReturnType<typeof createRemoteAcceptance>;
-	inlineHandoff?: boolean;
-	statusAfterRun?: boolean;
 	readKnowledgeBinding(): MaybePromise<KnowledgeBinding | null>;
 	onHostEvent?(name: string, handler: WorkbenchHook): void;
 	readOnlyHint(name: string): boolean | undefined;
@@ -93,6 +89,7 @@ export interface WorkbenchPorts extends TaskUi {
 		text: string,
 		options: { expandPromptTemplates: boolean },
 	): unknown;
+	authorized?(ctx: ExtensionContext | undefined, authorization: unknown): unknown;
 	decision?(record: {
 		id: string;
 		kind: "task-authorization" | "rebind";
@@ -101,7 +98,12 @@ export interface WorkbenchPorts extends TaskUi {
 		at: string;
 	}): unknown;
 	writeRoots(cwd: string, directories: readonly string[]): Promise<string[]>;
-	authorizeRead(ctx: ExtensionContext | undefined, cwd: string, path: string): Promise<void>;
+	authorizeRead(
+		ctx: ExtensionContext | undefined,
+		cwd: string,
+		path: string,
+		journal: { readRoots(): string[] },
+	): Promise<void>;
 	inspect(
 		ctx: ExtensionContext | undefined,
 		cwd: string,
@@ -171,12 +173,19 @@ function statusSender(
 ) {
 	let providerTurnOpen = false;
 	let pending: Pick<StatusCard, "content" | "command"> | null = null;
+	let announced = "null";
 	const send: SendStatus = (content = session.status().render, command = null) => {
 		const state = session.status();
 		if (state.persistence)
 			throw new Error(
 				`Task storage needs-reopen; last committed revision ${state.view.revision}. ${state.persistence.message}`,
 			);
+		// Tell subscribers (Drone's harness) every change of the write authorization, including its end.
+		const authorization = state.writeAuthorization ?? null;
+		if (JSON.stringify(authorization) !== announced) {
+			announced = JSON.stringify(authorization);
+			ports.authorized?.(context(), authorization);
+		}
 		if (providerTurnOpen) {
 			pending = { content, command };
 			return;
@@ -250,7 +259,7 @@ function createWorkbenchAdapter(pi: CommandHost, ports: WorkbenchPorts, options:
 	const attachment: Attachment = { prepared: false, halted: false, awaitingUser: false };
 	const context = () => scope.callbackContext() || attachment.context;
 	const fence = storageFence(options.application, attachment);
-	const authorize = (cwd: string, path: string) => ports.authorizeRead(context(), cwd, path);
+	const authorize = (cwd: string, path: string) => ports.authorizeRead(context(), cwd, path, journal);
 	const binding = workbenchBinding(options.readKnowledgeBinding || ports.readKnowledgeBinding);
 	const session = createTaskSession({
 		evidenceFiles: ports.evidenceFiles,
@@ -266,7 +275,6 @@ function createWorkbenchAdapter(pi: CommandHost, ports: WorkbenchPorts, options:
 				readKnowledgeBinding: binding.read,
 				authorize,
 			}),
-		...(ports.acceptance ? { prepare: ports.acceptance.prepare } : {}),
 	});
 	const status = statusSender(session, ports, context, fence.recordFailure);
 	const controller = createTaskController(session, () => scope.callbackContext()?.signal);

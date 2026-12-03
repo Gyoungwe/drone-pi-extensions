@@ -1,10 +1,10 @@
-import type { TaskMilestoneInput, TaskPlanMilestone } from "@gyoungwe/plugin-api/tasks";
 import {
 	type Acceptance,
 	type AcceptanceMilestone,
 	acceptanceVerifier,
 	effectiveAcceptance,
 } from "./acceptance.ts";
+import type { TaskMilestoneInput, TaskPlanMilestone } from "./task-types.js";
 
 export interface WorkbenchMilestone
 	extends Pick<TaskPlanMilestone, "id" | "title" | "dependsOn">,

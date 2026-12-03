@@ -36,7 +36,7 @@ async function registered() {
 	};
 	const ctx = {
 		cwd: dir,
-		ui: { select: vi.fn(async () => "同意本次请求") },
+		ui: { select: vi.fn(async () => "同意本次请求"), confirm: vi.fn(async () => true) },
 		isIdle: () => true,
 		sessionManager: {
 			getSessionFile: () => undefined,
@@ -67,7 +67,7 @@ it("a custom-message run keeps the task and its turn state, but still adds the t
 	const task = journal.snapshot();
 	const result = await events.before_agent_start(customStart("base prompt"), ctx);
 	expect(result.systemPrompt.startsWith("base prompt")).toBe(true);
-	expect(result.message.customType).toBe("drone-task-context");
+	expect(result.message.customType).toBe("pi-core.task-context");
 	expect(journal.snapshot()).toEqual(task);
 });
 

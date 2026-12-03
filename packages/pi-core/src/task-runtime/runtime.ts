@@ -19,7 +19,10 @@ export interface TaskRuntimeRegistry {
 	unsubscribe?: () => void;
 }
 
-type RuntimeOptions = Partial<WorkbenchAdapterOptions> & { runtime?: TaskRuntimeRegistry["runtime"] };
+type RuntimeOptions = Partial<WorkbenchAdapterOptions> & {
+	runtime?: TaskRuntimeRegistry["runtime"];
+	localReadCheck?: () => boolean;
+};
 
 export function registerTaskRuntime(pi: NativeTaskHost, options: RuntimeOptions = {}) {
 	const shared = requestSharedTaskRuntime(pi);

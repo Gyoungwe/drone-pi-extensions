@@ -1,4 +1,3 @@
-import { recordApproval, type TaskApprovalInput } from "./approval-record.js";
 import type { TaskInteractionInput } from "./ask-authorization.js";
 import { createEvidenceRecovery } from "./evidence.js";
 import {
@@ -14,7 +13,7 @@ import {
 } from "./task-session-storage.js";
 import { createTaskWorkbench, type PlanInput } from "./workbench.js";
 import type { TaskFileInput, WaitInput } from "./workbench-command.js";
-import type { TaskAction, TaskEntry, TaskRecord, TaskToolCall, TaskToolResult } from "./workbench-state.js";
+import type { TaskAction, TaskEntry, TaskToolCall, TaskToolResult } from "./workbench-state.js";
 import type { IdentityObservation } from "./workbench-verifiers.js";
 
 export { TASK_SESSION_ENTRY } from "./task-session-storage.js";
@@ -34,7 +33,6 @@ interface SessionPorts extends Pick<WorkbenchOptions, "inspect"> {
 	onChanged(state: TaskSessionStatus): unknown;
 	readFailure(): TaskStorageFailure | null | undefined;
 	onPersistenceFailed(failure: TaskStorageFailure): void;
-	prepare?(tasks: readonly TaskRecord[], signal: AbortSignal): Promise<void>;
 }
 
 interface SessionState {
@@ -95,7 +93,6 @@ function sessionExecutor(
 				let result: Result;
 				try {
 					result = await operation();
-					if (ports.prepare) await ports.prepare(journal.checkpoint().book.tasks, combined);
 					evidence.attach(journal.scope(), journal.snapshot()?.id ?? undefined, state.records);
 					combined.throwIfAborted();
 					if (state.dirty) {
@@ -134,7 +131,6 @@ type Action =
 	| { kind: "plan"; input: PlanInput }
 	| { kind: "wait"; input: WaitInput }
 	| { kind: "command"; input: TaskInteractionInput }
-	| { kind: "record-approval"; input: TaskApprovalInput }
 	| { kind: "file"; input: TaskFileInput; cwd: string }
 	| { kind: "reconcile"; cwd: string }
 	| { kind: "evidence-restore"; input: RestoreInput; cwd: string; binding: RestoreBinding };
@@ -159,8 +155,6 @@ function sessionActions(execute: Execute, journal: Journal, evidence: Evidence) 
 					return journal.wait(event.input);
 				case "command":
 					return journal.command(event.input);
-				case "record-approval":
-					return recordApproval(journal, event.input);
 				case "file":
 					return journal.acceptFile(event.input, event.cwd);
 				case "reconcile":

@@ -1,0 +1,155 @@
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { type Static, Type } from "typebox";
+import { readCoreSettings } from "../settings.js";
+import { toolMeta, versioned } from "../tools/shared.js";
+import { addWorkbenchMemory, readWorkbench, WORKBENCH_ENTRY } from "../workbench.js";
+import { announceChange, assertLayerAccess, type MemoryIdentity, requestMemoryIdentity } from "./context.js";
+import type { MemoryLayer } from "./locations.js";
+import { type MemoryChange, openMemoryLayer } from "./store.js";
+
+export const MEMORY_SAVE_TOOL = "memory_save";
+
+const params = Type.Object({
+	action: Type.Optional(
+		Type.Union([Type.Literal("save"), Type.Literal("read"), Type.Literal("forget"), Type.Literal("undo")], {
+			description:
+				'Default "save". "read"/"forget" take `file`; "undo" takes `revision` from a save/forget result.',
+		}),
+	),
+	target: Type.Optional(
+		Type.Union([Type.Literal("durable"), Type.Literal("workbench")], {
+			description:
+				'"durable" (default) = long-term memory; "workbench" = a note for this session\'s task only (name + body).',
+		}),
+	),
+	type: Type.Optional(
+		Type.Union([Type.Literal("feedback"), Type.Literal("user")], {
+			description: '"feedback" = how the user wants work done; "user" = stable facts about the user.',
+		}),
+	),
+	name: Type.Optional(Type.String({ maxLength: 80, description: "Short title." })),
+	description: Type.Optional(Type.String({ maxLength: 200, description: "One-line summary for the index." })),
+	body: Type.Optional(
+		Type.String({ maxLength: 2000, description: "The preference or fact, stated plainly." }),
+	),
+	claim: Type.Optional(
+		Type.Union([Type.Literal("fact"), Type.Literal("judgment")], {
+			description: '"fact" = checked; "judgment" = your conclusion. Default "judgment".',
+		}),
+	),
+	layer: Type.Optional(
+		Type.Union([Type.Literal("project"), Type.Literal("global")], {
+			description: '"project" = this project; "global" = across projects. Default: project.',
+		}),
+	),
+	file: Type.Optional(Type.String({ maxLength: 120 })),
+	revision: Type.Optional(Type.Integer({ minimum: 1 })),
+});
+type Params = Static<typeof params>;
+
+interface Call {
+	params: Params;
+	ctx: ExtensionContext;
+	identity: MemoryIdentity | null;
+	layer: MemoryLayer;
+	open: () => ReturnType<typeof openMemoryLayer>;
+}
+
+function locationFor(pi: Pick<ExtensionAPI, "getSettings">, ctx: ExtensionContext, layer: MemoryLayer) {
+	return { layer, projectPath: ctx.cwd, globalDir: readCoreSettings(pi.getSettings()).globalMemoryDir };
+}
+
+function receipt(change: MemoryChange, text: string) {
+	return versioned({ target: "durable", ...change }, text);
+}
+
+function saveDurable({ params: p, identity, layer, open }: Call) {
+	if (p.type !== "feedback" && p.type !== "user") throw new Error('type must be "feedback" or "user"');
+	const name = p.name?.trim();
+	const body = p.body?.trim();
+	if (!name || !body) throw new Error("`name` and `body` are required");
+	assertLayerAccess(identity, layer, "write");
+	const change = open().save(identity?.author ?? null, {
+		type: p.type,
+		name,
+		description: p.description,
+		body,
+		claim: p.claim,
+	});
+	const note = change.renamed ? `\nA same-named entry belongs to someone else; saved as ${change.file}.` : "";
+	return receipt(
+		change,
+		`Remembered: ${name}\n(file: ${change.file}; layer: ${layer}; undo with action "undo", revision ${change.revisionId})${note}`,
+	);
+}
+
+function readDurable({ params: p, identity, layer, open }: Call) {
+	if (!p.file) throw new Error('"read" needs `file`');
+	assertLayerAccess(identity, layer, "read");
+	const entry = open().read(p.file);
+	return versioned({ action: "read", target: "durable", layer, file: p.file, entry });
+}
+
+async function run(pi: Pick<ExtensionAPI, "events" | "getSettings">, call: Call) {
+	const { params: p, identity, layer, open } = call;
+	if (p.action === "read") return readDurable(call);
+	if (p.action === "forget" || p.action === "undo") {
+		assertLayerAccess(identity, layer, "write");
+		const actor = identity?.author ?? null;
+		if (p.action === "forget" && !p.file) throw new Error('"forget" needs `file`');
+		if (p.action === "undo" && !p.revision) throw new Error('"undo" needs `revision`');
+		const change =
+			p.action === "forget" ? open().forget(actor, p.file ?? "") : open().undo(actor, p.revision ?? 0);
+		if (!change)
+			return versioned({ action: "forget", target: "durable", layer, file: p.file, removed: false });
+		announceChange(pi.events, change, {
+			sessionId: call.ctx.sessionManager.getSessionId(),
+			projectPath: call.ctx.cwd,
+		});
+		const what =
+			p.action === "forget" ? `Forgot ${change.file}` : `Undid revision ${p.revision} of ${change.file}`;
+		return receipt(change, `${what} (revision ${change.revisionId})`);
+	}
+	const result = saveDurable(call);
+	announceChange(pi.events, result.details, {
+		sessionId: call.ctx.sessionManager.getSessionId(),
+		projectPath: call.ctx.cwd,
+	});
+	return result;
+}
+
+function saveWorkbench(pi: Pick<ExtensionAPI, "appendEntry">, p: Params, ctx: ExtensionContext) {
+	if (p.action && p.action !== "save") throw new Error('target "workbench" only supports "save"');
+	const next = addWorkbenchMemory(readWorkbench(ctx.sessionManager.getBranch()), p.name ?? "", p.body ?? "");
+	pi.appendEntry(WORKBENCH_ENTRY, next);
+	return versioned({ action: "save", target: "workbench", memory: next.memory.at(-1) });
+}
+
+/**
+ * Long-term memory in two layers (project, global) plus the session Workbench note (0.x
+ * `workbench_memory_save`). The author is the session identity from `pi-core:memory.context`,
+ * never a parameter; without one, only entries without an author can be changed.
+ */
+export function makeMemorySaveTool(
+	pi: Pick<ExtensionAPI, "events" | "getSettings" | "appendEntry">,
+): ToolDefinition<typeof params> {
+	return {
+		name: MEMORY_SAVE_TOOL,
+		label: "Memory",
+		description:
+			"Remember a lasting user preference (feedback) or fact about the user (user) when the user states one or asks you to remember; never task state. You can change only entries you wrote. Trusted projects only.",
+		parameters: params,
+		...toolMeta(false),
+		execute: async (_id, p, _signal, _update, ctx) => {
+			if (!ctx.isProjectTrusted()) throw new Error("memory_save is only available in trusted projects");
+			if (p.target === "workbench") return saveWorkbench(pi, p, ctx);
+			const identity = await requestMemoryIdentity(pi.events, {
+				sessionId: ctx.sessionManager.getSessionId(),
+				cwd: ctx.cwd,
+			});
+			const layer: MemoryLayer = p.layer ?? identity?.defaultLayer ?? "project";
+			const open = () => openMemoryLayer(locationFor(pi, ctx, layer));
+			return run(pi, { params: p, ctx, identity, layer, open });
+		},
+	};
+}

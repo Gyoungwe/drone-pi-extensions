@@ -1,43 +1,142 @@
 # @gyoungwe/pi-core
 
-Portable Pi extension for Drone's task ledger, Workbench, and core tools.
+**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
+pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
+dependency. See [CHANGELOG](CHANGELOG.md).
 
-**0.3.1 is an unpublished candidate.** The latest release is 0.3.0. 0.3.1 is rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
+Task authorization and progress for long jobs, structured questions to the user, the session
+task list, and long-term memory in two layers (project and global). Works in plain Pi; Drone
+loads the same package and adds its harness through the topics below.
 
-- Core tools include `ask_user`, `set_status`, `todo`, `deliver_files`, and `memory_save`.
-- Task ledger tools include `task_status`, `task_plan`, `task_wait`, `task_reconcile`, and `task_evidence_restore`.
-- Workbench tools include `workbench_plan`, `workbench_status`, `workbench_todo`, and `workbench_memory_save`.
+## Install and configure in plain Pi
 
-It also exposes `/drone-doctor` (a stable JSON host/package diagnostic) and
-`/drone-example` (a read-only example preview). The example accepts
-`knowledge`, `research`, `analysis`, or `evidence` profiles, with `research`
-as the default; add `--run <question>` only when an explicit read-only run is
-wanted. Reports distinguish `unconfigured`, `needs-data`, `blocked`, `ready`,
-and `started`, and never claim a scientific result without source receipts.
+```sh
+pi install npm:@gyoungwe/pi-core
+```
 
-The package owns and registers the canonical task runtime. Native Pi uses the
-extension context's `ctx.ui`; Drone Desktop can inject its existing ask gate
-through `registerPiCore(pi, { ask })`. The package has no Electron, backend, or
-renderer dependency and keeps the core task ledger and project memory in the
-existing `.pi` locations. Workbench tools hold task and memory state in memory for
-each registration. The root entry also exposes `registerPiWorkbench` and `WorkbenchStore`.
+Everything works without configuration. Optional settings (`~/.pi/agent/settings.json` or
+`.pi/settings.json`); environment variables win over settings:
 
-The `@gyoungwe/pi-core/host` entry exports `createWorkbenchRuntime` for callers
-with an authorized application-state root. The factory loads `workbench.json`
-through the host state capability. Persistence uses the current caller's write
-grant and a version check. The package declares `workspace-read` and `workspace`
-filesystem access and `externalWrites: false`.
+| Setting `pi-core.*` | Environment | Default | Meaning |
+|---|---|---|---|
+| `replyLanguage` | `PI_CORE_REPLY_LANGUAGE` | English | `zh` adds Chinese to pi-core's own messages. |
+| `containerRuntime` | `PI_CORE_CONTAINER_RUNTIME` | none | A registered container runtime; `/pi-core-example analysis` needs one. |
+| `taskWorkbench` | `PI_CORE_TASK_WORKBENCH` | `on` | `off`: unanswered task read-back checks are refused instead of using pi-core's own rule. |
+| `globalMemoryDir` | `PI_CORE_GLOBAL_MEMORY_DIR` | `<agentDir>/pi-core/memory` | Global memory directory. |
 
-The Tasks, Workbench, and Research panels ship in `ui/plugin.json` (Drone UI v1).
-Task views require Plugin API 1.3's `sessions.command`, `hooks.useSessionMessages` and
-`chat.message` binding. Missing bindings show an incompatible diagnostic. Native
-Pi entry points remain React-free. The UI reads safe session journal projections;
-review/actions use explicit command dispatch to the existing `/task-action`
-handler with the rendered session ID and journal revision. Disabling the UI
-contribution does not dispose the native owner. Explicitly disposing the native
-owner releases its guard and makes its task operations unavailable; ordinary
-host permissions continue to apply. Package-setting changes are not yet
-dynamically connected to native owner disposal.
-Workbench requires the host language, sessions, and transcript bindings. Research
-status requires the language binding. Each panel returns `null` when its bindings
-are unavailable.
+The 0.x names `DRONE_REPLY_LANGUAGE`, `DRONE_CONTAINER_RUNTIME` and `DRONE_TASK_WORKBENCH` are
+still read when the new name is unset, with a warning; they go away in 2.0. `DRONE_KNOWLEDGE_DIR`
+is no longer read: the Vault binding comes from pi-knowledge (`pi-knowledge:read`).
+
+Data: project memory in `<project>/.pi/pi-core/memory/` (trusted projects only), global memory in
+`<agentDir>/pi-core/memory/`. On the first session start the 0.x directories `<project>/.pi/memory/`
+and `<agentDir>/memory/global/` are **copied** (never moved): nothing is overwritten (a taken name
+gets `-migrated`), an entry already present is not copied twice, every entry is checked by digest
+before `.migrated.json` is written, and the old directories stay for rollback.
+
+## Entries
+
+| Entry | What it is |
+|---|---|
+| `dist/index.mjs` | Full entry: the task runtime (`task_*`), `todo`, `memory_save`, the commands, memory migration. |
+| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `workbench_status`, the memory index in the system prompt. Never writes. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
+| `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
+
+## Tools
+
+All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi keeps `tool_search` off).
+
+| Tool | Entry | Hints / exposure | Used for |
+|---|---|---|---|
+| `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full | not read-only, `direct` | One authorization per job, tracked user actions, status, recovery. `task_status` writes nothing but reads the full entry's in-memory journal, so it stays there. |
+| `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
+| `memory_save` | full | not read-only, `direct` | Long-term memory (`save`/`read`/`forget`/`undo`); `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). |
+| `ask_user` | read-only | read-only, `model-only` | Single/multi/text questions through `ctx.ui`; no UI means `cancelled`. |
+| `workbench_status` | read-only | read-only, `direct` | The session task list and notes. |
+
+Removed: `set_status` and `deliver_files` (Drone's harness provides them), `workbench_plan`,
+`workbench_todo`, `workbench_memory_save`.
+
+Commands: `/pi-core-doctor` (JSON report of host version, tools, commands) and
+`/pi-core-example [knowledge|research|analysis|evidence] [--run <question>]`. `/drone-doctor` and
+`/drone-example` still work with a warning until 2.0. `/task-status` and `/task-action` drive the task card.
+
+## Memory
+
+Each entry is a Markdown file with frontmatter `name`, `description`, `type`
+(`user`/`feedback`/`project`/`reference`; `memory_save` writes `user`/`feedback`), optional
+`author` and `claim` (`fact`/`judgment`; new entries default to `judgment`, entries without a claim
+are unverified judgments). `MEMORY.md` is the generated index; `.history.jsonl` keeps the last 200
+revisions (full before/after text) for undo.
+
+Authors never come from tool parameters. The author is the session identity from
+`pi-core:memory.context`; without one (plain Pi) entries have no author. Rules: the user may change
+every entry; anyone else only entries with the same author that were not edited by hand (the file no
+longer matches its last revision). A same-named entry of someone else is never overwritten; the new
+one gets `-2`, `-3`, …. Undo: the user may undo any revision, others only their own, and only while
+the entry still matches that revision. Layer: `layer` parameter, else the identity's `defaultLayer`,
+else project.
+
+## Contract with Drone
+
+### Events (`pi.events`)
+
+| Topic | Direction | Payload | Nobody answers |
+|---|---|---|---|
+| `pi-core:memory.context` | request, pi-core → harness | `{v:1, sessionId, cwd, reply}`; answer `{[Symbol.for("@gyoungwe/pi-core/memory-context@1")]: true, v:1, author:"bot:<id>", defaultLayer?, access?:{project?,global?: "off"\|"read"\|"readwrite"}}` (may be a Promise). More than one answer, a missing brand, or an author other than `bot:<id>` means no identity. | No identity. |
+| `pi-core:memory.changed` | pi-core → subscribers | `{v:1, action:"save"\|"forget"\|"undo", layer, file, actor, claim, revisionId, hash, renamed?, sessionId, projectPath?}` — never the entry text. | — |
+| `pi-core:task.authorized` | pi-core → subscribers | `{v:1, sessionId, cwd, authorization}` on every change of the write authorization; `authorization` is `{taskId, writeRoots, contractHash, approvedAt, maxCalls, maxAutoResumes, acceptances}` or `null` when it ends. | — |
+| `pi-core:task.read-check` | request, pi-core → harness | `{v:1, sessionId, cwd, path, reply(boolean)}` before reading a task file back. One answer decides; several are refused. | pi-core's rule: interactive session and the file is inside an authorized directory (off with `taskWorkbench: "off"`). |
+| `pi-core:task.decision` | pi-core → subscribers | `{v:1, record:{id, kind:"task-authorization"\|"rebind", summary, basis, at}}` | — |
+| `pi-core:host.context-evicted` | harness → pi-core | `{v:1, sessionId, toolCallIds}` when the harness drops tool results from the model context; `task_evidence_restore` can restore them. | Nothing is evicted. |
+| `pi-knowledge:read` | request, pi-core → pi-knowledge | `{v:1, kind:"overview", reply}`; uses `binding.{vaultId, revision, vault?}` of the answer. | No Vault binding; Vault deliverables are unavailable. |
+
+The 0.x topics `drone:task-read-check`, `drone:task-write-consent`, `drone:decision-record/v1` and
+`drone:context-evicted` are gone. The task runtime still shares its registry with pi-research and
+pi-knowledge 0.x over `drone:runtime/v1`, `drone:task-runtime/v1`, `drone:acceptance-verifier/v1` and
+`drone:tool-manifest/v1`; those go when the last of them moves off.
+
+### Session records and messages
+
+- `pi.appendEntry("pi-core.workbench", {v:1, todos, memory, updatedAt})`: the session Workbench.
+- `pi.sendMessage({customType: "pi-core.task-status", display: true, content, details:{v:1, operational, reportId, command, taskView, taskStorage}})`:
+  the task card. Drone renders it from `taskView` (tasks, milestones, actions, revision). Sent only once a task exists.
+- `customType: "pi-core.task-context"` (hidden context) and `"pi-core.task-continue"` (hidden automatic continuation, `details:{v:1, taskId, nonce}`).
+- Task checkpoints keep their 0.x entry types (`drone-task-session-v1`, …) so existing sessions restore.
+
+### Tool results (`details`)
+
+`todo`: `{v:1, todos}`. `memory_save`: `{v:1, target, action, layer, file, actor, claim, revisionId, hash, renamed?}`,
+read `{v:1, action:"read", target, layer, file, entry}`, workbench `{v:1, action:"save", target:"workbench", memory}`.
+`ask_user`: `{v:1, cancelled, reason?, answers:{[id]:{values, labels}}}`. `workbench_status`: the Workbench record.
+`task_*`: `{v:1, operational:true}` with the report as JSON text.
+
+### Library (`import … from "@gyoungwe/pi-core"`)
+
+Every function takes `{layer: "project"|"global", projectPath?, globalDir?}` (`projectPath` is
+required for `project`), runs synchronously in the host's process and acts as the user:
+
+| Function | Returns |
+|---|---|
+| `listMemories(location)` | `{v:1, layer, dir, entries: MemoryEntryView[]}` |
+| `readMemory(location, file)` | `{v:1, layer, entry: MemoryEntryView \| null}` |
+| `saveMemoryAsUser(location, {type, name, body, description?, claim?, file?})` | `MemoryChange`; with `file` it edits that entry (keeps its author), without it creates a new one |
+| `forgetMemoryAsUser(location, file)` | `MemoryChange \| null` |
+| `undoMemoryRevision(location, revisionId)` | `MemoryChange` |
+| `memoryHistory(location, file?)` | `{v:1, layer, revisions: MemoryRevision[]}` (newest last) |
+
+`MemoryEntryView` is `{file, name, description, type, body, author, claim, externallyModified, hash}`;
+`MemoryChange` is the `pi-core:memory.changed` payload without `sessionId`/`projectPath`. Entries the
+library writes are read by `memory_save` and the other way round.
+
+## What plain Pi does not have
+
+No harness: no bot identity (entries have no author), no ledger of memory changes, no
+`set_status`/`deliver_files`, and Vault deliverables only when pi-knowledge answers
+`pi-knowledge:read`. Drone's automatic observation memory stays in Drone's harness.
+
+`npm run check` runs the typecheck, build (the read-only entry may not import any write API),
+tests and a clean tarball install through Pi's loader. `npm run smoke:pi-cli-extensions` at the
+repository root installs the package with the real Pi CLI, calls `workbench_status` and checks
+that a read-only session has no `todo`.

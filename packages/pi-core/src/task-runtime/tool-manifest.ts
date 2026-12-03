@@ -154,8 +154,7 @@ function matchToolFamily(toolName: string, args?: ToolArguments | null) {
 	}
 	return null;
 }
-const CORE_READ_ONLY =
-	/^(?:read|grep|find|ls|webfetch|websearch|set_status|todo|task_status|capability_load)$/;
+const CORE_READ_ONLY = /^(?:read|grep|find|ls|webfetch|websearch|todo|task_status|capability_load)$/;
 function isReadOnlyTool(name: string, args: ToolArguments | null | undefined = void 0) {
 	if (CORE_READ_ONLY.test(name)) return true;
 	const meta = registry.tools.get(name);

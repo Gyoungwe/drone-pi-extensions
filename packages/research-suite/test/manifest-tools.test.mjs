@@ -14,7 +14,7 @@ const manifest = JSON.parse(await readFile(join(root, "plugin.manifest.json"), "
 
 test("manifest tools equal the tools registered by every bundled extension", async () => {
 	assert.deepEqual(suite.pi.extensions, manifest.entrypoints.extensions);
-	assert.equal(suite.pi.extensions.length, 4);
+	assert.equal(suite.pi.extensions.length, 5);
 	const knowledgeDir = await mkdtemp(join(tmpdir(), "drone-research-suite-tools-"));
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = knowledgeDir;

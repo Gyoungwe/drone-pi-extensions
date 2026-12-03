@@ -1,13 +1,14 @@
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "typebox";
+/**
+ * The session Workbench: the current task list (written by `todo`) and short-lived working notes
+ * (written by `memory_save` with `target: "workbench"`). It lives in the session as
+ * `pi-core.workbench` entries, so it follows branches and both entry points read the same state.
+ */
+export const WORKBENCH_ENTRY = "pi-core.workbench";
 
-export type TaskState = "pending" | "in_progress" | "completed" | "blocked";
-
-export interface WorkbenchTask {
-	id: string;
+export type TodoStatus = "pending" | "in_progress" | "completed";
+export interface TodoItem {
 	content: string;
-	state: TaskState;
-	updatedAt: string;
+	status: TodoStatus;
 }
 
 export interface WorkbenchMemory {
@@ -18,142 +19,40 @@ export interface WorkbenchMemory {
 }
 
 export interface WorkbenchSnapshot {
-	tasks: WorkbenchTask[];
+	v: 1;
+	todos: TodoItem[];
 	memory: WorkbenchMemory[];
+	updatedAt: string | null;
 }
 
-export const emptyWorkbenchSnapshot = (): WorkbenchSnapshot => ({ tasks: [], memory: [] });
+export const MAX_WORKBENCH_MEMORY = 50;
 
-type WorkbenchTool = ToolDefinition<TSchema, unknown, unknown> & {
-	drone: { capabilities: string[]; recoverySafe: true; externalWrites?: false; readOnly?: true };
-};
+type BranchEntry = { type: string; customType?: string; data?: unknown };
 
-export type PiToolRegistrar = { registerTool(tool: WorkbenchTool): void };
+export const emptyWorkbench = (): WorkbenchSnapshot => ({ v: 1, todos: [], memory: [], updatedAt: null });
 
-export class WorkbenchStore {
-	private readonly tasks = new Map<string, WorkbenchTask>();
-	private readonly memory = new Map<string, WorkbenchMemory>();
-
-	constructor(snapshot: WorkbenchSnapshot = emptyWorkbenchSnapshot()) {
-		for (const task of snapshot.tasks) this.tasks.set(task.id, { ...task });
-		for (const entry of snapshot.memory) this.memory.set(entry.id, { ...entry });
+/** The newest snapshot on the current branch; unknown versions are skipped. */
+export function readWorkbench(branch: readonly BranchEntry[]): WorkbenchSnapshot {
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		const data = entry?.data as Partial<WorkbenchSnapshot> | undefined;
+		if (entry?.type === "custom" && entry.customType === WORKBENCH_ENTRY && data?.v === 1)
+			return { v: 1, todos: data.todos ?? [], memory: data.memory ?? [], updatedAt: data.updatedAt ?? null };
 	}
-
-	plan(items: readonly string[]): WorkbenchTask[] {
-		const now = new Date().toISOString();
-		return items.map((item, index) => {
-			const content = item.trim();
-			if (!content) throw new Error("Task content is required");
-			const id = `task-${index + 1}-${Date.now()}`;
-			const task: WorkbenchTask = { id, content, state: "pending", updatedAt: now };
-			this.tasks.set(id, task);
-			return task;
-		});
-	}
-
-	update(id: string, state: TaskState): WorkbenchTask {
-		const current = this.tasks.get(id);
-		if (!current) throw new Error(`Unknown task: ${id}`);
-		const task = { ...current, state, updatedAt: new Date().toISOString() };
-		this.tasks.set(id, task);
-		return task;
-	}
-
-	snapshot(): WorkbenchSnapshot {
-		return { tasks: [...this.tasks.values()], memory: [...this.memory.values()] };
-	}
-
-	saveMemory(rawTitle: string, rawBody: string): WorkbenchMemory {
-		const title = rawTitle.trim();
-		if (!title) throw new Error("Memory title is required");
-		const body = rawBody.trim();
-		if (!body) throw new Error("Memory body is required");
-		const memory = { id: `memory-${Date.now()}`, title, body, createdAt: new Date().toISOString() };
-		this.memory.set(memory.id, memory);
-		return memory;
-	}
+	return emptyWorkbench();
 }
 
-function objectParams(properties: Record<string, unknown>) {
-	return { type: "object", properties, required: Object.keys(properties) };
+export function formatTodoList(todos: readonly TodoItem[]): string {
+	return todos.map((todo, index) => `${index + 1}. [${todo.status}] ${todo.content}`).join("\n");
 }
 
-function result(details: object) {
-	return { content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }], details };
-}
-
-function objectInput(value: unknown): Record<string, unknown> {
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error("params must be an object");
-	return value as Record<string, unknown>;
-}
-
-function registerPlanningTools(pi: PiToolRegistrar, store: WorkbenchStore) {
-	pi.registerTool({
-		name: "workbench_plan",
-		label: "Workbench · plan",
-		description:
-			"Create a bounded task plan in this activation. The host decides whether and how to persist it.",
-		drone: { capabilities: ["planning"], recoverySafe: true, externalWrites: false },
-		parameters: objectParams({
-			items: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 32 },
-		}),
-		async execute(_id, params) {
-			const { items } = objectInput(params);
-			if (!Array.isArray(items) || items.some((item) => typeof item !== "string"))
-				throw new Error("items must be an array of strings");
-			return result({ tasks: store.plan(items) });
-		},
-	});
-	pi.registerTool({
-		name: "workbench_status",
-		label: "Workbench · status",
-		description: "Read the current task and memory snapshot for this activation.",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["planning", "evidence-context"] },
-		parameters: objectParams({}),
-		async execute() {
-			return result(store.snapshot());
-		},
-	});
-	pi.registerTool({
-		name: "workbench_todo",
-		label: "Workbench · update task",
-		description: "Update one task state in this activation.",
-		drone: { capabilities: ["planning"], recoverySafe: true, externalWrites: false },
-		parameters: objectParams({
-			id: { type: "string", minLength: 1 },
-			state: { type: "string", enum: ["pending", "in_progress", "completed", "blocked"] },
-		}),
-		async execute(_id, params) {
-			const { id, state } = objectInput(params);
-			if (typeof id !== "string" || typeof state !== "string") throw new Error("id and state are required");
-			return result({ task: store.update(id, state as TaskState) });
-		},
-	});
-}
-
-export function registerPiWorkbench(pi: PiToolRegistrar, options: { store?: WorkbenchStore } = {}) {
-	const store = options.store ?? new WorkbenchStore();
-	registerPlanningTools(pi, store);
-	pi.registerTool({
-		name: "workbench_memory_save",
-		label: "Workbench · save memory",
-		description:
-			"Save a bounded domain-memory entry in the current activation; persistence remains host-owned.",
-		drone: { capabilities: ["evidence-context"], recoverySafe: true, externalWrites: false },
-		parameters: objectParams({
-			title: { type: "string", minLength: 1, maxLength: 200 },
-			body: { type: "string", minLength: 1, maxLength: 20000 },
-		}),
-		async execute(_id, params) {
-			const { title, body } = objectInput(params);
-			if (typeof title !== "string" || typeof body !== "string")
-				throw new Error("title and body are required");
-			return result({ memory: store.saveMemory(title, body) });
-		},
-	});
-	return {
-		tools: ["workbench_plan", "workbench_status", "workbench_todo", "workbench_memory_save"],
-		store,
-	} as const;
+export function addWorkbenchMemory(
+	snapshot: WorkbenchSnapshot,
+	title: string,
+	body: string,
+): WorkbenchSnapshot {
+	const now = new Date().toISOString();
+	const memory = { id: `memory-${Date.now()}`, title: title.trim(), body: body.trim(), createdAt: now };
+	if (!memory.title || !memory.body) throw new Error("Workbench notes need a name and a body");
+	return { ...snapshot, memory: [...snapshot.memory, memory].slice(-MAX_WORKBENCH_MEMORY), updatedAt: now };
 }

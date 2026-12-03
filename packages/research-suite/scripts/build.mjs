@@ -107,11 +107,11 @@ if (!researchNames.includes("research-workflow")) fail("pi-research must provide
 const overlap = knowledgeNames.filter((name) => researchNames.includes(name));
 if (overlap.length) fail(`duplicate skills across bundled packages: ${overlap.join(", ")}`);
 
-const expectedExtensions = bundledPlugins.flatMap((name) =>
-	name === "@gyoungwe/pi-knowledge"
-		? [`./node_modules/${name}/dist/index.mjs`, `./node_modules/${name}/dist/index.readonly.mjs`]
-		: [`./node_modules/${name}/dist/index.mjs`],
-);
+// Every bundled package contributes all of its own `pi.extensions` (pi-core and pi-knowledge 1.0 have a read-only entry too).
+const expectedExtensions = [];
+for (const name of bundledPlugins)
+	for (const entry of (await readPackage(name)).pi?.extensions || [])
+		expectedExtensions.push(`./node_modules/${name}/${entry.replace(/^\.\//u, "")}`);
 if (JSON.stringify(manifest.entrypoints?.extensions) !== JSON.stringify(expectedExtensions))
 	fail("manifest extensions do not match bundled package dependencies");
 const expectedSkills = [

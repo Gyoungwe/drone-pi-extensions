@@ -1,4 +1,3 @@
-import type { TaskApprovalInput } from "./approval-record.ts";
 import type { TaskInteractionInput } from "./ask-authorization.ts";
 import type { createEvidenceRecovery } from "./evidence.ts";
 import type { createTaskSession } from "./task-session.js";
@@ -30,8 +29,6 @@ export function createTaskController(
 		plan: (input: PlanInput) => session.action({ kind: "plan", input }, readSignal()),
 		wait: (input: WaitInput) => session.action({ kind: "wait", input }, readSignal()),
 		command: (input: TaskInteractionInput) => session.action({ kind: "command", input }, readSignal()),
-		recordApproval: (input: TaskApprovalInput) =>
-			session.action({ kind: "record-approval", input }, readSignal()),
 		acceptFile: (input: TaskFileInput, cwd: string) =>
 			session.action({ kind: "file", input, cwd }, readSignal()),
 		reconcile: (cwd: string) => session.action({ kind: "reconcile", cwd }, readSignal()),

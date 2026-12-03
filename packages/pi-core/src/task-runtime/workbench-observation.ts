@@ -93,7 +93,8 @@ function observeProgress(task: TaskRecord, event: TaskToolResult, failed: boolea
 	const id = clean(event.toolCallId, 100);
 	const observed = task.pendingObservations?.includes(id);
 	task.pendingObservations = (task.pendingObservations || []).filter((pending) => pending !== id);
-	if (observed && !failed && !controls.has(event.toolName) && event.toolName !== "ask_user") {
+	const uiOnly = (event.details as { uiOnly?: unknown } | undefined)?.uiOnly === true;
+	if (observed && !failed && !uiOnly && !controls.has(event.toolName) && event.toolName !== "ask_user") {
 		const key = hash(`${event.toolName}\0${stable(event.input || {})}`);
 		task.progressKeys ||= [];
 		if (!task.progressKeys.includes(key)) {

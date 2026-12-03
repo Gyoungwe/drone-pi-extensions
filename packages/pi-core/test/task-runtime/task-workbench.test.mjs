@@ -120,8 +120,8 @@ it("three identical failures trip the guard while corrected arguments may procee
 it("status spam cannot reset stage or lifetime budgets", () => {
 	const { j } = setup();
 	for (let i = 0; i < LIMITS.stageCalls; i++)
-		expect(j.guard({ toolName: "set_status", toolCallId: String(i), input: {} })).toBeNull();
-	expect(j.guard({ toolName: "set_status", input: {} })).toMatchObject({ block: true });
+		expect(j.guard({ toolName: "todo", toolCallId: String(i), input: {} })).toBeNull();
+	expect(j.guard({ toolName: "todo", input: {} })).toMatchObject({ block: true });
 	expect(j.snapshot().budget.calls).toBe(LIMITS.stageCalls);
 	expect(j.guard({ toolName: "task_status" })).toBeNull();
 });

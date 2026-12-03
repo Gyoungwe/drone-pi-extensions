@@ -77,7 +77,7 @@ it("restores matching branch checkpoints but never retries pending writes", () =
 });
 it("control updates do not create verified progress; cancellation is not consent", async () => {
 	const j = journal();
-	j.start("status", "set_status");
+	j.start("status", "todo");
 	await j.observe({ toolName: "todo", toolCallId: "todo", details: { todos: [{ status: "completed" }] } });
 	expect(j.snapshot().receipts).toEqual([]);
 	j.start("ask", "ask_user");
@@ -126,7 +126,7 @@ it("status command is read-only and never starts a model turn", async () => {
 	await commands["task-status"].handler("", context);
 	expect(sendMessage).toHaveBeenCalledWith(
 		expect.objectContaining({
-			customType: "drone-task-status",
+			customType: "pi-core.task-status",
 			display: true,
 			details: expect.objectContaining({
 				command: "task-status",

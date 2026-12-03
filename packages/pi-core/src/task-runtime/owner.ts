@@ -4,7 +4,6 @@ import type {
 	ExtensionContext,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { PluginNativeSession } from "@gyoungwe/plugin-api/native";
 import type { TSchema } from "typebox";
 import {
 	acceptanceVerifier,
@@ -120,9 +119,10 @@ function bindOwnedJournal(
 	application: ReturnType<typeof createTaskApplicationState>,
 	owner: SessionOwner,
 	requireActive: () => void,
+	localReadCheck: (() => boolean) | undefined,
 ) {
 	const unbind = bindRuntime(guarded, runtime);
-	const journal = registerTaskRuntime(guarded, { runtime, application });
+	const journal = registerTaskRuntime(guarded, { runtime, application, localReadCheck });
 	scopeJournal(journal, runtime, requireActive);
 	const registry = requestSharedTaskRuntime(pi);
 	if (registry) registry.owner = owner;
@@ -133,6 +133,7 @@ function bindOwnedJournal(
 function createTaskRuntimeOwner(
 	definitions: readonly TaskAcceptanceVerifier[],
 	application: ReturnType<typeof createTaskApplicationState>,
+	localReadCheck?: () => boolean,
 ) {
 	const runtime = createStandaloneRuntime();
 	withRuntime(runtime, () => registerVerifiers(definitions));
@@ -168,7 +169,7 @@ function createTaskRuntimeOwner(
 				return shared.journal;
 			}
 			const guarded = guardHost(pi, () => active, requireActive, signalFor, eventCleanups);
-			const owned = bindOwnedJournal(pi, guarded, current, application, this, requireActive);
+			const owned = bindOwnedJournal(pi, guarded, current, application, this, requireActive, localReadCheck);
 			unbindGuarded = owned.unbind;
 			pi.on("session_shutdown", () => this.dispose());
 			return owned.journal;
@@ -189,8 +190,11 @@ function createTaskRuntimeOwner(
 }
 
 /** The package application owns verifier declarations and real session lifetimes.
- * Both the official Pi entry and Desktop host loader delegate to this module. */
-export function createTaskApplication(definitions: TaskAcceptanceVerifier[] = []) {
+ * The Pi entry attaches one session per loader. */
+export function createTaskApplication(
+	definitions: TaskAcceptanceVerifier[] = [],
+	options: { localReadCheck?: () => boolean } = {},
+) {
 	const application = createTaskApplicationState();
 	const registry = createTaskRuntimeOwner(definitions, application);
 	const sessions = new Set<SessionOwner>();
@@ -200,7 +204,7 @@ export function createTaskApplication(definitions: TaskAcceptanceVerifier[] = []
 	};
 	const createSession = () => {
 		requireActive();
-		const owner = createTaskRuntimeOwner(registry.definitions(), application);
+		const owner = createTaskRuntimeOwner(registry.definitions(), application, options.localReadCheck);
 		const session = {
 			attach: (pi: ExtensionAPI) => owner.attach(pi),
 			dispose: async () => {
@@ -215,15 +219,6 @@ export function createTaskApplication(definitions: TaskAcceptanceVerifier[] = []
 		registerAcceptanceVerifier: registry.registerAcceptanceVerifier,
 		readAcceptanceVerifier: registry.readAcceptanceVerifier,
 		attach: (pi: ExtensionAPI) => createSession().attach(pi),
-		createNativeSession: (): PluginNativeSession => {
-			const session = createSession();
-			return {
-				extension: (pi) => {
-					session.attach(pi);
-				},
-				dispose: session.dispose,
-			};
-		},
 		dispose: async () => {
 			if (!active) return;
 			active = false;

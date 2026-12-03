@@ -1,19 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { TodoItem } from "../contracts.js";
+import type { TodoItem } from "../workbench.js";
 import { isReadOnlyTool } from "./tool-manifest.js";
 import { clean as safe, type TaskEntry, type TaskToolResult } from "./workbench-state.js";
 
 const TASK_ENTRY = "drone-task-checkpoint-v1";
 const TASK_DOCUMENT_KIND = "drone.task.workbench";
-const CONTROL = /* @__PURE__ */ new Set([
-	"set_status",
-	"todo",
-	"capability_load",
-	"task_status",
-	"research_task_status",
-]);
+const CONTROL = /* @__PURE__ */ new Set(["todo", "capability_load", "task_status", "research_task_status"]);
 function continuesTask(text: string) {
 	return /^(?:继续(?:吧|执行|处理|完成|上一任务)?|接着(?:做|处理)?|下好了|下载好了|我下载了(?:，?手动的那几篇)?|完成到哪了|进度(?:如何|怎么样)?|查看(?:任务)?进度|任务状态|continue|resume|done|status|what(?:'s| is) the status)[\s,.!？，。！?]*$/i.test(
 		String(text).trim(),
@@ -196,7 +190,7 @@ async function observeLegacyTask(
 		save();
 		return;
 	}
-	if (CONTROL.has(event.toolName) || isReadOnlyTool(event.toolName)) return;
+	if (CONTROL.has(event.toolName) || isReadOnlyTool(event.toolName) || event.details?.uiOnly === true) return;
 	const id = safe(event.toolCallId, 100),
 		tool = safe(event.toolName, 80);
 	if (!id || task.receipts.some((r) => r.id === id)) return;

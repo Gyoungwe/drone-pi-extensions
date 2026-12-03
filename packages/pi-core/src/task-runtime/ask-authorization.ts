@@ -1,10 +1,9 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { ComputeAuthorization } from "@gyoungwe/plugin-api/ui";
-import { type Acceptance, describeAcceptance, effectiveAcceptance } from "./acceptance.ts";
-import { TASK_TOTAL_CALLS, type TaskApprovalInput } from "./approval-record.ts";
-import { type ConsentTask, contractHash, hasTaskConsent, MAX_AUTO_RESUMES } from "./consent.ts";
+import { describeAcceptance, effectiveAcceptance } from "./acceptance.ts";
+import { type ConsentTask, hasTaskConsent, TASK_TOTAL_CALLS } from "./consent.ts";
 import { contextUi } from "./context-ui.ts";
 import type { WorkbenchAction, WorkbenchMilestone } from "./remaining.ts";
+import type { ComputeAuthorization } from "./task-types.ts";
 
 export interface TaskInteractionInput {
 	taskId: string;
@@ -22,7 +21,7 @@ export interface TaskInteractionJournal<Task> {
 
 export interface TaskInteractionContext {
 	signal?: AbortSignal;
-	ui?: Partial<Pick<ExtensionUIContext, "select" | "input">>;
+	ui?: Partial<Pick<ExtensionUIContext, "select" | "input" | "confirm">>;
 }
 
 export interface TaskQuestionUi {
@@ -33,6 +32,12 @@ export interface TaskQuestionUi {
 		choices: string[],
 		signal?: AbortSignal,
 	): string | undefined | Promise<string | undefined>;
+	confirm(
+		ctx: TaskInteractionContext,
+		title: string,
+		message: string,
+		signal?: AbortSignal,
+	): Promise<boolean>;
 }
 
 export type ReadTaskBinding = () => string | null | Promise<string | null>;
@@ -43,42 +48,14 @@ interface AuthorizationTask extends ConsentTask {
 	actions: readonly WorkbenchAction[];
 }
 
-interface AuthorizationJournal extends TaskInteractionJournal<AuthorizationTask> {
-	recordApproval(input: TaskApprovalInput): unknown;
-}
-
-interface AuthorizationDetails {
-	contractHash: string;
-	maxCalls: number;
-	maxAutoResumes: number;
-	compute: string | null;
-}
-
-interface AuthorizationUi extends TaskQuestionUi {
-	authorizeTask?(
-		ctx: TaskInteractionContext,
-		task: AuthorizationTask,
-		details: AuthorizationDetails,
-		signal?: AbortSignal,
-	): boolean | Promise<boolean>;
-	amendAllowance?(
-		ctx: TaskInteractionContext,
-		task: AuthorizationTask,
-		milestone: WorkbenchMilestone,
-		next: Acceptance,
-		signal?: AbortSignal,
-	): boolean | Promise<boolean>;
-}
+type AuthorizationJournal = TaskInteractionJournal<AuthorizationTask>;
 
 interface AuthorizationPorts {
 	checkBinding: ReadTaskBinding;
-	ui: AuthorizationUi;
+	ui: TaskQuestionUi;
 }
 
 type PendingAction = WorkbenchAction | null | undefined;
-
-const ALLOW = "\u540C\u610F\u672C\u6B21\u8BF7\u6C42";
-const DENY = "\u6682\u4E0D\u6388\u6743";
 
 function computeAuthorizationDetails(value: unknown) {
 	if (!value || typeof value !== "object") return null;
@@ -108,84 +85,16 @@ function computeAuthorizationDetails(value: unknown) {
 		return null;
 	return `\u8BA1\u7B97\u8303\u56F4\uFF1A\u4E3B\u673A ${hosts.join(", ")}\uFF1B\u8FDC\u7A0B\u8BFB\u53D6 ${remoteRead.join(", ") || "\u672A\u58F0\u660E"}\uFF1B\u8FDC\u7A0B\u5199\u5165 ${remoteWrite.join(", ") || "\u672A\u58F0\u660E"}\uFF1B\u6700\u591A ${budget.maxCoreHours} \u6838\u65F6\u3001\u5355\u4F5C\u4E1A ${budget.maxWalltimeMinutes} \u5206\u949F\u3001${budget.maxConcurrentJobs} \u4E2A\u5E76\u53D1\u4F5C\u4E1A\u3001${budget.maxDiskGb} GiB\u3002${compute.agentCode === true ? "\u5141\u8BB8\u6C99\u7BB1\u4E2D\u7684 Agent \u6A21\u5757\u3002" : "\u4E0D\u5141\u8BB8 Agent \u7F16\u5199\u6A21\u5757\u3002"}`;
 }
-async function authorizeTask(
-	journal: AuthorizationJournal,
-	task: AuthorizationTask,
-	ctx: TaskInteractionContext,
-	signal: AbortSignal | undefined,
-	{ checkBinding, ui }: AuthorizationPorts,
-) {
-	const scope = journal.scope();
-	const approvedHash = contractHash(task);
-	const binding = await checkBinding();
-	if ((binding ?? null) !== (task.binding ?? null))
-		throw new Error("Task context or knowledge binding changed; ask again in the current context.");
-	const granted = await (ui.authorizeTask as NonNullable<AuthorizationUi["authorizeTask"]>)(
-		ctx,
-		task,
-		{
-			contractHash: approvedHash,
-			maxCalls: TASK_TOTAL_CALLS,
-			maxAutoResumes: MAX_AUTO_RESUMES,
-			compute: computeAuthorizationDetails(task.compute),
-		},
-		signal,
-	);
-	if (!granted || signal?.aborted) return false;
-	const currentBinding = await checkBinding();
-	if (signal?.aborted) return false;
-	await journal.recordApproval({
-		scope,
-		taskId: task.id,
-		contractHash: approvedHash,
-		binding: currentBinding,
-		action: "authorize-task",
-	});
-	return true;
-}
-async function authorizeRebind(
-	journal: AuthorizationJournal,
-	task: AuthorizationTask,
-	action: WorkbenchAction,
-	ctx: TaskInteractionContext,
-	signal: AbortSignal | undefined,
-	{ checkBinding, ui }: AuthorizationPorts,
-) {
-	const milestone = task.milestones.find((m) => m.id === action.milestoneId);
-	if (!milestone) throw new Error("Rebind milestone is no longer in the task.");
-	const scope = journal.scope();
-	const approvedHash = contractHash(task);
-	const granted = await (ui.amendAllowance as NonNullable<AuthorizationUi["amendAllowance"]>)(
-		ctx,
-		task,
-		milestone,
-		{ ...effectiveAcceptance(milestone), doi: action.expected?.doi },
-		signal,
-	);
-	if (!granted || signal?.aborted) return false;
-	const binding = await checkBinding();
-	if (signal?.aborted) return false;
-	await journal.recordApproval({
-		scope,
-		taskId: task.id,
-		contractHash: approvedHash,
-		binding,
-		action: "acknowledge",
-		actionId: action.id,
-		expectedDoi: action.expected?.doi,
-	});
-	return true;
-}
 function authorizationPrompt(task: AuthorizationTask, input: TaskInteractionInput, action: PendingAction) {
 	const rebind = action?.kind === "rebind" ? action : null;
 	const title =
 		input.action === "next-stage"
-			? "ask_user \xB7 \u7EE7\u7EED\u4E0B\u4E00\u9636\u6BB5\uFF1F"
+			? "\u7EE7\u7EED\u4E0B\u4E00\u9636\u6BB5\uFF1F"
 			: input.action === "confirm-outcome"
-				? "ask_user \xB7 \u786E\u8BA4\u8FD9\u4E00\u6B65\u7684\u7ED3\u679C"
+				? "\u786E\u8BA4\u8FD9\u4E00\u6B65\u7684\u7ED3\u679C"
 				: rebind
-					? "ask_user \xB7 \u66F4\u6362\u8FD9\u4E00\u9879\u5BF9\u5E94\u7684\u6587\u732E\uFF1F"
-					: "ask_user \xB7 \u5F00\u59CB\u6267\u884C\u8FD9\u4E2A\u4EFB\u52A1\uFF1F";
+					? "\u66F4\u6362\u8FD9\u4E00\u9879\u5BF9\u5E94\u7684\u6587\u732E\uFF1F"
+					: "\u5F00\u59CB\u6267\u884C\u8FD9\u4E2A\u4EFB\u52A1\uFF1F";
 	const rebindTarget = rebind ? task.milestones.find((m) => m.id === rebind.milestoneId) : null;
 	const computeDetails = computeAuthorizationDetails(task.compute);
 	const details = [
@@ -216,11 +125,9 @@ ${task.milestones.map((milestone) => `- ${milestone.title}\uFF1A${describeAccept
 			: rebind
 				? "\u8FD9\u53EA\u6539\u53D8\u8FD9\u4E00\u9879\u6309\u54EA\u7BC7\u6587\u732E\u6838\u5BF9\uFF0C\u4E0D\u6269\u5927\u53EF\u5199\u76EE\u5F55\u6216\u5176\u5B83\u6743\u9650\u3002"
 				: "\u540C\u610F\u540E\u5B83\u4F1A\u81EA\u5DF1\u505A\u5B8C\u8FD9\u4E9B\u4E8B\uFF0C\u4E2D\u9014\u4E0D\u518D\u53CD\u590D\u95EE\u4F60\uFF1B\u505A\u522B\u7684\u3001\u5220\u4E1C\u897F\u6216\u78B0\u654F\u611F\u6587\u4EF6\u4ECD\u4F1A\u5148\u5F81\u5F97\u4F60\u540C\u610F\u3002\u4F60\u968F\u65F6\u53EF\u4EE5\u505C\u6B62\u3002",
-		"\u4E0D\u60F3\u7EE7\u7EED\u5C31\u9009\u201C\u6682\u4E0D\u6388\u6743\u201D\u6216\u76F4\u63A5\u5173\u6389\uFF0C\u90FD\u4E0D\u4F1A\u5F00\u59CB\u6267\u884C\u3002",
+		"不想继续就选“否”或直接关掉，都不会开始执行。",
 	].join("\n\n");
-	return `${title}
-
-${details}`;
+	return { title, details };
 }
 
 async function askAndRecord(
@@ -244,23 +151,19 @@ async function askAndRecord(
 ) {
 	if (!ui.hasUI(ctx) || signal?.aborted) return false;
 	const binding = await checkBinding();
-	const selected = await ui.select(ctx, authorizationPrompt(task, input, action), [DENY, ALLOW], signal);
-	if (selected !== ALLOW || signal?.aborted) return false;
+	const { title, details } = authorizationPrompt(task, input, action);
+	if (!(await ui.confirm(ctx, title, details, signal)) || signal?.aborted) return false;
 	if (journal.scope() !== scope || (await checkBinding()) !== binding)
 		throw new Error("Task context or knowledge binding changed; ask again in the current context.");
 	await journal.command({ ...input, action: action ? "acknowledge" : input.action });
 	return true;
 }
 
-/**
- * `ui.select(ctx, text, options, signal)` asks the user. `ui.authorizeTask(ctx, task, request, signal)`,
- * when the host provides it, owns the one task authorization (the host renders and keeps it); the
- * journal then records the approval it reports.
- */
+/** Every authorization is one `ctx.ui.confirm`; only an explicit "yes" is recorded in the journal. */
 function createTaskAuthorization(
 	journal: AuthorizationJournal,
 	checkBinding: ReadTaskBinding = async () => null,
-	ui: AuthorizationUi = contextUi,
+	ui: TaskQuestionUi = contextUi,
 ) {
 	const pending = /* @__PURE__ */ new Map<string, Promise<boolean>>();
 	return async function ask(input: TaskInteractionInput, ctx: TaskInteractionContext, signal = ctx.signal) {
@@ -270,8 +173,6 @@ function createTaskAuthorization(
 			throw new Error("Task changed. Refresh before requesting authorization.");
 		if (["completed", "cancelled", "archived"].includes(task.state))
 			throw new Error("Task is no longer awaiting authorization.");
-		if (input.action === "authorize-task" && ui.authorizeTask)
-			return authorizeTask(journal, task, ctx, signal, { checkBinding, ui });
 		if (
 			input.action === "authorize-task" &&
 			hasTaskConsent(task, TASK_TOTAL_CALLS) &&
@@ -289,9 +190,6 @@ function createTaskAuthorization(
 				: null;
 		if (input.action === "ask-authorization" && !action)
 			throw new Error("Authorization action is no longer pending.");
-		// A host that keeps the task authorization also renders the rebind it widens.
-		if (action?.kind === "rebind" && ui.amendAllowance)
-			return authorizeRebind(journal, task, action, ctx, signal, { checkBinding, ui });
 		if (
 			!["authorize-task", "approve-plan", "next-stage", "ask-authorization", "confirm-outcome"].includes(
 				input.action,
