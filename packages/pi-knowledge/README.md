@@ -89,6 +89,13 @@ Specialists (`research_delegate_knowledge`) call the session's model through
 `ctx.modelRegistry`. Explainer archiving still needs a host that publishes explainers; plain Pi
 reports it as not configured.
 
+## Skills
+
+`skills/research-vault` is a pinned skill (`metadata.pin: true`, `metadata.domain:
+knowledge-base`): setup hint, read order, write tools and strict mode in under 2 KB; setup,
+evidence, writing and delivery details live in `references/`. `skills/research-show-me` writes
+explainers.
+
 ## Contract for Drone and other consumers
 
 - **Tool results.** `details` is a plain object whose first key is `v: 1`; a list result is

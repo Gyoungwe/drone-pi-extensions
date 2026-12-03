@@ -77,6 +77,12 @@ in either case. Writes go to Zotero desktop's connector when it runs, else to th
 use Zotero 10 local writes when configured. A pi-subagent child (`PI_SUBAGENT_CHILD=1`) gets only
 connector and Zotero status tools.
 
+## Skill
+
+`skills/research-workflow` is a pinned skill (`metadata.pin: true`, `metadata.domain:
+research-planning`): the default research method in under 1.5 KB, with the domain table and the
+tool, evidence and review rules in `references/`, read on demand.
+
 ## Contract for Drone and other consumers
 
 ### Tool results (`details`, `v: 1`)

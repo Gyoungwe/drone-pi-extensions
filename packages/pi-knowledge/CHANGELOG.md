@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- `research-vault` is cut from 24.6 KB to a pinned core under 2 KB (T768g); setup, evidence,
+  writing and delivery details move to `references/`. It drops tools and commands that no longer
+  exist (`research_setup_*`, `research_deposit_knowledge`, `research_summarize_run`,
+  `set_status`, `/obsidian-setup`) and adds `metadata.pin: true`, `metadata.domain: knowledge-base`.
+- The per-turn knowledge loop no longer names `web_search` or `research_deposit_knowledge`: it
+  points to whatever literature or web tools the session provides and to real write tools only.
 - `pi-knowledge:credential`: the request and its `reply` are frozen; only one answer carrying `CREDENTIAL_BRAND` (`Symbol.for("@gyoungwe/pi-knowledge/credential@1")`, exported by the library with the answer type `CredentialReply`) is used. A second answer or an unbranded one is refused and settings / `PI_KNOWLEDGE_WEBDAV_*` apply (T750).
 
 Breaking: pi-knowledge is a pure Pi extension. It no longer depends on Drone or `@gyoungwe/plugin-api`.
