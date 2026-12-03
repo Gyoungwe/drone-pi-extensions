@@ -80,6 +80,69 @@ describe("WebDAV credentials", () => {
 	});
 });
 
+describe("WebDAV details and overwrites", () => {
+	const webdav = (endpoint: string) => () => ({ "pi-knowledge": { webdav: { endpoint, username: "me" } } });
+
+	it("never echoes credentials written into the endpoint", async () => {
+		const status = await runCloudAction(
+			{
+				config: settingsConfig(null),
+				events: bus(),
+				settings: webdav("https://me:secret@dav.test"),
+				env: {},
+			},
+			{ action: "status" },
+		);
+		expect(status).toMatchObject({ status: "failed", reason: "invalid_endpoint" });
+		expect(JSON.stringify(status)).not.toContain("secret");
+		const ok = await runCloudAction(
+			{ config: settingsConfig(null), events: bus(), settings: webdav("https://dav.test/"), env: {} },
+			{ action: "status" },
+		);
+		expect(ok).toMatchObject({ endpoint: "https://dav.test" });
+	});
+
+	it("asks before a resolution overwrites divergent notes and refuses without a yes", async () => {
+		const pull = {
+			action: "pull" as const,
+			paths: ["Wiki/a.md"],
+			previews: [{ path: "Wiki/a.md", localHash: "a", remoteHash: "b", remoteVersion: '"v"' }],
+			resolution: "remote" as const,
+		};
+		const asked: string[] = [];
+		for (const confirmOverwrite of [undefined, async (message: string) => (asked.push(message), false)]) {
+			const events = bus();
+			const result = await runCloudAction(
+				{
+					config: settingsConfig(null),
+					events,
+					settings: webdav("https://dav.test"),
+					env: {},
+					confirmOverwrite,
+				},
+				pull,
+			);
+			expect(result).toEqual({ status: "failed", reason: "confirmation_required" });
+			// Refused before any credential request or network call.
+			expect(events.emitted).toEqual([]);
+		}
+		expect(asked[0]).toContain("local Vault");
+		expect(asked[0]).toContain("Wiki/a.md");
+		const events = bus();
+		await runCloudAction(
+			{
+				config: settingsConfig(null),
+				events,
+				settings: webdav("https://dav.test"),
+				env: {},
+				confirmOverwrite: async () => true,
+			},
+			pull,
+		);
+		expect(events.emitted).toEqual([CREDENTIAL_TOPIC]);
+	});
+});
+
 describe("node Vault port", () => {
 	it("replaces only the expected bytes and refuses paths that escape the Vault", async () => {
 		const root = await tempRoot();

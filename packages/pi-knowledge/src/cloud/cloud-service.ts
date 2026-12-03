@@ -1,5 +1,5 @@
 import type { KnowledgeConfigApi } from "../core/config.js";
-import { CloudError, type CloudNote, CloudService, LEGACY_WEBDAV_FOLDER } from "./cloud.js";
+import { CloudError, type CloudNote, CloudService, endpointOrigin, LEGACY_WEBDAV_FOLDER } from "./cloud.js";
 import {
 	CLOUD_UNCONFIGURED_HINT,
 	cloudSettings,
@@ -23,35 +23,45 @@ export interface CloudDependencies {
 	events: EventBusLike;
 	settings(): unknown;
 	env?: NodeJS.ProcessEnv;
+	/** Asks the user before a divergent note is overwritten; absent or false refuses the overwrite. */
+	confirmOverwrite?(message: string): Promise<boolean>;
+}
+
+/** The configured endpoint reduced to its origin, so settings text (even user:password@) never reaches details. */
+function configuredEndpoint(deps: CloudDependencies) {
+	const settings = cloudSettings(deps.settings(), deps.env);
+	return { settings, endpoint: settings.endpoint ? endpointOrigin(settings.endpoint) : null };
 }
 
 /** Settings and credential presence only; never contacts the server. */
 async function cloudStatus(deps: CloudDependencies) {
-	const settings = cloudSettings(deps.settings(), deps.env);
-	if (!settings.endpoint)
-		return { status: "not_configured", reason: "not_configured", hint: CLOUD_UNCONFIGURED_HINT };
-	const credential = await resolveCredential(deps.events, settings, settings.endpoint);
+	const { settings, endpoint } = configuredEndpoint(deps);
+	if (!endpoint) return { status: "not_configured", reason: "not_configured", hint: CLOUD_UNCONFIGURED_HINT };
+	const credential = await resolveCredential(deps.events, settings, endpoint);
 	return credential
-		? { status: "available", endpoint: settings.endpoint, credentialSource: credential.source, reason: null }
-		: {
-				status: "not_configured",
-				endpoint: settings.endpoint,
-				reason: "not_configured",
-				hint: CLOUD_UNCONFIGURED_HINT,
-			};
+		? { status: "available", endpoint, credentialSource: credential.source, reason: null }
+		: { status: "not_configured", endpoint, reason: "not_configured", hint: CLOUD_UNCONFIGURED_HINT };
 }
 
 async function connect(deps: CloudDependencies, signal?: AbortSignal): Promise<CloudService> {
-	const settings = cloudSettings(deps.settings(), deps.env);
-	if (!settings.endpoint) throw new CloudError("not_configured");
-	const resolved = await resolveCredential(deps.events, settings, settings.endpoint);
+	const { settings, endpoint } = configuredEndpoint(deps);
+	if (!endpoint) throw new CloudError("not_configured");
+	const resolved = await resolveCredential(deps.events, settings, endpoint);
 	if (!resolved) throw new CloudError("not_configured");
-	const http = createFetchCloudHttp(settings.endpoint.replace(/\/+$/, ""), resolved.credential, signal);
-	const cloud = new CloudService({ http, endpoint: settings.endpoint, folder: settings.folder ?? undefined });
+	const http = createFetchCloudHttp(endpoint, resolved.credential, signal);
+	const cloud = new CloudService({ http, endpoint, folder: settings.folder ?? undefined });
 	// An unset folder keeps reading the pre-1.0 Drone folder when only that one exists (until 2.0).
 	if (settings.folder || (await cloud.hasFolder()) || !(await cloud.hasFolder(LEGACY_WEBDAV_FOLDER)))
 		return cloud;
-	return new CloudService({ http, endpoint: settings.endpoint, folder: LEGACY_WEBDAV_FOLDER });
+	return new CloudService({ http, endpoint, folder: LEGACY_WEBDAV_FOLDER });
+}
+
+/** A resolution overwrites divergent notes (local on pull, remote on push) with no undo, so the user decides. */
+async function overwriteRefused(deps: CloudDependencies, request: CloudRequest): Promise<boolean> {
+	if (!request.resolution || (request.action !== "pull" && request.action !== "push")) return false;
+	const side = request.action === "pull" ? "local Vault" : "WebDAV";
+	const message = `Overwrite the ${side} copy of these notes where they differ? This cannot be undone.\n${(request.paths ?? []).join("\n")}`;
+	return !(await deps.confirmOverwrite?.(message));
 }
 
 async function previews(cloud: CloudService, deps: CloudDependencies, paths: string[]) {
@@ -80,8 +90,9 @@ async function previews(cloud: CloudService, deps: CloudDependencies, paths: str
 
 /** One WebDAV action. Domain failures come back as `{ status: "failed", reason }`, never as raw transport text. */
 export async function runCloudAction(deps: CloudDependencies, request: CloudRequest, signal?: AbortSignal) {
-	if (request.action === "status") return cloudStatus(deps);
 	try {
+		if (request.action === "status") return await cloudStatus(deps);
+		if (await overwriteRefused(deps, request)) return { status: "failed", reason: "confirmation_required" };
 		const cloud = await connect(deps, signal);
 		if (request.action === "probe")
 			return { status: "ok", folder: cloud.folder, result: await cloud.probe() };

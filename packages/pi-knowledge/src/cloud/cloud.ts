@@ -81,15 +81,16 @@ export interface CloudWriteResult {
 	reason: CloudErrorCode | "missing_strong_etag" | "write_unverified" | null;
 }
 
-function endpointOrigin(endpoint: string): string {
+/** Origin of a bare `scheme://host[:port]/` endpoint; anything else (path, user:password@) is refused. */
+export function endpointOrigin(endpoint: string): string {
 	let url: URL;
 	try {
 		url = new URL(endpoint);
 	} catch {
-		throw new CloudError("protocol");
+		throw new CloudError("invalid_endpoint");
 	}
 	if (!["http:", "https:"].includes(url.protocol) || url.href !== `${url.origin}/`)
-		throw new CloudError("protocol");
+		throw new CloudError("invalid_endpoint");
 	return url.origin;
 }
 
