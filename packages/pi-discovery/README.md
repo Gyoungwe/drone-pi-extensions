@@ -59,7 +59,7 @@ runs the container CLI; they are therefore not `readOnlyHint`.
 `discovery_execution_environment` returns `{ v, kind, images, networkDisabled, writesOnlyToRunDirectory, remote? }`.
 
 **Events.** Discovery emits `pi-inquiry:record` v1 (contract in the pi-inquiry README) for
-`discovery_record_inquiry`, passing the calling tool's context. Nobody answering means pi-inquiry
+`discovery_record_inquiry`; Inquiry asks for approval in its own session context. Nobody answering means pi-inquiry
 is not loaded, and the tool fails with that message. It subscribes to no topic.
 
 **Remote execution.** When `ctx.tools` contains `compute_sandbox_run` (Drone's harness registers

@@ -1,19 +1,19 @@
-import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { NativeHost } from "./native-root.js";
 import type { InquiryRuntime } from "./runtime.js";
 import type { WriteInput } from "./runtime-schema.js";
 
 /**
  * `pi-inquiry:record` v1 (README "Events"): other extensions, such as pi-discovery, record a question,
- * attempt or finding into this workspace's bound ledger. The requester passes its own tool context, so
- * the write runs with the same caller checks and approval as an inquiry_record call.
+ * attempt or finding into this workspace's bound ledger. A bus message carries no proof of origin, so the
+ * write runs under Inquiry's own session context: its UI approves, its trust and cwd apply, and no
+ * nested tool is reachable. A requester-supplied context is ignored.
  */
 export const RECORD_TOPIC = "pi-inquiry:record";
 interface RecordRequest {
 	readonly v: 1;
 	readonly kind: "question" | "attempt" | "finding";
 	readonly record: Record<string, unknown>;
-	readonly context: ExtensionToolContext;
 	readonly signal?: AbortSignal;
 	reply(result: Promise<{ v: 1; projectId: string; authority: string }>): void;
 }
@@ -25,14 +25,35 @@ interface EventBus {
 function isRequest(data: unknown): data is RecordRequest {
 	if (!data || typeof data !== "object") return false;
 	const value = data as Partial<RecordRequest>;
-	return value.v === 1 && typeof value.reply === "function" && typeof value.context === "object";
+	return value.v === 1 && typeof value.reply === "function";
 }
 
-export function answerRecordRequests(bus: EventBus, runtime: InquiryRuntime, host: NativeHost): () => void {
+/** Keep Pi's lazy, stale-checked getters (a spread would freeze them), as Pi's own tool contexts do. */
+function sessionToolContext(session: ExtensionContext): ExtensionToolContext {
+	return Object.defineProperties(
+		{},
+		{
+			...Object.getOwnPropertyDescriptors(session),
+			tools: { value: [] },
+			executeTool: {
+				value: async () => {
+					throw new Error("pi-inquiry:record requests cannot call other tools");
+				},
+			},
+		},
+	) as ExtensionToolContext;
+}
+
+export function answerRecordRequests(
+	bus: EventBus,
+	runtime: InquiryRuntime,
+	host: NativeHost,
+	session: ExtensionContext,
+): () => void {
 	return bus.on(RECORD_TOPIC, (data) => {
 		if (!isRequest(data)) return;
 		data.reply(
-			host.run(data.context, data.signal, async (signal) => {
+			host.run(sessionToolContext(session), data.signal, async (signal) => {
 				const action = kinds[data.kind];
 				if (!action || !data.record || typeof data.record !== "object")
 					throw new Error("pi-inquiry:record needs kind question, attempt or finding and a record object");

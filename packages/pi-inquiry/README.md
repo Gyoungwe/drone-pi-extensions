@@ -75,11 +75,19 @@ wrote.
 | `pi-inquiry:host.task-terminal` | `{ v: 1, event }` (`id`, `taskId`, `runId?`, `status`, `manifest?`, `projectId`) | Same. A terminal task run is what `planPromotion` promotes. |
 | `pi-inquiry:host.local-execution` | `{ v: 1, event }` (`id`, `toolName`, `codeFingerprint`, `parameters`, `runProvenance`, `outcome`, `projectId`) | Same. |
 | `pi-inquiry:host.decision` | `{ v: 1, event }` (`id`, `kind`, `summary`, `basis?`, `affectedArtifactIds?`, `projectId`) | Same. |
-| `pi-inquiry:record` (request) | `{ v: 1, kind: "question" \| "attempt" \| "finding", record, context, signal?, reply(Promise) }` | Answered synchronously by the full entry; the write runs under the requester's tool `context` with the normal approval and resolves `{ v: 1, projectId, authority }`. It rejects when the workspace is not bound. Nobody answering means pi-inquiry is not loaded. |
+| `pi-inquiry:record` (request) | `{ v: 1, kind: "question" \| "attempt" \| "finding", record, signal?, reply(Promise) }` | Answered synchronously by the full entry; the write runs under Inquiry's own session context (its UI approves, its trust and cwd apply; a `context` field in the payload is ignored) and resolves `{ v: 1, projectId, authority }`. It rejects when the workspace is not bound. Nobody answering means pi-inquiry is not loaded. |
 
 `event.projectId` must equal the bound ledger's `projectId` (by default the canonical workspace
 path; see `status`). Unknown `v` is ignored; malformed events are counted in
 `status.hostEvents.droppedMalformed`. Events are asserted data, not execution proofs.
+
+**Sender risk.** `pi.events` carries no sender identity: any extension loaded in the same session
+can publish `pi-inquiry:host.*`, and its events are projected with the next approved write (the
+dialog shows the new ledger SHA, not the events). Inquiry cannot tell them apart. A harness that
+relies on these records should (1) load third-party extensions only in sessions whose Inquiry
+facts it does not trust, or load just `dist/index.readonly.mjs` there, and (2) audit each
+`pi-inquiry.fact` entry against the event ids it published itself, treating any other id as
+forged.
 
 **Session entries.** After host events are projected, the full entry appends
 `pi.appendEntry("pi-inquiry.fact", { v: 1, kind: "host-events", projectId, events: [{ topic, id }] })`.

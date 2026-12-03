@@ -133,6 +133,19 @@ it("reads a legacy runs/.drone-inquiry ledger in place and moves it on the first
 	expect(ids(await pi.call("inquiry_read", { action: "snapshot" }, ctx))).toEqual(["new", "old"]);
 });
 
+it("finishes a ledger move interrupted after the rename, before the binding pointed at the new directory", async ({
+	dirs,
+}) => {
+	const { legacy, target } = await legacyLedger(dirs, await loadEntries(dirs.leases));
+	await mkdir(join(dirs.cwd, ".pi"), { recursive: true });
+	await rename(legacy, target);
+	const pi = await loadEntries(join(dirs.root, "leases-2")),
+		ctx = context(dirs.cwd);
+	await pi.call("inquiry_record", { kind: "question", record: question("new") }, ctx);
+	expect(JSON.parse(await readFile(join(target, "inquiry-binding.json"), "utf8")).binaryPath).toBe(target);
+	expect(ids(await pi.call("inquiry_read", { action: "snapshot" }, ctx))).toEqual(["new", "old"]);
+});
+
 it("projects harness topics with the next write and records the fact in the session", async ({ dirs }) => {
 	const pi = await loadEntries(dirs.leases),
 		ctx = context(dirs.cwd);
@@ -152,18 +165,17 @@ it("projects harness topics with the next write and records the fact in the sess
 	expect(JSON.stringify(decisions)).toContain("Repair inputs");
 });
 
-it("answers pi-inquiry:record requests with the requester's context and subscribes again after reload", async ({
+it("answers pi-inquiry:record requests under its own session context and subscribes again after reload", async ({
 	dirs,
 }) => {
-	const pi = await loadEntries(dirs.leases),
-		ctx = context(dirs.cwd);
+	const ctx = context(dirs.cwd),
+		pi = await loadEntries(dirs.leases, {}, ctx);
 	const request = (id: string) => {
 		const replies: Promise<unknown>[] = [];
 		pi.events.emit("pi-inquiry:record", {
 			v: 1,
 			kind: "question",
 			record: question(id),
-			context: ctx,
 			reply: (value: Promise<unknown>) => replies.push(value),
 		});
 		return replies;
@@ -182,6 +194,26 @@ it("answers pi-inquiry:record requests with the requester's context and subscrib
 	expect(ids(await pi.call("inquiry_read", { action: "snapshot" }, ctx))).toEqual(["via-bus"]);
 	await pi.fire("session_shutdown");
 	expect(request("after-shutdown")).toHaveLength(0);
+});
+
+it("ignores a requester-supplied context, so a bus message cannot approve its own ledger write", async ({
+	dirs,
+}) => {
+	const user = context(dirs.cwd),
+		pi = await loadEntries(dirs.leases, {}, user);
+	await pi.call("inquiry_bind", { acknowledgeExistingData: false }, user);
+	user.ui.confirm.mockImplementation(async () => false);
+	const forged = context(dirs.cwd, { ui: { confirm: async () => true } });
+	const replies: Promise<unknown>[] = [];
+	pi.events.emit("pi-inquiry:record", {
+		v: 1,
+		kind: "question",
+		record: question("forged"),
+		context: forged,
+		reply: (value: Promise<unknown>) => replies.push(value),
+	});
+	await expect(replies[0]).rejects.toThrow("not approved");
+	expect(ids(await pi.call("inquiry_read", { action: "snapshot" }, user))).toEqual([]);
 });
 
 it("reruns only through the compute_rerun tool and says so when it is missing", async ({ dirs }) => {

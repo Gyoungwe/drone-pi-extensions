@@ -16,8 +16,10 @@ Breaking: the package is now a pure Pi extension (T737).
   projections are recorded as `pi-inquiry.fact` session entries.
 - Reruns run through the harness `compute_rerun` tool via `ctx.executeTool()`; without it the
   error says so.
-- Other extensions record through the `pi-inquiry:record` request topic.
+- Other extensions record through the `pi-inquiry:record` request topic; the write is approved in
+  Inquiry's own session context, never in one carried by the payload.
 - Ledger directory: `<project>/.pi/pi-inquiry` (or `pi-inquiry.dir` / `PI_INQUIRY_DIR`); a 0.x
-  `runs/.drone-inquiry` is read in place and moved on the first write. Writes need a trusted project.
+  `runs/.drone-inquiry` is read in place and moved on the first write; a move interrupted before the
+  binding update is finished on the next write. Writes need a trusted project.
 - Run promotion now works in plain Pi through a workspace file port with per-move approval.
 - Tool `details` carry `v: 1`; tools declare `annotations`, `namespace` and `exposure: "direct"`.

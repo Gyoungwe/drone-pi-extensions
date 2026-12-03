@@ -77,7 +77,7 @@ test("records Inquiry entries over pi-inquiry:record and says so when nobody ans
 				["pi-inquiry:record", 1, "attempt"],
 			],
 		);
-		assert.equal(requests[0].data.context.cwd, root);
+		assert.equal("context" in requests[0].data, false);
 		bus.answer = false;
 		await assert.rejects(call(registered, "discovery_record_inquiry", root, input), /Inquiry is not loaded/);
 	} finally {

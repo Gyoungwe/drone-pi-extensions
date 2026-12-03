@@ -39,10 +39,10 @@ export default async function inquiryExtension(
 	for (const tool of writeTools(runtime, host.run)) pi.registerTool(tool);
 	const subscriptions: Array<() => void> = [];
 	// `/reload` drops bus listeners; subscribe again on every session start.
-	pi.on("session_start", () => {
+	pi.on("session_start", (_event, ctx) => {
 		for (const stop of subscriptions.splice(0)) stop();
 		hostEvents.subscribe(pi.events);
-		subscriptions.push(() => hostEvents.dispose(), answerRecordRequests(pi.events, runtime, host));
+		subscriptions.push(() => hostEvents.dispose(), answerRecordRequests(pi.events, runtime, host, ctx));
 	});
 	pi.on("session_shutdown", async () => {
 		for (const stop of subscriptions.splice(0)) stop();
