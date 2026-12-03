@@ -10,7 +10,7 @@
 		"src/cloud/cloud-service.ts": "45d81911d5bb1ce267291b27c581b032fb29e5a4549f0e3c5b8b80409a93bb2e",
 		"src/cloud/cloud-sync.ts": "db73625f253d9e151282850e40003ca239135dcf8c007d46401f37e6992909eb",
 		"src/cloud/cloud-tool.ts": "0f3188c823596678d726011b93d371286140a0b5b1f16724e11b595271aa4c63",
-		"src/cloud/cloud.ts": "71c7d9d8f964583addfaeda4562fd92c300cec20481d6796fbf59bceb9c345d4",
+		"src/cloud/cloud.ts": "f8e1527def415c453aa51fbdfd7a7b12bda92d71885848dea6b201a6ed6a0e89",
 		"src/core/answer-metrics-write.ts": "79990cb368c4dbc9324532475870da4906fe3ea87ea360bcd4a0e087d99d8f11",
 		"src/core/answer-metrics.ts": "d38271b6bddfdd8266ce8267a55d959587e9c1c7eb1ae752f5ab5ecd888e840f",
 		"src/core/cache-root.ts": "ab88a6e822e4e0b96db950a3368ba9554a31fccc25f5437e63ccd6e3d303cfc5",
@@ -19,6 +19,7 @@
 		"src/core/claim-conflicts.ts": "41f93500278f5c001dc09fada205ea36ff66a21bbb54e2253f2aa2c352ef9af3",
 		"src/core/config.ts": "fc4ba1c4264e400c1e458b11077bff40919fb1f689e4771dad8b40e02a68e223",
 		"src/core/delivery-claims.ts": "5373cc27807d46b07af07c3018bf110d51199aa1f122b241917a54e382245e79",
+		"src/core/endpoint-host-scope.ts": "15a103bd7221789cb73680e66e303ea5d545dc637e7fad8f74ed1ba63f653681",
 		"src/core/extension-helpers.ts": "752a69856eb6ce1f1bbf24236fc86ec4ab77e25ca8f222484a48743073f24c3e",
 		"src/core/files.ts": "b98e244a28f20ff0644a32c4e7f83ec3b0783d03d456c3bead11e433ce98c83a",
 		"src/core/flow-cards.ts": "8cea1019c2c84b9322e45105479526d509fef2a14594b450f07f20cbd789ff0f",
@@ -78,9 +79,9 @@
 		"src/core/search-policy.ts": "f1fa9ff6858944ec1ab1dfd5cc172113f236e93180a8798bb653b98e287a4853",
 		"src/core/semantic-candidates.ts": "ddbdbd997d59270bdbc2719a1422bb690cba8b5dbc854e913813b02678552ce9",
 		"src/core/semantic-model.ts": "9cd507bcaf7d246fe2199a8e40cbd158f2db2b2734a828aacec7f985b225e453",
-		"src/core/semantic-provider.ts": "3e1ee381d3072da1e3bce1e46f1c8f289ac0da0d36d42976b1cbce15406a76dd",
+		"src/core/semantic-provider.ts": "093e4515b0d01b001959cb46f78b1883efd262dc4cbbeb5c2756a32b4eea0d92",
 		"src/core/semantic-scan.ts": "e82b935d898548d54bb94b8c4b2a18b8a114addae5e854fb842805d91f35e5f8",
-		"src/core/semantic-settings.ts": "1e0677b1dd403b50e433bc9853b172fe283f7d15f6e15362ac4736251b006ca8",
+		"src/core/semantic-settings.ts": "30d46f66a2f65b501c479255bffdf4dc6dfc2bcd4f5ebd36f70185a5395f87f8",
 		"src/core/service-answer.ts": "22fb4a64a3e1685423376d8f34607f722c54273cb845a9d07c9bad691793b4b3",
 		"src/core/service-evidence.ts": "c6450ff0c6e363e8259c30d7582db2e1bca82d7576fd087ae0e50662ac72c4c6",
 		"src/core/service-memory.ts": "97c1b1a39938da27914704a36e447d7f1b665d1f0867ae7731994285c774dd9a",
@@ -163,11 +164,11 @@
 		"src/tidy/tidy-service.ts": "fa71e2b859620af7aa625fe1e7f709121219d7d00dab15158af02ad913a3193d"
 	},
 	"outputs": {
-		"dist/index.mjs": "78a149711666d4324b492fec427d66fa1b74e8852831f2a13c771f159547a879",
-		"dist/index.readonly.mjs": "09ed38caede6545d39fd8ec52f611b651314b5e0147d17559946b8938a4f9134",
+		"dist/index.mjs": "28515a45dd608545300d1b9b4c7dbb678dffc374aacc1a7a0eef5341d4c19801",
+		"dist/index.readonly.mjs": "a5da4032926046eb0322535adc349058dd8b0b98dc6c68c80b61cd2cd41ee7a2",
 		"dist/lib.mjs": "fd847bdbfcb6bffb1c36416aee56629dbd6efcce6df188bedf0fe714e5e8b197",
 		"lib/knowledge/runtime/worker.mjs": "e101f3a4537eebe51d04c19d048feaac5001d2cc1e9a22dfd6a19cac68e832a3",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "9aa43c5baecbb32e57cc93d5106021de64bdbed8bbd4bfadb372e490ffe2c8e7"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "7354d5909b13162590c915d8021fe8b747fecc24d314dd9c306172701983c221"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
