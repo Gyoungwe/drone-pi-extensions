@@ -114,6 +114,40 @@ describe("ask_user through ctx.ui", () => {
 		});
 	});
 
+	it("an option labelled like a menu control is an answer, or refused where the control is offered", async () => {
+		const h = await host();
+		const options = [
+			{ value: "done", label: "Done" },
+			{ value: "other", label: "Other…" },
+			{ value: "later", label: "Not yet" },
+		];
+		for (const label of ["Done", "Other…"]) {
+			const ui = { select: vi.fn().mockResolvedValue(label), input: vi.fn() };
+			const single = await h.call(
+				"ask_user",
+				{ questions: [{ id: "q", prompt: "Finished?", options }] },
+				{ ...h.ctx, ui },
+			);
+			expect(single.details.answers.q).toEqual({
+				values: [label === "Done" ? "done" : "other"],
+				labels: [label],
+			});
+			expect(ui.input).not.toHaveBeenCalled();
+		}
+		const ui = { select: vi.fn(), input: vi.fn() };
+		await expect(
+			h.call("ask_user", { questions: [{ id: "q", prompt: "?", type: "multi", options }] }, { ...h.ctx, ui }),
+		).rejects.toThrow("reserved");
+		await expect(
+			h.call(
+				"ask_user",
+				{ questions: [{ id: "q", prompt: "?", options, allowOther: true }] },
+				{ ...h.ctx, ui },
+			),
+		).rejects.toThrow("reserved");
+		expect(ui.select).not.toHaveBeenCalled();
+	});
+
 	it("dismissing a question cancels; without a UI nothing is asked", async () => {
 		const h = await host();
 		const params = { questions: [{ id: "q", prompt: "?", options: [{ value: "a" }] }] };
