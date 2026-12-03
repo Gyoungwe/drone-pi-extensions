@@ -16,8 +16,9 @@ const READ_ONLY = [
 	"research_zotero_status",
 	"web_search",
 	"fetch_content",
+	"literature_search",
 ];
-const WEB = new Set(["web_search", "fetch_content"]);
+const WEB = new Set(["web_search", "fetch_content", "literature_search"]);
 const FULL = [
 	"research_deposit_research_note",
 	"research_loop",

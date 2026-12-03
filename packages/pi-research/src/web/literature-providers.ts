@@ -1,0 +1,160 @@
+/**
+ * Key-free public literature APIs behind `literature_search` (T769c, merged into T768f). Each
+ * provider turns the query into its own request and maps the answer to `LiteratureHit`; only the
+ * query, the year range and the limit are sent.
+ */
+
+export const LITERATURE_PROVIDERS = ["openalex", "crossref", "pubmed"] as const;
+export type LiteratureProvider = (typeof LITERATURE_PROVIDERS)[number];
+
+export interface LiteratureHit {
+	provider: LiteratureProvider;
+	title: string;
+	authors: string[];
+	year?: number;
+	venue?: string;
+	doi?: string;
+	url?: string;
+	pmid?: string;
+}
+
+export interface LiteratureQuery {
+	query: string;
+	limit: number;
+	from?: number;
+	to?: number;
+}
+
+/** What one provider answered: the total it reported and the hits it returned. */
+export interface ProviderAnswer {
+	total: number;
+	hits: LiteratureHit[];
+}
+
+/** GET a JSON document; the caller owns timeouts and cancellation. */
+export type GetJson = (url: URL) => Promise<unknown>;
+
+type Json = Record<string, unknown>;
+const record = (value: unknown): Json =>
+	value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown): string | undefined =>
+	typeof value === "string" && value.trim() ? value.replace(/\s+/gu, " ").trim() : undefined;
+const year = (value: unknown): number | undefined => {
+	const found = /\b(\d{4})\b/u.exec(String(value ?? ""));
+	return found ? Number(found[1]) : undefined;
+};
+const bareDoi = (value: unknown) => text(value)?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//iu, "");
+const MAX_AUTHORS = 10;
+
+async function openalex(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
+	const url = new URL("/works", base);
+	url.searchParams.set("search", q.query);
+	url.searchParams.set("per-page", String(q.limit));
+	url.searchParams.set("select", "id,doi,display_name,publication_year,authorships,primary_location");
+	const filters = [
+		q.from ? `from_publication_date:${q.from}-01-01` : "",
+		q.to ? `to_publication_date:${q.to}-12-31` : "",
+	].filter(Boolean);
+	if (filters.length) url.searchParams.set("filter", filters.join(","));
+	const body = record(await get(url));
+	const hits = list(body.results).map((item): LiteratureHit => {
+		const work = record(item);
+		const location = record(work.primary_location);
+		return {
+			provider: "openalex",
+			title: text(work.display_name) ?? "(untitled)",
+			authors: list(work.authorships)
+				.flatMap((entry) => text(record(record(entry).author).display_name) ?? [])
+				.slice(0, MAX_AUTHORS),
+			year: year(work.publication_year),
+			venue: text(record(location.source).display_name),
+			doi: bareDoi(work.doi),
+			url: text(location.landing_page_url) ?? text(work.id),
+		};
+	});
+	return { total: Number(record(body.meta).count ?? hits.length), hits };
+}
+
+async function crossref(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
+	const url = new URL("/works", base);
+	url.searchParams.set("query", q.query);
+	url.searchParams.set("rows", String(q.limit));
+	url.searchParams.set("select", "DOI,title,author,issued,container-title,URL");
+	const filters = [q.from ? `from-pub-date:${q.from}` : "", q.to ? `until-pub-date:${q.to}` : ""].filter(
+		Boolean,
+	);
+	if (filters.length) url.searchParams.set("filter", filters.join(","));
+	const message = record(record(await get(url)).message);
+	const hits = list(message.items).map((item): LiteratureHit => {
+		const work = record(item);
+		return {
+			provider: "crossref",
+			title: text(list(work.title)[0]) ?? "(untitled)",
+			authors: list(work.author)
+				.flatMap((entry) => text([record(entry).given, record(entry).family].filter(Boolean).join(" ")) ?? [])
+				.slice(0, MAX_AUTHORS),
+			year: year(list(list(record(work.issued)["date-parts"])[0])[0]),
+			venue: text(list(work["container-title"])[0]),
+			doi: bareDoi(work.DOI),
+			url: text(work.URL),
+		};
+	});
+	return { total: Number(message["total-results"] ?? hits.length), hits };
+}
+
+/** PubMed E-utilities: esearch for the PMIDs, then esummary for their records. */
+async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
+	const search = new URL("/entrez/eutils/esearch.fcgi", base);
+	for (const [key, value] of [
+		["db", "pubmed"],
+		["term", q.query],
+		["retmode", "json"],
+		["retmax", String(q.limit)],
+	])
+		search.searchParams.set(key, value);
+	if (q.from || q.to) {
+		search.searchParams.set("datetype", "pdat");
+		search.searchParams.set("mindate", String(q.from ?? 1800));
+		search.searchParams.set("maxdate", String(q.to ?? 3000));
+	}
+	const found = record(record(await get(search)).esearchresult);
+	const ids = list(found.idlist).flatMap((id) => text(id) ?? []);
+	if (!ids.length) return { total: Number(found.count ?? 0), hits: [] };
+	const summary = new URL("/entrez/eutils/esummary.fcgi", base);
+	for (const [key, value] of [
+		["db", "pubmed"],
+		["id", ids.join(",")],
+		["retmode", "json"],
+	])
+		summary.searchParams.set(key, value);
+	const result = record(record(await get(summary)).result);
+	const hits = ids.map((pmid): LiteratureHit => {
+		const doc = record(result[pmid]);
+		const doi = list(doc.articleids).find((entry) => record(entry).idtype === "doi");
+		return {
+			provider: "pubmed",
+			title: text(doc.title) ?? "(untitled)",
+			authors: list(doc.authors)
+				.flatMap((entry) => text(record(entry).name) ?? [])
+				.slice(0, MAX_AUTHORS),
+			year: year(doc.pubdate),
+			venue: text(doc.fulljournalname) ?? text(doc.source),
+			doi: bareDoi(record(doi).value),
+			url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+			pmid,
+		};
+	});
+	return { total: Number(found.count ?? hits.length), hits };
+}
+
+/** Public endpoints; tests point them at a loopback stand-in. */
+export const LITERATURE_ENDPOINTS: Readonly<Record<LiteratureProvider, string>> = Object.freeze({
+	openalex: "https://api.openalex.org",
+	crossref: "https://api.crossref.org",
+	pubmed: "https://eutils.ncbi.nlm.nih.gov",
+});
+
+export const SEARCHERS: Readonly<
+	Record<LiteratureProvider, (get: GetJson, base: string, q: LiteratureQuery) => Promise<ProviderAnswer>>
+> = Object.freeze({ openalex, crossref, pubmed });

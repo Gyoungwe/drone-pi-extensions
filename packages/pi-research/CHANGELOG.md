@@ -8,7 +8,8 @@ Breaking: the package is now a pure Pi extension (T736).
   `namespace: domain.literature-web`. `web_search` asks the search model
   (`pi-research.searchModel` / `PI_RESEARCH_SEARCH_MODEL`, default `deepseek/deepseek-flash`) to
   search with DeepSeek's built-in web search; `fetch_content` is Drone's `webfetch` with its SSRF
-  guard.
+  guard. `literature_search` (T769c) searches OpenAlex, Crossref and PubMed without keys and
+  returns one search receipt per provider.
 
 - Removed the Drone plugin manifest, the Desktop runtime (`dist/desktop-runtime.mjs`), the UI
   package (`ui/`: research home, citations, research runs and connector sections) and the Plugin API

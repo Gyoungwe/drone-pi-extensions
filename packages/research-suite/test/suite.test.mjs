@@ -12,6 +12,7 @@ const RESEARCH_TOOLS = [
 	"connector_get",
 	"connector_list",
 	"fetch_content",
+	"literature_search",
 	"research_answer_sources",
 	"research_deposit_research_note",
 	"research_loop",

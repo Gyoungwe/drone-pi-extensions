@@ -1,10 +1,9 @@
 import dns from "node:dns";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fetchContent } from "../src/web/fetch-content.js";
 import { htmlToText } from "../src/web/html-to-text.js";
 import { assertPublicUrl, FAKE_IP_CIDR, ipInCidr, isPublicIp, parseCidr } from "../src/web/ip-guard.js";
+import { loopback } from "./loopback.js";
 
 /**
  * Every private target below is refused before any connection: literal addresses fail the guard
@@ -136,8 +135,8 @@ const ROUTES: Record<string, Reply> = {
 };
 
 /** A loopback server that answers from ROUTES and records every path it served. */
-async function startServer(hits: string[]) {
-	const server = createServer((request, response) => {
+function startServer(hits: string[]) {
+	return loopback((request, response) => {
 		hits.push(request.url ?? "");
 		const [status, headers, body] = ROUTES[request.url ?? ""] ?? [
 			404,
@@ -146,20 +145,18 @@ async function startServer(hits: string[]) {
 		];
 		response.writeHead(status, headers).end(body);
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	return server;
 }
 
 describe("fetch_content against a local HTTP server", () => {
-	let server: Server;
+	let server: Awaited<ReturnType<typeof loopback>>;
 	let origin: string;
 	const hits: string[] = [];
 
 	beforeAll(async () => {
 		server = await startServer(hits);
-		origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		origin = server.url;
 	});
-	afterAll(() => new Promise((resolve) => server.close(resolve)));
+	afterAll(() => server.close());
 	afterEach(() => vi.restoreAllMocks());
 
 	const get = (path: string, maxChars?: number) =>

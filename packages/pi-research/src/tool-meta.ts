@@ -16,7 +16,7 @@ const namespace = Object.freeze({
 const webNamespace = Object.freeze({
 	name: "domain.literature-web",
 	description:
-		"Literature and web search: search the web through the configured search model and fetch public pages.",
+		"Literature and web search: search literature databases, search the web through the configured search model and fetch public pages.",
 });
 
 type Hints = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };

@@ -1,6 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -9,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_SEARCH_MODEL, researchConfig } from "../src/config.js";
 import { deepseekSearch } from "../src/web/search-model.js";
 import { type SearchModelContext, searchPrompt, webSearch } from "../src/web/web-search.js";
+import { loopback } from "./loopback.js";
 
 const SOURCES = [
 	{
@@ -89,14 +89,12 @@ async function registryIn(agentDir: string, deepseekBaseUrl?: string) {
 }
 
 /** A loopback server that answers every request like DeepSeek's search-enabled stream. */
-async function startDeepseekStandIn(requests: Request[]) {
-	const server = createServer(async (request, response) => {
+function startDeepseekStandIn(requests: Request[]) {
+	return loopback(async (request, response) => {
 		requests.push({ path: request.url, auth: request.headers.authorization, payload: await body(request) });
 		response.writeHead(200, { "content-type": "text/event-stream" });
 		response.end(deepseekStream("Iceland has about 394,000 people."));
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
 const FILTERED_PROMPT =
@@ -117,19 +115,18 @@ const EXPECTED_SEARCH = {
 };
 
 describe("web_search through Pi's real model registry and a local DeepSeek stand-in", () => {
-	let server: Server;
+	let standIn: Awaited<ReturnType<typeof loopback>>;
 	let agentDir: string;
 	let registry: ModelRegistry;
 	const requests: Request[] = [];
 
 	beforeAll(async () => {
-		const standIn = await startDeepseekStandIn(requests);
-		server = standIn.server;
+		standIn = await startDeepseekStandIn(requests);
 		agentDir = await mkdtemp(join(tmpdir(), "T768f-agent-"));
 		registry = await registryIn(agentDir, standIn.url);
 	});
 	afterAll(async () => {
-		await new Promise((resolve) => server.close(resolve));
+		await standIn.close();
 		await rm(agentDir, { recursive: true, force: true });
 	});
 

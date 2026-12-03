@@ -56,7 +56,7 @@ tool finds earlier reads in the session branch (`research_read_source` details).
 ## Tools
 
 The research tools are `exposure: "direct"` with `namespace: { name: "pi-research" }`. The two web
-tools are `exposure: "deferred"` with `namespace: { name: "domain.literature-web" }` (literature and
+tools and `literature_search` are `exposure: "deferred"` with `namespace: { name: "domain.literature-web" }` (literature and
 web search): Pi's `tool_search` finds them, so in plain Pi turn it on with `"defaultTools":
 ["+tool_search"]` or `--tools +tool_search`.
 
@@ -70,6 +70,7 @@ web search): Pi's `tool_search` finds them, so in plain Pi turn it on with `"def
 | `research_zotero_status` | read-only | read-only, `openWorldHint` | Zotero desktop reachability, Web API / local write channels; never shows a key. |
 | `web_search` | read-only | read-only, `openWorldHint` | Search the web through the search model; answer plus `{title, url, snippet}` sources per query. |
 | `fetch_content` | read-only | read-only, `openWorldHint` | Readable text of one public page; refuses private, loopback and link-local targets, also after redirects. |
+| `literature_search` | read-only | read-only, `openWorldHint` | Papers from OpenAlex, Crossref and PubMed (key-free APIs) with one search receipt per provider. |
 | `research_deposit_research_note` | full | writes workspace | Source-linked note under `.pi/research-notes`. |
 | `research_loop` | full | writes workspace | Start/advance/complete a tracked research run (`fast_readonly` or `deep_research`). |
 | `research_zotero_save` | full | `openWorldHint` | Create one item by exact DOI (dedup first). |
@@ -102,6 +103,13 @@ up to five redirects and checks every hop: the host must resolve only to public 
 main/article region; JSON and text stay as they are; binary types are not decoded; the body is
 capped at 2 MiB and the text at `maxChars` (default 30000). The check runs before fetch resolves
 the name again, so DNS rebinding between the two lookups is not covered.
+
+`literature_search{query, providers?, years?: {from?, to?}, limit?}` searches OpenAlex, Crossref and
+PubMed (default all; `limit` 1–50 hits per provider, default 10) without keys and sends only the
+query, the year range and the limit. Each hit has `provider, title, authors (≤10), year, venue,
+doi, url` and `pmid` for PubMed. `details.receipts` holds one receipt per provider: `query,
+years, limit, status, total, returned, retrievedAt` and `error` when that provider failed; the
+others still answer. The call fails only when every provider fails.
 
 ## Contract for Drone and other consumers
 
