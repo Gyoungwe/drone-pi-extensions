@@ -21,15 +21,3 @@ test("pure Pi extensions need no manifest but must drop the Plugin API and ship 
 		],
 	);
 });
-
-test("an aggregate may carry the Plugin API only while a bundled package still needs it", () => {
-	const suite = {
-		name: "@example/suite",
-		dependencies: { "@gyoungwe/plugin-api": "^3.0.0" },
-		pi: { extensions: ["./node_modules/@example/pure/dist/index.readonly.mjs"] },
-	};
-	assert.deepEqual(pureExtensionFailures(suite, suite.name, { bundledNeedPluginApi: true }), []);
-	assert.deepEqual(pureExtensionFailures(suite), [
-		"@example/suite: pure Pi extension must not reference @gyoungwe/plugin-api",
-	]);
-});

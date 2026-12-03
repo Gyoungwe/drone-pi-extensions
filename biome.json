@@ -10,9 +10,6 @@
 			"**/*.{ts,tsx,js,jsx,mjs,cjs,mts,json,css}",
 			"!docs",
 			"!**/build-manifest.json",
-			"!packages/*/ui/bundle.js",
-			"!packages/*/ui/styles/generated.ts",
-			"!packages/*/ui/styles/utilities.css",
 			"!packages/pi-knowledge/lib"
 		]
 	},

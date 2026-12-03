@@ -27,9 +27,6 @@ concurrency:
   group: publish-plugin-release
   cancel-in-progress: false
 
-env:
-  DRONE_PLUGIN_API_RELEASE: '1'
-
 defaults:
   run:
     shell: bash
@@ -65,9 +62,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(npm --version)" = "10.9.8"
           node scripts/smoke-packed-plugin.mjs --preflight "$PACKAGE_SLUG" "$EXPECTED_VERSION"
-
-      - name: Verify and cache the Plugin API release
-        run: node scripts/prepare-plugin-api.mjs
 
       - name: Install and check the workspace
         run: |

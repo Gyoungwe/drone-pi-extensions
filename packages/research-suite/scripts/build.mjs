@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(packageRoot, "../..");
@@ -28,19 +28,25 @@ const stagedRoot = join(packageRoot, "node_modules");
 if (!checkOnly) {
 	await rm(stagedRoot, { recursive: true, force: true });
 	const copied = new Set();
-	const copyDependency = async (name) => {
-		if (copied.has(name)) return;
-		copied.add(name);
-		const source = join(workspaceRoot, "node_modules", name);
-		const target = join(stagedRoot, name);
-		if (!existsSync(source)) fail(`dependency ${name} is unavailable; run npm ci first`);
-		await mkdir(join(target, ".."), { recursive: true });
-		await cp(source, target, {
-			recursive: true,
-			dereference: true,
-		});
+	const hoisted = join(workspaceRoot, "node_modules");
+	// Node resolution: a version nested below a dependent wins over the hoisted one, and `cp` of the
+	// dependent already copied it, so only hoisted packages are copied on their own.
+	const resolveFrom = (name, from) => {
+		for (let dir = from; dir.startsWith(hoisted); dir = dirname(dir))
+			if (existsSync(join(dir, "node_modules", name))) return join(dir, "node_modules", name);
+		return existsSync(join(hoisted, name)) ? join(hoisted, name) : undefined;
+	};
+	const copyDependency = async (name, from = workspaceRoot) => {
+		const source = resolveFrom(name, from) ?? fail(`dependency ${name} is unavailable; run npm ci first`);
+		if (copied.has(source)) return;
+		copied.add(source);
+		if (source === join(hoisted, name)) {
+			const target = join(stagedRoot, name);
+			await mkdir(join(target, ".."), { recursive: true });
+			await cp(source, target, { recursive: true, dereference: true });
+		}
 		const dependency = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
-		for (const child of Object.keys(dependency.dependencies || {})) await copyDependency(child);
+		for (const child of Object.keys(dependency.dependencies || {})) await copyDependency(child, source);
 	};
 	for (const name of bundled) await copyDependency(name);
 }

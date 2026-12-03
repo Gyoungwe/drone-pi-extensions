@@ -72,7 +72,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-research/test/core/zotero-update.test.ts": 3,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-research/test/research-host.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-research/test/research-loop.test.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tscripts/check-manifests.mjs": 1,
 	"correctness/noUnsafeFinally\tpackages/pi-knowledge/src/core/worker-transport.ts": 3,
 	"style/noNonNullAssertion\tpackages/pi-analysis/src/bulk-comparator.ts": 4,
 	"style/noNonNullAssertion\tpackages/pi-inquiry/test/wasm-storage.test.ts": 1,

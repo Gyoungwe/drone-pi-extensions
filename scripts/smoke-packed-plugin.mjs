@@ -1,16 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { validatePackageManifest } from "./check-manifests.mjs";
 import { installPackedPlugins } from "./packed-plugins.mjs";
-import { pluginApiName } from "./prepare-plugin-api.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const run = promisify(execFile);
-const piPeer = "@earendil-works/pi-coding-agent";
 
 async function readJson(path) {
 	return JSON.parse(await readFile(path, "utf8"));
@@ -23,12 +20,7 @@ async function releaseWorkspace(slug, version) {
 	const pkg = await readJson(join(directory, "package.json"));
 	if (pkg.name !== `@gyoungwe/${slug}` || pkg.version !== version)
 		throw new Error(`Expected @gyoungwe/${slug}@${version}, found ${pkg.name}@${pkg.version}`);
-	// Pure Pi extensions (docs/PI-EXTENSION-CONVENTIONS.md) publish no plugin manifest.
-	if (!pkg.files?.includes("plugin.manifest.json"))
-		return { pkg, filename: `gyoungwe-${slug}-${version}.tgz` };
-	const manifest = await readJson(join(directory, "plugin.manifest.json"));
-	if (manifest.version !== version) throw new Error("plugin.manifest.json must match expected_version");
-	return { pkg, id: manifest.id, filename: `gyoungwe-${slug}-${version}.tgz` };
+	return { pkg, filename: `gyoungwe-${slug}-${version}.tgz` };
 }
 
 async function verifyNpmPack({ pkg, filename }, directory, metadataPath) {
@@ -48,27 +40,10 @@ async function verifyNpmPack({ pkg, filename }, directory, metadataPath) {
 	return { tarball, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-async function checkInstalledPlugin(directory, name, version, api, expectedId) {
+async function checkInstalledPlugin(directory, name, version) {
 	const pkg = await readJson(join(directory, "package.json"));
-	if (!pkg.files?.includes("plugin.manifest.json")) {
-		if (pkg.name !== name || pkg.version !== version)
-			throw new Error(`Packed package identity does not match ${name}@${version}`);
-		return pkg;
-	}
-	const manifest = await readJson(join(directory, "plugin.manifest.json"));
-	if (pkg.name !== name || pkg.version !== version || (expectedId && manifest.id !== expectedId))
-		throw new Error(`Packed plugin identity does not match ${name}@${version}`);
-	if (pkg.peerDependencies?.[piPeer] !== ">=1.1.0 <2.0.0") throw new Error(`${name} has an invalid Pi peer`);
-	const failures = validatePackageManifest(pkg, manifest, directory, api.spec);
-	if (failures.length) throw new Error(failures.join("\n"));
-	if (manifest.entrypoints.ui) {
-		const uiPath = join(directory, manifest.entrypoints.ui);
-		const ui = await readJson(uiPath);
-		if (ui.version !== version || typeof ui.main !== "string" || ui.main.includes(".."))
-			throw new Error(`${name} has an invalid UI manifest`);
-		if (!(await stat(join(dirname(uiPath), ui.main))).isFile())
-			throw new Error(`${name} is missing its UI entry`);
-	}
+	if (pkg.name !== name || pkg.version !== version)
+		throw new Error(`Packed package identity does not match ${name}@${version}`);
 	return pkg;
 }
 
@@ -98,19 +73,16 @@ async function smokePackedPlugin(workspace, directory, metadata) {
 	const { tarball, sha256 } = await verifyNpmPack(workspace, directory, metadata);
 	const prefix = await mkdtemp(join(tmpdir(), "drone-release-smoke-"));
 	try {
-		const api = await installPackedPlugins(join(prefix, "install"), [tarball]);
+		await installPackedPlugins(join(prefix, "install"), [tarball]);
 		const { name, version } = workspace.pkg;
 		const installed = join(prefix, "install/node_modules", name);
-		const pkg = await checkInstalledPlugin(installed, name, version, api, workspace.id);
-		for (const bundled of pkg.bundleDependencies ?? []) {
-			if (bundled !== pluginApiName)
-				await checkInstalledPlugin(
-					join(installed, "node_modules", bundled),
-					bundled,
-					pkg.dependencies[bundled],
-					api,
-				);
-		}
+		const pkg = await checkInstalledPlugin(installed, name, version);
+		for (const bundled of pkg.bundleDependencies ?? [])
+			await checkInstalledPlugin(
+				join(installed, "node_modules", bundled),
+				bundled,
+				pkg.dependencies[bundled],
+			);
 		const { stdout } = await run(process.execPath, [
 			join(root, "scripts/check-pi-package-format.mjs"),
 			installed,
@@ -118,7 +90,7 @@ async function smokePackedPlugin(workspace, directory, metadata) {
 		]);
 		console.log(stdout.trim());
 		if (name === "@gyoungwe/research-suite") await smokePiCli(installed, prefix);
-		console.log(JSON.stringify({ package: name, version, sha256, pluginApiSha256: api.sha256 }));
+		console.log(JSON.stringify({ package: name, version, sha256 }));
 	} finally {
 		await rm(prefix, { recursive: true, force: true });
 	}
