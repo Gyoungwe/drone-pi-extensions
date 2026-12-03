@@ -4,6 +4,9 @@ import { registerPiConnectors } from "./connectors/tools.js";
 import { nodeSourceFiles } from "./evidence-node-files.js";
 import { registerEvidenceReadTools } from "./evidence-tools.js";
 import { answerResearchReads } from "./research-read-topic.js";
+import { registerFetchContentTool } from "./web/fetch-content.js";
+import { registerLiteratureSearchTool } from "./web/literature-search.js";
+import { registerWebSearchTool } from "./web/web-search.js";
 import { registerZoteroStatusTool } from "./zotero-status-tool.js";
 
 /**
@@ -22,5 +25,8 @@ export default function piResearchReadOnly(pi: ExtensionAPI): void {
 		});
 	registerPiConnectors(host);
 	registerZoteroStatusTool(host);
+	registerWebSearchTool(host);
+	registerFetchContentTool(host);
+	registerLiteratureSearchTool(host);
 	answerResearchReads(pi);
 }

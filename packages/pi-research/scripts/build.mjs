@@ -74,6 +74,9 @@ const TOOLS = {
 		"connector_list",
 		"connector_get",
 		"research_zotero_status",
+		"web_search",
+		"fetch_content",
+		"literature_search",
 	],
 };
 for (const [file, names] of Object.entries(TOOLS))

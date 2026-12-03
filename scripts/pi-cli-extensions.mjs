@@ -77,7 +77,8 @@ async function readOnlyToolNames(work, packages) {
 		await mkdir(loadDir);
 		const { tools } = await loadPiPackage(join(work, pkg), loadDir);
 		for (const { definition } of tools)
-			if (definition.annotations?.readOnlyHint === true) names.push(definition.name);
+			if (definition.annotations?.readOnlyHint === true && definition.exposure !== "deferred")
+				names.push(definition.name);
 	}
 	return names;
 }

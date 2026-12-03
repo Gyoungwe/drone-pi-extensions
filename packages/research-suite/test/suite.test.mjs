@@ -11,6 +11,8 @@ const suite = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const RESEARCH_TOOLS = [
 	"connector_get",
 	"connector_list",
+	"fetch_content",
+	"literature_search",
 	"research_answer_sources",
 	"research_deposit_research_note",
 	"research_loop",
@@ -20,6 +22,7 @@ const RESEARCH_TOOLS = [
 	"research_zotero_save",
 	"research_zotero_status",
 	"research_zotero_update",
+	"web_search",
 ];
 
 test("every bundled entry registers its tools once, with pi-research's full and read-only entries", async () => {
