@@ -32,12 +32,19 @@ export const CLOUD_TOOL = {
 	exposure: "direct",
 } as const;
 
-/** Divergent overwrites need the user's yes; without a UI they are refused. */
-export function overwriteConfirmation(ctx: {
-	hasUI: boolean;
-	ui: { confirm(title: string, message: string): Promise<boolean> };
-}) {
-	return (message: string) => (ctx.hasUI ? ctx.ui.confirm("WebDAV sync", message) : Promise.resolve(false));
+/**
+ * Divergent overwrites need the user's yes; without a UI they are refused. The tool's abort signal
+ * dismisses the question (a dismissed or timed-out dialog answers false) so an aborted call never hangs on it.
+ */
+export function overwriteConfirmation(
+	ctx: {
+		hasUI: boolean;
+		ui: { confirm(title: string, message: string, opts?: { signal?: AbortSignal }): Promise<boolean> };
+	},
+	signal: AbortSignal | undefined,
+) {
+	return (message: string) =>
+		ctx.hasUI ? ctx.ui.confirm("WebDAV sync", message, { signal }) : Promise.resolve(false);
 }
 
 /** Execute for the full entry; `details` is `{ v: 1, action, ...outcome }`. */
