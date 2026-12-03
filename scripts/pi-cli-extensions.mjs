@@ -93,7 +93,17 @@ const readOnlySessions = [
 	{ pkg: "pi-core", read: "workbench_status", args: {}, write: "todo" },
 	{ pkg: "pi-research", read: "research_status", args: {}, write: "research_loop" },
 ];
-async function readOnlySessionRun({ env, project, probe }) {
+/**
+ * pi-core's memory_save (T758): plain Pi loads both entries and uses the full entry's copy, which
+ * saves without an identity; a bot session loads only the read-only entry, whose copy registers at
+ * `session_start` and, with no harness identity, reads but refuses to save.
+ */
+const memoryNote = { type: "feedback", name: "Probe note", body: "Probe body" };
+function probeLines(stdout, name) {
+	return stdout.split("\n").filter((item) => item.startsWith(`PROBE ${name} `));
+}
+
+async function readOnlySessionRun({ env, project, probe, memoryFile }) {
 	const file = join(env.PI_CODING_AGENT_DIR, "settings.json");
 	const settings = JSON.parse(await readFile(file, "utf8"));
 	const filtered = readOnlySessions.map(({ pkg }) => pkg);
@@ -108,6 +118,8 @@ async function readOnlySessionRun({ env, project, probe }) {
 		{ name: read, arguments: args },
 		{ name: write, arguments: {} },
 	]);
+	calls.push({ name: "memory_save", arguments: memoryNote });
+	calls.push({ name: "memory_save", arguments: { action: "read", file: memoryFile } });
 	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const result = await run(pi, args, {
 		cwd: project,
@@ -122,6 +134,9 @@ async function readOnlySessionRun({ env, project, probe }) {
 		);
 		assert.match(lines.find((item) => item.startsWith(`PROBE ${write} `)) ?? "", /not found/u, result.stdout);
 	}
+	const [save, read] = probeLines(result.stdout, "memory_save");
+	assert.match(save ?? "", / error=true .*without one it can only read/u, result.stdout);
+	assert.match(read ?? "", / error=false .*"entry": \{ "file": "feedback_probe-note\.md"/u, result.stdout);
 }
 
 const work = await mkdtemp(join(tmpdir(), "pi-cli-extensions-"));
@@ -162,6 +177,7 @@ try {
 	const readOnly = await readOnlyToolNames(work, probes);
 	const reachability = readOnly.filter((name) => !calls.some((call) => call.name === name));
 	calls.push(...reachability.map((name) => ({ name, arguments: {} })));
+	calls.push({ name: "memory_save", arguments: memoryNote });
 	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const result = await run(pi, args, {
 		cwd: project,
@@ -179,7 +195,10 @@ try {
 		assert.doesNotMatch(line, /not found/u, `${name} is unreachable in plain Pi: ${line}`);
 	}
 	assert.doesNotMatch(result.stderr, /conflicts with/u, result.stderr);
-	await readOnlySessionRun({ env, project, probe });
+	const [saved] = probeLines(result.stdout, "memory_save");
+	assert.match(saved ?? "", / error=false Remembered: Probe note/u, result.stdout);
+	const memoryFile = /\(file: ([^;]+);/u.exec(saved)?.[1];
+	await readOnlySessionRun({ env, project, probe, memoryFile });
 	const version = (await run(pi, ["--version"], { env })).stdout.trim();
 	console.log(
 		JSON.stringify({ pi: version, command: ["pi", ...args], tools: calls.map((call) => call.name) }),
