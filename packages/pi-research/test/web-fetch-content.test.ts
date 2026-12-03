@@ -189,6 +189,23 @@ describe("fetch_content against a local HTTP server", () => {
 		);
 	});
 
+	it("checks the address it connects to, so a host that rebinds to loopback after the check is refused", async () => {
+		stubDns(() => [{ address: "93.184.216.34", family: 4 }]);
+		// The connection-time lookup answers differently from the pre-check: DNS rebinding.
+		vi.spyOn(dns, "lookup").mockImplementation(((_host: string, options: unknown, callback: unknown) => {
+			const done = (typeof options === "function" ? options : callback) as (...args: unknown[]) => void;
+			const all = typeof options === "object" && options !== null && "all" in options && options.all;
+			if (all) done(null, [{ address: "127.0.0.1", family: 4 }]);
+			else done(null, "127.0.0.1", 4);
+		}) as unknown as typeof dns.lookup);
+		const before = hits.length;
+		const port = new URL(origin).port;
+		await expect(
+			fetchContent({ url: `http://rebind.example:${port}/page` }, undefined, [FAKE_IP_CIDR]),
+		).rejects.toThrow(/non-public address 127\.0\.0\.1/);
+		expect(hits.length).toBe(before);
+	});
+
 	it("rejects redirect loops, a redirect without Location and non-2xx answers", async () => {
 		await expect(get("/loop")).rejects.toThrow(/too many redirects/);
 		await expect(get("/no-location")).rejects.toThrow(/redirect without Location/);

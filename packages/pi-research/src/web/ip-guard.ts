@@ -114,10 +114,33 @@ export function ipInCidr(ip: string, cidr: Cidr): boolean {
  */
 export const FAKE_IP_CIDR: Cidr = { base: 0xc6120000n, bits: 15 };
 
+type LookupCallback = (error: Error | null, address: string | dns.LookupAddress[], family?: number) => void;
+
+/**
+ * A `net.connect` lookup that refuses non-public addresses, so the address a socket connects to
+ * is the one checked. This closes DNS rebinding between `assertPublicUrl` and the connection.
+ */
+export function guardedLookup(allowRanges: readonly Cidr[]) {
+	const allowed = (addr: string) => isPublicIp(addr) || allowRanges.some((cidr) => ipInCidr(addr, cidr));
+	return (hostname: string, options: dns.LookupOptions, callback: LookupCallback) => {
+		dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
+			if (error) return callback(error, []);
+			const blocked = addresses.find((entry) => !allowed(entry.address));
+			if (blocked || addresses.length === 0)
+				return callback(
+					new Error(`Blocked URL: ${hostname} resolves to a non-public address ${blocked?.address ?? ""}`),
+					[],
+				);
+			const [first] = addresses;
+			if (options.all || !first) callback(null, addresses);
+			else callback(null, first.address, first.family);
+		});
+	};
+}
+
 /**
  * Accepts only public http(s) URLs: the host and every address it resolves to must be public or
- * inside `allowRanges`. Best effort: fetch resolves again, so DNS rebinding between the two
- * lookups is not covered; that needs the verified address pinned at connect time.
+ * inside `allowRanges`. The connection resolves again through `guardedLookup`.
  */
 export async function assertPublicUrl(rawUrl: string, allowRanges: readonly Cidr[] = []): Promise<URL> {
 	const allowed = (addr: string) => isPublicIp(addr) || allowRanges.some((cidr) => ipInCidr(addr, cidr));

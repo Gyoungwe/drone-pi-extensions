@@ -1,6 +1,10 @@
+import http from "node:http";
+import https from "node:https";
+import { Readable, type Transform } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { WEB_READ } from "../tool-meta.js";
 import { htmlToText } from "./html-to-text.js";
-import { assertPublicUrl, type Cidr, FAKE_IP_CIDR } from "./ip-guard.js";
+import { assertPublicUrl, type Cidr, FAKE_IP_CIDR, guardedLookup } from "./ip-guard.js";
 
 /**
  * `fetch_content{url}`: Drone's `webfetch` moved into pi-research (T768f). It reads one public
@@ -35,11 +39,51 @@ interface Fetched {
 	url: URL;
 }
 
+/** What global fetch sent by default; some sites (Wikipedia) refuse requests without a User-Agent. */
+const REQUEST_HEADERS = { accept: "*/*", "accept-encoding": "gzip, deflate, br", "user-agent": "node" };
+const DECODERS: Record<string, () => Transform> = {
+	gzip: createGunzip,
+	"x-gzip": createGunzip,
+	deflate: createInflate,
+	br: createBrotliDecompress,
+};
+
+/**
+ * One GET through node:http(s) with `guardedLookup`, so the socket connects only to an address
+ * that passed the guard (global fetch would resolve again unchecked). No redirect is followed.
+ */
+function getOnce(url: URL, signal: AbortSignal, lookup: ReturnType<typeof guardedLookup>): Promise<Response> {
+	const client = url.protocol === "https:" ? https : http;
+	return new Promise((resolve, reject) => {
+		const request = client.get(url, { lookup, signal, agent: false, headers: REQUEST_HEADERS }, (message) => {
+			const headers = new Headers();
+			for (const [name, value] of Object.entries(message.headers))
+				for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value])
+					headers.append(name, item);
+			const decoder = DECODERS[(message.headers["content-encoding"] ?? "").trim().toLowerCase()];
+			const empty = message.statusCode === 204 || message.statusCode === 304;
+			if (empty) message.resume();
+			let stream: Readable = message;
+			if (decoder) {
+				const transform = decoder();
+				message.on("error", (error) => transform.destroy(error));
+				stream = message.pipe(transform);
+			}
+			const body = empty ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>);
+			resolve(
+				new Response(body, { status: message.statusCode ?? 0, statusText: message.statusMessage, headers }),
+			);
+		});
+		request.on("error", reject);
+	});
+}
+
 /** GET that follows redirects by hand and checks each hop again. */
 async function fetchPublic(start: URL, signal: AbortSignal, allowRanges: readonly Cidr[]): Promise<Fetched> {
+	const lookup = guardedLookup(allowRanges);
 	let url = start;
 	for (let hop = 0; ; hop++) {
-		const response = await fetch(url, { redirect: "manual", signal });
+		const response = await getOnce(url, signal, lookup);
 		if (!REDIRECT_STATUSES.has(response.status)) return { response, url };
 		const location = response.headers.get("location");
 		await response.body?.cancel();
