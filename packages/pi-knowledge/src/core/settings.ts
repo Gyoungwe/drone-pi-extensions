@@ -37,7 +37,7 @@ export interface KnowledgeSettingsSource {
 export const UNCONFIGURED_HINT =
 	'Knowledge Vault is not configured. Add { "pi-knowledge": { "dir": "~/Vault" } } to ~/.pi/agent/settings.json (or .pi/settings.json), or set PI_KNOWLEDGE_DIR.';
 
-/** Legacy names are honoured until pi-knowledge 3.0; README lists the renames. */
+/** Legacy names are honoured until pi-knowledge 2.0; README lists the renames. */
 const LEGACY = {
 	reviewMode: "DRONE_REVIEW_MODE",
 	researchRoot: "DRONE_RESEARCH_WORKBENCH_ROOT",
@@ -89,7 +89,9 @@ export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): Knowl
 	};
 	const dir = text(pick("dir", "PI_KNOWLEDGE_DIR"));
 	const researchRoot = text(pick("researchRoot", "PI_KNOWLEDGE_RESEARCH_ROOT", LEGACY.researchRoot));
-	const legacyStateDir = !dir && text(env[LEGACY.stateDir]) ? expandPath(String(env[LEGACY.stateDir])) : null;
+	// Kept even when `dir` is set: a host that moved the Vault into settings still owes the one-time
+	// copy of the old state (review records, topic memory, plans); only the Vault lookup yields to `dir`.
+	const legacyStateDir = text(env[LEGACY.stateDir]) ? expandPath(String(env[LEGACY.stateDir])) : null;
 	if (legacyStateDir) legacy.push(LEGACY.stateDir);
 	return {
 		dir: dir ? expandPath(dir) : null,

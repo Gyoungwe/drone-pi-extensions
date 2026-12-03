@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -34,6 +34,25 @@ it("copies legacy Drone state once, without binding.json, keeping newer data", a
 	await writeFile(join(legacy, "later.json"), "{}");
 	expect((await migrateLegacyState(legacy, data)).status).toBe("already-migrated");
 	await expect(readFile(join(data, "later.json"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("retries a copy that failed part-way instead of marking it done", async () => {
+	const root = await tempRoot();
+	const legacy = join(root, "drone-state");
+	const data = join(root, "agent", "pi-knowledge");
+	await mkdir(join(legacy, "reviews"), { recursive: true });
+	await writeFile(join(legacy, "reviews", "r1.json"), "{}");
+	await writeFile(join(legacy, "topic-memory.json"), '{"kept":true}');
+	await chmod(join(legacy, "reviews", "r1.json"), 0o000);
+	try {
+		await expect(migrateLegacyState(legacy, data)).rejects.toMatchObject({ code: "EACCES" });
+	} finally {
+		await chmod(join(legacy, "reviews", "r1.json"), 0o600);
+	}
+	expect((await migrateLegacyState(legacy, data)).status).toBe("migrated");
+	expect(await readFile(join(data, "reviews", "r1.json"), "utf8")).toBe("{}");
+	expect(await readFile(join(data, "topic-memory.json"), "utf8")).toBe('{"kept":true}');
+	expect((await migrateLegacyState(legacy, data)).status).toBe("already-migrated");
 });
 
 it("does nothing when the legacy directory is gone", async () => {
