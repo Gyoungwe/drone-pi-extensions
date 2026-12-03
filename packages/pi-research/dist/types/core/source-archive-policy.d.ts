@@ -33,8 +33,8 @@ export interface CloudflareAskCopy {
     retryNote: string;
     skipNote: string;
 }
-/** Dialog and the two sentences written back to the model. Chinese only when the UI language is zh. */
-export declare function cloudflareAskCopy(): CloudflareAskCopy;
+/** Dialog and the two sentences written back to the model. Chinese only when the reply language is zh. */
+export declare function cloudflareAskCopy(language?: string | undefined): CloudflareAskCopy;
 export declare function hasMagic(bytes: Uint8Array): boolean;
 export declare function validateContent(category: SourceCategory, contentType: string, filename: string, bytes: Uint8Array): ContentValidation;
 export declare function normalizeMetadata(metadata?: SourceMetadata): Record<string, unknown>;
