@@ -16,6 +16,8 @@ export interface KnowledgeSettings {
 	readonly profile: KnowledgeProfile;
 	readonly depositMode: KnowledgeDepositMode;
 	readonly subagentPolicy: KnowledgeSubagentPolicy;
+	/** "provider/modelId" for knowledge specialists; null uses the session's active model. */
+	readonly specialistModel: string | null;
 	/** Legacy environment names that were read; callers ask the user to rename them. */
 	readonly legacy: readonly string[];
 	/** Old Drone application-state directory (holds binding.json), read only for one major version. */
@@ -107,6 +109,7 @@ export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): Knowl
 			SUBAGENT_POLICIES,
 			"read-local",
 		),
+		specialistModel: text(pick("specialistModel", "PI_KNOWLEDGE_SPECIALIST_MODEL")),
 		legacy,
 		legacyStateDir,
 	};

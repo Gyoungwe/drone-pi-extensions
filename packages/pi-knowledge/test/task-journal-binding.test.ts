@@ -96,11 +96,7 @@ async function fixture(readOnly = false) {
 			ui,
 			wiki: {},
 		} as unknown as KnowledgeInterfaceDependencies,
-		{
-			registerTaskRuntime: oldRegister,
-			registerAcceptanceVerifier: oldRegister,
-			bindAcceptanceVerifierEvents: oldRegister,
-		},
+		{},
 	);
 	const registration = knowledge.registerKnowledgeInterface(pi, { readOnly });
 	const ctx = {

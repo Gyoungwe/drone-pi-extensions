@@ -2,7 +2,12 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createKnowledgeConfigApi, projectIdentity, vaultIdentity } from "../src/core/config.js";
+import {
+	bindingRevision,
+	createKnowledgeConfigApi,
+	projectIdentity,
+	vaultIdentity,
+} from "../src/core/config.js";
 import { resolveKnowledgeSettings, UNCONFIGURED_HINT } from "../src/core/settings.js";
 
 let root: string;
@@ -84,7 +89,7 @@ describe("knowledge binding", () => {
 			version: 1,
 			vault,
 			vaultId: vaultIdentity(vault),
-			revision: 1,
+			revision: bindingRevision([vault, "hybrid", "rich", "read-local"]),
 			profile: "hybrid",
 			depositMode: "rich",
 			subagentPolicy: "read-local",

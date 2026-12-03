@@ -1,10 +1,10 @@
-import type { KnowledgeExtensionHost } from "@gyoungwe/plugin-api/knowledge";
 import type { KnowledgeConfigApi } from "../core/config.js";
 import {
 	currentProject as compatibilityProject,
 	type SessionIdentityContext,
 } from "../core/extension-helpers.js";
 import { cardLink, type FlowEventContent, flowCard } from "../core/flow-cards.js";
+import type { KnowledgeExtensionHost } from "../core/knowledge-runtime.js";
 import type { KnowledgeService } from "../core/service.js";
 import type {
 	KnowledgeInterfaceDependencies,
@@ -239,6 +239,8 @@ export function resolveKnowledgeInterfaceApi(
 		mergeWikiProposal: wiki.mergeWikiProposal,
 		previewWikiProposal: wiki.previewWikiProposal,
 		stageWikiProposal: wiki.stageWikiProposal,
+		undoWikiUpdate: wiki.undoWikiUpdate,
+		wikiHistory: wiki.wikiHistory,
 		configureKnowledgeExtensionHost(host: KnowledgeExtensionHost = {}): void {
 			hostRef.current = { ...defaultHost, ...host };
 		},

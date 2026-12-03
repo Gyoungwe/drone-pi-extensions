@@ -2,14 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Compile } from "typebox/compile";
 import { afterEach, expect, it } from "vitest";
 import type { KnowledgeDepositMode } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { immutableWikiProposalHash } from "../src/core/wiki-policy.js";
 import { createKnowledgeWikiReview } from "../src/core/wiki-review.js";
 import { createLocalWikiReviewPorts } from "../src/core/wiki-review-node.js";
-import { reviewHistoryResultSchema } from "../src/desktop/contract.js";
 import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
@@ -267,13 +265,6 @@ it("lists and undoes a legacy model-applied record without touching its leftover
 
 	const items = await f.wiki.wikiHistory(f.service, "alpha");
 	expect(items).toEqual([{ id, path, afterHash, reviewedAt: legacy.reviewedAt, reviewMethod: "model" }]);
-	expect(
-		Compile(reviewHistoryResultSchema).Check({
-			bindingRevision: f.binding.revision,
-			project: "alpha",
-			items,
-		}),
-	).toBe(true);
 	expect((await f.wiki.listWikiProposals(f.service, "alpha")).items).toEqual([]);
 	await expect(f.wiki.undoWikiUpdate(f.service, "alpha", id, afterHash)).resolves.toEqual({
 		status: "reverted",

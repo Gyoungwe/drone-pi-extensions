@@ -1,6 +1,6 @@
-import type { KnowledgeExtensionHost } from "@gyoungwe/plugin-api/knowledge";
 import * as compatibilityConfig from "../core/config.js";
 import type { currentProject as compatibilityProject } from "../core/extension-helpers.js";
+import type { KnowledgeExtensionHost } from "../core/knowledge-runtime.js";
 import * as compatibilityPublication from "../core/publication.js";
 import * as compatibilityHost from "../core/runtime-host.js";
 import * as compatibilityServices from "../core/service.js";
