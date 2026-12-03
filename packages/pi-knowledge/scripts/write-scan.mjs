@@ -1,3 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { build } from "esbuild";
+
 /** Write APIs the read-only entry must not reach (T732 review); `open` stays allowed for O_RDONLY reads. */
 const WRITE_API =
 	/^(?:writeFile|write|writev|rename|rm|mkdir|mkdtemp|appendFile|copyFile|cp|truncate|ftruncate|createWriteStream|chmod|chown|lchown|utimes|lutimes|futimes|unlink|rmdir|link|symlink|spawn|exec|execFile|fork)(?:Sync)?$/u;
@@ -10,12 +14,13 @@ const STATEMENT = new RegExp(String.raw`\b(?:import|export)\s*([^;]*?)\s*from\s*
 /**
  * Side-effect, dynamic and require forms of a guarded module, loaders whose specifier is not a
  * plain string (template or variable), and the global module getters all hide the API used.
+ * An argument-less `require()` loads nothing, so a method of that name is not a loader.
  */
 const OPAQUE = new RegExp(
 	[
 		String.raw`\bimport\s*${MODULE}`,
 		String.raw`\bimport\s*\(\s*(?:${MODULE}|(?!["']))`,
-		String.raw`(?<![.\w$])require\s*\(\s*(?:${MODULE}|(?!["']))`,
+		String.raw`(?<![.\w$])require\s*\(\s*(?:${MODULE}|(?!["')]))`,
 		String.raw`\b(?:getBuiltinModule|createRequire)\b|process\s*\.\s*binding\s*\(`,
 	].join("|"),
 	"gu",
@@ -43,4 +48,34 @@ export function writeApiUses(text) {
 	}
 	for (const match of text.matchAll(OPAQUE)) uses.push(match[0].replace(/\s+/gu, " "));
 	return uses;
+}
+
+/** The index cache and writer leases: the only writes the read-only entry performs, under <agentDir>/pi-knowledge. */
+const READONLY_WRITE_ALLOWLIST = new Set(["src/core/worker-transport.ts", "src/core/writer-lease.ts"]);
+
+/**
+ * Package sources the read-only entry bundles, and those reaching write APIs. Metafile inputs are relative
+ * to `absWorkingDir`, so it is pinned to the package: the scan must not depend on the caller's cwd.
+ */
+export async function readOnlyWriteImports(packageRoot) {
+	const result = await build({
+		absWorkingDir: packageRoot,
+		entryPoints: ["src/index.readonly.ts"],
+		bundle: true,
+		write: false,
+		format: "esm",
+		platform: "node",
+		metafile: true,
+		outdir: ".readonly-check",
+		external: ["node:*", "@earendil-works/pi-coding-agent"],
+		logLevel: "silent",
+	});
+	const scanned = Object.keys(result.metafile.inputs).filter((path) => path.startsWith("src/"));
+	const offenders = [];
+	for (const path of scanned) {
+		if (READONLY_WRITE_ALLOWLIST.has(path)) continue;
+		const writes = writeApiUses(await readFile(join(packageRoot, path), "utf8"));
+		if (writes.length) offenders.push(`${path}: ${writes.join(", ")}`);
+	}
+	return { scanned, offenders };
 }

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { atomicReplace } from "../core/atomic-replace.js";
 import type { KnowledgeConfigApi } from "../core/config.js";
-import { atomicReplace } from "../core/files.js";
 import { CloudError, type CloudHttp, type CloudVault } from "./cloud.js";
 import type { CloudCredential } from "./cloud-config.js";
 import { cloudNotePath } from "./cloud-paths.js";

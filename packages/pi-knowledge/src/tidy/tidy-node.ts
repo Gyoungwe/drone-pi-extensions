@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { atomicReplace } from "../core/files.js";
+import { atomicReplace } from "../core/atomic-replace.js";
 import type { TidyVaultPorts } from "../core/kb-tidy-apply.js";
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");

@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { lstat, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 export const MAX_NOTE_BYTES = 1024 * 1024;
@@ -186,16 +186,4 @@ export function snippet(
 			start + selected.length < lines.length ||
 			(selected.length === 1 && (selected[0]?.length ?? 0) < (lines[start]?.length || 0)),
 	};
-}
-
-/** Temp write + rename only; callers keep their own hash/CAS precondition before calling. */
-export async function atomicReplace(path: string, content: string): Promise<void> {
-	const temporary = `${path}.${randomUUID()}.tmp`;
-	await writeFile(temporary, content, { flag: "wx" });
-	try {
-		await rename(temporary, path);
-	} catch (error) {
-		await unlink(temporary);
-		throw error;
-	}
 }

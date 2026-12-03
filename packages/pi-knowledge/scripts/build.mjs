@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { build } from "esbuild";
-import { writeApiUses } from "./write-scan.mjs";
+import { readOnlyWriteImports } from "./write-scan.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(packageRoot, "../..");
@@ -28,8 +28,6 @@ const outputs = [
 	"lib/knowledge/runtime/.knowledge-worker-manifest.json",
 ];
 const expectedSkills = ["research-vault", "research-show-me"];
-/** The index cache and writer leases: the only writes the read-only entry performs, under <agentDir>/pi-knowledge. */
-const READONLY_WRITE_ALLOWLIST = new Set(["src/core/worker-transport.ts", "src/core/writer-lease.ts"]);
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const fail = (message) => {
@@ -54,29 +52,6 @@ const collectFiles = async (directory) => {
 	}
 	return result;
 };
-
-/** Every source module the read-only entry bundles, with fs/child_process write imports named. */
-async function readOnlyWriteImports() {
-	const result = await build({
-		entryPoints: [join(packageRoot, "src/index.readonly.ts")],
-		bundle: true,
-		write: false,
-		format: "esm",
-		platform: "node",
-		metafile: true,
-		outdir: join(packageRoot, ".readonly-check"),
-		external: ["node:*", "@earendil-works/pi-coding-agent"],
-		logLevel: "silent",
-	});
-	const offenders = [];
-	for (const input of Object.keys(result.metafile.inputs)) {
-		const path = relative(packageRoot, resolve(workspaceRoot, input)).replaceAll("\\", "/");
-		if (!path.startsWith("src/") || READONLY_WRITE_ALLOWLIST.has(path)) continue;
-		const writes = writeApiUses(await readFile(join(packageRoot, path), "utf8"));
-		if (writes.length) offenders.push(`${path}: ${writes.join(", ")}`);
-	}
-	return offenders;
-}
 
 if (packageJson.name !== "@gyoungwe/pi-knowledge") fail(`unexpected package name: ${packageJson.name}`);
 if (packageJson.peerDependencies?.["@earendil-works/pi-coding-agent"] !== ">=1.1.0 <2.0.0")
@@ -116,7 +91,8 @@ for (const [, output] of ENTRIES) {
 	if (/(?:from|import\s*\(|require\s*\()["'](?:\.\.\/){2,}/u.test(text))
 		fail(`${output} contains a package-boundary relative import`);
 }
-const offenders = await readOnlyWriteImports();
+const { scanned, offenders } = await readOnlyWriteImports(packageRoot);
+if (!scanned.includes("src/index.readonly.ts")) fail("read-only write scan did not reach the entry source");
 if (offenders.length) fail(`read-only entry reaches write APIs:\n${offenders.join("\n")}`);
 
 const skills = [];
