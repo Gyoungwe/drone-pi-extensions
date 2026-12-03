@@ -45,6 +45,10 @@ copies that old Drone state directory into the data directory on start (never `b
 existing files win; `legacy-migrated.json` is written after a complete copy, so an interrupted copy
 is retried).
 An unset WebDAV folder falls back to an existing pre-1.0 `Drone-Knowledge` folder until 2.0.
+The WebDAV endpoint must be a bare origin (`https://host[:port]/`, no path, no `user:password@`);
+the password comes from `pi-knowledge:credential`, `webdav.password` or the environment and never
+appears in `details`. Sync never deletes; a `resolution` that overwrites a divergent note (local on
+`pull`, remote on `push`) asks the user first and is refused without a UI.
 
 Data lives in `<agentDir>/pi-knowledge/` (`~/.pi/agent/pi-knowledge/`): the index per Vault,
 review records, topic memory, tidy plans, answer metrics and writer leases. The read-only entry
@@ -95,7 +99,7 @@ reports it as not configured.
 | `pi-knowledge:read` | host → read-only entry | see below | — |
 | `pi-knowledge:review` | host → full entry | see below | — |
 | `pi-knowledge:tidy` | host → full entry | see below | — |
-| `pi-knowledge:credential` | extension → host | `{ v: 1, kind: "webdav", endpoint, reply }`; answer `reply({ v: 1, username, password })` (may be a Promise) or `reply(null)` | settings / `PI_KNOWLEDGE_WEBDAV_*`; else `knowledge_cloud_sync` reports `not_configured`. More than one answer is an error. |
+| `pi-knowledge:credential` | extension → host | `{ v: 1, kind: "webdav", endpoint (origin only), reply }`; answer `reply({ v: 1, username, password })` (may be a Promise) or `reply(null)` | settings / `PI_KNOWLEDGE_WEBDAV_*`; else `knowledge_cloud_sync` reports `not_configured`. More than one answer is an error. |
 | `pi-knowledge:session.attach` | **package-private** | full entry ↔ read-only entry | Hosts must neither subscribe nor answer. |
 
 Request topics follow conventions §3: the payload carries `v: 1` and `reply`; the entry answers

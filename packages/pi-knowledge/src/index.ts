@@ -1,6 +1,6 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CloudRequest } from "./cloud/cloud-service.js";
-import { CLOUD_TOOL, executeCloudTool } from "./cloud/cloud-tool.js";
+import { CLOUD_TOOL, executeCloudTool, overwriteConfirmation } from "./cloud/cloud-tool.js";
 import { createKnowledgeConfigApi } from "./core/config.js";
 import { migrateLegacyState } from "./core/legacy-migration.js";
 import { defaultAgentDirectory, knowledgeDataDirectory } from "./core/settings.js";
@@ -51,8 +51,23 @@ export default function piKnowledge(pi: ExtensionAPI): void {
 			withMeta(
 				{
 					...CLOUD_TOOL,
-					execute: (_id: string, params: CloudRequest, signal: AbortSignal | undefined) =>
-						executeCloudTool({ config, events: pi.events, settings: () => pi.getSettings() }, params, signal),
+					execute: (
+						_id: string,
+						params: CloudRequest,
+						signal: AbortSignal | undefined,
+						_update: unknown,
+						ctx: ExtensionContext,
+					) =>
+						executeCloudTool(
+							{
+								config,
+								events: pi.events,
+								settings: () => pi.getSettings(),
+								confirmOverwrite: overwriteConfirmation(ctx),
+							},
+							params,
+							signal,
+						),
 				},
 				writeAnnotations(CLOUD_TOOL.name),
 			),
