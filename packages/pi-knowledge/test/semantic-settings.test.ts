@@ -1,7 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { createSemanticSettingsApi, validateSemanticConfig } from "../src/core/semantic-settings.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as provider from "../src/core/semantic-provider.js";
+import {
+	createSemanticSettingsApi,
+	type SemanticConfig,
+	validateSemanticConfig,
+} from "../src/core/semantic-settings.js";
 
 const vaultId = "0123456789abcdef01234567";
+
+const INVALID: Array<[string, Partial<SemanticConfig>]> = [
+	["Unknown semantic setting", { provider: "ollama", extra: 1 } as Partial<SemanticConfig>],
+	["enabled must be boolean", { provider: "ollama", enabled: "yes" as never }],
+	["remoteConsent", { provider: "none", remoteConsent: true }],
+	["HTTPS", { provider: "ollama", baseUrl: "http://192.168.1.2", model: "m", remoteConsent: true }],
+	[
+		"remoteConsent",
+		{ provider: "openai-compatible", baseUrl: "https://e.test", model: "m", credentialEnv: "K" },
+	],
+	["timeoutMs", { provider: "ollama", baseUrl: "http://127.0.0.1", model: "m", timeoutMs: 100 }],
+	["chunkChars", { provider: "ollama", baseUrl: "http://127.0.0.1", model: "m", chunkChars: 9_000 }],
+];
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("semantic settings", () => {
 	it("validates provider safety and preserves disabled defaults", () => {
@@ -42,5 +62,22 @@ describe("semantic settings", () => {
 		await expect(createSemanticSettingsApi(() => "ollama").readSemanticSettings(vaultId)).rejects.toThrow(
 			"pi-knowledge.semantic",
 		);
+	});
+
+	it("rejects the same invalid configs on settings read and on provider requests", async () => {
+		const fetch = vi.fn();
+		vi.stubGlobal("fetch", fetch);
+		for (const [message, config] of INVALID) {
+			await expect(createSemanticSettingsApi(() => config).readSemanticSettings(vaultId)).rejects.toThrow(
+				message,
+			);
+			await expect(provider.embedTexts(config, ["x"])).rejects.toThrow(message);
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("keeps one validator: the provider module does not own config validation", () => {
+		expect(provider).not.toHaveProperty("validateSemanticConfig");
+		expect(provider).not.toHaveProperty("ENV_NAME");
 	});
 });

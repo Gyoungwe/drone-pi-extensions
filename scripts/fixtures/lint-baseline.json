@@ -22,7 +22,7 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/publication.ts": 3,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/runtime-host.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/semantic-model.ts": 2,
-	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/semantic-provider.ts": 2,
+	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/semantic-provider.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/semantic-settings.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/specialist-host.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/pi-knowledge/src/core/specialist-model-loop.ts": 1,

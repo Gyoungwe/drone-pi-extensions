@@ -5,7 +5,7 @@ import type {
 	KnowledgeWorkerLifecycleStage,
 	ProcessEventEmitter,
 } from "./runtime-host.js";
-import { embedTexts, validateSemanticConfig } from "./semantic-provider.js";
+import { embedTexts } from "./semantic-provider.js";
 import type { SemanticConfig, SemanticSettingsApi } from "./semantic-settings.js";
 import { validateAnswerForService } from "./service-answer.js";
 import {
@@ -164,8 +164,8 @@ class KnowledgeServiceImpl {
 		await assertCurrentBinding(this.deps.config, this.binding);
 		if (expectedBindingRevision !== this.binding.revision)
 			throw new Error("Semantic provider binding revision is stale");
-		const config = validateSemanticConfig(input);
-		const result = await embedTexts(config, ["drone semantic provider test"], options);
+		// embedTexts runs the single semantic config validator before any request.
+		const result = await embedTexts(input, ["drone semantic provider test"], options);
 		await assertCurrentBinding(this.deps.config, this.binding);
 		return { ok: true, provider: result.provider, model: result.model, dimension: result.dimension };
 	}
