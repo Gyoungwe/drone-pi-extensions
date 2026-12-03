@@ -4,7 +4,7 @@ import { registerPiConnectors } from "./connectors/tools.js";
 import { nodeSourceFiles } from "./evidence-node-files.js";
 import { registerEvidenceReadTools } from "./evidence-tools.js";
 import { answerResearchReads } from "./research-read-topic.js";
-import { registerZoteroStatusTool } from "./zotero-tools.js";
+import { registerZoteroStatusTool } from "./zotero-status-tool.js";
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`, docs/PI-EXTENSION-CONVENTIONS.md §5): every tool

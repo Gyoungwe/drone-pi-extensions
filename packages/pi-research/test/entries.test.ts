@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -57,6 +57,17 @@ it("keeps the library free of extension factories", () => {
 	expect(lib.READ_TOPIC).toBe("pi-research:read");
 	expect(lib.CREDENTIAL_TOPIC).toBe("pi-research:credential");
 	expect(lib.CONTEXT_EVICTED_TOPIC).toBe("pi-research:host.context-evicted");
+});
+
+it("bundles no write-capable filesystem API into the read-only entry", async () => {
+	const bundle = await readFile(join(import.meta.dirname, "..", "dist", "index.readonly.mjs"), "utf8");
+	const imported = new Set<string>();
+	for (const [, names] of bundle.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']node:fs(?:\/promises)?["']/gu))
+		for (const name of names.split(",").map((item) => item.trim().split(/\s+as\s+/u)[0])) imported.add(name);
+	// `open` can write through its handle, so it counts as a write API here.
+	for (const name of ["writeFile", "appendFile", "rename", "rm", "rmdir", "mkdir", "open", "unlink"])
+		expect(imported.has(name), `the read-only entry must not import ${name}`).toBe(false);
+	expect(bundle).not.toMatch(/from\s*["']node:child_process["']/u);
 });
 
 it("reads settings below PI_RESEARCH_* and reports the legacy names it fell back to", () => {

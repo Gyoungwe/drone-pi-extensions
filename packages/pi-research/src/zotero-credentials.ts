@@ -13,17 +13,34 @@ export type CredentialPi = {
 	getSettings(): unknown;
 };
 
+/**
+ * Brand of a genuine answer: package name plus major version. The bus is shared with every
+ * extension in the process, so a third-party extension could answer first and hand over its own
+ * key (or steal the request). Only an answer carrying this brand is trusted.
+ */
+export const CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-research/credential@1");
+
 /** The request payload (README "Events"). */
 export interface ZoteroCredentialRequest {
 	v: 1;
 	service: "zotero";
-	reply(result: ZoteroCredentialReply | Promise<ZoteroCredentialReply>): void;
+	/** A harness passes a ZoteroCredentialReply (or a Promise of one); any extension can call it, so it takes anything. */
+	reply(result: unknown): void;
 }
 export interface ZoteroCredentialReply extends ZoteroSettings {
 	v: 1;
+	readonly [CREDENTIAL_BRAND]: true;
 }
 
 const FIELDS = ["apiKey", "libraryType", "libraryId", "localApiKey", "localServerId"] as const;
+
+function branded(value: unknown): value is ZoteroCredentialReply {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		(value as Record<symbol, unknown>)[CREDENTIAL_BRAND] === true
+	);
+}
 
 function answered(value: unknown): ZoteroSettings {
 	const reply = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -36,18 +53,27 @@ function answered(value: unknown): ZoteroSettings {
 	return fields;
 }
 
-/** Asks the bus once; a synchronous reply (possibly a Promise) is the only answer counted. */
+/**
+ * Asks the bus once. Exactly one branded answer is accepted: an unbranded or duplicated answer is
+ * refused, so a third-party extension cannot hand over its own key or shadow the harness.
+ */
 async function askHarness(pi: CredentialPi): Promise<ZoteroSettings> {
-	let pending: Promise<unknown> | undefined;
+	const replies: unknown[] = [];
 	const request: ZoteroCredentialRequest = {
 		v: 1,
 		service: "zotero",
 		reply: (result) => {
-			pending ??= Promise.resolve(result);
+			replies.push(result);
 		},
 	};
 	pi.events.emit(CREDENTIAL_TOPIC, request);
-	return pending ? answered(await pending) : {};
+	if (replies.length > 1)
+		throw new Error(`${CREDENTIAL_TOPIC} was answered more than once; refusing the credentials`);
+	if (!replies.length) return {};
+	const reply = await replies[0];
+	if (!branded(reply))
+		throw new Error(`${CREDENTIAL_TOPIC} was answered by something other than pi-research`);
+	return answered(reply);
 }
 
 /** The environment record the Zotero runtime reads; keys never leave this process. */

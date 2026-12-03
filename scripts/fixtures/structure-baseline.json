@@ -14,7 +14,7 @@
 	"file-lines\tpackages/pi-research/src/core/research-run-ui.ts": 415,
 	"file-lines\tpackages/pi-research/src/core/source-archive.ts": 901,
 	"file-lines\tpackages/pi-research/src/core/zotero-setup-runtime.ts": 406,
-	"file-lines\tpackages/pi-research/src/core/zotero-write-runtime.ts": 1103,
+	"file-lines\tpackages/pi-research/src/core/zotero-write-runtime.ts": 960,
 	"file-lines\tpackages/pi-research/src/research-connectors.ts": 522,
 	"file-lines\tpackages/pi-research/src/research-host.ts": 475,
 	"file-lines\tpackages/pi-research/test/core/research-loop.test.mjs": 811,
