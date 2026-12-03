@@ -664,7 +664,7 @@
     "src/decision-record.ts": "412bd60b675501d20f179a531233e8570072c0ea279c26b6a88df2f55c1a8260",
     "src/event-projection.ts": "70cd47d127e95dcc2c2694148dcb59ae8f52ebad01702c5e74395fe1db5b8a09",
     "src/event-schema.ts": "32fc98c5f9857203afea49e5d50983467626c3584e906d37727e1e4068b68c41",
-    "src/host-topics.ts": "e938f91dd603eb42451aead0cb0aaedacf95242fd44c03f3c77493540f38c6e3",
+    "src/host-topics.ts": "06e134e12980518f8c0dcdf0942259cdfbaf27df417340676ad74fcab3741bab",
     "src/index.ts": "3b561a689135dc41576873482c06a83962c03df91fbeb11cb662b1c80352e00f",
     "src/ledger-owner.ts": "d1c8d60d660ced494e204ef2d65330588f0e8ce69040fa990a5575a3c53414d3",
     "src/lineage.ts": "21a70b246f69ca771bed1ddfcfd983057bf9e625bfad259c55c38c4c06790637",
@@ -698,7 +698,7 @@
     "sql.js/LICENSE": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be"
   },
   "outputs": {
-    "dist/index.mjs": "d2301ac8470f911058dbf7929a98253b56647f790bb024117c997f929c2a1d05",
+    "dist/index.mjs": "9e652dc2b0a4ebe1a3e2a443b781cd1f2814498bc544f024ea7d334899db1dd0",
     "dist/index.readonly.mjs": "3dbbebf800f5dadfe7844dd51f247ec3f59d981cc110684e21f34d06c9cc2811",
     "dist/lib.mjs": "ad0162ab768beed699846f9f1dc38ab5961c4d3b042df4e1ba50b6a92f690b83",
     "dist/sql-wasm.cjs": "b46d4bddfdde8a787fc4764bd0a405cdfdf96fbd77e6a4e95446106826ecfa47",

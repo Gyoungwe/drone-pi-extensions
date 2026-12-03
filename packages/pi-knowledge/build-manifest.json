@@ -3,7 +3,7 @@
 	"generator": "packages/pi-knowledge/scripts/build.mjs",
 	"artifactSource": "source",
 	"sourceHashes": {
-		"src/cloud/cloud-config.ts": "cc4474a2a5399601ff1bbda13e70dad1974f2a80c2e846967d708b2ea7a2bcba",
+		"src/cloud/cloud-config.ts": "147189a07d64f002036e0a65b6fabe5210ee2c603607b104063edcdb09c92cf4",
 		"src/cloud/cloud-dav.ts": "eaa26586dcf1dbcc5d428c611d49c44f802561b83a4dcfb7e37a1985002f4aef",
 		"src/cloud/cloud-node.ts": "0e3b5a9a76925495d7723ffce183792cd6e678cba1e769f22afa262513bcddbd",
 		"src/cloud/cloud-paths.ts": "a59ba5d5ce10280a6455decb04cf5d672951d8cf3bbfdabf6645444150c79074",
@@ -157,7 +157,7 @@
 		"src/extension/write-topics.ts": "270f602bba0ce24241c445d4ded2a1f98aa6f28162b6eced4918938f9e70e83a",
 		"src/index.readonly.ts": "405a3687635bd24a3009dda4b6c67b3c288df01d073435a49dd75170699b509d",
 		"src/index.ts": "0a510e5f24f2a08d4e3547f4564a14ab44d44e5ec18fe05b53fddd4de3fadda4",
-		"src/lib.ts": "42cc4e46a8f8c8a1e89678690ef921312721ef26bc27dd469039c4373fcdc5d6",
+		"src/lib.ts": "f59b7e64e2875a6f03273a39e9b0b640dcc5062fc174f5aa58fe2521656d1f81",
 		"src/read/contract.ts": "03718d3495e1818297f114fcc0ef6bc859e4cf5c3628f31e2bddc172b00dcdea",
 		"src/read/read-model.ts": "921b6caf948b189c75a3cbe9e89748d0127377ebe070061c772dd12647448b3a",
 		"src/read/reviews.ts": "40f03b4f51ced76cb45aacfebb51d525188fcc108eb5e641868b1e2eeb6f0b62",
@@ -165,11 +165,11 @@
 		"src/tidy/tidy-service.ts": "fa71e2b859620af7aa625fe1e7f709121219d7d00dab15158af02ad913a3193d"
 	},
 	"outputs": {
-		"dist/index.mjs": "c01e4c9629302afa1d984fe2f18ad8a0da4d843223966699ec0e5ebe644d5769",
+		"dist/index.mjs": "40e8924478cb85fab6d0433a97daf97e09fda5d5e9ea5034c96a5a59ad805038",
 		"dist/index.readonly.mjs": "a7f26f5468853fd94ba7515dfed87eee0764d2148c059edcb18a35b022bf3833",
-		"dist/lib.mjs": "fd847bdbfcb6bffb1c36416aee56629dbd6efcce6df188bedf0fe714e5e8b197",
+		"dist/lib.mjs": "443cc8d8e4815f524185fc89e7629285cceba489edc245ca017632b9c13b685b",
 		"lib/knowledge/runtime/worker.mjs": "e101f3a4537eebe51d04c19d048feaac5001d2cc1e9a22dfd6a19cac68e832a3",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "d83886927db0e9a5b47847756d2dba7759dd265b56a04326cd538a18824e92d6"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "4b5e6ff4db5c8701a1941f8807f172014487eef2c5f0962a4dc74249dc0598ea"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",

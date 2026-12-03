@@ -373,7 +373,7 @@
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
     "src/commands.ts": "821d3324c8b422023585ee7b9192791ce3f3b5e32285cd40d77ba5a13d92f63b",
     "src/index.ts": "880fe3fd8e2f42e9869e520163646aa07d9d5fcd479e98f21405cb45e2644a3d",
-    "src/memory/context.ts": "a1ae40b291d86f90644c8b32225de96bf6459a3f30050b0a8b816eb792d4d438",
+    "src/memory/context.ts": "cd22dc3580588e16cad97162d59da0ffb03d65605d2921f17b44c905d8350369",
     "src/memory/entries.ts": "fe2e78c14ceeeb81c8357b5526e4e7e4ec925c64102d4d25e8c9c3f8f42c2227",
     "src/memory/files.ts": "c99017878e9b78cf9f11480dd07a8980b297a748d745fb4a05ec531ae71c7cb7",
     "src/memory/locations.ts": "b55d9c19dc2bcb1acee6699dc11316048201e3f5d0a16b18e9372c78661e0eb4",
@@ -394,7 +394,7 @@
     "src/task-runtime/host-language.ts": "ecdb3431d790d03f07c70a260ad16e31f0e74417c9bfefc3bf9959671c200fc2",
     "src/task-runtime/host-topics.ts": "b02e1f5f8b01cce05c7497a19b4a2636ce7ca365f89ec7fc733559a6d985aa33",
     "src/task-runtime/legacy-checkpoint.ts": "fedf1e54f6a22f7c8c97577d4a1317d7b5376af24e501def4d42e68f33ceec47",
-    "src/task-runtime/native-adapter.ts": "81927eb570485cef7e1883d7b2ff1d21617db57003a8ba163cf03d7a3b45ab77",
+    "src/task-runtime/native-adapter.ts": "00fef66ded3d216dc8fc7a604b5f0045b34015878c6bdcc68b5c7145ebaa6a23",
     "src/task-runtime/native-storage.ts": "16d0ca67c9440c3d25905cfb54d592a95109d0471db0d49caecff723171e8853",
     "src/task-runtime/owner.ts": "c0586eb890b034108ac382fcc2fa363c230543dac1a98596997168cd0e11bb26",
     "src/task-runtime/pdf-identity.ts": "d3e8fe35e1e9e726db0d290ca92e3bc914931ca04e69a3da16f7db59a54ccf91",
@@ -441,9 +441,9 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "65545695ccadb1aefe889b12f567de57d6fb5d8a2fbe09d958dd4193ce975098",
-    "dist/index.readonly.mjs": "81c7066a615be935a364b9b96367b3759a0f10f070e8445aab18864a27fd644b",
-    "dist/lib.mjs": "58720b0cfb484c41b3bffe5f3c61ff46007d46dac96a039841d61e848d45718b",
+    "dist/index.mjs": "21756293c87666bedbbcf3dc17c113480d8b1eb2b50a0cc86e67561bcb42a64f",
+    "dist/index.readonly.mjs": "8114af9233d6ed652fd740cda34e724ea4c05067dbb1814ec0feb66bca795bfa",
+    "dist/lib.mjs": "bc7fbc7440084d596409db5d736a098fb6380312671bf97428b0e28497c910e0",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
 }
