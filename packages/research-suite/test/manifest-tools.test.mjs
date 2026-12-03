@@ -14,10 +14,10 @@ const manifest = JSON.parse(await readFile(join(root, "plugin.manifest.json"), "
 
 test("manifest tools equal the tools registered by every bundled extension", async () => {
 	assert.deepEqual(suite.pi.extensions, manifest.entrypoints.extensions);
-	assert.equal(suite.pi.extensions.length, 3);
+	assert.equal(suite.pi.extensions.length, 4);
 	const knowledgeDir = await mkdtemp(join(tmpdir(), "drone-research-suite-tools-"));
-	const previous = process.env.DRONE_KNOWLEDGE_DIR;
-	process.env.DRONE_KNOWLEDGE_DIR = knowledgeDir;
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = knowledgeDir;
 	const names = [];
 	const events = new EventEmitter();
 	const pi = {
@@ -35,6 +35,7 @@ test("manifest tools equal the tools registered by every bundled extension", asy
 			},
 		},
 		on() {},
+		getSettings: () => ({}),
 		appendEntry() {},
 		sendMessage() {},
 		sendUserMessage() {},
@@ -47,8 +48,8 @@ test("manifest tools equal the tools registered by every bundled extension", asy
 		assert.equal(new Set(names).size, names.length, "bundled extension tools must not collide");
 		assert.deepEqual([...names].sort(), [...manifest.tools].sort());
 	} finally {
-		if (previous === undefined) delete process.env.DRONE_KNOWLEDGE_DIR;
-		else process.env.DRONE_KNOWLEDGE_DIR = previous;
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
 		await rm(knowledgeDir, { recursive: true, force: true });
 	}
 });

@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
-import * as compatibilityConfig from "./config.js";
 import type { SessionIdentityContext } from "./extension-helpers.js";
 import { type FlowCard, type FlowEvent, failureCard } from "./flow-cards.js";
-import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import {
 	deriveStages,
 	knowledgeExcerpt as flowExcerpt,
@@ -54,7 +52,6 @@ export function createKnowledgeUi(
 	metrics?: AnswerMetricsStorage,
 ) {
 	const { runtimeSlot, emitProcessEvent, flowCardBuilder, toolMeta } = runtime;
-	const knowledgeDirectory = () => config?.knowledgeDirectory() ?? null;
 	const state = runtimeSlot<UiState>("knowledge", "ui", () => ({
 		listeners: new Set(),
 		flows: new Map(),
@@ -105,54 +102,6 @@ export function createKnowledgeUi(
 	function flowFor(id: string | null) {
 		const flow = state.flows.get(id);
 		return flow ? structuredClone(flow) : null;
-	}
-	// The local-answer metric outlives a restart: it is small host-observed telemetry
-	// kept next to the app's knowledge state (never inside the user's Vault).
-	const metricsFile = () => {
-		try {
-			const dir = knowledgeDirectory();
-			return dir ? join(dir, "answer-metrics.json") : null;
-		} catch {
-			return null;
-		}
-	};
-	function loadAnswerStats() {
-		if (state.localAnswerStatsLoaded) return;
-		state.localAnswerStatsLoaded = true;
-		const file = metricsFile();
-		if (!file) return;
-		try {
-			const saved = JSON.parse(readFileSync(file, "utf8"));
-			const answered = Math.max(0, Math.floor(Number(saved?.answered) || 0));
-			const total = Math.max(answered, Math.floor(Number(saved?.total) || 0));
-			state.localAnswerStats = {
-				answered,
-				total,
-				rate: total ? answered / total : null,
-				updatedAt: Number(saved?.updatedAt) || null,
-			};
-		} catch {
-			/* missing or unreadable metrics start from zero */
-		}
-	}
-	function saveAnswerStats() {
-		const file = metricsFile();
-		if (!file) return;
-		try {
-			mkdirSync(join(file, ".."), { recursive: true });
-			const tmp = `${file}.${process.pid}.tmp`;
-			writeFileSync(tmp, JSON.stringify(state.localAnswerStats));
-			renameSync(tmp, file);
-		} catch {
-			/* telemetry must never fail a turn */
-		}
-	}
-	/** Aggregate used by the knowledge overview when no session is selected. */
-	function knowledgeAnswerRate() {
-		// The persisted file is the host-owned source of truth across restarts.
-		state.localAnswerStatsLoaded = false;
-		loadAnswerStats();
-		return structuredClone(state.localAnswerStats);
 	}
 	function beginKnowledgeFlow(ctx: UiContext, binding: KnowledgeBinding | null) {
 		const id = sessionId(ctx);
@@ -225,7 +174,7 @@ export function createKnowledgeUi(
 					if (!isAnswerStats(value)) throw new Error("Invalid knowledge answer metrics");
 					state.localAnswerStats = { ...value, rate: value.total ? value.answered / value.total : null };
 				}
-			} else loadAnswerStats();
+			}
 			const answered = Boolean(current.search && current.search.hits > 0);
 			const nextStats = {
 				answered: state.localAnswerStats.answered + (answered ? 1 : 0),
@@ -235,7 +184,6 @@ export function createKnowledgeUi(
 			};
 			if (metrics) await metrics.write(nextStats, version);
 			state.localAnswerStats = nextStats;
-			if (!metrics) saveAnswerStats();
 			current.localAnswerRecorded = true;
 		}
 		const phase = publicationPhase(proof.status);
@@ -348,7 +296,6 @@ export function createKnowledgeUi(
 		subscribeKnowledgeUi,
 		emitKnowledgeUi,
 		flowFor,
-		knowledgeAnswerRate,
 		beginKnowledgeFlow,
 		updateKnowledgeFlow,
 		noteKnowledgeRead,
@@ -364,26 +311,3 @@ export function createKnowledgeUi(
 		receiveCompatibilityEvent,
 	};
 }
-
-// pi-knowledge 0.2 compatibility only. Delete when native/Desktop composition
-// shares one explicit 0.3 owner and no host consumer imports these facades.
-const compatibilityKnowledgeUi = createKnowledgeUi(compatibilityKnowledgeRuntimeHost, compatibilityConfig);
-process.on("drone:knowledge-ui/v1", compatibilityKnowledgeUi.receiveCompatibilityEvent);
-export const {
-	subscribeKnowledgeUi,
-	emitKnowledgeUi,
-	flowFor,
-	knowledgeAnswerRate,
-	beginKnowledgeFlow,
-	updateKnowledgeFlow,
-	noteKnowledgeRead,
-	publicationKnowledgeFlow,
-	requestWikiReviewUi,
-	notifyKnowledgeUi,
-	invalidateKnowledgeUi,
-	clearKnowledgeFlow,
-	knowledgeExcerpt,
-	noteKnowledgeSearch,
-	noteKnowledgeOperation,
-	noteKnowledgeSpecialist,
-} = compatibilityKnowledgeUi;

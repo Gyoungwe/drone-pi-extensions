@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { KnowledgeConfigApi } from "./config.js";
-import * as compatibilityConfig from "./config.js";
 import { evaluateMetacognitivePublication } from "./metacognitive-policy.js";
 import {
 	advisoryLine,
@@ -39,14 +38,12 @@ import {
 	toolLimitKind,
 	verifiedEvidence,
 } from "./publication-projection.js";
-import * as compatibilityReviewPolicy from "./review-policy.js";
+import type { ReviewModeReader } from "./review-policy.js";
 import { advisoryCodes } from "./review-policy.js";
-import { runtimeSlot } from "./runtime-host.js";
 
 export { advisoryLine, advisoryNotice, knowledgeFailure };
 
 import type { createKnowledgeUi } from "./ui-state.js";
-import * as compatibilityUi from "./ui-state.js";
 
 interface PublicationPorts {
 	available(): boolean;
@@ -55,7 +52,7 @@ interface PublicationPorts {
 
 function createPublicationApi(
 	ui: PublicationUi,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	reviewPolicy: ReviewModeReader,
 	ports: PublicationPorts,
 	createState: (create: () => PublicationState) => PublicationState,
 	signal: AbortSignal | null = null,
@@ -105,9 +102,8 @@ function createPublicationApi(
 	function registerAnswerPublication(
 		pi: unknown,
 		{
-			runtime = null,
 			getCurrent,
-			evidenceOnly = false,
+			evidenceOnly = () => false,
 			getDeliveryFooter = null,
 			getTaskFeedback = null,
 			getTaskRuntime = null,
@@ -119,22 +115,6 @@ function createPublicationApi(
 		const currentFor = (ctx: PublicationContext) => getCurrent(ctx) as PublicationTurn | null | undefined;
 		const taskRuntime = () => getTaskRuntime?.() as PublicationTaskRuntime | null | undefined;
 		const taskFeedback = () => getTaskFeedback?.() as PublicationTaskFeedback | null | undefined;
-		const attachRuntime = (value: unknown) => {
-			if (!value || typeof value !== "object") return false;
-			const next = value as PublicationRuntime; // host runtime bridge, checked field by field
-			if (!next.scheduler || !next.knowledge) return false;
-			const slot: PublicationSlot = next.knowledge.publication || {};
-			slot.proofs ??= new WeakSet();
-			// The publication instance owns its proof set and its knowledge-service
-			// turn state.  Keep these callbacks bound to that instance instead of
-			// switching the whole extension into the host runtime: doing so would
-			// create a second service/UI state and detach validation from the turn
-			// that prepared it.  The host runtime still receives an explicit bridge;
-			// no process-global mutable handoff is needed.
-			next.knowledge.publication = slot;
-			attachReviewer(next.knowledge.reviewer);
-			return true;
-		};
 		let reviewer: PublicationReviewer | null = null;
 		const attachReviewer = (value: unknown) => {
 			if (!value || typeof value !== "object") return false;
@@ -154,7 +134,6 @@ function createPublicationApi(
 				/* Background review is advisory and never changes publication behavior. */
 			}
 		};
-		if (runtime) attachRuntime(runtime);
 		let turnId: string | null = null,
 			required = true,
 			started = false,
@@ -305,7 +284,7 @@ function createPublicationApi(
 			const content = blocks.filter((b: PublicationBlock) => b.type === "text");
 			// A status query must not replace the model's explanation with a stale host snapshot.
 			// Drain legacy requests, but never use them to bypass the normal publication/evidence checks.
-			if (!evidenceOnly) await taskRuntime()?.takeReport();
+			if (!evidenceOnly()) await taskRuntime()?.takeReport();
 			// Only the controlled setup writer can set this receipt. Never whitelist model-written claims.
 			if (setupReceipt) {
 				const done = setupReceipt;
@@ -336,7 +315,7 @@ function createPublicationApi(
 			}
 			if (!content.some((block) => block.text?.trim()))
 				return report(failure(message, { code: "empty-answer" }));
-			if (evidenceOnly)
+			if (evidenceOnly())
 				return {
 					message: seal(
 						message,
@@ -500,7 +479,6 @@ function createPublicationApi(
 		};
 		ports.registerFinalizer(pi, handleMessageEnd);
 		return {
-			attachRuntime,
 			attachReviewer,
 			async recordDelivery(ctx: PublicationContext, path: string | undefined) {
 				const sessionId = sessionIdFor(ctx);
@@ -635,19 +613,9 @@ function localPublicationPorts(config: Pick<KnowledgeConfigApi, "knowledgeDirect
 /** Each native session adapter owns its proof identities and projections. */
 export function createKnowledgePublication(
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "publicationKnowledgeFlow" | "updateKnowledgeFlow">,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	reviewPolicy: ReviewModeReader,
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
 	signal: AbortSignal,
 ) {
 	return createPublicationApi(ui, reviewPolicy, localPublicationPorts(config), (create) => create(), signal);
 }
-
-// pi-knowledge 0.2 compatibility. Remove after all native/Desktop adapters
-// use explicit owners and per-session publication instances in 0.3.
-const compatibility = createPublicationApi(
-	compatibilityUi,
-	compatibilityReviewPolicy,
-	localPublicationPorts(compatibilityConfig),
-	(create) => runtimeSlot("knowledge", "publication", create),
-);
-export const { registerAnswerPublication } = compatibility;

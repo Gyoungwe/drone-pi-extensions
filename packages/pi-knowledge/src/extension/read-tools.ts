@@ -23,9 +23,6 @@ export interface KnowledgeReadParameters {
 }
 export interface KnowledgeSearchParameters {
 	query: string;
-	kind?: "knowledge" | "experiences";
-	workflow?: string;
-	host_id?: string;
 	wiki_only?: boolean;
 	limit?: number;
 }
@@ -55,12 +52,6 @@ export function createKnowledgePrepareTool<C extends KnowledgeReadContext>({
 }) {
 	return {
 		name: "research_prepare_knowledge",
-		drone: {
-			readOnly: true,
-			recoverySafe: true,
-			capabilities: ["research", "knowledge"],
-			activity: { text: "正在读取知识库导航与项目背景…", phase: "knowledge-search" },
-		},
 		label: "Obsidian · 读取导航与项目背景",
 		description:
 			"Read the current application Vault navigation before search. Refresh after a Vault/navigation change. Does not rewrite notes.",
@@ -82,13 +73,6 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 }: KnowledgeReadDependencies<C, T>) {
 	return {
 		name: "research_read_knowledge",
-		drone: {
-			readOnly: true,
-			recoverySafe: true,
-			journal: true,
-			capabilities: ["research", "knowledge"],
-			activity: { text: "正在阅读 Wiki 与知识证据…", phase: "reading" },
-		},
 		label: "Obsidian · 阅读 Wiki / 证据片段",
 		description:
 			"Read a bounded Markdown range, version and human review from shared/current-project knowledge. The first chunk also returns outgoing links and backlinks (related notes) so you can navigate without extra searches. Does not follow symlinks.",
@@ -166,30 +150,18 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 	toolBudget,
 	observer,
 	searchContext,
-	searchExperiences,
 }: KnowledgeReadDependencies<C, T> & {
 	searchContext?(ctx: C, turn: T): Promise<any>;
-	searchExperiences(ctx: C, input: KnowledgeSearchParameters): Promise<unknown>;
 }) {
 	return {
 		name: "research_search_knowledge",
-		drone: {
-			readOnly: true,
-			recoverySafe: true,
-			journal: true,
-			capabilities: ["research", "knowledge"],
-			activity: { text: "正在检索知识库索引…", phase: "knowledge-search" },
-		},
 		label: "Obsidian · 增量索引检索",
 		description:
-			"Search application-wide shared knowledge plus the current project. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge. Explicit kind=experiences requires workflow and host_id; it searches only this Vault/project/host and returns navigation, never scientific evidence or execution instructions.",
+			"Search application-wide shared knowledge plus the current project. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
 		parameters: {
 			type: "object",
 			properties: {
 				query: { type: "string" },
-				kind: { type: "string", enum: ["knowledge", "experiences"] },
-				workflow: { type: "string" },
-				host_id: { type: "string" },
 				wiki_only: { type: "boolean" },
 				limit: { type: "integer", minimum: 1, maximum: 12 },
 			},
@@ -203,16 +175,8 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 			ctx: C,
 		) => {
 			const c = await ensureTurn(ctx, p.query);
-			const blocked = toolBudget.consume(
-				"search",
-				p.kind === "experiences" ? JSON.stringify([p.kind, p.workflow, p.host_id, p.query]) : p.query,
-			);
+			const blocked = toolBudget.consume("search", p.query);
 			if (blocked) return result(blocked);
-			if (p.kind === "experiences") {
-				if (!p.workflow?.trim() || !p.host_id?.trim())
-					throw new Error("Experience navigation requires explicit workflow and host_id");
-				return result(await searchExperiences(ctx, p));
-			}
 			observer?.updateFlow?.(ctx, { phase: "searching", error: null });
 			try {
 				const found = await (c.service.search as any)(c.ticket, ctx.cwd, {
@@ -251,7 +215,6 @@ export function createKnowledgeAnswerCheckTool<C extends KnowledgeReadContext>({
 }) {
 	return {
 		name: "research_check_answer",
-		drone: { readOnly: true, recoverySafe: true, capabilities: ["research", "knowledge"] },
 		label: "Obsidian · 回答预检与具体原因",
 		description:
 			"Preflight the exact final draft using the same host checks as publication. Returns actual missing paths and observed task outcomes. Does not publish, create read receipts, call a model or bypass the final check.",

@@ -1,12 +1,9 @@
 import type { KnowledgeConfigApi } from "./config.js";
-import * as compatibilityConfig from "./config.js";
-import * as compatibilityReviewPolicy from "./review-policy.js";
-import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import type { ReviewModeReader } from "./review-policy.js";
+import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import type { createKnowledgeUi } from "./ui-state.js";
-import * as compatibilityUi from "./ui-state.js";
 import * as wikiPolicy from "./wiki-policy.js";
 import * as drafts from "./wiki-review-draft.js";
-import { createLocalWikiReviewPorts, renameWithRetry as renameLocalWikiFile } from "./wiki-review-node.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 import { createWikiReviewReader } from "./wiki-review-reader.js";
 import {
@@ -27,7 +24,7 @@ import {
 export function createKnowledgeWikiReview(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
 	config: Pick<KnowledgeConfigApi, "withKnowledgeBinding">,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	reviewPolicy: ReviewModeReader,
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "invalidateKnowledgeUi">,
 	io: WikiReviewPorts,
 ) {
@@ -369,28 +366,5 @@ export function createKnowledgeWikiReview(
 		autoApplyWikiProposal,
 		wikiHistory,
 		undoWikiUpdate,
-		renameWithRetry: renameLocalWikiFile,
 	};
 }
-
-// pi-knowledge 0.2 compatibility. Remove after all native/Desktop adapters
-// use explicit owners and per-session publication instances in 0.3.
-const compatibility = createKnowledgeWikiReview(
-	compatibilityKnowledgeRuntimeHost,
-	compatibilityConfig,
-	compatibilityReviewPolicy,
-	compatibilityUi,
-	createLocalWikiReviewPorts(compatibilityConfig),
-);
-export const {
-	validateWikiSourcePaths,
-	stageWikiProposal,
-	mergeWikiProposal,
-	previewWikiProposal,
-	listWikiProposals,
-	decideWikiProposal,
-	autoApplyWikiProposal,
-	wikiHistory,
-	undoWikiUpdate,
-	renameWithRetry,
-} = compatibility;

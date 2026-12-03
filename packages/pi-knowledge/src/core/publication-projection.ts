@@ -129,9 +129,8 @@ export interface PublicationPi {
 }
 /** Hosts and the extension hand these ports over untyped; publication narrows them once. */
 export interface AnswerPublicationOptions {
-	runtime?: unknown;
 	getCurrent: (ctx: PublicationContext) => unknown;
-	evidenceOnly?: boolean;
+	evidenceOnly?: () => boolean;
 	getDeliveryFooter?: ((ctx: FlowContext) => unknown) | null;
 	getTaskFeedback?: (() => unknown) | null;
 	getTaskRuntime?: (() => unknown) | null;

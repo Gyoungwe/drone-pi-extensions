@@ -2,8 +2,9 @@ import {
 	createKnowledgeConfigApi,
 	type KnowledgeBinding,
 	type KnowledgeConfigApi,
-	readKnowledgeBinding,
 } from "../../src/core/config.js";
+import { createKnowledgeWritePorts } from "../../src/extension/full-write-ports.js";
+import { createWriterSlot, type WriterSlot } from "../../src/extension/write-ports.js";
 
 export interface TestBindingInput {
 	vault: string;
@@ -37,20 +38,9 @@ export function settingsConfig(directory: string | null): TestKnowledgeConfig {
 	});
 }
 
-/** Module-level (0.2 facade) callers read the environment: point it at a data directory and Vault. */
-export async function bindEnvironmentVault(
-	agentDir: string,
-	input: TestBindingInput,
-): Promise<KnowledgeBinding> {
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	process.env.PI_KNOWLEDGE_DIR = input.vault;
-	if (input.subagentPolicy) process.env.PI_KNOWLEDGE_SUBAGENT_POLICY = input.subagentPolicy;
-	const binding = await readKnowledgeBinding({ fresh: true });
-	if (!binding) throw new Error("environment binding was not derived");
-	return binding;
-}
-
-export function clearEnvironmentVault(): void {
-	for (const name of ["PI_CODING_AGENT_DIR", "PI_KNOWLEDGE_DIR", "PI_KNOWLEDGE_SUBAGENT_POLICY"])
-		delete process.env[name];
+/** A writer slot with the full entry's local write ports attached, as when both entries load. */
+export function attachedWriter(config: KnowledgeConfigApi): WriterSlot {
+	const writer = createWriterSlot();
+	writer.attach(createKnowledgeWritePorts(config));
+	return writer;
 }

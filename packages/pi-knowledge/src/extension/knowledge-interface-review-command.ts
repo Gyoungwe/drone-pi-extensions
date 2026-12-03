@@ -1,6 +1,7 @@
 import type { KnowledgeBinding } from "../core/config.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type { KnowledgeHookContext as Context, KnowledgeServicePort } from "./knowledge-interface-shared.js";
+import { REVIEW_COMMAND } from "./write-tool-specs.js";
 
 const UNDO = "撤销这次 Wiki 修改";
 const APPLY = "确认应用此候选";
@@ -115,10 +116,7 @@ async function reviewWikiProposal(s: Session, args: string, ctx: Context) {
 	await reply(s, ctx, JSON.stringify(output, null, 2));
 }
 
-/** The /obsidian-review command; registered only for writable sessions. */
-export function registerReviewCommand(s: Session) {
-	s.pi.registerCommand("obsidian-review", {
-		description: "Obsidian · 审核 Wiki 修改候选；`/obsidian-review undo [id]` 撤销已应用的修改",
-		handler: (args: string, ctx: Context) => reviewWikiProposal(s, args, ctx),
-	});
+/** The /obsidian-review command; the full entry registers it. */
+export function reviewCommand(s: Session) {
+	return { ...REVIEW_COMMAND, handler: (args: string, ctx: Context) => reviewWikiProposal(s, args, ctx) };
 }

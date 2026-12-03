@@ -17,11 +17,12 @@ afterEach(async () => {
 });
 
 describe("knowledge extension helpers", () => {
-	it("returns a model-readable result envelope", () => {
+	it("returns a versioned, model-readable result envelope and wraps lists", () => {
 		expect(result({ ok: true })).toEqual({
-			content: [{ type: "text", text: '{\n  "ok": true\n}' }],
-			details: { ok: true },
+			content: [{ type: "text", text: '{\n  "v": 1,\n  "ok": true\n}' }],
+			details: { v: 1, ok: true },
 		});
+		expect(result([1, 2]).details).toEqual({ v: 1, items: [1, 2] });
 	});
 	it("resolves the workspace identity and falls back to cwd", async () => {
 		const root = await mkdtemp(join(tmpdir(), "drone-knowledge-helpers-"));

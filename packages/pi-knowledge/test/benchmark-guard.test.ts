@@ -3,9 +3,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
-import { configureKnowledgeWorker } from "../src/core/runtime-host.js";
-import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
-import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
+import { KNOWLEDGE_WORKER_LIFECYCLE_EVENT } from "../src/core/runtime-host.js";
+import { singleOwner } from "./helpers/single-owner.js";
+
+const owner = singleOwner();
+const { configureKnowledgeRuntime, configureKnowledgeWorker, getKnowledgeService, closeKnowledgeServices } =
+	owner;
 
 /**
  * KP0 — the benchmark guard for drone-plugins#58.
@@ -52,7 +55,7 @@ const _MAX_CATEGORY_SCANS = 1;
 
 afterEach(async () => {
 	await closeKnowledgeServices();
-	clearEnvironmentVault();
+	await owner.dispose();
 });
 
 // The issue's corpus averaged roughly 9 KB per note; a tiny body makes the
@@ -77,7 +80,7 @@ async function openService(root: string, noteCount: number) {
 		(_url, options) =>
 			new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options as never),
 	);
-	const binding = await bindEnvironmentVault(root, {
+	const binding = await owner.bind(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
@@ -104,7 +107,7 @@ it("does not rescan the notes for every status call", async () => {
 		// so the count grew by 150 every time.
 		expect(Number(status.stats.categoryScans)).toBe(scansBefore);
 	} finally {
-		await closeKnowledgeServices();
+		await owner.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 }, 300000);
@@ -120,7 +123,7 @@ it("keeps the category counts complete", async () => {
 		);
 		expect(total).toBe(50);
 	} finally {
-		await closeKnowledgeServices();
+		await owner.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 }, 120000);
@@ -137,7 +140,7 @@ it("does not re-read note bodies on an unchanged reconcile", async () => {
 		// the guard pins that it stays a metadata check.
 		expect(after.stats.bodyReads).toBe(before.stats.bodyReads);
 	} finally {
-		await closeKnowledgeServices();
+		await owner.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 }, 120000);
@@ -164,7 +167,7 @@ it("recomputes the category counts after a note changes", async () => {
 		expect(afterCounts.paper).toBe(39);
 		expect(afterCounts.software).toBe(1);
 	} finally {
-		await closeKnowledgeServices();
+		await owner.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 }, 120000);
@@ -192,7 +195,7 @@ it("reuses the category scan for the recent-by-category view", async () => {
 		expect(groups.paper.every((note) => note.path.startsWith("Library/Papers/"))).toBe(true);
 		expect(groups.method).toHaveLength(0);
 	} finally {
-		await closeKnowledgeServices();
+		await owner.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 }, 120000);

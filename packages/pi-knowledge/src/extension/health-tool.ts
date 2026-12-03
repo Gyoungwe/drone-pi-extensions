@@ -21,7 +21,6 @@ export function registerHealthTool(pi: { registerTool(tool: object): void }, run
 	pi.registerTool({
 		name: HEALTH_TOOL,
 		label: "Knowledge · health check",
-		drone: { readOnly: true, capabilities: ["knowledge"] },
 		description: [
 			"Read-only health check of the bound knowledge Vault. Returns whole-Vault counts per category",
 			"and one page of findings (path, reason, consequence, whether the first tidy release can fix it).",

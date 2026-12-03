@@ -15,6 +15,7 @@
 		"extensions": [
 			"./node_modules/@gyoungwe/pi-core/dist/index.mjs",
 			"./node_modules/@gyoungwe/pi-knowledge/dist/index.mjs",
+			"./node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs",
 			"./node_modules/@gyoungwe/pi-research/dist/index.mjs"
 		],
 		"skills": ["./node_modules/@gyoungwe/pi-knowledge/skills", "./node_modules/@gyoungwe/pi-research/skills"]
@@ -46,6 +47,7 @@
 		"knowledge_search",
 		"knowledge_health_check",
 		"knowledge_tidy_plan",
+		"knowledge_cloud_sync",
 		"research_prepare_knowledge",
 		"research_topics",
 		"research_resume_topic",

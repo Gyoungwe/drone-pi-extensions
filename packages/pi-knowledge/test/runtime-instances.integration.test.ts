@@ -42,7 +42,7 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 			() => ({ version }),
 		);
 		const ui = createKnowledgeUi(runtime, config);
-		const semantic = createSemanticSettingsApi(undefined, directory);
+		const semantic = createSemanticSettingsApi(() => config.settings().semantic);
 		const review = createKnowledgeReviewPolicy(config);
 		const services = createKnowledgeServicePool(
 			runtime,
@@ -50,7 +50,7 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 			semantic,
 			review,
 			createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, (input) =>
-				acquireKnowledgeWriterLease(input, join(root, "leases")),
+				acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 			),
 		);
 		const specialists = createKnowledgeSpecialistHost(runtime, config, ui);
@@ -89,26 +89,16 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 		b.config.own.reviewMode = "automatic";
 		expect(await a.review.readReviewMode()).toBe("strict");
 		expect(await b.review.readReviewMode()).toBe("automatic");
-		await a.specialists.setSpecialistSettings({
-			mode: "manual",
-			revision: 0,
-			bindingRevision: a.binding.revision,
-		});
+		a.config.own.specialists = { mode: "manual" };
 		expect((await a.specialists.specialistSettings()).mode).toBe("manual");
 		expect((await b.specialists.specialistSettings()).mode).toBe("automatic");
-		const settings = await a.semantic.readSemanticSettings(a.binding.vaultId);
-		await a.semantic.saveSemanticSettings(
-			a.binding.vaultId,
-			{
-				...settings,
-				enabled: true,
-				provider: "ollama",
-				baseUrl: "http://127.0.0.1:11434",
-				model: "test-embedding",
-				chunkChars: 800,
-			},
-			settings.revision,
-		);
+		a.config.own.semantic = {
+			enabled: true,
+			provider: "ollama",
+			baseUrl: "http://127.0.0.1:11434",
+			model: "test-embedding",
+			chunkChars: 800,
+		};
 		expect((await a.semantic.readSemanticSettings(a.binding.vaultId)).chunkChars).toBe(800);
 		expect(await b.semantic.readSemanticSettings(b.binding.vaultId)).toMatchObject({
 			enabled: false,

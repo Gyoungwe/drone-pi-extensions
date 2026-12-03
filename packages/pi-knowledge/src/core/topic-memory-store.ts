@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readNoteFile } from "./files.js";
+import type { TopicMemoryStorageFactory } from "./topic-memory.js";
 import {
 	normalizeTopic,
 	safeInteger,
@@ -108,31 +109,44 @@ export function validateDocument(value: unknown, vaultId: string, project: strin
 		topics: doc.topics.map((topic) => normalizeTopic(topic, vaultId, project)),
 	};
 }
-export async function readDocument(path: string, vaultId: string, project: string) {
-	try {
-		const raw = await readFile(path, "utf8");
-		if (Buffer.byteLength(raw) > TOPIC_MEMORY_LIMITS.maxFileBytes)
-			throw new Error("Topic memory file exceeds size limit");
-		const parsed: unknown = JSON.parse(raw);
-		return validateDocument(parsed, vaultId, project);
-	} catch (error) {
-		if (errorCode(error) === "ENOENT") return blank(vaultId, project);
-		if (error instanceof SyntaxError) throw new Error("Corrupt topic memory; refusing overwrite");
-		throw error;
-	}
+/** Read-only local storage: writes need the full entry, which supplies a writer. */
+export function localTopicMemoryStorage(
+	directory: string | null,
+	writeDocument: ((path: string, value: TopicDocument) => Promise<void>) | null,
+): TopicMemoryStorageFactory {
+	return (binding, project) => {
+		const root = requireDirectory(directory);
+		const path = memoryPath(root, binding.vaultId, project);
+		return {
+			key: path,
+			async read() {
+				await ensureWithin(root, path);
+				let raw: string;
+				try {
+					raw = await readFile(path, "utf8");
+				} catch (error) {
+					if (errorCode(error) === "ENOENT") return null;
+					throw error;
+				}
+				if (Buffer.byteLength(raw) > TOPIC_MEMORY_LIMITS.maxFileBytes)
+					throw new Error("Topic memory file exceeds size limit");
+				try {
+					return JSON.parse(raw);
+				} catch (error) {
+					if (error instanceof SyntaxError) throw new Error("Corrupt topic memory; refusing overwrite");
+					throw error;
+				}
+			},
+			async write(value) {
+				if (!writeDocument) throw new Error(READ_ONLY_WRITE);
+				await ensureWithin(root, path);
+				await writeDocument(path, value as TopicDocument);
+			},
+			readSource: (source) => readNoteFile(binding.vault, source),
+		};
+	};
 }
-export async function atomicWrite(path: string, value: TopicDocument) {
-	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-	const temp = join(dirname(path), `.${randomUUID()}.tmp`);
-	try {
-		await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, {
-			flag: "wx",
-			mode: 0o600,
-		});
-		await rename(temp, path);
-	} finally {
-		await unlink(temp).catch((error) => {
-			if (errorCode(error) !== "ENOENT") throw error;
-		});
-	}
-}
+
+/** The read-only entry's answer to a write it cannot perform. */
+export const READ_ONLY_WRITE =
+	"This pi-knowledge session loaded only its read-only entry; writing needs the full entry (dist/index.mjs).";

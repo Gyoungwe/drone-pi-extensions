@@ -27,10 +27,6 @@ type TaskRuntimePayload =
 	| { version?: number; registry?: { journal?: KnowledgeTaskRuntime } }
 	| null
 	| undefined;
-type RuntimePayload =
-	| { version?: number; runtime?: { knowledge?: { reviewer?: unknown } } }
-	| null
-	| undefined;
 
 /** The borrowed task journal, read structurally (the session port types it `unknown`). */
 export interface KnowledgeTaskRuntime {
@@ -104,9 +100,7 @@ export interface KnowledgeSessionState extends Omit<KnowledgeSessionBase, "recov
 }
 
 /** The full native/legacy interface requires the official same-session Pi bus. */
-function registerAcceptance(api: KnowledgeInterfaceApi, pi: KnowledgePi, readOnly: boolean) {
-	// Managed read-only sessions use a separate two-tool adapter.
-	if (readOnly) return undefined;
+function registerAcceptance(api: KnowledgeInterfaceApi, pi: KnowledgePi) {
 	let removeAcceptance: (() => void) | undefined;
 	const declaration = { version: 1, kind: "wiki_review", definition: api.registerWikiReviewAcceptance() };
 	const publishAcceptance = () => pi.events.emit("drone:acceptance-verifier/v1", declaration);
@@ -118,13 +112,14 @@ function registerAcceptance(api: KnowledgeInterfaceApi, pi: KnowledgePi, readOnl
 	return removeAcceptance;
 }
 
+/** A read-only session (no writer attached) never borrows the task journal's write side. */
 function createTaskRuntimeReader(
 	api: KnowledgeInterfaceApi,
 	pi: KnowledgePi,
-	readOnly: boolean,
+	readOnly: () => boolean,
 ): () => KnowledgeTaskRuntime | null {
 	return () => {
-		if (readOnly || !pi.events) return null;
+		if (readOnly() || !pi.events) return null;
 		// Asserted so control flow keeps the type the synchronous emit below may assign.
 		let taskRuntime = null as KnowledgeTaskRuntime | null;
 		// Consume only a task owner already registered on this session's official Pi event bus.
@@ -202,9 +197,9 @@ function registerRecovery(api: KnowledgeInterfaceApi, pi: KnowledgePi, base: Kno
 }
 
 /** Session wiring that exists even when no Vault is available: acceptance, task runtime and recovery. */
-export function registerSessionBase(api: KnowledgeInterfaceApi, host: unknown, readOnly: boolean) {
+export function registerSessionBase(api: KnowledgeInterfaceApi, host: unknown, readOnly: () => boolean) {
 	const pi = host as KnowledgePi;
-	const removeAcceptance = registerAcceptance(api, pi, readOnly);
+	const removeAcceptance = registerAcceptance(api, pi);
 	const getTaskRuntime = createTaskRuntimeReader(api, pi, readOnly);
 	getTaskRuntime();
 	pi.on("session_start", () => {
@@ -240,14 +235,16 @@ export function createSessionState(
 	api: KnowledgeInterfaceApi,
 	host: unknown,
 	base: KnowledgeSessionBase,
-	{ readOnly, runtime }: { readOnly: boolean; runtime: unknown },
+	readOnly: () => boolean,
 ): KnowledgeSessionState {
 	const pi = host as KnowledgePi;
 	// The four owner ports below close over `s`, so they are attached right after it exists.
 	const s = {
 		api,
 		pi,
-		readOnly,
+		get readOnly() {
+			return readOnly();
+		},
 		// recoveryScope stays on base: only its own save/attach closures read it.
 		removeAcceptance: base.removeAcceptance,
 		getTaskRuntime: base.getTaskRuntime,
@@ -276,7 +273,6 @@ export function createSessionState(
 	s.toolBudget = createToolBudget();
 	s.feedback = createTaskFeedback();
 	s.publication = api.registerAnswerPublication(pi, {
-		runtime,
 		getCurrent: (ctx) => requireTurn(s, ctx),
 		evidenceOnly: readOnly,
 		getDeliveryFooter: () => s.deliveryFooter,
@@ -288,22 +284,4 @@ export function createSessionState(
 		getMetacognition: (_ctx, turn) => turn?.metacognition ?? null,
 	});
 	return s;
-}
-
-/**
- * Dynamic extensions initialize before inline host factories. The host announces its
- * per-backend runtime after this listener is registered; publication attaches only its
- * explicit bridge and leaves knowledge-service runtime state in the CLI-compatible slot.
- */
-export function attachLegacyRuntime(s: KnowledgeSessionState) {
-	const { pi, publication } = s;
-	pi.events?.on?.("drone:runtime/v1", (payload: RuntimePayload) => {
-		if (payload?.version !== 1 || !payload.runtime || typeof payload.runtime !== "object") return;
-		publication.attachRuntime?.(payload.runtime);
-		publication.attachReviewer?.(payload.runtime.knowledge?.reviewer);
-	});
-	// The host factory may run before or after dynamic extensions. A request
-	// handshake makes the runtime handoff order-independent without a global
-	// mutable bridge.
-	pi.events?.emit?.("drone:runtime/request/v1", { version: 1 });
 }

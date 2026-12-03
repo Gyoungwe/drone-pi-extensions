@@ -11,6 +11,8 @@ import {
 	legacyTopicRunHash,
 	topicRunHash,
 } from "../src/core/topic-memory.js";
+import { localTopicMemoryStorage } from "../src/core/topic-memory-store.js";
+import { writeTopicDocument } from "../src/core/topic-memory-write.js";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const a = { path: "Projects/alpha/a.md", hash: sha("a") };
@@ -71,7 +73,10 @@ describe("records written with the legacy run hash", () => {
 
 	it("still treats a replay of the same run as a duplicate without writing again", async () => {
 		const config = createKnowledgeConfigApi(undefined, join(root, "state"));
-		const api = createTopicMemoryApi(createKnowledgeRuntimeHost(), config);
+		const api = createTopicMemoryApi(
+			createKnowledgeRuntimeHost(),
+			localTopicMemoryStorage(config.knowledgeDirectory(), writeTopicDocument),
+		);
 		const memory = api.createTopicMemory({ binding, project: "alpha" });
 		const run = { title: "Topic", summary: "summary", sources: [a, b] };
 		const legacy = legacyTopicRunHash("summary", [a, b]);
@@ -90,7 +95,10 @@ describe("records written with the legacy run hash", () => {
 
 	it("writes only the corrected hash for new runs", async () => {
 		const config = createKnowledgeConfigApi(undefined, join(root, "state"));
-		const memory = createTopicMemoryApi(createKnowledgeRuntimeHost(), config).createTopicMemory({
+		const memory = createTopicMemoryApi(
+			createKnowledgeRuntimeHost(),
+			localTopicMemoryStorage(config.knowledgeDirectory(), writeTopicDocument),
+		).createTopicMemory({
 			binding,
 			project: "alpha",
 		});

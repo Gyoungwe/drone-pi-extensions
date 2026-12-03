@@ -16,6 +16,10 @@ export interface KnowledgeSettings {
 	readonly profile: KnowledgeProfile;
 	readonly depositMode: KnowledgeDepositMode;
 	readonly subagentPolicy: KnowledgeSubagentPolicy;
+	/** `pi-knowledge.specialists`: specialist mode and limits, validated on use. */
+	readonly specialists: unknown;
+	/** `pi-knowledge.semantic`: semantic-search provider config, validated on use. */
+	readonly semantic: unknown;
 	/** "provider/modelId" for knowledge specialists; null uses the session's active model. */
 	readonly specialistModel: string | null;
 	/** Legacy environment names that were read; callers ask the user to rename them. */
@@ -109,6 +113,8 @@ export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): Knowl
 			SUBAGENT_POLICIES,
 			"read-local",
 		),
+		specialists: own.specialists,
+		semantic: own.semantic,
 		specialistModel: text(pick("specialistModel", "PI_KNOWLEDGE_SPECIALIST_MODEL")),
 		legacy,
 		legacyStateDir,

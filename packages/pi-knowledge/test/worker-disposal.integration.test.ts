@@ -47,12 +47,12 @@ it("reports failed drain and pool disposal while releasing the lease only after 
 		return worker;
 	});
 	const acquire = (input: Parameters<typeof acquireKnowledgeWriterLease>[0]) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases"));
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root);
 	const ui = createKnowledgeUi(runtime, config);
 	const services = createKnowledgeServicePool(
 		runtime,
 		config,
-		createSemanticSettingsApi(undefined, directory),
+		createSemanticSettingsApi(() => undefined),
 		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 	);
@@ -90,12 +90,12 @@ it("releases a constructor's acquired lease when the actual worker resource cann
 		throw new Error("worker resource missing");
 	});
 	const acquire = (input: Parameters<typeof acquireKnowledgeWriterLease>[0]) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases"));
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root);
 	const ui = createKnowledgeUi(runtime, config);
 	const services = createKnowledgeServicePool(
 		runtime,
 		config,
-		createSemanticSettingsApi(undefined, config.knowledgeDirectory()),
+		createSemanticSettingsApi(() => undefined),
 		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 	);
@@ -144,10 +144,10 @@ it("closes accepted requests still reading their binding, then permits a later c
 	const services = createKnowledgeServicePool(
 		runtime,
 		delayedConfig,
-		createSemanticSettingsApi(undefined, directory),
+		createSemanticSettingsApi(() => undefined),
 		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, (input) =>
-			acquireKnowledgeWriterLease(input, join(root, "leases")),
+			acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 		),
 	);
 	try {
@@ -210,12 +210,12 @@ for (const failure of ["exit", "error"] as const) {
 			return worker;
 		});
 		const acquire = (input: Parameters<typeof acquireKnowledgeWriterLease>[0]) =>
-			acquireKnowledgeWriterLease(input, join(root, "leases"));
+			acquireKnowledgeWriterLease(input, join(root, "leases"), root);
 		const ui = createKnowledgeUi(runtime, config);
 		const services = createKnowledgeServicePool(
 			runtime,
 			config,
-			createSemanticSettingsApi(undefined, directory),
+			createSemanticSettingsApi(() => undefined),
 			createKnowledgeReviewPolicy(config),
 			createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 		);

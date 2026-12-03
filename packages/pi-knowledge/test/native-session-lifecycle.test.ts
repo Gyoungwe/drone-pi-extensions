@@ -10,7 +10,7 @@ import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import type { KnowledgeService } from "../src/core/service.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 function latch() {
 	let release!: () => void;
@@ -37,6 +37,7 @@ async function fixture(execute?: (...args: any[]) => Promise<any>) {
 	const owner = createKnowledgeRuntime(
 		config,
 		host,
+		attachedWriter(config),
 		{
 			registerTool: (pi: any, definition: any) =>
 				pi.registerTool(
@@ -45,7 +46,7 @@ async function fixture(execute?: (...args: any[]) => Promise<any>) {
 						: definition,
 				),
 		},
-		(input) => acquireKnowledgeWriterLease(input, join(root, "leases")),
+		(input) => acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 	);
 	const native = createNativeSession(owner);
 	const tools = new Map<string, { execute: (...args: any[]) => Promise<any> }>();

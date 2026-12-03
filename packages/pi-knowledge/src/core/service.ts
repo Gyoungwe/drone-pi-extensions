@@ -1,15 +1,12 @@
 import type { KnowledgeBinding } from "./config.js";
-import * as compatibilityConfig from "./config.js";
-import * as compatibilityReviewPolicy from "./review-policy.js";
-import {
-	compatibilityKnowledgeRuntimeHost,
-	type KnowledgeRuntimeHost,
-	type KnowledgeWorkerLifecycleStage,
-	type ProcessEventEmitter,
+import type { ReviewModeReader } from "./review-policy.js";
+import type {
+	KnowledgeRuntimeHost,
+	KnowledgeWorkerLifecycleStage,
+	ProcessEventEmitter,
 } from "./runtime-host.js";
 import { embedTexts, validateSemanticConfig } from "./semantic-provider.js";
 import type { SemanticConfig, SemanticSettingsApi } from "./semantic-settings.js";
-import * as compatibilitySemanticSettings from "./semantic-settings.js";
 import { validateAnswerForService } from "./service-answer.js";
 import {
 	currentReadEvidenceForService,
@@ -54,7 +51,6 @@ import type {
 } from "./service-types.js";
 import { assertCurrentBinding } from "./service-types.js";
 import type { KnowledgeWorkerResponse } from "./service-worker-responses.js";
-import * as compatibilityUi from "./ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "./worker-transport.js";
 
 export type { KnowledgeServiceConfig } from "./service-types.js";
@@ -160,26 +156,6 @@ class KnowledgeServiceImpl {
 	getSemanticSettings() {
 		return getSemanticSettingsForService(this, this.deps);
 	}
-	async saveSemanticSettings(
-		input: Partial<SemanticConfig>,
-		expectedBindingRevision: number,
-		expectedSettingsRevision: number,
-	) {
-		const { runtime, config, semantic } = this.deps;
-		return runtime.runRuntimeExclusive("semantic-lock", this.binding.vaultId, async () => {
-			await assertCurrentBinding(config, this.binding);
-			if (expectedBindingRevision !== this.binding.revision)
-				throw new Error("Semantic settings binding revision is stale");
-			validateSemanticConfig(input);
-			const value = await semantic.saveSemanticSettings(
-				this.binding.vaultId,
-				input,
-				expectedSettingsRevision,
-			);
-			await assertCurrentBinding(config, this.binding);
-			return { ...value, credentialEnv: value.credentialEnv };
-		});
-	}
 	async testSemanticProvider(
 		input: Partial<SemanticConfig>,
 		expectedBindingRevision: number,
@@ -237,6 +213,9 @@ class KnowledgeServiceImpl {
 	}
 }
 
+/** The service instance type that callers hold. */
+export type KnowledgeService = KnowledgeServiceImpl;
+
 export interface KnowledgeServiceConstructor {
 	new (binding: KnowledgeBinding, options?: KnowledgeServiceOptions | string): KnowledgeServiceImpl;
 }
@@ -246,7 +225,7 @@ function createKnowledgeServicePoolApi(
 	runtime: KnowledgeRuntimeHost,
 	config: KnowledgeServiceConfig,
 	semantic: SemanticSettingsApi,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	reviewPolicy: ReviewModeReader,
 	transportFactory: KnowledgeServiceTransportFactory,
 	emitLegacyPeerEvent: ProcessEventEmitter | null,
 ) {
@@ -315,29 +294,8 @@ export function createKnowledgeServicePool(
 	runtime: KnowledgeRuntimeHost,
 	config: KnowledgeServiceConfig,
 	semantic: SemanticSettingsApi,
-	reviewPolicy: Pick<typeof compatibilityReviewPolicy, "readReviewMode">,
+	reviewPolicy: ReviewModeReader,
 	transportFactory: KnowledgeServiceTransportFactory,
 ) {
 	return createKnowledgeServicePoolApi(runtime, config, semantic, reviewPolicy, transportFactory, null);
 }
-
-// pi-knowledge 0.2 compatibility only. Delete when native/Desktop composition
-// shares one explicit 0.3 owner and no host consumer imports these facades.
-const compatibilityKnowledgeServices = createKnowledgeServicePoolApi(
-	compatibilityKnowledgeRuntimeHost,
-	compatibilityConfig,
-	compatibilitySemanticSettings,
-	compatibilityReviewPolicy,
-	// Remove with the 0.2 compatibility facade after complete owner disposal is wired.
-	createKnowledgeWorkerTransportFactory(
-		compatibilityKnowledgeRuntimeHost,
-		compatibilityConfig,
-		compatibilityUi.invalidateKnowledgeUi,
-		null,
-	),
-	compatibilityKnowledgeRuntimeHost.emitProcessEvent,
-);
-process.on(SERVICE_EVENT, compatibilityKnowledgeServices.receiveCompatibilityEvent);
-export const { KnowledgeService, getKnowledgeService, notifyKnowledgeChange, closeKnowledgeServices } =
-	compatibilityKnowledgeServices;
-export type KnowledgeService = KnowledgeServiceImpl;

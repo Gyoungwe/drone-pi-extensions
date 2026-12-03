@@ -309,34 +309,3 @@ export function createKnowledgeRuntimeHost() {
 }
 
 export type KnowledgeRuntimeHost = ReturnType<typeof createKnowledgeRuntimeHost>;
-
-// pi-knowledge 0.2 compatibility. Delete after all native/Desktop consumers use
-// the same explicitly composed 0.3 runtime owner instead of module facades.
-export const compatibilityKnowledgeRuntimeHost = createKnowledgeRuntimeHost();
-export const {
-	configureKnowledgeRuntime,
-	runRuntimeExclusive,
-	emitProcessEvent,
-	runtimeSlot,
-	toolMeta,
-	flowCardBuilder,
-	configureKnowledgeWorker,
-	createKnowledgeWorker,
-	knowledgeWorkerMetadata,
-	emitKnowledgeWorkerLifecycle,
-	configureKnowledgeEvidence,
-	deliveryContract,
-	configureKnowledgeHost,
-	loadWorkspaceConfig,
-	publishExplainer,
-	consumeKnowledgeReviewPreview,
-	specialistSettings,
-	configureKnowledgeSetup,
-	LAYOUT,
-	inspectObsidianSetup,
-	inspectSetupDirectory,
-	resolveSetupVault,
-	researchSetupOptions,
-	requiresPaperEvidence,
-	hasPaperCitation,
-} = compatibilityKnowledgeRuntimeHost;

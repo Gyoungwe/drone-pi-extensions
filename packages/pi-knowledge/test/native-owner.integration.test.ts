@@ -16,7 +16,7 @@ import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 it("real SDK sessions share one writer while publication proofs and same-workspace read tickets stay separate", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-native-owner-")));
@@ -48,8 +48,8 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 		},
 		() => ({ version: "native-owner-test" }),
 	);
-	const owner = createKnowledgeRuntime(config, host, {}, (input) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases")),
+	const owner = createKnowledgeRuntime(config, host, attachedWriter(config), {}, (input) =>
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 	);
 	const adapters = [createNativeSession(owner), createNativeSession(owner)];
 	async function sdk(index: number) {

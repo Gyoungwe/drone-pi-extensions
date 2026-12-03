@@ -45,29 +45,69 @@ export function createKnowledgeNativeAdapter(
 		return disposal;
 	}
 	const detach = owner.attachSession(dispose);
+	const scopedContext = (context: any, signal: AbortSignal) =>
+		new Proxy(context, {
+			get(target, property) {
+				if (property === "signal") return signal;
+				if (property === "sessionManager" && target.sessionManager) {
+					return new Proxy(target.sessionManager, {
+						get(manager, key) {
+							const value = Reflect.get(manager, key, manager);
+							if (typeof value !== "function") return value;
+							return (...args: unknown[]) => {
+								assertOpen();
+								return Reflect.apply(value, manager, args);
+							};
+						},
+					});
+				}
+				return Reflect.get(target, property, target);
+			},
+		});
+	const scopedSignal = (signal?: AbortSignal) =>
+		signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+	/** Tool/command wrappers: each call is tracked and revoked with this session. */
+	function wrapTool<D extends { execute: (...args: never[]) => unknown }>(definition: D): D {
+		return {
+			...definition,
+			execute: (
+				id: string,
+				input: unknown,
+				signal: AbortSignal | undefined,
+				update: unknown,
+				context: any,
+			) => {
+				const combined = scopedSignal(signal);
+				return run(
+					() =>
+						Reflect.apply(definition.execute, definition, [
+							id,
+							input,
+							combined,
+							update,
+							scopedContext(context, combined),
+						]),
+					combined,
+				);
+			},
+		};
+	}
+	function wrapCommand<D extends { handler: (...args: never[]) => unknown }>(definition: D): D {
+		return {
+			...definition,
+			handler: (args: string, context: any) => {
+				const signal = scopedSignal(context.signal);
+				return run(
+					() => Reflect.apply(definition.handler, definition, [args, scopedContext(context, signal)]),
+					signal,
+				);
+			},
+		};
+	}
 	function extension(pi: any): void {
 		assertOpen();
 		if (closed || registered) throw new Error("A native knowledge session can only be registered once");
 		registered = true;
-		const scopedContext = (context: any, signal: AbortSignal) =>
-			new Proxy(context, {
-				get(target, property) {
-					if (property === "signal") return signal;
-					if (property === "sessionManager" && target.sessionManager) {
-						return new Proxy(target.sessionManager, {
-							get(manager, key) {
-								const value = Reflect.get(manager, key, manager);
-								if (typeof value !== "function") return value;
-								return (...args: unknown[]) => {
-									assertOpen();
-									return Reflect.apply(value, manager, args);
-								};
-							},
-						});
-					}
-					return Reflect.get(target, property, target);
-				},
-			});
 		const scopedEvents = {
 			on: (channel: string, handler: (data: unknown) => void) => {
 				assertOpen();
@@ -85,8 +125,6 @@ export function createKnowledgeNativeAdapter(
 				return pi.events.emit(channel, data);
 			},
 		};
-		const scopedSignal = (signal?: AbortSignal) =>
-			signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
 		const ownedPi = new Proxy(pi, {
 			get(target, property) {
 				if (property === "appendEntry")
@@ -102,32 +140,9 @@ export function createKnowledgeNativeAdapter(
 					return events && typeof events === "object" ? scopedEvents : events;
 				}
 				if (property === "registerTool")
-					return (definition: any) =>
-						target.registerTool({
-							...definition,
-							execute: (
-								id: string,
-								input: unknown,
-								signal: AbortSignal | undefined,
-								update: unknown,
-								context: any,
-							) => {
-								const combined = scopedSignal(signal);
-								return run(
-									() => definition.execute(id, input, combined, update, scopedContext(context, combined)),
-									combined,
-								);
-							},
-						});
+					return (definition: any) => target.registerTool(wrapTool(definition));
 				if (property === "registerCommand")
-					return (name: string, definition: any) =>
-						target.registerCommand(name, {
-							...definition,
-							handler: (args: string, context: any) => {
-								const signal = scopedSignal(context.signal);
-								return run(() => definition.handler(args, scopedContext(context, signal)), signal);
-							},
-						});
+					return (name: string, definition: any) => target.registerCommand(name, wrapCommand(definition));
 				if (property === "on")
 					return (event: string, handler: (...args: any[]) => unknown) =>
 						target.on(
@@ -145,5 +160,5 @@ export function createKnowledgeNativeAdapter(
 		register(ownedPi);
 		pi.on("session_shutdown", dispose);
 	}
-	return { extension, signal: controller.signal, dispose };
+	return { extension, signal: controller.signal, dispose, wrapTool, wrapCommand };
 }

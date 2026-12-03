@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
-import { configureKnowledgeWorker } from "../src/core/runtime-host.js";
-import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
-import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
+import { KNOWLEDGE_WORKER_LIFECYCLE_EVENT } from "../src/core/runtime-host.js";
+import { singleOwner } from "./helpers/single-owner.js";
+
+const owner = singleOwner();
+const { configureKnowledgeRuntime, configureKnowledgeWorker, getKnowledgeService, closeKnowledgeServices } =
+	owner;
 
 let root: string;
 afterEach(async () => {
 	await closeKnowledgeServices();
-	clearEnvironmentVault();
+	await owner.dispose();
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -33,7 +36,7 @@ it("keeps worker counts and recent method/software groups aligned after reopenin
 		await mkdir(dirname(absolute), { recursive: true });
 		await writeFile(absolute, body);
 	}
-	const binding = await bindEnvironmentVault(root, {
+	const binding = await owner.bind(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",

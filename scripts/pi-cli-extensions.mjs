@@ -36,6 +36,7 @@ const manifestEntry = {
 };
 const probes = [
 	{ pkg: "pi-analysis", name: "analysis_list_adapters", arguments: {}, expect: /"v": 1, "adapters": \[/ },
+	{ pkg: "pi-knowledge", name: "knowledge_status", arguments: {}, expect: /"v": 1, "status": "unconfigured"/ },
 	{
 		pkg: "pi-evidence",
 		name: "evidence_validate_manifest",
@@ -76,6 +77,7 @@ async function readOnlyToolNames(work, packages) {
 const readOnlySessions = [
 	{ pkg: "pi-inquiry", read: "inquiry_read", args: { action: "status" }, write: "inquiry_bind" },
 	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
+	{ pkg: "pi-knowledge", read: "knowledge_status", args: {}, write: "research_update_topic" },
 ];
 async function readOnlySessionRun({ env, project, probe }) {
 	const file = join(env.PI_CODING_AGENT_DIR, "settings.json");

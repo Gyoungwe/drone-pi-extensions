@@ -83,23 +83,15 @@ for (const name of bundledPlugins) {
 	}
 }
 
-// The native composition keeps its existing three extension entries. Knowledge's
-// optional Desktop resource is carried by that same dependency, never registered
-// as a second native extension or copied into a standalone suite UI bundle.
-const knowledgeManifest = JSON.parse(
-	await readFile(join(packageAt("@gyoungwe/pi-knowledge"), "plugin.manifest.json"), "utf8"),
-);
-if (knowledgeManifest.entrypoints.ui !== "./ui/plugin.json")
-	fail("knowledge package is missing its co-packaged UI entrypoint");
-const knowledgeUi = JSON.parse(
-	await readFile(join(packageAt("@gyoungwe/pi-knowledge"), knowledgeManifest.entrypoints.ui), "utf8"),
-);
-await readFile(join(packageAt("@gyoungwe/pi-knowledge"), "ui", knowledgeUi.main));
+// pi-knowledge 1.0 is a pure Pi extension: a full entry plus a read-only entry, no manifest or UI.
+const knowledgePackage = await readPackage("@gyoungwe/pi-knowledge");
 if (
-	JSON.stringify(knowledgeUi.contributions.map((entry) => entry.region)) !==
-	JSON.stringify(["knowledge.page", "knowledge.surface"])
+	JSON.stringify(knowledgePackage.pi?.extensions) !==
+	JSON.stringify(["./dist/index.mjs", "./dist/index.readonly.mjs"])
 )
-	fail("knowledge UI ownership is incorrect");
+	fail("pi-knowledge must list its full and read-only entries");
+if (!packageJson.pi.extensions.includes("./node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs"))
+	fail("research-suite must load the pi-knowledge read-only entry");
 
 const knowledgeSkills = await readdir(join(packageAt("@gyoungwe/pi-knowledge"), "skills"), {
 	withFileTypes: true,
@@ -115,7 +107,11 @@ if (!researchNames.includes("research-workflow")) fail("pi-research must provide
 const overlap = knowledgeNames.filter((name) => researchNames.includes(name));
 if (overlap.length) fail(`duplicate skills across bundled packages: ${overlap.join(", ")}`);
 
-const expectedExtensions = bundledPlugins.map((name) => `./node_modules/${name}/dist/index.mjs`);
+const expectedExtensions = bundledPlugins.flatMap((name) =>
+	name === "@gyoungwe/pi-knowledge"
+		? [`./node_modules/${name}/dist/index.mjs`, `./node_modules/${name}/dist/index.readonly.mjs`]
+		: [`./node_modules/${name}/dist/index.mjs`],
+);
 if (JSON.stringify(manifest.entrypoints?.extensions) !== JSON.stringify(expectedExtensions))
 	fail("manifest extensions do not match bundled package dependencies");
 const expectedSkills = [

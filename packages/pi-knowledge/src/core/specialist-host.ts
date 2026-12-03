@@ -1,28 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { KnowledgeConfigApi } from "./config.js";
-import * as compatibilityConfig from "./config.js";
 import type { SessionIdentityContext } from "./extension-helpers.js";
-import {
-	compatibilityKnowledgeRuntimeHost,
-	type KnowledgeRuntimeHost,
-	type ProcessEventEmitter,
-} from "./runtime-host.js";
+import type { KnowledgeRuntimeHost, ProcessEventEmitter } from "./runtime-host.js";
 import type { SpecialistRequest, SpecialistResult } from "./specialist-model-loop.js";
 import type { createKnowledgeUi } from "./ui-state.js";
-import * as compatibilityUi from "./ui-state.js";
 
 export type KnowledgeSpecialistConfig = Pick<
 	KnowledgeConfigApi,
-	"readKnowledgeBinding" | "withKnowledgeBinding"
-> &
-	Partial<Pick<KnowledgeConfigApi, "knowledgeDirectory">>;
-
-export interface SpecialistSettingsStorage {
-	read(): Promise<unknown | null>;
-	write(value: unknown, expectedRevision: number): Promise<void>;
-}
+	"readKnowledgeBinding" | "withKnowledgeBinding" | "settings"
+>;
 
 /** A session's child runner; specialists.ts still validates the handoff it returns. */
 export type KnowledgeSpecialistRun = (request: SpecialistRequest) => Promise<SpecialistResult>;
@@ -63,10 +48,9 @@ function createKnowledgeSpecialistHostApi(
 	config: KnowledgeSpecialistConfig,
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "invalidateKnowledgeUi">,
 	emitLegacyPeerEvent: ProcessEventEmitter | null,
-	storage?: SpecialistSettingsStorage,
 ) {
 	const { runtimeSlot } = runtime;
-	const { knowledgeDirectory, readKnowledgeBinding, withKnowledgeBinding } = config;
+	const { readKnowledgeBinding, withKnowledgeBinding } = config;
 	const { invalidateKnowledgeUi } = ui;
 	const state = runtimeSlot<SpecialistHostState>("knowledge", "specialists", () => ({
 		hosts: new Map(),
@@ -122,24 +106,19 @@ function createKnowledgeSpecialistHostApi(
 		const id = contextSessionId(ctx);
 		return state.hosts.get(id);
 	}
-	// Without injected storage the config must supply the directory; a missing port throws as before.
-	const directory = () => (knowledgeDirectory as KnowledgeConfigApi["knowledgeDirectory"])();
+	/** `pi-knowledge.specialists` ({ mode, limits }); absent means automatic with the default limits. */
 	async function specialistSettings(): Promise<KnowledgeSpecialistSettings> {
-		let data: SpecialistSettingsInput = { mode: "automatic", revision: 0 };
-		if (storage) {
-			const saved = await storage.read();
-			// Storage returns what setSpecialistSettings wrote; the checks below validate it.
-			if (saved !== null) data = saved as SpecialistSettingsInput;
-		} else {
-			const dir = directory();
-			if (!dir) return { mode: "off", revision: 0, ...SPECIALIST_LIMITS };
-			try {
-				data = JSON.parse(await readFile(join(dir, "specialists.json"), "utf8"));
-			} catch (e) {
-				if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-					throw new Error("Knowledge specialist settings cannot be read");
-			}
-		}
+		const configured = config.settings().specialists;
+		if (
+			configured !== undefined &&
+			(typeof configured !== "object" || configured === null || Array.isArray(configured))
+		)
+			throw new Error("pi-knowledge.specialists must be an object");
+		const data = {
+			mode: "automatic",
+			...(configured as object | undefined),
+			revision: 0,
+		} as SpecialistSettingsInput;
 		if (
 			!["automatic", "manual", "off"].includes(data.mode) ||
 			!Number.isSafeInteger(data.revision) ||
@@ -178,100 +157,6 @@ function createKnowledgeSpecialistHostApi(
 		for (const [key, max] of costEntries)
 			bounded[key] = Math.min(max, Math.max(0, data[key] ?? SPECIALIST_LIMITS[key]));
 		return { ...SPECIALIST_LIMITS, ...bounded, mode: data.mode, revision: data.revision };
-	}
-	/** Only exposed through desktop human IPC. The model has no settings mutation tool. */
-	async function setSpecialistSettings({
-		mode,
-		revision,
-		bindingRevision,
-		...requested
-	}: SpecialistSettingsInput & { bindingRevision: number }) {
-		if (!["automatic", "manual", "off"].includes(mode) || !Number.isSafeInteger(revision))
-			throw new Error("Invalid specialist setting request");
-		const allowedRequested = new Set([
-			"maxRunsPerTurn",
-			"maxRunsPerSession",
-			"maxToolOperations",
-			"concurrency",
-			"queueLimit",
-			"queueWaitMs",
-			"timeoutMs",
-			"maxTokensPerTurn",
-			"maxTokensPerSession",
-			"maxCostPerTurn",
-			"maxCostPerSession",
-		]);
-		for (const key of Object.keys(requested))
-			if (!allowedRequested.has(key)) throw new Error(`Unknown specialist setting: ${key}`);
-		const operation = state.settingsQueue
-			// The previous request already rejects to its own caller. Settling its
-			// queue tail permits the next request; new write errors still propagate.
-			.catch(() => undefined)
-			.then(async () => {
-				const binding = await readKnowledgeBinding({ fresh: true });
-				if (!binding || binding.revision !== bindingRevision)
-					throw new Error("Knowledge binding changed; refresh settings");
-				return withKnowledgeBinding(binding, async () => {
-					const current = await specialistSettings();
-					if (current.revision !== revision) throw new Error("Specialist settings changed; refresh first");
-					const data = { ...current, ...requested, mode, revision: revision + 1 };
-					const minimums: Partial<Record<SpecialistLimitKey, number>> = {
-						maxRunsPerTurn: 1,
-						maxRunsPerSession: 1,
-						maxToolOperations: 1,
-						concurrency: 1,
-						queueLimit: 1,
-						queueWaitMs: 50,
-						timeoutMs: 50,
-						maxTokensPerTurn: 1,
-						maxTokensPerSession: 1,
-					};
-					for (const [key, minimum] of Object.entries(minimums) as [SpecialistLimitKey, number][])
-						if (data[key] !== undefined && (!Number.isSafeInteger(data[key]) || data[key] < minimum))
-							throw new Error("Invalid knowledge specialist settings");
-					for (const key of ["maxCostPerTurn", "maxCostPerSession"] as const)
-						if (
-							data[key] !== undefined &&
-							(typeof data[key] !== "number" || !Number.isFinite(data[key]) || data[key] < 0)
-						)
-							throw new Error("Invalid knowledge specialist settings");
-					for (const key of [
-						"maxRunsPerTurn",
-						"maxRunsPerSession",
-						"maxToolOperations",
-						"concurrency",
-						"queueLimit",
-						"queueWaitMs",
-						"timeoutMs",
-						"maxTokensPerTurn",
-						"maxTokensPerSession",
-						"maxCostPerTurn",
-						"maxCostPerSession",
-					] as const)
-						data[key] = Math.min(data[key] ?? SPECIALIST_LIMITS[key], SPECIALIST_LIMITS[key]);
-					data.mode = mode;
-					data.revision = revision + 1;
-					if (storage) await storage.write(data, revision);
-					else {
-						// A null directory throws inside join, as it always has.
-						const dir = directory() as string,
-							temp = join(dir, `specialists.${randomUUID()}.tmp`);
-						await mkdir(dir, { recursive: true, mode: 0o700 });
-						try {
-							await writeFile(temp, `${JSON.stringify(data)}\n`, { flag: "wx", mode: 0o600 });
-							await rename(temp, join(dir, "specialists.json"));
-						} finally {
-							await unlink(temp).catch((e: NodeJS.ErrnoException) => {
-								if (e.code !== "ENOENT") throw e;
-							});
-						}
-					}
-					invalidateKnowledgeUi();
-					return { ...SPECIALIST_LIMITS, ...data };
-				});
-			});
-		state.settingsQueue = operation;
-		return operation;
 	}
 	async function withSpecialistSlot<T>(
 		signal: AbortSignal | undefined,
@@ -354,7 +239,6 @@ function createKnowledgeSpecialistHostApi(
 		registerKnowledgeSpecialistHost,
 		knowledgeSpecialistHost,
 		specialistSettings,
-		setSpecialistSettings,
 		withSpecialistSlot,
 		receiveCompatibilityEvent,
 	};
@@ -365,27 +249,6 @@ export function createKnowledgeSpecialistHost(
 	runtime: KnowledgeRuntimeHost,
 	config: KnowledgeSpecialistConfig,
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "invalidateKnowledgeUi">,
-	storage?: SpecialistSettingsStorage,
 ) {
-	return createKnowledgeSpecialistHostApi(runtime, config, ui, null, storage);
+	return createKnowledgeSpecialistHostApi(runtime, config, ui, null);
 }
-
-// pi-knowledge 0.2 compatibility only. Delete when native/Desktop composition
-// shares one explicit 0.3 owner and no host consumer imports these facades.
-const compatibilityKnowledgeSpecialists = createKnowledgeSpecialistHostApi(
-	compatibilityKnowledgeRuntimeHost,
-	compatibilityConfig,
-	compatibilityUi,
-	compatibilityKnowledgeRuntimeHost.emitProcessEvent,
-);
-process.on("drone:knowledge-specialist-host/v1", compatibilityKnowledgeSpecialists.receiveCompatibilityEvent);
-export const {
-	SPECIALIST_LIMITS,
-	contextSessionId,
-	specialistQueueSnapshot,
-	registerKnowledgeSpecialistHost,
-	knowledgeSpecialistHost,
-	specialistSettings,
-	setSpecialistSettings,
-	withSpecialistSlot,
-} = compatibilityKnowledgeSpecialists;
