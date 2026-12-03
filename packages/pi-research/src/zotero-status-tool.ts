@@ -6,7 +6,7 @@ import {
 	zoteroWebApiConfig,
 } from "./core/zotero-channels.js";
 import { READ_ONLY_REMOTE, versionedResult } from "./tool-meta.js";
-import { type CredentialPi, zoteroEnv } from "./zotero-credentials.js";
+import { type CredentialPi, zoteroCredentials } from "./zotero-credentials.js";
 
 /**
  * The read-only Zotero tool. It lives apart from the write tools so the read-only entry never
@@ -59,7 +59,10 @@ export function registerZoteroStatusTool(pi: ZoteroStatusPi, fetchImpl: typeof f
 		...READ_ONLY_REMOTE,
 		description: `Read-only: report whether Zotero desktop is reachable and which write channels are available. ${ZOTERO_LIMITS}`,
 		parameters: { type: "object", properties: {}, additionalProperties: false },
-		execute: async (_id: string, _params: unknown, signal?: AbortSignal) =>
-			versionedResult(await zoteroStatus(await zoteroEnv(pi), fetchImpl, signal)),
+		execute: async (_id: string, _params: unknown, signal?: AbortSignal) => {
+			const { env, harness } = await zoteroCredentials(pi);
+			// A refused harness answer falls back to environment and settings; say so instead of hiding it.
+			return versionedResult({ ...(await zoteroStatus(env, fetchImpl, signal)), harness });
+		},
 	});
 }

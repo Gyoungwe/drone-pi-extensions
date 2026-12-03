@@ -53,37 +53,43 @@ function answered(value: unknown): ZoteroSettings {
 	return fields;
 }
 
+/** How the harness answered; a refused answer is dropped, so environment and settings still apply. */
+export type HarnessAnswer = "none" | "accepted" | "refused";
+
 /**
  * Asks the bus once. Exactly one branded answer is accepted: an unbranded or duplicated answer is
- * refused, so a third-party extension cannot hand over its own key or shadow the harness.
+ * refused, so a third-party extension cannot hand over its own key or shadow the harness. The
+ * request is frozen so an earlier listener cannot swap `reply` and read the harness's answer.
  */
-async function askHarness(pi: CredentialPi): Promise<ZoteroSettings> {
+async function askHarness(pi: CredentialPi): Promise<{ answer: HarnessAnswer; fields: ZoteroSettings }> {
 	const replies: unknown[] = [];
-	const request: ZoteroCredentialRequest = {
+	const request: ZoteroCredentialRequest = Object.freeze({
 		v: 1,
 		service: "zotero",
-		reply: (result) => {
+		reply: (result: unknown) => {
 			replies.push(result);
 		},
-	};
+	});
 	pi.events.emit(CREDENTIAL_TOPIC, request);
-	if (replies.length > 1)
-		throw new Error(`${CREDENTIAL_TOPIC} was answered more than once; refusing the credentials`);
-	if (!replies.length) return {};
+	if (!replies.length) return { answer: "none", fields: {} };
 	const reply = await replies[0];
-	if (!branded(reply))
-		throw new Error(`${CREDENTIAL_TOPIC} was answered by something other than pi-research`);
-	return answered(reply);
+	if (replies.length > 1 || !branded(reply)) return { answer: "refused", fields: {} };
+	return { answer: "accepted", fields: answered(reply) };
 }
 
-/** The environment record the Zotero runtime reads; keys never leave this process. */
 export async function zoteroEnv(pi: CredentialPi): Promise<Record<string, string>> {
-	const merged: ZoteroSettings = { ...researchConfig(pi.getSettings()).zotero, ...(await askHarness(pi)) };
+	return (await zoteroCredentials(pi)).env;
+}
+
+/** The environment record the Zotero runtime reads, and how the harness answered; keys never leave this process. */
+export async function zoteroCredentials(pi: CredentialPi) {
+	const { answer, fields } = await askHarness(pi);
+	const merged: ZoteroSettings = { ...researchConfig(pi.getSettings()).zotero, ...fields };
 	const env: Record<string, string> = {};
 	if (merged.apiKey) env.ZOTERO_API_KEY = merged.apiKey;
 	if (merged.libraryType) env.ZOTERO_LIBRARY_TYPE = merged.libraryType;
 	if (merged.libraryId) env.ZOTERO_LIBRARY_ID = merged.libraryId;
 	if (merged.localApiKey) env.ZOTERO_LOCAL_API_KEY = merged.localApiKey;
 	if (merged.localServerId) env.ZOTERO_LOCAL_SERVER_ID = merged.localServerId;
-	return env;
+	return { env, harness: answer };
 }
