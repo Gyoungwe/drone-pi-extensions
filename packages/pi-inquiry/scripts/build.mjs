@@ -3,12 +3,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
-import { stageBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
 
 const require = createRequire(import.meta.url),
 	root = resolve(import.meta.dirname, ".."),
 	check = process.argv.includes("--check");
-if (!check) await stageBundledPluginApi(root);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex"),
 	inputs = {},
 	outputs = {};
@@ -18,20 +16,45 @@ async function output(name, bytes) {
 	await mkdir(join(root, "dist"), { recursive: true });
 	await writeFile(join(root, name), bytes);
 }
+// The read-only entry is what bot sessions load: it must not reach any write or process API.
+const WRITE_APIS = [
+	"writeFile",
+	"writeFileSync",
+	"rename",
+	"rm",
+	"rmSync",
+	"mkdir",
+	"mkdirSync",
+	"appendFile",
+	"link",
+	"unlink",
+	"unlinkSync",
+	"spawn",
+	"spawnSync",
+	"execFile",
+];
+function assertReadOnlyBundle(name, text) {
+	for (const match of text.matchAll(
+		/import\s*\{([^}]*)\}\s*from\s*"(?:node:)?(fs|fs\/promises|child_process)"/gu,
+	)) {
+		const imported = match[1].split(",").map((part) => part.trim().split(/\s+as\s+/u)[0]);
+		const forbidden = imported.filter((item) => WRITE_APIS.includes(item));
+		if (forbidden.length || match[2] === "child_process")
+			throw new Error(`${name} imports write/process APIs: ${forbidden.join(", ") || match[2]}`);
+	}
+	if (/(?:require\(|import\()\s*"(?:node:)?(?:fs|child_process)/u.test(text))
+		throw new Error(`${name} loads fs or child_process dynamically`);
+}
 for (const [entry, name] of [
-	["index", "host"],
-	["domain", "domain"],
-	["ledger-owner", "ledger-owner"],
-	["runtime", "runtime"],
-	["native-entry", "index"],
-	["wasm-storage", "wasm-storage"],
+	["index", "index"],
+	["index.readonly", "index.readonly"],
+	["lib", "lib"],
 ]) {
 	const result = await build({
 		absWorkingDir: root,
 		entryPoints: [`src/${entry}.ts`],
 		bundle: true,
 		minify: true,
-		external: ["@gyoungwe/plugin-api", "@gyoungwe/plugin-api/*"],
 		platform: "node",
 		format: "esm",
 		write: false,
@@ -49,6 +72,10 @@ for (const [entry, name] of [
 			},
 		],
 	});
+	const text = result.outputFiles[0].text;
+	if (/(?:from|import\s*\(|require\s*\()\s*"(?:@gyoungwe\/|@earendil-works\/|electron)/u.test(text))
+		throw new Error(`dist/${name}.mjs imports a package it must inline or never use`);
+	if (name === "index.readonly") assertReadOnlyBundle(`dist/${name}.mjs`, text);
 	for (const input of Object.keys(result.metafile.inputs).sort())
 		inputs[input] = hash(await readFile(resolve(root, input)));
 	await output(`dist/${name}.mjs`, result.outputFiles[0].contents);

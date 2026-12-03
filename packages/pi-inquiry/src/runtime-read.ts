@@ -1,24 +1,22 @@
-import type { PluginRuntimeRootDescription, PluginRuntimeScope } from "@gyoungwe/plugin-api/runtime";
-import type { InquiryHostEventBuffer } from "./runtime-host-events.js";
+import type { InquiryHostEventBuffer } from "./host-topics.js";
+import type { CallerScope, RootDescription } from "./ports.js";
 import type { createRuntimeOwners } from "./runtime-owners.js";
 import { readPromotionPlan } from "./runtime-promotion.js";
-import type { RerunExecutorPort } from "./runtime-rerun.js";
+import { RERUN_TOOL } from "./runtime-rerun.js";
 import type { ReadInput } from "./runtime-schema.js";
 
 interface RuntimeReadDeps
 	extends Pick<ReturnType<typeof createRuntimeOwners>, "lookup" | "inspect" | "owned"> {
-	caller(): Promise<PluginRuntimeScope>;
-	roots(): Promise<readonly PluginRuntimeRootDescription[]>;
-	workspace(scope: PluginRuntimeScope): Exclude<PluginRuntimeScope, { kind: "application" }>;
+	caller(): Promise<CallerScope>;
+	roots(): Promise<readonly RootDescription[]>;
+	workspace(scope: CallerScope): Exclude<CallerScope, { kind: "application" }>;
 	selected(
-		available: readonly PluginRuntimeRootDescription[],
+		available: readonly RootDescription[],
 		handle: string,
-		kind: PluginRuntimeRootDescription["kind"],
-	): PluginRuntimeRootDescription;
+		kind: RootDescription["kind"],
+	): RootDescription;
 	serialize<T>(workspaceId: string, execute: () => Promise<T>): Promise<T>;
-	rerunExecutor: RerunExecutorPort | undefined;
-	hostRerunCapability: boolean;
-	hostRerunUnavailable(): boolean;
+	rerunAvailable(): boolean;
 	hostEvents?: InquiryHostEventBuffer;
 }
 
@@ -28,9 +26,7 @@ export function createRuntimeRead({
 	workspace,
 	selected,
 	serialize,
-	rerunExecutor,
-	hostRerunCapability,
-	hostRerunUnavailable,
+	rerunAvailable,
 	hostEvents,
 	lookup,
 	inspect,
@@ -63,8 +59,9 @@ export function createRuntimeRead({
 					projectId: binding?.value.projectId ?? null,
 					canRestoreOriginal: binding !== null && binding.value.originalVersion !== null,
 					authority: "plugin-asserted-or-imported",
+					rerunTool: RERUN_TOOL,
 					unavailable: [
-						...(rerunExecutor || (hostRerunCapability && !hostRerunUnavailable()) ? [] : ["rerun-executor"]),
+						...(rerunAvailable() ? [] : ["rerun-executor"]),
 						...(promotionAvailable ? [] : ["workspace-promotion-file-port"]),
 					],
 					...(hostEvents ? { hostEvents: hostEvents.diagnostics(binding?.value.projectId) } : {}),

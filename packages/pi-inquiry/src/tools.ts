@@ -1,0 +1,209 @@
+import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { HANDLES } from "./native-root.js";
+import type { InquiryRuntime } from "./runtime.js";
+import type { ReadInput, WriteInput } from "./runtime-schema.js";
+
+/** Model-facing Inquiry tools. Host pipeline inputs (events, rerun completion) never appear here. */
+export const namespace = {
+	name: "pi-inquiry",
+	description: "Workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns",
+};
+type Run = (
+	context: ExtensionToolContext,
+	signal: AbortSignal | undefined,
+	execute: (signal: AbortSignal) => Promise<unknown>,
+) => Promise<unknown>;
+const text = { type: "string" } as const;
+const result = (value: unknown) => {
+	const details = { v: 1, ...(value as Record<string, unknown>) };
+	return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
+};
+const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+
+export function readTool(runtime: InquiryRuntime, run: Run): ToolDefinition {
+	return {
+		name: "inquiry_read",
+		label: "Inquiry · read",
+		description:
+			"Read this workspace's Inquiry ledger. status: binding and availability; snapshot, listDecisions, pendingReruns, cleanupDryRun; artifactProvenance (id); planPromotion (taskId, runId) before inquiry_promote_run; inspect: the SQLite file before binding. Records are asserted data, not execution proofs.",
+		parameters: {
+			type: "object",
+			properties: {
+				action: {
+					enum: [
+						"status",
+						"snapshot",
+						"listDecisions",
+						"pendingReruns",
+						"cleanupDryRun",
+						"artifactProvenance",
+						"planPromotion",
+						"inspect",
+					],
+				},
+				id: text,
+				taskId: text,
+				runId: text,
+			},
+			required: ["action"],
+		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
+		namespace,
+		exposure: "direct",
+		async execute(
+			_id,
+			params: { action: string; id?: string; taskId?: string; runId?: string },
+			signal,
+			_update,
+			context,
+		) {
+			const input = { action: params.action } as Record<string, unknown>;
+			if (params.action === "inspect") input.root = HANDLES.binary;
+			if (params.action === "artifactProvenance") input.id = required(params.id, "id");
+			if (params.action === "planPromotion")
+				Object.assign(input, {
+					taskId: required(params.taskId, "taskId"),
+					root: HANDLES.files,
+					...(params.runId ? { runId: params.runId } : {}),
+				});
+			return result(await run(context, signal, () => runtime.read(input as ReadInput)));
+		},
+	};
+}
+
+function required(value: string | undefined, name: string): string {
+	if (!value?.trim()) throw new Error(`${name} is required for this action`);
+	return value;
+}
+
+const capitalized = (value: string) => `${value[0]?.toUpperCase()}${value.slice(1)}`;
+const decisionActions: Record<string, WriteInput["action"]> = {
+	revoke: "revokeDecision",
+	confirm: "confirmDecision",
+	review: "reviewDecisionArtifacts",
+	associate: "associateDecisionArtifacts",
+};
+
+type WriteSpec = Omit<ToolDefinition, "execute" | "label" | "namespace" | "exposure"> & {
+	input(params: Record<string, unknown>): WriteInput;
+};
+const specs: WriteSpec[] = [
+	{
+		name: "inquiry_bind",
+		description:
+			"Bind this workspace's Inquiry ledger (<project>/.pi/pi-inquiry, or the pi-inquiry.dir setting) and take the single-writer lease. Existing SQLite data needs acknowledgeExistingData: true.",
+		parameters: {
+			type: "object",
+			properties: { acknowledgeExistingData: { type: "boolean" } },
+			required: ["acknowledgeExistingData"],
+		},
+		annotations: write,
+		input: (params) => ({
+			action: "bind",
+			root: HANDLES.binary,
+			metadataRoot: HANDLES.json,
+			acknowledgeExistingData: params.acknowledgeExistingData === true,
+		}),
+	},
+	{
+		name: "inquiry_record",
+		description:
+			"Record one ledger entry (artifact, finding, question, attempt or decision; schema in the pi-inquiry README). Asserted data, not host provenance.",
+		parameters: {
+			type: "object",
+			properties: {
+				kind: { enum: ["artifact", "finding", "question", "attempt", "decision"] },
+				record: { type: "object" },
+			},
+			required: ["kind", "record"],
+		},
+		annotations: write,
+		input: (params) =>
+			({
+				action: `record${capitalized(String(params.kind))}`,
+				record: params.record as Record<string, unknown>,
+			}) as WriteInput,
+	},
+	{
+		name: "inquiry_decision",
+		description:
+			"Change a recorded decision: revoke, confirm or review (each with a reason), or associate artifactIds.",
+		parameters: {
+			type: "object",
+			properties: {
+				action: { enum: ["revoke", "confirm", "review", "associate"] },
+				id: text,
+				reason: text,
+				artifactIds: { type: "array", items: text },
+			},
+			required: ["action", "id"],
+		},
+		annotations: write,
+		input: (params) => {
+			const action = decisionActions[String(params.action)];
+			if (!action) throw new Error("Unknown decision action");
+			const id = required(params.id as string | undefined, "id");
+			if (action === "associateDecisionArtifacts")
+				return { action, id, artifactIds: (params.artifactIds as string[] | undefined) ?? [] };
+			return { action, id, reason: required(params.reason as string | undefined, "reason") } as WriteInput;
+		},
+	},
+	{
+		name: "inquiry_rerun",
+		description:
+			"Rerun a reproducible artifact (submit, by artifact id) or collect a submitted rerun (collect, by rerun id). Needs the harness compute tool; plain Pi reports it unavailable.",
+		parameters: {
+			type: "object",
+			properties: { action: { enum: ["submit", "collect"] }, id: text },
+			required: ["action", "id"],
+		},
+		annotations: { ...write, openWorldHint: true },
+		input: (params) => ({
+			action: params.action === "collect" ? "collectRerun" : "rerunArtifact",
+			id: required(params.id as string | undefined, "id"),
+		}),
+	},
+	{
+		name: "inquiry_promote_run",
+		description:
+			"Move a finished task run's deliverables into results/ and update results/index.json, exactly as reviewed with inquiry_read planPromotion (pass its planSha256).",
+		parameters: {
+			type: "object",
+			properties: { taskId: text, runId: text, planSha256: text },
+			required: ["taskId", "planSha256"],
+		},
+		annotations: write,
+		input: (params) => ({
+			action: "promoteRun",
+			taskId: required(params.taskId as string | undefined, "taskId"),
+			root: HANDLES.files,
+			planSha256: required(params.planSha256 as string | undefined, "planSha256"),
+			...(params.runId ? { runId: String(params.runId) } : {}),
+		}),
+	},
+	{
+		name: "inquiry_recover",
+		description:
+			"Recover the ledger file: reconcile an interrupted write by SHA, or restoreOriginal to put back the bytes found at binding time.",
+		parameters: {
+			type: "object",
+			properties: { action: { enum: ["reconcile", "restoreOriginal"] } },
+			required: ["action"],
+		},
+		annotations: { ...write, destructiveHint: true },
+		input: (params) => ({ action: params.action === "restoreOriginal" ? "restoreOriginal" : "reconcile" }),
+	},
+];
+
+export function writeTools(runtime: InquiryRuntime, run: Run): ToolDefinition[] {
+	return specs.map(({ input, ...spec }) => ({
+		...spec,
+		label: `Inquiry · ${spec.name.slice("inquiry_".length).replaceAll("_", " ")}`,
+		namespace,
+		exposure: "direct",
+		async execute(_id, params: Record<string, unknown>, signal, _update, context) {
+			const request = input(params);
+			return result(await run(context, signal, (callSignal) => runtime.write(request, callSignal)));
+		},
+	}));
+}

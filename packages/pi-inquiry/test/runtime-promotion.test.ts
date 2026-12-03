@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import type { PluginRuntimeCapabilities } from "@gyoungwe/plugin-api/runtime";
 import { Check } from "typebox/value";
 import { expect, vi } from "vitest";
+import { InquiryHostEventBuffer } from "../src/host-topics.js";
 import type { InquiryWasmEngine } from "../src/ledger-owner.js";
 import type { ArtifactRecord } from "../src/models.js";
+import type { RuntimePorts } from "../src/ports.js";
 import { createInquiryRuntimeWithEngine } from "../src/runtime.js";
-import type { ReadInput } from "../src/runtime-schema.js";
+import type { ReadInput, WriteInput } from "../src/runtime-schema.js";
 import { readSchema, writeSchema } from "../src/runtime-schema.js";
 import type { WorkspaceEntry } from "../src/workspace.js";
-import { it, projectId, workspaceId } from "./helpers/ledger-owner-fixture.js";
+import { hostBus } from "./helpers/host-bus.js";
+import { it, projectId, question } from "./helpers/ledger-owner-fixture.js";
 import { createPromotionFiles } from "./helpers/promotion-files.js";
 
 const date = "2026-10-28T00:00:00.000Z";
@@ -18,8 +20,7 @@ type StartOptions = Parameters<typeof createPromotionFiles>[0];
 
 async function startRuntime(
 	engine: InquiryWasmEngine,
-	base: PluginRuntimeCapabilities,
-	workspaceDirectory: string,
+	base: RuntimePorts,
 	signal: AbortSignal,
 	files: Files,
 ) {
@@ -34,22 +35,23 @@ async function startRuntime(
 			return base.call(name, input, callSignal);
 		}),
 	};
-	const changed = vi.fn();
-	const context = {
-		scope: { kind: "session" as const, workspaceId, workspaceDirectory, sessionId: "fixture-sdk" },
-		capabilities,
-		signal,
-	};
-	const runtime = await createInquiryRuntimeWithEngine(
-		{ applicationId: "app", signal, resources: [], capabilities, events: { changed } },
-		engine,
-	);
+	const bus = hostBus(),
+		hostEvents = new InquiryHostEventBuffer();
+	hostEvents.subscribe(bus);
+	const runtime = await createInquiryRuntimeWithEngine({ signal, capabilities, hostEvents }, engine);
 	return {
-		read: (input: ReadInput) => runtime.operations["inquiry.read"].execute(input, context),
-		write: (input: unknown) => runtime.operations["inquiry.write"].execute(input, context),
+		read: (input: ReadInput) => runtime.read(input),
+		write: (input: unknown) => runtime.write(input as WriteInput, signal),
+		/** Harness task-terminal events reach the ledger with the next write. */
+		taskTerminal: async (event: Record<string, unknown>) => {
+			bus.emit("pi-inquiry:host.task-terminal", { v: 1, event: { ...event, projectId } });
+			await runtime.write(
+				{ action: "recordQuestion", record: question(`flush-${String(event.id)}`) },
+				signal,
+			);
+		},
 		dispose: runtime.dispose,
 		capabilities,
-		changed,
 		files,
 	};
 }
@@ -61,13 +63,7 @@ const test = it.extend<{ start: (options?: StartOptions) => Promise<Runtime> }>(
 		try {
 			await use(async (options) => {
 				const files = await createPromotionFiles(options);
-				const runtime = await startRuntime(
-					ledger.engine,
-					ledger.ports,
-					ledger.directory,
-					ledger.controller.signal,
-					files,
-				);
+				const runtime = await startRuntime(ledger.engine, ledger.ports, ledger.controller.signal, files);
 				runtimes.push(runtime);
 				return runtime;
 			});
@@ -89,17 +85,14 @@ async function addRun(
 ) {
 	const path = `runs/${taskId}/${runId}/output.tsv`;
 	await runtime.files.seed(path, contents);
-	await runtime.write({
-		action: "recordTaskTerminal",
-		event: {
-			id: `event-${runId}`,
-			taskId,
-			runId,
-			status: "succeeded",
-			startedAt: date,
-			at: date,
-			artifacts: [{ id: artifactId, path, bytes: Buffer.byteLength(contents), sha256: digest(contents) }],
-		},
+	await runtime.taskTerminal({
+		id: `event-${runId}`,
+		taskId,
+		runId,
+		status: "succeeded",
+		startedAt: date,
+		at: date,
+		artifacts: [{ id: artifactId, path, bytes: Buffer.byteLength(contents), sha256: digest(contents) }],
 	});
 }
 
@@ -136,12 +129,10 @@ test("promotes terminal runs with relative plans and merges the results index", 
 		},
 	]);
 	expect(firstPlan.root).toBe(runtime.files.root?.handle);
-	runtime.changed.mockClear();
 	const first = (await promote(runtime, "task-a", "run-a", firstPlan.planSha256)) as {
 		value: { indexSha256: string; planSha256: string; indexPath: string };
 	};
 	expect(first.value).toMatchObject({ planSha256: firstPlan.planSha256, indexPath: "results/index.json" });
-	expect(runtime.changed).toHaveBeenCalledOnce();
 	const firstSha = first.value.indexSha256;
 	const firstIndex = await runtime.files.read("results/index.json");
 	expect(firstSha).toBe(digest(firstIndex));
@@ -151,29 +142,24 @@ test("promotes terminal runs with relative plans and merges the results index", 
 
 	await addRun(runtime, "task-b", "run-b", "second\n");
 	const secondPlan = await plan(runtime, "task-b", "run-b");
-	runtime.changed.mockClear();
 	await promote(runtime, "task-b", "run-b", secondPlan.planSha256);
 	const merged = JSON.parse(await runtime.files.read("results/index.json")) as WorkspaceEntry[];
 	expect(merged.map((entry) => entry.artifactId)).toEqual(["artifact-run-a", "artifact-run-b"]);
 	expect(runtime.files.expectedHashes).toEqual([null, firstSha]);
-	expect(runtime.changed).toHaveBeenCalledOnce();
 });
 
 test("defaults an omitted run id to its task id", async ({ start }) => {
 	const runtime = await start();
 	await runtime.files.seed("runs/task/task/output.tsv", "data\n");
-	await runtime.write({
-		action: "recordTaskTerminal",
-		event: {
-			id: "event-task",
-			taskId: "task",
-			status: "succeeded",
-			startedAt: date,
-			at: date,
-			artifacts: [
-				{ id: "artifact-task", path: "runs/task/task/output.tsv", bytes: 5, sha256: digest("data\n") },
-			],
-		},
+	await runtime.taskTerminal({
+		id: "event-task",
+		taskId: "task",
+		status: "succeeded",
+		startedAt: date,
+		at: date,
+		artifacts: [
+			{ id: "artifact-task", path: "runs/task/task/output.tsv", bytes: 5, sha256: digest("data\n") },
+		],
 	});
 	const reviewed = (await runtime.read({ action: "planPromotion", taskId: "task" })) as {
 		plan: { runId: string };
@@ -234,9 +220,13 @@ test("rejects a terminal run recorded for another task before files writes", asy
 
 test("rejects a changed plan before any files write", async ({ start }) => {
 	const runtime = await start();
-	await runtime.write({
-		action: "recordTaskTerminal",
-		event: { id: "event-r", taskId: "t", runId: "r", status: "succeeded", startedAt: date, at: date },
+	await runtime.taskTerminal({
+		id: "event-r",
+		taskId: "t",
+		runId: "r",
+		status: "succeeded",
+		startedAt: date,
+		at: date,
 	});
 	const reviewed = await plan(runtime, "t", "r");
 	const record: ArtifactRecord = {
@@ -265,16 +255,13 @@ test("rejects a changed plan before any files write", async ({ start }) => {
 
 test("promotes a terminal run with no valid artifacts by ensuring results/", async ({ start }) => {
 	const runtime = await start();
-	await runtime.write({
-		action: "recordTaskTerminal",
-		event: {
-			id: "event-empty",
-			taskId: "empty-task",
-			runId: "empty-run",
-			status: "succeeded",
-			startedAt: date,
-			at: date,
-		},
+	await runtime.taskTerminal({
+		id: "event-empty",
+		taskId: "empty-task",
+		runId: "empty-run",
+		status: "succeeded",
+		startedAt: date,
+		at: date,
 	});
 	const reviewed = await plan(runtime, "empty-task", "empty-run");
 	expect(reviewed.plan.moves).toEqual([]);

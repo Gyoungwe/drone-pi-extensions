@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { PluginStateReadResult } from "@gyoungwe/plugin-api/runtime";
+import type { StateReadResult } from "./runtime-ports.js";
 
 export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -26,7 +26,7 @@ export const filePath = async (root: string, path: string) => {
 	}
 	return selected;
 };
-export const read = async (root: string, path: string): Promise<PluginStateReadResult> => {
+export const read = async (root: string, path: string): Promise<StateReadResult> => {
 	const selected = await filePath(root, path);
 	let bytes: Buffer;
 	try {

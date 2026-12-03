@@ -7,7 +7,7 @@ import {
 	reproducibilityStatus,
 	validateArtifactLineage,
 	validateArtifactRecord,
-} from "../src/index.js";
+} from "../src/lib.js";
 import { artifact } from "./helpers/inquiry-fixtures.js";
 
 describe("inquiry ledger records", () => {

@@ -1,13 +1,9 @@
 import { type Static, Type } from "typebox";
-import { assertedEventWriteSchema } from "./event-schema.js";
 
 const name = Type.String({ minLength: 1, maxLength: 128 });
 const promotionText = Type.String({ minLength: 1 });
-export const readMetadata = {
-	drone: { capabilities: ["research", "provenance"], readOnly: true },
-};
-export const writeMetadata = { drone: { capabilities: ["research", "provenance"] } };
 const object = Type.Record(Type.String(), Type.Unknown());
+/** Internal runtime inputs; the model-facing tool parameters live in tools.ts. */
 export const readSchema = Type.Union([
 	Type.Object({ action: Type.Literal("status") }, { additionalProperties: false }),
 	Type.Object({ action: Type.Literal("inspect"), root: name }, { additionalProperties: false }),
@@ -40,8 +36,6 @@ export const readSchema = Type.Union([
 	),
 ]);
 export const writeSchema = Type.Union([
-	assertedEventWriteSchema,
-	Type.Object({ action: Type.Literal("drainHostEvents") }, { additionalProperties: false }),
 	Type.Object(
 		{
 			action: Type.Literal("promoteRun"),
@@ -98,24 +92,6 @@ export const writeSchema = Type.Union([
 		{
 			action: Type.Union([Type.Literal("rerunArtifact"), Type.Literal("collectRerun")]),
 			id: Type.String({ minLength: 1 }),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("markRerunRunning"),
-			id: Type.String({ minLength: 1 }),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("completeRerun"),
-			id: Type.String({ minLength: 1 }),
-			outcome: Type.Union([
-				Type.Object({ error: Type.String() }, { additionalProperties: false }),
-				Type.Object({ artifact: object }, { additionalProperties: false }),
-			]),
 		},
 		{ additionalProperties: false },
 	),

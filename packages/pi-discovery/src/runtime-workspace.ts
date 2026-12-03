@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
-import type {
-	PluginRuntimeCapabilities,
-	PluginRuntimeRootDescription,
-	PluginRuntimeScope,
-	PluginStateReadResult,
-} from "@gyoungwe/plugin-api/runtime";
 import type { DiscoveryLedgerInput } from "./domain/index.js";
 import { JOURNALS, type JournalName } from "./native-records.js";
+import type { CallerScope, RootDescription, RuntimePorts, StateReadResult } from "./runtime-ports.js";
 import {
 	type BoundRoot,
 	binding,
@@ -19,16 +14,16 @@ import {
 import type { DiscoveryService } from "./service.js";
 
 const bindingPath = "workspace-binding.json";
-type Caller = () => Promise<PluginRuntimeScope>;
-type Read = (root: string, path: string) => Promise<PluginStateReadResult>;
+type Caller = () => Promise<CallerScope>;
+type Read = (root: string, path: string) => Promise<StateReadResult>;
 export type WorkspaceAccess = ReturnType<typeof createWorkspaceAccess>;
 export type WorkspaceContext = RuntimeState & WorkspaceAccess & { owner: WorkspaceOwnerLookup };
 export type WorkspaceOperations = ReturnType<typeof createWorkspaceOperations>;
 
-export function createWorkspaceAccess(capabilities: PluginRuntimeCapabilities) {
-	const caller = () => capabilities.call("caller.scope", null) as Promise<PluginRuntimeScope>;
+export function createWorkspaceAccess(capabilities: RuntimePorts) {
+	const caller = () => capabilities.call("caller.scope", null) as Promise<CallerScope>;
 	const read = (root: string, path: string) =>
-		capabilities.call("state.readJson", { root, path }) as Promise<PluginStateReadResult>;
+		capabilities.call("state.readJson", { root, path }) as Promise<StateReadResult>;
 	const roots = () => describeRoots(capabilities, read);
 	const workspace = () => currentWorkspace(caller);
 	const journalRecords = (root: string, journal: JournalName) => readJournal(read, root, journal);
@@ -48,11 +43,8 @@ export function createWorkspaceOperations(context: WorkspaceContext) {
 	return { overview, bind, list, createPlan, recordInquiry };
 }
 
-async function describeRoots(capabilities: PluginRuntimeCapabilities, read: Read): Promise<BoundRoot[]> {
-	const granted = (await capabilities.call(
-		"roots.describe",
-		null,
-	)) as readonly PluginRuntimeRootDescription[];
+async function describeRoots(capabilities: RuntimePorts, read: Read): Promise<BoundRoot[]> {
+	const granted = (await capabilities.call("roots.describe", null)) as readonly RootDescription[];
 	return Promise.all(
 		granted
 			.filter((item) => item.kind === "state")
@@ -98,8 +90,9 @@ async function findWorkspaceRoot(roots: WorkspaceAccess["roots"], scope: Workspa
 	return selected[0];
 }
 
-async function readOverview(
-	{ caller, roots, owners, journalRecords, capabilities }: WorkspaceContext,
+/** Read-only: also served by the read-only entry, which has no runtime owner. */
+export async function readOverview(
+	{ caller, roots, journalRecords }: WorkspaceAccess,
 	preferredRoot?: string,
 ) {
 	const scope = await caller();
@@ -125,17 +118,9 @@ async function readOverview(
 		readOnly: true,
 		status: journals.some((item) => item.count > 0) ? "configured" : "unconfigured",
 		readiness:
-			scope.kind === "application"
-				? "select-session"
-				: selected?.binding
-					? owners.has(scope.workspaceId)
-						? "ready"
-						: "needs-ownership"
-					: "needs-binding",
+			scope.kind === "application" ? "select-session" : selected?.binding ? "bound" : "needs-binding",
 		roots: available,
 		journals,
-		execution: "unavailable",
-		inquiry: await capabilities.call("provider.inspect", { alias: "inquiry" }),
 	};
 }
 
@@ -147,7 +132,6 @@ async function bindWorkspace(
 		read,
 		journalRecords,
 		owner,
-		events,
 		overview,
 	}: WorkspaceContext & { overview: (preferredRoot?: string) => ReturnType<typeof readOverview> },
 	input: { root: string; acknowledgeExistingData: boolean },
@@ -192,12 +176,11 @@ async function bindWorkspace(
 	if (verified.kind !== "value" || binding(verified.value).workspaceId !== scope.workspaceId)
 		throw new Error("Discovery workspace binding did not read back");
 	await owner(scope, { ...selected, binding: binding(verified.value) });
-	events.changed();
 	return overview();
 }
 
-async function listRecords(
-	{ workspace, roots, findRoot, journalRecords }: WorkspaceContext,
+export async function listRecords(
+	{ workspace, roots, findRoot, journalRecords }: WorkspaceAccess,
 	input: { journal: JournalName; query?: string; root?: string },
 ) {
 	const scope = await workspace();

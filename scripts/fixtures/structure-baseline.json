@@ -29,7 +29,6 @@
 	"file-lines\tpackages/pi-research/test/core/research-loop.test.mjs": 811,
 	"file-lines\tpackages/pi-research/test/core/source-archive-open-access.test.mjs": 664,
 	"module-let\tpackages/pi-core/test/task-runtime/task-runtime.test.mjs": 1,
-	"module-let\tpackages/pi-discovery/scripts/sdk-session-probe.mjs": 1,
 	"module-let\tpackages/pi-inquiry/test/event-projection.test.ts": 1,
 	"module-let\tpackages/pi-inquiry/test/wasm-storage.test.ts": 1,
 	"module-let\tpackages/pi-knowledge/test/category.integration.test.ts": 1,

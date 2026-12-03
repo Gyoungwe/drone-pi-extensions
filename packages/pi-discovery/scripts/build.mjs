@@ -3,17 +3,46 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
-import { stageBundledPluginApi } from "../../../scripts/bundled-plugin-api.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
-await stageBundledPluginApi(packageRoot);
 const distRoot = join(packageRoot, "dist");
 const check = process.argv.includes("--check");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const inputs = {};
 const outputs = {};
 
-for (const entry of ["host", "index", "runtime"]) {
+// The read-only entry is what bot sessions load: it must not reach any write or process API.
+const WRITE_APIS = [
+	"writeFile",
+	"writeFileSync",
+	"rename",
+	"rm",
+	"rmSync",
+	"mkdir",
+	"mkdirSync",
+	"appendFile",
+	"link",
+	"unlink",
+	"unlinkSync",
+	"spawn",
+	"spawnSync",
+	"execFile",
+];
+function assertReadOnlyBundle(text) {
+	for (const match of text.matchAll(
+		/import\s*\{([^}]*)\}\s*from\s*"(?:node:)?(fs|fs\/promises|child_process)"/gu,
+	)) {
+		const imported = match[1].split(",").map((part) => part.trim().split(/\s+as\s+/u)[0]);
+		const forbidden = imported.filter((item) => WRITE_APIS.includes(item));
+		if (forbidden.length || match[2] === "child_process")
+			throw new Error(
+				`pi-discovery index.readonly imports write/process APIs: ${forbidden.join(", ") || match[2]}`,
+			);
+	}
+	if (/(?:require\(|import\()\s*"(?:node:)?(?:fs|child_process)/u.test(text))
+		throw new Error("pi-discovery index.readonly loads fs or child_process dynamically");
+}
+for (const entry of ["index", "index.readonly", "lib"]) {
 	const outputPath = join(distRoot, `${entry}.mjs`);
 	const result = await build({
 		absWorkingDir: packageRoot,
@@ -32,11 +61,12 @@ for (const entry of ["host", "index", "runtime"]) {
 		inputs[input] = sha256(await readFile(resolve(packageRoot, input)));
 	outputs[`dist/${entry}.mjs`] = sha256(output);
 	if (
-		/(?:from|import\s*\(|require\s*\()\s*["'](?:electron|@drone\/backend|@drone\/desktop|@earendil-works\/pi-)/u.test(
+		/(?:from|import\s*\(|require\s*\()\s*["'](?:electron|@drone\/backend|@drone\/desktop|@earendil-works\/pi-|@gyoungwe\/)/u.test(
 			output,
 		)
 	)
 		throw new Error(`pi-discovery ${entry} artifact contains a forbidden runtime dependency`);
+	if (entry === "index.readonly") assertReadOnlyBundle(output);
 	if (check) {
 		if ((await readFile(outputPath, "utf8")) !== output)
 			throw new Error(`pi-discovery ${entry} artifact is stale; run npm run build`);

@@ -3,7 +3,7 @@ import { lstat, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { readBinaryStateFile, writeBinaryStateFile } from "@gyoungwe/node-runtime/binary-state";
 import type { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
-import type { PluginRuntimeCapabilities, PluginStateReadResult } from "@gyoungwe/plugin-api/runtime";
+import type { RuntimePorts, StateReadResult } from "../../src/ports.js";
 
 export const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
@@ -27,7 +27,7 @@ type StateRequest = {
 	value: unknown;
 };
 
-export async function readJson(json: string, path: string): Promise<PluginStateReadResult> {
+export async function readJson(json: string, path: string): Promise<StateReadResult> {
 	try {
 		const text = await readFile(join(json, path), "utf8");
 		return { kind: "value", value: JSON.parse(text), version: hash(text) };
@@ -108,7 +108,7 @@ async function writeJson(fixture: LedgerOwnerPortState, request: StateRequest) {
 	return readJson(fixture.json, request.path);
 }
 
-export function createLedgerOwnerPorts(fixture: LedgerOwnerPortState): PluginRuntimeCapabilities {
+export function createLedgerOwnerPorts(fixture: LedgerOwnerPortState): RuntimePorts {
 	const access = createAccess(fixture);
 	return {
 		async call(name, input, signal) {

@@ -1,0 +1,23 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+Breaking: the package is now a pure Pi extension (T737).
+
+- Removed the plugin manifest, the managed Desktop runtime (`dist/runtime.mjs`), the UI, the
+  `./host`, `./runtime`, `./domain`, `./native` and source subpath exports, the P5 fact owner and the
+  Plugin API dependency. The library is the `"."` export (`dist/lib.mjs`, types `src/lib.ts`,
+  which no longer reference the unpublished `@gyoungwe/node-runtime`).
+- Two entries: `dist/index.readonly.mjs` (`inquiry_read`) and `dist/index.mjs` (write tools).
+- `inquiry_write` is split into `inquiry_bind`, `inquiry_record`, `inquiry_decision`,
+  `inquiry_rerun`, `inquiry_promote_run` and `inquiry_recover`; host pipeline actions are no longer
+  model-facing. `inquiry_read` takes flat parameters instead of `{ request }`.
+- Host events arrive on `pi-inquiry:host.*` topics and are projected with the next ledger write;
+  projections are recorded as `pi-inquiry.fact` session entries.
+- Reruns run through the harness `compute_rerun` tool via `ctx.executeTool()`; without it the
+  error says so.
+- Other extensions record through the `pi-inquiry:record` request topic.
+- Ledger directory: `<project>/.pi/pi-inquiry` (or `pi-inquiry.dir` / `PI_INQUIRY_DIR`); a 0.x
+  `runs/.drone-inquiry` is read in place and moved on the first write. Writes need a trusted project.
+- Run promotion now works in plain Pi through a workspace file port with per-move approval.
+- Tool `details` carry `v: 1`; tools declare `annotations`, `namespace` and `exposure: "direct"`.

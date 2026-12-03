@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -42,6 +42,18 @@ const probes = [
 		arguments: { manifest: { version: 1, entries: [manifestEntry] } },
 		expect: /"v": 1, "valid": true/,
 	},
+	{
+		pkg: "pi-inquiry",
+		name: "inquiry_read",
+		arguments: { action: "status" },
+		expect: /"v":1,"state":"needs-binding"/,
+	},
+	{
+		pkg: "pi-discovery",
+		name: "discovery_status",
+		arguments: {},
+		expect: /"v":1,"scope":\{"kind":"session"/,
+	},
 ];
 
 /** Names of every read-only tool the unpacked packages register, via Pi's resource loader. */
@@ -55,6 +67,45 @@ async function readOnlyToolNames(work, packages) {
 			if (definition.annotations?.readOnlyHint === true) names.push(definition.name);
 	}
 	return names;
+}
+
+/**
+ * Bot sessions select only `dist/index.readonly.mjs` through the settings package filter (conventions
+ * section 5). For each read/write package: its read tool still answers, its write tool is not found.
+ */
+const readOnlySessions = [
+	{ pkg: "pi-inquiry", read: "inquiry_read", args: { action: "status" }, write: "inquiry_bind" },
+	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
+];
+async function readOnlySessionRun({ env, project, probe }) {
+	const file = join(env.PI_CODING_AGENT_DIR, "settings.json");
+	const settings = JSON.parse(await readFile(file, "utf8"));
+	const filtered = readOnlySessions.map(({ pkg }) => pkg);
+	settings.packages = settings.packages.map((entry) => {
+		const source = typeof entry === "string" ? entry : entry.source;
+		return filtered.some((pkg) => source.endsWith(pkg))
+			? { source, extensions: ["dist/index.readonly.mjs"] }
+			: entry;
+	});
+	await writeFile(file, JSON.stringify(settings, null, 2));
+	const calls = readOnlySessions.flatMap(({ read, args, write }) => [
+		{ name: read, arguments: args },
+		{ name: write, arguments: { acknowledgeExistingData: false } },
+	]);
+	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
+	const result = await run(pi, args, {
+		cwd: project,
+		env: { ...env, PI_CLI_PROBE_CALLS: JSON.stringify(calls) },
+	});
+	for (const { read, write } of readOnlySessions) {
+		const lines = result.stdout.split("\n");
+		assert.match(
+			lines.find((item) => item.startsWith(`PROBE ${read} `)) ?? "",
+			/ error=false /,
+			result.stdout,
+		);
+		assert.match(lines.find((item) => item.startsWith(`PROBE ${write} `)) ?? "", /not found/u, result.stdout);
+	}
 }
 
 const work = await mkdtemp(join(tmpdir(), "pi-cli-extensions-"));
@@ -103,6 +154,7 @@ try {
 		assert.doesNotMatch(line, /not found/u, `${name} is unreachable in plain Pi: ${line}`);
 	}
 	assert.doesNotMatch(result.stderr, /conflicts with/u, result.stderr);
+	await readOnlySessionRun({ env, project, probe });
 	const version = (await run(pi, ["--version"], { env })).stdout.trim();
 	console.log(
 		JSON.stringify({ pi: version, command: ["pi", ...args], tools: calls.map((call) => call.name) }),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { discoveryHostLoader } from "../dist/host.mjs";
+import { discoveryHostLoader } from "./host-adapter.mjs";
 import { memoryServices } from "./memory-services.mjs";
 
 test("uses host-provided journals and omits persistence-only timestamps", async () => {

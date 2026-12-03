@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { ArtifactRecord } from "../../src/index.js";
+import type { ArtifactRecord } from "../../src/lib.js";
 
 // Legacy SQLite fixtures spawn a child Node process on Windows. Native process
 // startup and file I/O can exceed Vitest's 5 s default on hosted runners even

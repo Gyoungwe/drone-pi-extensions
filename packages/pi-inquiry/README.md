@@ -1,41 +1,103 @@
-# `@gyoungwe/pi-inquiry`
+# @gyoungwe/pi-inquiry
 
-Canonical Inquiry ledger, host-event runtime, and optional Drone Desktop UI plugin (`0.1.1`).
+The workspace Inquiry ledger for Pi: questions, attempts, artifacts, findings, decisions and
+artifact reruns in one SQLite file (sql.js/WASM), with byte-level CAS, readback and an original
+backup.
 
-## Distribution
+**1.0.0 is an unpublished major candidate** (latest release 0.1.0). It turns the package into a
+pure Pi extension: no plugin manifest, Desktop runtime, UI or Plugin API dependency. See
+[CHANGELOG](CHANGELOG.md).
 
-- Distributed at version `0.1.0` via **GitHub Release** only (not published to npm and not listed in Drone's default locked plugins).
-- `0.1.1` is an unpublished candidate rebuilt against `@gyoungwe/plugin-api` 3.0.0 (按 plugin-api 3.0.0 重新构建，无功能变化); there are no functional changes.
-- Packaged metadata and runtime declarations are defined in `package.json`, `plugin.manifest.json`, and `ui/plugin.json`.
+## Install and configure in plain Pi
 
-## Deliverables
+```sh
+pi install npm:@gyoungwe/pi-inquiry
+```
 
-- **Official Pi extension** (`./dist/index.mjs`): exposes `inquiry_read` and `inquiry_write` tools wrapping scoped operations in `{ "request": { "action": "status" } }`.
-- **Optional Drone Desktop UI** (`./ui/plugin.json`): contributes the `inquiry` panel (`panel.tab`) and `inquiry-artifact-status` (`panel.artifact.contribution`).
-- **Managed runtime provider** (`./dist/runtime.mjs`): provides `inquiry.runtime@1` (`inquiry.read`, `inquiry.write`) backed by the same canonical Inquiry SQL/WASM ledger owner, preserving SQLite file format, project identity, and original bytes.
+| Setting (`pi-inquiry.*`) | Environment | Default |
+|---|---|---|
+| `dir`: ledger directory (must exist) | `PI_INQUIRY_DIR` | `<project>/.pi/pi-inquiry` |
 
-## Host Event Bridge, Rerun, and Workspace Promotion
+Writes go to project data, so they need a trusted project (`ctx.isProjectTrusted()`) and an
+interactive UI: every reservation, metadata write and SQLite replacement is confirmed with
+`ctx.ui.confirm`. The ledger is never created by a read.
 
-- **Host event bridge**: declares and wires all four host event topics (`inquiry.compute`, `inquiry.decision`, `inquiry.local-execution`, `inquiry.task-terminal`) through passive bounded buffering plus explicit `drainHostEvents` projection inside a single SQLite CAS transaction.
-- **Two-phase `inquiry.rerun` capability**: declared via `drone.inquiryRerun: "request"`, enabled by default in the managed Desktop runtime, and explicitly disabled in standalone Pi CLI (`src/native-runtime.ts`).
-- **Workspace promotion**: declares `workspace-write` in `plugin.manifest.json` and requires the user to grant a writable working directory; the host approves each file move and each write to `results/index.json` individually. Without that grant, status reports `workspace-promotion-file-port` as unavailable.
+**Migration from 0.x.** 0.x kept the ledger in `<project>/runs/.drone-inquiry`. 1.0 reads that
+directory in place until the first write tool call, which asks once and then moves it to
+`.pi/pi-inquiry` with a single rename (no copy) and points the binding's `binaryPath` at the new
+directory. The ledger file, its `.bak` original and the binding move unchanged.
 
-## Storage, Isolation, and Write Safety
+## Entries
 
-- Desktop manifest grants separate JSON metadata and binary state directories; select the same original ledger directory for both grants, then bind existing data to the active workspace.
-- Native Pi defaults to `<canonical workspace>/runs/.drone-inquiry` and does not silently adopt a different Desktop directory; a trusted Node adapter may configure an existing directory via `nativeInquiryExtension` options. Every native write displays the workspace, SDK session, and affected bytes/metadata through the real SDK confirmation UI (no UI means no native write).
-- Writes enforce caller authorization, a cross-process writer lease, raw-byte CAS, readback, and immutable SHA-named original backups. Active WAL/SHM/journal files, external modifications, and databases over the 4 MiB boundary are refused. Cleanup failures retain the lease for explicit reconciliation.
-- Desktop JSON uses the host's `JsonStore`; native Pi persists bounded JSON metadata atomically via the Node binary/CAS helper with strict corruption checks and readback.
+| Entry | What it is |
+|---|---|
+| `dist/index.readonly.mjs` | Read-only entry: `inquiry_read`. Imports no write or process API (checked by `build:check`). A Drone bot session selects it with `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.mjs` | Full entry: the six write tools, the harness topics and the `pi-inquiry:record` responder. |
+| `dist/lib.mjs` (package `"."`, types `src/lib.ts`) | Library: `InquiryService`, storages, lineage, provenance, workspace layout, event projector and record types. Registers nothing. |
 
-## Boundaries and Verification Status
+Pi loads both entries by default; they register different tools and share no memory (the ledger
+on disk is the shared state).
 
-- Explicit `record*` writes (`recordComputeEvent`, `recordTaskTerminal`, `recordLocalExecution`) run the event projector inside the same SQLite CAS transaction on validated ordinary JSON, but remain `plugin-asserted-or-imported` records rather than independent host provenance proofs; supplying a session ID, hash, or provenance grants no execution or storage authority.
-- Formal packaged DMG GUI acceptance remains `NOT_RUN`.
+## Tools
 
-## Development and Verification
+All tools are `exposure: "direct"` (plain Pi keeps `tool_search` off) in namespace `pi-inquiry`.
 
-After [workspace setup](../../README.md#开发门槛):
+| Tool | Annotations | Purpose |
+|---|---|---|
+| `inquiry_read` | read-only | `status`, `snapshot`, `listDecisions`, `pendingReruns`, `cleanupDryRun`, `artifactProvenance` (`id`), `planPromotion` (`taskId`, `runId`), `inspect` |
+| `inquiry_bind` | write | bind the ledger directory and take the writer lease |
+| `inquiry_record` | write | `kind` artifact/finding/question/attempt/decision + `record` (projectId defaults to the ledger's) |
+| `inquiry_decision` | write | revoke/confirm/review (with `reason`) or associate `artifactIds` |
+| `inquiry_rerun` | write, open-world | `submit` an artifact rerun or `collect` a submitted one |
+| `inquiry_promote_run` | write | move a reviewed run into `results/` and merge `results/index.json` |
+| `inquiry_recover` | write, destructive | `reconcile` an interrupted write by SHA, or `restoreOriginal` |
 
-- `npm run check`: runs `typecheck`, `build:check`, `build`, `test`, and clean-install `smoke` with the bundled `@gyoungwe/plugin-api`.
-- `npm run check:domain`: runs `typecheck`, `build:check`, and `test` across canonical Node/WASM SQL, original-byte persistence, host events, rerun, promotion, and runtime provider flows.
-- `npm run build` / `npm run build:check`: generates `dist/` (untracked in Git, including the `sql.js` loader, WASM, and license) and verifies input/output hashes recorded in `build-manifest.json`.
+0.x had one `inquiry_write` tool with 15 actions (about 4.1k tokens). The host pipeline actions
+(`drainHostEvents`, `recordComputeEvent`, `recordTaskTerminal`, `recordLocalExecution`,
+`markRerunRunning`, `completeRerun`) are gone from the model's view: events arrive on topics
+and reruns complete through `collect`.
+
+## Contract for Drone and other consumers
+
+**Tool results.** `details` is `{ v: 1, ...result }` and the text content is the same JSON.
+Write results are `{ v, value, authority: "plugin-asserted-or-imported" }`; `inquiry_bind` returns
+`{ v, bound, projectId, existingData? }`; `inquiry_read status` returns `{ v, state:
+"needs-binding" | "bound" | "needs-recovery", projectId, unavailable: ["rerun-executor"?],
+rerunTool: "compute_rerun", hostEvents?, ... }`.
+
+**Events (`pi.events`).** The full entry subscribes on every `session_start` (so `/reload`
+re-subscribes). In plain Pi nobody publishes the host topics and the ledger holds only what tools
+wrote.
+
+| Topic | Payload v1 | Behaviour |
+|---|---|---|
+| `pi-inquiry:host.compute` | `{ v: 1, event }`, `event` as 0.x `inquiry.compute` (`id`, `jobId`, `type`, `at`, `projectId`, `artifacts?`, …) | Buffered in memory (256 events / 1 MiB); projected into the ledger inside the next approved `inquiry_record`/`inquiry_decision` transaction. |
+| `pi-inquiry:host.task-terminal` | `{ v: 1, event }` (`id`, `taskId`, `runId?`, `status`, `manifest?`, `projectId`) | Same. A terminal task run is what `planPromotion` promotes. |
+| `pi-inquiry:host.local-execution` | `{ v: 1, event }` (`id`, `toolName`, `codeFingerprint`, `parameters`, `runProvenance`, `outcome`, `projectId`) | Same. |
+| `pi-inquiry:host.decision` | `{ v: 1, event }` (`id`, `kind`, `summary`, `basis?`, `affectedArtifactIds?`, `projectId`) | Same. |
+| `pi-inquiry:record` (request) | `{ v: 1, kind: "question" \| "attempt" \| "finding", record, context, signal?, reply(Promise) }` | Answered synchronously by the full entry; the write runs under the requester's tool `context` with the normal approval and resolves `{ v: 1, projectId, authority }`. It rejects when the workspace is not bound. Nobody answering means pi-inquiry is not loaded. |
+
+`event.projectId` must equal the bound ledger's `projectId` (by default the canonical workspace
+path; see `status`). Unknown `v` is ignored; malformed events are counted in
+`status.hostEvents.droppedMalformed`. Events are asserted data, not execution proofs.
+
+**Session entries.** After host events are projected, the full entry appends
+`pi.appendEntry("pi-inquiry.fact", { v: 1, kind: "host-events", projectId, events: [{ topic, id }] })`.
+
+**Rerun.** Plain Pi has no rerun executor; `inquiry_rerun` fails with a message naming the
+`compute_rerun` tool. When `ctx.tools` contains `compute_rerun` (Drone's harness registers it),
+Inquiry calls it with `ctx.executeTool()`, so Pi's permission checks apply:
+
+- `{ v: 1, action: "submit", provenance }` → details `{ v: 1, jobId }`;
+- `{ v: 1, action: "collect", rerun }` → details `{ v: 1, artifact }` or `{ v: 1, error }`.
+
+**Library.** The `"."` export is the domain API listed under Entries; its types resolve without
+any unpublished package.
+
+## Development
+
+`npm run check` runs the typecheck, build check (hashes plus the read-only import guard), build,
+tests and a clean tarball install that loads both entries through Pi's resource loader and
+type-checks a TypeScript consumer of the library. `npm run smoke:pi-cli-extensions` at the
+repository root calls `inquiry_read` through the real Pi CLI and checks that a session filtered to
+the read-only entry has no write tools.

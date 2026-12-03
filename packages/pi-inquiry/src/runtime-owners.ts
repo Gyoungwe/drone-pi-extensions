@@ -1,10 +1,3 @@
-import type {
-	PluginBinaryStateReadResult,
-	PluginRuntimeCapabilities,
-	PluginRuntimeRootDescription,
-	PluginRuntimeScope,
-	PluginStateReadResult,
-} from "@gyoungwe/plugin-api/runtime";
 import {
 	type InquiryBindingState,
 	InquiryLedgerOwner,
@@ -12,6 +5,13 @@ import {
 	inquiryBindingPath,
 	parseInquiryBinding,
 } from "./ledger-owner.js";
+import type {
+	BinaryStateReadResult,
+	CallerScope,
+	RootDescription,
+	RuntimePorts,
+	StateReadResult,
+} from "./ports.js";
 
 export interface RuntimeOwner {
 	owner: InquiryLedgerOwner;
@@ -19,10 +19,10 @@ export interface RuntimeOwner {
 	metadataRoot: string;
 }
 
-function createBindingReaders(capabilities: PluginRuntimeCapabilities, engine: InquiryWasmEngine) {
+function createBindingReaders(capabilities: RuntimePorts, engine: InquiryWasmEngine) {
 	const lookup = async (
-		scope: Exclude<PluginRuntimeScope, { kind: "application" }>,
-		available: readonly PluginRuntimeRootDescription[],
+		scope: Exclude<CallerScope, { kind: "application" }>,
+		available: readonly RootDescription[],
 	): Promise<InquiryBindingState | null> => {
 		const found: InquiryBindingState[] = [];
 		const path = inquiryBindingPath();
@@ -30,7 +30,7 @@ function createBindingReaders(capabilities: PluginRuntimeCapabilities, engine: I
 			const result = (await capabilities.call("state.readJson", {
 				root: root.handle,
 				path,
-			})) as PluginStateReadResult;
+			})) as StateReadResult;
 			const value = parseInquiryBinding(result, scope.workspaceId);
 			if (value && result.kind === "value")
 				found.push({ root: root.handle, path, value, version: result.version });
@@ -39,21 +39,21 @@ function createBindingReaders(capabilities: PluginRuntimeCapabilities, engine: I
 			throw new Error("Multiple approved Inquiry bindings match this workspace; no first-root adoption");
 		return found[0] ?? null;
 	};
-	const inspect = async (root: PluginRuntimeRootDescription) => {
+	const inspect = async (root: RootDescription) => {
 		for (const path of ["ledger.sqlite-wal", "ledger.sqlite-shm", "ledger.sqlite-journal"])
 			if (
 				(
 					(await capabilities.call("state.readBinary", {
 						root: root.handle,
 						path,
-					})) as PluginBinaryStateReadResult
+					})) as BinaryStateReadResult
 				).kind !== "missing"
 			)
 				throw new Error(`Inquiry SQLite sidecar must be closed before import: ${path}`);
 		const raw = (await capabilities.call("state.readBinary", {
 			root: root.handle,
 			path: "ledger.sqlite",
-		})) as PluginBinaryStateReadResult;
+		})) as BinaryStateReadResult;
 		return {
 			raw,
 			metadata:
@@ -67,15 +67,18 @@ export function createRuntimeOwners({
 	capabilities,
 	owners,
 	engine,
+	followBinding = false,
 }: {
-	capabilities: PluginRuntimeCapabilities;
+	capabilities: RuntimePorts;
 	owners: Map<string, RuntimeOwner>;
 	engine: InquiryWasmEngine;
+	/** The read-only entry never writes, so it simply reopens after the full entry changed the binding. */
+	followBinding?: boolean;
 }) {
 	const { lookup, inspect } = createBindingReaders(capabilities, engine);
 	const owned = async (
-		scope: Exclude<PluginRuntimeScope, { kind: "application" }>,
-		available: readonly PluginRuntimeRootDescription[],
+		scope: Exclude<CallerScope, { kind: "application" }>,
+		available: readonly RootDescription[],
 		reconcileMetadata = false,
 	) => {
 		const binding = await lookup(scope, available);
@@ -88,7 +91,7 @@ export function createRuntimeOwners({
 		if (current && (current.root !== root.handle || current.metadataRoot !== binding.root))
 			throw new Error("Inquiry workspace already has another active root owner");
 		if (current && current.owner.bindingVersion !== binding.version) {
-			if (!reconcileMetadata)
+			if (!reconcileMetadata && !followBinding)
 				throw new Error("Inquiry metadata changed; explicit reconciliation is required");
 			await current.owner.dispose();
 			owners.delete(scope.workspaceId);
@@ -104,13 +107,5 @@ export function createRuntimeOwners({
 		}
 		return current.owner;
 	};
-	/** The ledger owner of an already-bound scope, or nothing when Inquiry is unbound there. */
-	const optionalOwner = async (
-		scope: Exclude<PluginRuntimeScope, { kind: "application" }>,
-		available: readonly PluginRuntimeRootDescription[],
-	) => {
-		if (!(await lookup(scope, available))) return undefined;
-		return owned(scope, available);
-	};
-	return { lookup, inspect, owned, optionalOwner };
+	return { lookup, inspect, owned };
 }

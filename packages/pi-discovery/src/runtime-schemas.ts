@@ -1,18 +1,37 @@
 import { JOURNALS } from "./native-records.js";
 
-export const readMetadata = {
-	drone: { readOnly: true, capabilities: ["research", "analysis"] },
-};
-export const writeMetadata = { drone: { capabilities: ["research", "analysis"] } };
-export const nullSchema = { type: "null" } as const;
-export const objectSchema = { type: "object" } as const;
+export const emptySchema = { type: "object", properties: {}, additionalProperties: false } as const;
 export const bindingSchema = {
 	type: "object",
+	properties: { acknowledgeExistingData: { type: "boolean" } },
+	required: ["acknowledgeExistingData"],
+	additionalProperties: false,
+} as const;
+export const inquirySchema = {
+	type: "object",
 	properties: {
-		root: { type: "string", minLength: 1 },
-		acknowledgeExistingData: { type: "boolean" },
+		projectId: { type: "string" },
+		questionId: { type: "string" },
+		statement: { type: "string" },
+		hypothesisId: { type: "string" },
+		prior: { type: "object" },
+		posterior: { type: "object" },
+		explanations: { type: "array", items: { type: "object" } },
+		testsPlanned: { type: "array", items: { type: "string" } },
+		attemptId: { type: "string" },
+		parameters: { type: "object" },
+		artifactIds: { type: "array", items: { type: "string" } },
 	},
-	required: ["root", "acknowledgeExistingData"],
+	required: ["projectId", "questionId", "statement", "prior", "explanations", "testsPlanned", "attemptId"],
+	additionalProperties: false,
+} as const;
+export const recordsSchema = {
+	type: "object",
+	properties: {
+		journal: { type: "string", enum: JOURNALS },
+		query: { type: "string", minLength: 1, maxLength: 2000 },
+	},
+	required: ["journal"],
 	additionalProperties: false,
 } as const;
 export const planSchema = {
@@ -69,8 +88,6 @@ export const planSchema = {
 	required: ["id", "hypothesisId", "prior", "budget", "candidates"],
 	additionalProperties: false,
 } as const;
-
-export const journalSchema = { type: "string", enum: JOURNALS } as const;
 
 export const kernelSchema = {
 	type: "object",

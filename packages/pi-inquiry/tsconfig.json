@@ -3,8 +3,7 @@
 	"compilerOptions": {
 		"noEmit": true,
 		"declaration": false,
-		"types": ["node"],
-		"jsx": "react-jsx"
+		"types": ["node"]
 	},
-	"include": ["src/**/*.ts", "test/**/*.ts", "ui/**/*.tsx", "test/**/*.tsx"]
+	"include": ["src/**/*.ts", "test/**/*.ts"]
 }

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FileInquiryStorage, InquiryService, SqliteInquiryStorage } from "../src/index.js";
+import { FileInquiryStorage, InquiryService, SqliteInquiryStorage } from "../src/lib.js";
 import { artifact } from "./helpers/inquiry-fixtures.js";
 
 // node:sqlite on Windows keeps the file lock until the creating process exits,

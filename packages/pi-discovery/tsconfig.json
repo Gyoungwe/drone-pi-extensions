@@ -2,10 +2,8 @@
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"rootDir": ".",
-		"outDir": "dist-types",
 		"noEmit": true,
-		"jsx": "react-jsx",
-		"lib": ["ES2022", "DOM"]
+		"types": ["node"]
 	},
-	"include": ["src/**/*.ts", "ui/**/*.ts", "ui/**/*.tsx"]
+	"include": ["src/**/*.ts"]
 }

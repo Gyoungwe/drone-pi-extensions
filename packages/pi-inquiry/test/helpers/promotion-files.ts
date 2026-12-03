@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import type { PluginRuntimeCapabilities, PluginRuntimeRootDescription } from "@gyoungwe/plugin-api/runtime";
+import type { RootDescription, RuntimePorts } from "../../src/ports.js";
 import type { WorkspaceEntry } from "../../src/workspace.js";
 
 type FileVersion = { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number };
@@ -22,7 +22,7 @@ type PromotionFilesOptions = {
 };
 type FixtureState = {
 	directory: string;
-	root: PluginRuntimeRootDescription;
+	root: RootDescription;
 	writes: string[];
 	expectedHashes: Array<string | null>;
 	includeRoot: boolean;
@@ -173,7 +173,7 @@ export async function createPromotionFiles(options: PromotionFilesOptions = {}) 
 		includeRoot: options.includeRoot !== false,
 		afterWriteIndex: options.afterWriteIndex,
 	};
-	const capabilities: PluginRuntimeCapabilities = {
+	const capabilities: RuntimePorts = {
 		async call(name, input, signal) {
 			signal?.throwIfAborted();
 			if (name === "roots.describe") return state.includeRoot ? [state.root] : [];

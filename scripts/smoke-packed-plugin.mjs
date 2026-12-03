@@ -23,6 +23,9 @@ async function releaseWorkspace(slug, version) {
 	const pkg = await readJson(join(directory, "package.json"));
 	if (pkg.name !== `@gyoungwe/${slug}` || pkg.version !== version)
 		throw new Error(`Expected @gyoungwe/${slug}@${version}, found ${pkg.name}@${pkg.version}`);
+	// Pure Pi extensions (docs/PI-EXTENSION-CONVENTIONS.md) publish no plugin manifest.
+	if (!pkg.files?.includes("plugin.manifest.json"))
+		return { pkg, filename: `gyoungwe-${slug}-${version}.tgz` };
 	const manifest = await readJson(join(directory, "plugin.manifest.json"));
 	if (manifest.version !== version) throw new Error("plugin.manifest.json must match expected_version");
 	return { pkg, id: manifest.id, filename: `gyoungwe-${slug}-${version}.tgz` };
@@ -47,6 +50,11 @@ async function verifyNpmPack({ pkg, filename }, directory, metadataPath) {
 
 async function checkInstalledPlugin(directory, name, version, api, expectedId) {
 	const pkg = await readJson(join(directory, "package.json"));
+	if (!pkg.files?.includes("plugin.manifest.json")) {
+		if (pkg.name !== name || pkg.version !== version)
+			throw new Error(`Packed package identity does not match ${name}@${version}`);
+		return pkg;
+	}
 	const manifest = await readJson(join(directory, "plugin.manifest.json"));
 	if (pkg.name !== name || pkg.version !== version || (expectedId && manifest.id !== expectedId))
 		throw new Error(`Packed plugin identity does not match ${name}@${version}`);
