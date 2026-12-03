@@ -112,7 +112,7 @@ if (!checkOnly) {
 			minifyWhitespace: output !== "lib/knowledge/runtime/worker.mjs",
 			sourcemap: false,
 			banner: { js: `// @ts-nocheck\n${NODE_REQUIRE}` },
-			external: ["node:*", "@earendil-works/pi-coding-agent"],
+			external: ["node:*"],
 		});
 	const tsc = join(workspaceRoot, "node_modules/.bin/tsc");
 	execFileSync(tsc, ["-p", join(packageRoot, "tsconfig.build.json")], { cwd: packageRoot, stdio: "inherit" });
@@ -121,7 +121,7 @@ if (!checkOnly) {
 for (const [, output] of ENTRIES) {
 	const text = (await readFile(await ensureFile(output))).toString("utf8");
 	if (
-		/(?:from|import\s*\(|require\s*\()\s*["'](?:electron|@drone\/(?:backend|desktop)|@gyoungwe\/plugin-api[^"']*)["']/u.test(
+		/(?:from|import\s*\(|require\s*\()\s*["'](?:electron|@drone\/(?:backend|desktop)|@gyoungwe\/plugin-api[^"']*|@earendil-works\/[^"']+)["']/u.test(
 			text,
 		)
 	)
