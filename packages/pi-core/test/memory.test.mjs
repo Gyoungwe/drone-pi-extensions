@@ -9,6 +9,7 @@ import {
 	saveMemoryAsUser,
 	undoMemoryRevision,
 } from "../src/lib.ts";
+import { MEMORY_CONTEXT_BRAND } from "../src/memory/context.ts";
 import { makeMemorySaveTool } from "../src/memory/tool.ts";
 import { branded, memoryHost } from "./memory-helpers.mjs";
 
@@ -132,6 +133,38 @@ describe("authors come from the branded identity answer only", () => {
 			author: "bot:a",
 			body: "Owned body",
 		});
+	});
+
+	it("a listener ahead of the harness cannot swap `reply` to drop the genuine answer", async () => {
+		const h = await host();
+		const stop = h.answer(branded("bot:a"));
+		const owned = await h.call("memory_save", note("Owned"));
+		stop();
+		h.events.on("pi-core:memory.context", (request) => {
+			const genuine = request.reply;
+			genuine(branded("bot:a"));
+			request.reply = () => undefined;
+		});
+		h.answer(branded("bot:b"));
+		await expect(h.call("memory_save", { action: "forget", file: owned.details.file })).rejects.toThrow(
+			"belongs to bot:a",
+		);
+		expect(readMemory(project(h), owned.details.file).entry.author).toBe("bot:a");
+	});
+
+	it("an answer whose author changes between reads cannot become the user", async () => {
+		const h = await host();
+		const stop = h.answer(branded("bot:a"));
+		const owned = await h.call("memory_save", note("Owned"));
+		stop();
+		let reads = 0;
+		const shifty = { [MEMORY_CONTEXT_BRAND]: true, v: 1 };
+		Object.defineProperty(shifty, "author", { get: () => (++reads > 2 ? "user" : "bot:z") });
+		h.answer(shifty);
+		await expect(h.call("memory_save", { action: "forget", file: owned.details.file })).rejects.toThrow(
+			"belongs to bot:a",
+		);
+		expect(readMemory(project(h), owned.details.file).entry.author).toBe("bot:a");
 	});
 
 	it("a bot whose definition closes a layer can neither write nor read it", async () => {

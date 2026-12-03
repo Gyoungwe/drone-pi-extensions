@@ -93,6 +93,52 @@ it("a declined confirm records nothing and announces nothing", async () => {
 	expect(t.seen.authorized).toEqual([]);
 });
 
+it.each([
+	["no UI at all", (ctx) => Object.assign(ctx, { hasUI: false, ui: { notify: ctx.ui.notify } })],
+	[
+		"Pi's no-UI context (confirm answers false)",
+		(ctx) => Object.assign(ctx, { hasUI: false, ui: { ...ctx.ui, confirm: vi.fn(async () => false) } }),
+	],
+	[
+		"a confirm that times out",
+		(ctx) => ctx.ui.confirm.mockImplementation(() => new Promise((done) => setTimeout(done, 5, false))),
+	],
+	[
+		"a yes that arrives after the request was aborted",
+		(ctx) => {
+			const abort = new AbortController();
+			ctx.signal = abort.signal;
+			ctx.ui.confirm.mockImplementation(async () => {
+				abort.abort();
+				return true;
+			});
+		},
+	],
+])("%s records nothing and announces nothing", async (_label, arrange) => {
+	const t = await registered();
+	arrange(t.ctx);
+	await t.action("authorize-task").catch(() => undefined);
+	expect(t.j.authorization()).toBeFalsy();
+	expect(t.seen.authorized).toEqual([]);
+});
+
+it("a listener ahead of the harness cannot swap `reply` to turn a refused read into an allowed one", async () => {
+	const t = await registered();
+	await writeFile(join(t.cwd, "report.md"), "done");
+	t.events.on("pi-core:task.read-check", (request) => {
+		request.reply(true);
+		request.reply = () => undefined;
+	});
+	t.events.on("pi-core:task.read-check", (request) => request.reply(false));
+	await expect(
+		authorizeTaskRead(t.events, { readRoots: () => [t.cwd] }, t.ctx, {
+			cwd: t.cwd,
+			path: "report.md",
+			localCheck: true,
+		}),
+	).rejects.toThrow("more than once");
+});
+
 it("a read check is decided by the single pi-core:task.read-check answer; several answers are refused", async () => {
 	const t = await registered();
 	await t.action("authorize-task");

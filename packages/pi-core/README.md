@@ -92,6 +92,25 @@ else project.
 | `pi-core:host.context-evicted` | harness → pi-core | `{v:1, sessionId, toolCallIds}` when the harness drops tool results from the model context; `task_evidence_restore` can restore them. | Nothing is evicted. |
 | `pi-knowledge:read` | request, pi-core → pi-knowledge | `{v:1, kind:"overview", reply}`; uses `binding.{vaultId, revision, vault?}` of the answer. | No Vault binding; Vault deliverables are unavailable. |
 
+### Trust on the bus
+
+Every extension in the process shares `pi.events`, and `Symbol.for` brands are a namespace tag, not
+a secret. pi-core freezes its requests (a listener cannot swap `reply`) and refuses several answers,
+so a third extension can block an identity or a read check, never take one over.
+
+`pi-core:task.authorized` is **a claim, not a grant**: any extension can emit one with `writeRoots:
+["/"]`. A harness that opens writes on the payload alone gives every extension unconfirmed write
+access. The harness must:
+
+- honour it only for a `ctx.ui.confirm` the harness itself rendered for that session and the user
+  answered "yes" moments before, with every `writeRoots` entry shown in that dialog's text;
+- clamp the roots to its own policy (project, trust) and never widen an earlier grant from a new event;
+- accept `authorization: null` from anyone (forging an end only takes rights away).
+
+The library below acts as **the user** and checks nothing. Only the host main process may call it,
+on a user action; never expose it as a tool or forward model or extension requests to it. No pi-core
+tool reaches it, and an extension that imports it gains nothing it could not do with `node:fs`.
+
 The 0.x topics `drone:task-read-check`, `drone:task-write-consent`, `drone:decision-record/v1` and
 `drone:context-evicted` are gone. The task runtime still shares its registry with pi-research and
 pi-knowledge 0.x over `drone:runtime/v1`, `drone:task-runtime/v1`, `drone:acceptance-verifier/v1` and
