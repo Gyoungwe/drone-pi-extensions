@@ -77,7 +77,6 @@ try {
 		"package/node_modules/@gyoungwe/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json",
 		"package/node_modules/@gyoungwe/pi-research/dist/index.mjs",
 		"package/node_modules/@gyoungwe/pi-research/dist/index.readonly.mjs",
-		"package/node_modules/@gyoungwe/plugin-api/package.json",
 		"package/node_modules/@gyoungwe/pi-knowledge/skills/research-vault/SKILL.md",
 		"package/node_modules/@gyoungwe/pi-research/skills/research-workflow/SKILL.md",
 	])
