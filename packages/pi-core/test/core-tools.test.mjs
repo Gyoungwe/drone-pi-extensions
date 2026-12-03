@@ -114,6 +114,28 @@ describe("ask_user through ctx.ui", () => {
 		});
 	});
 
+	it("dismissing a question cancels; without a UI nothing is asked", async () => {
+		const h = await host();
+		const params = { questions: [{ id: "q", prompt: "?", options: [{ value: "a" }] }] };
+		const dismissed = await h.call("ask_user", params, { ...h.ctx, ui: { select: async () => undefined } });
+		expect(dismissed.details).toMatchObject({ cancelled: true });
+		const headless = await h.call("ask_user", params, { ...h.ctx, hasUI: false });
+		expect(headless.details).toMatchObject({ cancelled: true, reason: "no-ui" });
+	});
+
+	it("keeps the definition small (about 500-600 tokens)", async () => {
+		const h = await host();
+		const tool = h.tools.get("ask_user");
+		const chars = JSON.stringify({
+			name: tool.name,
+			description: tool.description,
+			parameters: tool.parameters,
+		}).length;
+		expect(chars / 4).toBeLessThan(650);
+	});
+});
+
+describe("ask_user menu controls", () => {
 	it("an option labelled like a menu control is an answer, or refused where the control is offered", async () => {
 		const h = await host();
 		const options = [
@@ -146,26 +168,6 @@ describe("ask_user through ctx.ui", () => {
 			),
 		).rejects.toThrow("reserved");
 		expect(ui.select).not.toHaveBeenCalled();
-	});
-
-	it("dismissing a question cancels; without a UI nothing is asked", async () => {
-		const h = await host();
-		const params = { questions: [{ id: "q", prompt: "?", options: [{ value: "a" }] }] };
-		const dismissed = await h.call("ask_user", params, { ...h.ctx, ui: { select: async () => undefined } });
-		expect(dismissed.details).toMatchObject({ cancelled: true });
-		const headless = await h.call("ask_user", params, { ...h.ctx, hasUI: false });
-		expect(headless.details).toMatchObject({ cancelled: true, reason: "no-ui" });
-	});
-
-	it("keeps the definition small (about 500-600 tokens)", async () => {
-		const h = await host();
-		const tool = h.tools.get("ask_user");
-		const chars = JSON.stringify({
-			name: tool.name,
-			description: tool.description,
-			parameters: tool.parameters,
-		}).length;
-		expect(chars / 4).toBeLessThan(650);
 	});
 });
 

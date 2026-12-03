@@ -135,6 +135,26 @@ describe("authors come from the branded identity answer only", () => {
 		});
 	});
 
+	it("a bot whose definition closes a layer can neither write nor read it", async () => {
+		const h = await host();
+		h.answer(branded("bot:a", { access: { global: "off", project: "read" } }));
+		await expect(h.call("memory_save", note("x"))).rejects.toThrow("read-only");
+		await expect(h.call("memory_save", { action: "read", layer: "global", file: "x.md" })).rejects.toThrow(
+			"turned off",
+		);
+	});
+
+	it("plain Pi without an identity writes author-less entries and can change only those", async () => {
+		const h = await host();
+		const saved = await h.call("memory_save", note("No identity"));
+		expect(saved.details.actor).toBeNull();
+		expect(readMemory(project(h), saved.details.file).entry.author).toBeNull();
+		const updated = await h.call("memory_save", note("No identity", { body: "updated" }));
+		expect(updated.details).toMatchObject({ file: saved.details.file, renamed: false });
+	});
+});
+
+describe("forged answers on the bus", () => {
 	it("a listener ahead of the harness cannot swap `reply` to drop the genuine answer", async () => {
 		const h = await host();
 		const stop = h.answer(branded("bot:a"));
@@ -165,24 +185,6 @@ describe("authors come from the branded identity answer only", () => {
 			"belongs to bot:a",
 		);
 		expect(readMemory(project(h), owned.details.file).entry.author).toBe("bot:a");
-	});
-
-	it("a bot whose definition closes a layer can neither write nor read it", async () => {
-		const h = await host();
-		h.answer(branded("bot:a", { access: { global: "off", project: "read" } }));
-		await expect(h.call("memory_save", note("x"))).rejects.toThrow("read-only");
-		await expect(h.call("memory_save", { action: "read", layer: "global", file: "x.md" })).rejects.toThrow(
-			"turned off",
-		);
-	});
-
-	it("plain Pi without an identity writes author-less entries and can change only those", async () => {
-		const h = await host();
-		const saved = await h.call("memory_save", note("No identity"));
-		expect(saved.details.actor).toBeNull();
-		expect(readMemory(project(h), saved.details.file).entry.author).toBeNull();
-		const updated = await h.call("memory_save", note("No identity", { body: "updated" }));
-		expect(updated.details).toMatchObject({ file: saved.details.file, renamed: false });
 	});
 });
 
