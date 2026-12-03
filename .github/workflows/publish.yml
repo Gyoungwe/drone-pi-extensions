@@ -193,6 +193,9 @@ jobs:
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRERELEASE" --latest=false
 
       - name: Verify the public release and its tag commit
+        # Anonymous api.github.com calls share the runner's rate limit and fail with 403 (T755).
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="$PACKAGE_SLUG-v$RELEASE_VERSION"
@@ -207,9 +210,7 @@ jobs:
           done
           (cd "$public_dir" && sha256sum --check --strict -- SHA256SUMS)
 
-          release_metadata="$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --max-time 45 --retry 5 --retry-all-errors --retry-delay 2 \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+          release_metadata="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
           jq -e --argjson expected_prerelease "$PRERELEASE" \
             '.draft == false and .prerelease == $expected_prerelease' <<< "$release_metadata" >/dev/null
 

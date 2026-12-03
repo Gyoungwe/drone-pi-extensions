@@ -67,8 +67,9 @@ test("only the main-branch writer receives the GitHub write token", () => {
 	assert(!release.env?.GH_TOKEN);
 	assert(!build.steps.some((step) => step.env?.GH_TOKEN));
 	const tokenSteps = release.steps.filter((step) => step.env?.GH_TOKEN);
-	assert.equal(tokenSteps.length, 1);
-	assert.equal(tokenSteps[0].env.GH_TOKEN, `\${{ github.token }}`);
+	assert.equal(tokenSteps.length, 2);
+	for (const step of tokenSteps) assert.equal(step.env.GH_TOKEN, `\${{ github.token }}`);
+	assert.equal(tokenSteps[1], release.steps.at(-1));
 	assert.match(tokenSteps[0].run, /gh release create/u);
 });
 
@@ -117,13 +118,15 @@ test("the build hands off a smoke-tested archive and the writer verifies state a
 	assert.match(writer, /gh api --paginate .*\/releases\?/u);
 	assert.match(writer, /retrying.*>&2/u);
 	const publicReadback = release.steps.at(-1);
-	assert(!publicReadback.env?.GH_TOKEN);
+	// Release metadata goes through the authenticated `gh api`; anonymous curl hits the rate limit (T755).
+	assert.equal(publicReadback.env.GH_TOKEN, `\${{ github.token }}`);
+	assert.doesNotMatch(publicReadback.run, /api\.github\.com/u);
 	inOrder(
 		publicReadback.run,
 		"https://github.com/$GITHUB_REPOSITORY/releases/download/$tag",
 		"curl -q",
 		"SHA256SUMS",
-		"api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag",
+		'gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag"',
 		".draft == false and .prerelease == $expected_prerelease",
 		"ls-remote",
 		'test "$published_commit" = "$GITHUB_SHA"',
