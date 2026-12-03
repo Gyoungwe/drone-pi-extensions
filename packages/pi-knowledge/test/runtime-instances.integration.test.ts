@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
@@ -13,6 +12,7 @@ import { createKnowledgeSpecialistHost } from "../src/core/specialist-host.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "../src/core/worker-transport.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 it("keeps real SQLite workers, binding checks and persisted policies on their injected owners", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-runtime-instances-")));
@@ -21,7 +21,7 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 		const vault = join(root, name, "Vault");
 		await mkdir(join(vault, "Library/Methods"), { recursive: true });
 		await writeFile(join(vault, "Library/Methods/method.md"), `# ${name} method\n${name} evidence.\n`);
-		const config = createKnowledgeConfigApi(undefined, directory);
+		const config = settingsConfig(directory);
 		const binding = await config.saveKnowledgeBinding({
 			vault,
 			profile: "hybrid",
@@ -56,6 +56,7 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 		const specialists = createKnowledgeSpecialistHost(runtime, config, ui);
 		return {
 			directory,
+			config,
 			binding,
 			live,
 			services,
@@ -70,7 +71,7 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 	const a = await owner("a");
 	const b = await owner("b");
 	try {
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "wrong-environment-directory"));
+		vi.stubEnv("PI_KNOWLEDGE_DIR", join(root, "wrong-environment-directory"));
 		const [firstA, firstB] = await Promise.all([
 			a.services.getKnowledgeService(),
 			b.services.getKnowledgeService(),
@@ -84,8 +85,8 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 			firstA.request("reconcile", { force: true }),
 			firstB.request("reconcile", { force: true }),
 		]);
-		await a.review.saveReviewMode("strict");
-		await b.review.saveReviewMode("automatic");
+		a.config.own.reviewMode = "strict";
+		b.config.own.reviewMode = "automatic";
 		expect(await a.review.readReviewMode()).toBe("strict");
 		expect(await b.review.readReviewMode()).toBe("automatic");
 		await a.specialists.setSpecialistSettings({

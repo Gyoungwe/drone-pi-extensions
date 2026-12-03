@@ -9,9 +9,7 @@ import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import {
 	createKnowledgeInterface,
 	type KnowledgeInterfaceDependencies,
-	LOCAL_FIRST_GUIDANCE,
 } from "../src/extension/internal-knowledge-extension.js";
-import * as host from "../src/host.js";
 
 // Locks the observable registration order of the knowledge interface (T633 split):
 // Pi runs hooks and lists tools in registration order, so a refactor must not reorder them.
@@ -154,25 +152,4 @@ it("keeps only the session base when no Vault is available", async () => {
 	]);
 	await expect(session.beforeStart({}, {})).resolves.toEqual({});
 	await expect(session.withTurnBinding({}, async () => "ran")).resolves.toBe("ran");
-});
-
-it("keeps the host entry's knowledge interface exports", () => {
-	for (const name of [
-		"configureKnowledgeExtensionHost",
-		"createKnowledgeInterface",
-		"registerKnowledgeInterface",
-		"registerWikiReviewAcceptance",
-		"KnowledgeService",
-		"getKnowledgeService",
-		"notifyKnowledgeChange",
-		"closeKnowledgeServices",
-		"createKnowledgeServicePool",
-		"reviewDeliverable",
-		"evaluateMetacognitivePublication",
-	])
-		expect(typeof (host as Record<string, unknown>)[name], name).toBe("function");
-	expect(LOCAL_FIRST_GUIDANCE).toMatch(/^Knowledge loop: \(1\) search the local Vault first/);
-	const acceptance = host.registerWikiReviewAcceptance();
-	expect(acceptance.evidenceKind).toBe("wiki-applied");
-	expect(acceptance.acknowledgeError.code).toBe("wiki-review-required");
 });

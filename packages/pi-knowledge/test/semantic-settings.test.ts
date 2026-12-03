@@ -15,7 +15,6 @@ beforeEach(async () => {
 	root = await realpath(await mkdtemp(join(tmpdir(), "drone-semantic-package-")));
 	vaultId = "0123456789abcdef01234567";
 	await mkdir(join(root, vaultId), { recursive: true });
-	vi.stubEnv("DRONE_KNOWLEDGE_DIR", root);
 });
 
 afterEach(async () => {
@@ -44,8 +43,8 @@ describe("semantic settings package", () => {
 	});
 
 	it("keeps revision compare-and-swap and default timestamps per state", async () => {
-		const first = createSemanticSettingsApi(createSemanticSettingsState());
-		const second = createSemanticSettingsApi(createSemanticSettingsState());
+		const first = createSemanticSettingsApi(createSemanticSettingsState(), root);
+		const second = createSemanticSettingsApi(createSemanticSettingsState(), root);
 		const initial = await first.readSemanticSettings(vaultId);
 		expect(initial.revision).toBe(0);
 		const saved = await first.saveSemanticSettings(vaultId, { provider: "ollama", enabled: false }, 0);

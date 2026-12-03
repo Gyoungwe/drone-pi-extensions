@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cardField, cardLink, failureCard, flowCard, literatureCard, statusTone } from "../src/core/index.js";
+import {
+	cardField,
+	cardLink,
+	failureCard,
+	flowCard,
+	literatureCard,
+	statusTone,
+} from "../src/core/flow-cards.js";
 
 describe("knowledge flow cards", () => {
 	it("classifies statuses and bounds generic fields and links", () => {

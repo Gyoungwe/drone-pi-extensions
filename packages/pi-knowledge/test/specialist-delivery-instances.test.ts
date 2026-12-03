@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSpecialistDelivery } from "../src/core/specialist-delivery.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 let root: string;
 const html = "<html><body><h1>Evidence explanation</h1></body></html>";
@@ -33,7 +33,7 @@ async function owner(name: string) {
 	await mkdir(vault, { recursive: true });
 	await mkdir(runDir, { recursive: true });
 	await writeFile(join(runDir, "metadata.json"), "{}");
-	const config = createKnowledgeConfigApi(undefined, join(root, name, "state"));
+	const config = settingsConfig(join(root, name, "state"));
 	const binding = await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -74,7 +74,7 @@ describe("specialist delivery owners", () => {
 	it("uses each owner's workspace, binding and publisher with current evidence receipts", async () => {
 		const a = await owner("a");
 		const b = await owner("b");
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "unrelated"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "unrelated"));
 		for (const item of [a, b]) {
 			const receipt = await item.delivery.saveSpecialistExplainer(
 				item.context,

@@ -12,13 +12,13 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgePublication } from "../src/core/publication.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 // Pi 1.7's faux provider simulates per-session prompt caching, so prompt tokens may be
 // reported as cacheWrite/cacheRead instead of input.
@@ -34,14 +34,14 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 	await writeFile(join(vault, "Home.md"), "# Home\n[[Wiki/Index]]\n");
 	await writeFile(join(vault, "Wiki/Index.md"), "# Wiki\n");
 	await writeFile(join(root, "input.txt"), "Actual SDK read evidence.\n");
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
 		subagentPolicy: "none",
 	});
-	await writeFile(join(root, "state/review-policy.json"), JSON.stringify({ version: 1, mode: "strict" }));
+	config.own.reviewMode = "strict";
 	const host = createKnowledgeRuntimeHost();
 	host.configureKnowledgeWorker(
 		(_url, options) => new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options),
@@ -218,7 +218,7 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 
 it("private protocol replay is isolated per owner and exact SDK identity/toolCall content, then cleared on invalidation", async () => {
 	function publication() {
-		const config = createKnowledgeConfigApi(undefined, "/tmp/knowledge-protocol-owner-test");
+		const config = settingsConfig("/tmp/knowledge-protocol-owner-test");
 		const ui = createKnowledgeUi(createKnowledgeRuntimeHost(), config);
 		const api = createKnowledgePublication(
 			ui,

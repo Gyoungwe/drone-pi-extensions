@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 function latch() {
 	let release!: () => void;
@@ -20,7 +20,7 @@ it("retains the owner's writer reservation across worker failure until accepted 
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-owner-reservation-")));
 	const vault = join(root, "Vault");
 	await mkdir(vault);
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",

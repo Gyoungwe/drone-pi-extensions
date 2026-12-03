@@ -3,24 +3,21 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
-import {
-	closeKnowledgeServices,
-	configureKnowledgeWorker,
-	getKnowledgeService,
-	saveKnowledgeBinding,
-} from "../src/core/index.js";
+import { configureKnowledgeWorker } from "../src/core/runtime-host.js";
+import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
+import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
 
 let root: string;
 afterEach(async () => {
 	await closeKnowledgeServices();
-	delete process.env.DRONE_KNOWLEDGE_DIR;
+	clearEnvironmentVault();
 	await rm(root, { recursive: true, force: true });
 });
 
 it("keeps worker counts and recent method/software groups aligned after reopening the index", async () => {
 	root = await mkdtemp(join(tmpdir(), "pi-knowledge-category-"));
 	const vault = join(root, "Vault");
-	process.env.DRONE_KNOWLEDGE_DIR = join(root, "state");
+
 	configureKnowledgeWorker(
 		(_url, options) =>
 			new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options as never),
@@ -36,7 +33,7 @@ it("keeps worker counts and recent method/software groups aligned after reopenin
 		await mkdir(dirname(absolute), { recursive: true });
 		await writeFile(absolute, body);
 	}
-	const binding = await saveKnowledgeBinding({
+	const binding = await bindEnvironmentVault(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",

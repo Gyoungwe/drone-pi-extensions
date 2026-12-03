@@ -1,12 +1,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import {
+	defaultAgentDirectory,
+	type KnowledgeSettings,
+	type KnowledgeSettingsSource,
+	knowledgeDataDirectory,
+	resolveKnowledgeSettings,
+} from "./settings.js";
 
 export type KnowledgeProfile = "project" | "literature" | "hybrid";
 export type KnowledgeDepositMode = "run-only" | "verified" | "rich";
 export type KnowledgeSubagentPolicy = "none" | "read-local";
 
+/**
+ * The Vault selected by `pi-knowledge.dir`. It is derived from settings on every read; the
+ * revision stays 1 because a different directory yields a different `vaultId`.
+ */
 export interface KnowledgeBinding {
 	version: 1;
 	vault: string;
@@ -18,56 +29,34 @@ export interface KnowledgeBinding {
 	updatedAt: string;
 }
 
-export interface KnowledgeBindingInput {
-	vault: string;
-	profile: KnowledgeProfile;
-	depositMode: KnowledgeDepositMode;
-	subagentPolicy: KnowledgeSubagentPolicy;
-}
-
 export interface ReadKnowledgeBindingOptions {
 	fresh?: boolean;
 }
 
 type BindingOperation<T> = () => T | Promise<T>;
 
-/**
- * Mutable state owned by one knowledge host runtime.
- *
- * The package-level convenience exports below use a private default state for
- * ordinary backend callers. Runtime adapters should use
- * `createKnowledgeConfigApi()` with a host-owned state so two Pi hosts never
- * share binding context or save queues.
- */
+/** Mutable state owned by one runtime, so two Pi hosts never share binding context. */
 export interface KnowledgeConfigState {
 	local: AsyncLocalStorage<KnowledgeBinding>;
-	queues: Map<string, Promise<unknown>>;
 }
 
 export interface KnowledgeConfigApi {
-	knowledgeDirectory: typeof knowledgeDirectory;
+	/** Package data directory (`<agentDir>/pi-knowledge`); never the Vault. */
+	knowledgeDirectory(): string | null;
 	projectIdentity: typeof projectIdentity;
-	readKnowledgeBinding: typeof readKnowledgeBinding;
-	saveKnowledgeBinding: typeof saveKnowledgeBinding;
-	withKnowledgeBinding: typeof withKnowledgeBinding;
+	settings(): KnowledgeSettings;
+	readKnowledgeBinding(options?: ReadKnowledgeBindingOptions): Promise<KnowledgeBinding | null>;
+	withKnowledgeBinding<T>(binding: KnowledgeBinding, operation: BindingOperation<T>): Promise<T>;
 }
 
 export function createKnowledgeConfigState(): KnowledgeConfigState {
-	return { local: new AsyncLocalStorage<KnowledgeBinding>(), queues: new Map() };
+	return { local: new AsyncLocalStorage<KnowledgeBinding>() };
 }
 
 function errorCode(error: unknown): unknown {
 	return error && typeof error === "object" && "code" in error
 		? (error as { code?: unknown }).code
 		: undefined;
-}
-
-/** Resolve the host-owned application directory without silently falling back to a project path. */
-export function knowledgeDirectory(): string | null {
-	const value = process.env.DRONE_KNOWLEDGE_DIR;
-	if (!value) return null;
-	if (!isAbsolute(value)) throw new Error("DRONE_KNOWLEDGE_DIR must be absolute");
-	return resolve(value);
 }
 
 /** Derive a stable, filesystem-safe project identity when the workspace has no configured slug. */
@@ -83,148 +72,90 @@ export function projectIdentity(cwd: string, configured?: unknown): string {
 	return `${stem}-${createHash("sha256").update(path).digest("hex").slice(0, 10)}`;
 }
 
-function validateBinding(value: unknown): asserts value is KnowledgeBinding {
-	if (
-		!value ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		(value as { version?: unknown }).version !== 1 ||
-		!isAbsolute(String((value as { vault?: unknown }).vault || "")) ||
-		!/^[a-f0-9]{24}$/.test(String((value as { vaultId?: unknown }).vaultId || "")) ||
-		!Number.isSafeInteger((value as { revision?: unknown }).revision) ||
-		Number((value as { revision?: unknown }).revision) < 1 ||
-		!["project", "literature", "hybrid"].includes(String((value as { profile?: unknown }).profile)) ||
-		!["run-only", "verified", "rich"].includes(String((value as { depositMode?: unknown }).depositMode)) ||
-		!["none", "read-local"].includes(String((value as { subagentPolicy?: unknown }).subagentPolicy)) ||
-		typeof (value as { updatedAt?: unknown }).updatedAt !== "string"
-	)
-		throw new Error("Invalid application knowledge binding; no project fallback was used");
+/** Same identity the former binding.json carried: sha256 of the real path, 24 hex characters. */
+export function vaultIdentity(vault: string): string {
+	return createHash("sha256").update(vault).digest("hex").slice(0, 24);
 }
 
-/** Decode persisted binding data shared by local and broker-backed adapters. */
-export function parseKnowledgeBinding(value: unknown): KnowledgeBinding {
-	validateBinding(value);
-	return value;
-}
-
-/** Read the current app binding, or null when the desktop binding directory is not configured. */
-async function readKnowledgeBindingWithState(
-	state: KnowledgeConfigState,
-	directory: string | null,
-	{ fresh = false }: ReadKnowledgeBindingOptions = {},
-): Promise<KnowledgeBinding | null> {
-	if (!fresh && state.local.getStore()) return state.local.getStore() ?? null;
-	if (!directory) return null;
+/** Read the Vault path recorded by an old Drone application-state directory (DRONE_KNOWLEDGE_DIR). */
+async function legacyVault(stateDir: string): Promise<string | null> {
 	let value: unknown;
 	try {
-		value = JSON.parse((await readFile(join(directory, "binding.json"), "utf8")).replace(/^\uFEFF/, ""));
+		value = JSON.parse((await readFile(join(stateDir, "binding.json"), "utf8")).replace(/^\uFEFF/, ""));
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") return null;
 		throw new Error(
-			`Knowledge binding cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+			`Legacy knowledge binding cannot be read: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-	validateBinding(value);
-	return value;
+	const vault = value && typeof value === "object" ? (value as { vault?: unknown }).vault : undefined;
+	if (typeof vault !== "string" || !isAbsolute(vault))
+		throw new Error("Legacy knowledge binding has no absolute vault");
+	return vault;
 }
 
-export async function readKnowledgeBinding(
-	options: ReadKnowledgeBindingOptions = {},
-): Promise<KnowledgeBinding | null> {
-	return readKnowledgeBindingWithState(defaultState, knowledgeDirectory(), options);
-}
-
-/** Save an app binding atomically, with an optional optimistic revision check. */
-
-async function saveKnowledgeBindingWithState(
-	state: KnowledgeConfigState,
-	directory: string | null,
-	input: KnowledgeBindingInput,
-	expectedRevision: number | null = null,
-): Promise<KnowledgeBinding> {
-	if (!directory) throw new Error("Application knowledge directory is not configured");
-	const previous = state.queues.get(directory) || Promise.resolve();
-	const operation = previous
-		// The previous write rejects to its own caller. Its settlement only orders
-		// this write; errors from the new operation below still reject unchanged.
-		.catch(() => undefined)
-		.then(async () => {
-			const current = await readKnowledgeBindingWithState(state, directory, { fresh: true });
-			if (expectedRevision !== null && (current?.revision || 0) !== expectedRevision)
-				throw new Error("Knowledge binding changed while confirming; review the new binding");
-			const vault = await realpath(input.vault);
-			const value: KnowledgeBinding = {
-				version: 1,
-				vault,
-				vaultId: createHash("sha256").update(vault).digest("hex").slice(0, 24),
-				revision: (current?.revision || 0) + 1,
-				profile: input.profile,
-				depositMode: input.depositMode,
-				subagentPolicy: input.subagentPolicy,
-				updatedAt: new Date().toISOString(),
-			};
-			validateBinding(value);
-			await mkdir(directory, { recursive: true, mode: 0o700 });
-			const temporary = join(directory, `binding.${randomUUID()}.tmp`);
-			await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-			await rename(temporary, join(directory, "binding.json"));
-			return value;
-		});
-	state.queues.set(directory, operation);
+async function bindingFromSettings(settings: KnowledgeSettings): Promise<KnowledgeBinding | null> {
+	const configured =
+		settings.dir ?? (settings.legacyStateDir ? await legacyVault(settings.legacyStateDir) : null);
+	if (!configured) return null;
+	let vault: string;
 	try {
-		return await operation;
-	} finally {
-		if (state.queues.get(directory) === operation) state.queues.delete(directory);
+		vault = await realpath(configured);
+	} catch (error) {
+		if (errorCode(error) === "ENOENT")
+			throw new Error(`Configured knowledge Vault does not exist: ${configured}`);
+		throw error;
 	}
-}
-
-export async function saveKnowledgeBinding(
-	input: KnowledgeBindingInput,
-	expectedRevision: number | null = null,
-): Promise<KnowledgeBinding> {
-	return saveKnowledgeBindingWithState(defaultState, knowledgeDirectory(), input, expectedRevision);
-}
-
-/** Run a binding-scoped operation only when the persisted binding still matches the caller's revision. */
-
-async function withKnowledgeBindingWithState<T>(
-	state: KnowledgeConfigState,
-	directory: string | null,
-	binding: KnowledgeBinding,
-	operation: BindingOperation<T>,
-): Promise<T> {
-	const current = await readKnowledgeBindingWithState(state, directory, { fresh: true });
-	if (!binding || current?.vaultId !== binding.vaultId || current?.revision !== binding.revision)
-		throw new Error("Knowledge binding changed; start a new turn before reading or writing");
-	return state.local.run(binding, operation);
-}
-
-export async function withKnowledgeBinding<T>(
-	binding: KnowledgeBinding,
-	operation: BindingOperation<T>,
-): Promise<T> {
-	return withKnowledgeBindingWithState(defaultState, knowledgeDirectory(), binding, operation);
-}
-
-/** Build bindings with an immutable directory and a host-owned state object. */
-export function createKnowledgeConfigApi(
-	state: KnowledgeConfigState = createKnowledgeConfigState(),
-	directory: string | null = knowledgeDirectory(),
-): KnowledgeConfigApi {
-	if (directory !== null && !isAbsolute(directory)) throw new Error("Knowledge directory must be absolute");
-	const fixedDirectory = directory === null ? null : resolve(directory);
 	return {
-		knowledgeDirectory: () => fixedDirectory,
-		projectIdentity,
-		readKnowledgeBinding: (options = {}) => readKnowledgeBindingWithState(state, fixedDirectory, options),
-		saveKnowledgeBinding: (input, expectedRevision = null) =>
-			saveKnowledgeBindingWithState(state, fixedDirectory, input, expectedRevision),
-		withKnowledgeBinding: (binding, operation) =>
-			withKnowledgeBindingWithState(state, fixedDirectory, binding, operation),
+		version: 1,
+		vault,
+		vaultId: vaultIdentity(vault),
+		revision: 1,
+		profile: settings.profile,
+		depositMode: settings.depositMode,
+		subagentPolicy: settings.subagentPolicy,
+		updatedAt: new Date(0).toISOString(),
 	};
 }
 
-// 0.2 compatibility: module-level APIs retain their environment-selected directory.
-// Remove this default path after the 0.3 runtime migration has switched every
-// native/Desktop consumer to an explicitly owned factory instance.
-const defaultState = createKnowledgeConfigState();
+/** Settings from the environment only; used when no Pi settings object is available. */
+export const environmentSettings: KnowledgeSettingsSource = { settings: () => ({}) };
+
+/**
+ * Bind a runtime to a fixed data directory and a live settings source. Settings are read on each
+ * binding read, so a changed `pi-knowledge.dir` is visible to the next turn.
+ */
+export function createKnowledgeConfigApi(
+	state: KnowledgeConfigState = createKnowledgeConfigState(),
+	directory: string | null = knowledgeDataDirectory(defaultAgentDirectory()),
+	source: KnowledgeSettingsSource = environmentSettings,
+): KnowledgeConfigApi {
+	if (directory !== null && !isAbsolute(directory)) throw new Error("Knowledge directory must be absolute");
+	const fixedDirectory = directory === null ? null : resolve(directory);
+	const settings = () => resolveKnowledgeSettings(source);
+	async function readKnowledgeBinding({ fresh = false }: ReadKnowledgeBindingOptions = {}) {
+		if (!fresh && state.local.getStore()) return state.local.getStore() ?? null;
+		return bindingFromSettings(settings());
+	}
+	return {
+		knowledgeDirectory: () => fixedDirectory,
+		projectIdentity,
+		settings,
+		readKnowledgeBinding,
+		async withKnowledgeBinding(binding, operation) {
+			const current = await readKnowledgeBinding({ fresh: true });
+			if (!binding || current?.vaultId !== binding.vaultId || current?.revision !== binding.revision)
+				throw new Error("Knowledge binding changed; start a new turn before reading or writing");
+			return state.local.run(binding, operation);
+		},
+	};
+}
+
+// 0.2 compatibility: module-level APIs read the environment-selected Vault and the default data
+// directory. Remove with the module facades in pi-knowledge 3.0.
+const defaultApi = createKnowledgeConfigApi();
+export const knowledgeDirectory = (): string | null => knowledgeDataDirectory(defaultAgentDirectory());
+export const readKnowledgeBinding = (options?: ReadKnowledgeBindingOptions) =>
+	defaultApi.readKnowledgeBinding(options);
+export const withKnowledgeBinding = <T>(binding: KnowledgeBinding, operation: BindingOperation<T>) =>
+	defaultApi.withKnowledgeBinding(binding, operation);

@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createKnowledgeConfigApi } from "../core/config.js";
 import { currentProject, result } from "../core/extension-helpers.js";
 import { createKnowledgeRuntime, type KnowledgeRuntime } from "../core/knowledge-runtime.js";
@@ -6,6 +7,7 @@ import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.j
 import { createKnowledgePublication, createManagedKnowledgePublication } from "../core/publication.js";
 import { createKnowledgeRuntimeHost } from "../core/runtime-host.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
+import { knowledgeDataDirectory, UNCONFIGURED_HINT } from "../core/settings.js";
 import { healthRequest, registerHealthTool } from "./health-tool.js";
 import {
 	createKnowledgeInterface,
@@ -48,9 +50,10 @@ function registerNativeStatusTools(
 		parameters: { type: "object", properties: {} },
 		async execute(_id: string, _params: unknown, _signal: AbortSignal, _update: unknown, ctx: any) {
 			const binding = await readKnowledgeBinding();
-			if (!binding) return result({ status: "unconfigured", next: "/drone-init", revision: 0 });
+			if (!binding) return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: 0 });
 			const local = await localService(owner, ctx, "", projectFor);
-			if (!local) return result({ status: "unconfigured", next: "/drone-init", revision: binding.revision });
+			if (!local)
+				return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: binding.revision });
 			const index = await local.service.request("status");
 			return result({
 				status: "configured",
@@ -106,7 +109,7 @@ function registerNativeStatusTools(
 
 	registerHealthTool(pi, async (input, ctx) => {
 		const local = await localService(owner, ctx, "", projectFor);
-		if (!local) return { status: "unconfigured", next: "/drone-init" };
+		if (!local) return { status: "unconfigured", hint: UNCONFIGURED_HINT };
 		await local.service.request("reconcile");
 		const { op, args } = healthRequest(input, local.project);
 		return local.service.request(op, args);
@@ -114,25 +117,20 @@ function registerNativeStatusTools(
 
 	registerTidyTool(pi, true, async (input, ctx) => {
 		const local = await localService(owner, ctx, "", projectFor);
-		if (!local) return { status: "unconfigured", next: "/drone-init" };
+		if (!local) return { status: "unconfigured", hint: UNCONFIGURED_HINT };
 		await local.service.request("reconcile");
 		const plan = await local.service.request("tidyPlan", { project: local.project, ...input });
 		return stageLocalTidyPlan(local.binding.vaultId, plan);
 	});
 
-	pi.registerCommand?.("drone-init", {
-		description: "Initialize the Drone knowledge Vault",
+	pi.registerCommand?.("pi-knowledge-init", {
+		description: "Show how to configure the pi-knowledge Vault directory",
 		handler: async (_args: unknown, ctx: any) => {
-			if (session) {
-				await session.notify(
-					"Open knowledge settings or run /obsidian-setup to initialize the application knowledge Vault.",
-					ctx,
-				);
-				return;
-			}
-			if (typeof pi.sendUserMessage === "function")
-				await pi.sendUserMessage("/obsidian-setup", { deliverAs: "followUp" });
-			else ctx?.ui?.notify?.("Run /obsidian-setup to initialize the knowledge Vault", "info");
+			const binding = await readKnowledgeBinding({ fresh: true });
+			const text = binding ? `Knowledge Vault: ${binding.vault}` : UNCONFIGURED_HINT;
+			if (session) await session.notify(text, ctx);
+			// Pi's notify is synchronous; awaiting keeps a host-supplied async notifier inside the command.
+			else await ctx?.ui?.notify?.(text, binding ? "info" : "warning");
 		},
 	});
 }
@@ -342,7 +340,10 @@ export function createNativeExtension(owner: KnowledgeRuntime) {
 
 /** CLI owns one runtime; Desktop supplies its managed owner to createNativeExtension. */
 export default function registerPiKnowledge(pi: any): void {
-	const owner = createKnowledgeRuntime(createKnowledgeConfigApi(), createKnowledgeRuntimeHost());
+	const config = createKnowledgeConfigApi(undefined, knowledgeDataDirectory(getAgentDir()), {
+		settings: () => pi.getSettings(),
+	});
+	const owner = createKnowledgeRuntime(config, createKnowledgeRuntimeHost());
 	configureWorker(owner);
 	createNativeExtension(owner)(pi);
 	pi.on("session_shutdown", () => owner.dispose());
