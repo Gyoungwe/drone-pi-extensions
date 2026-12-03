@@ -37,4 +37,5 @@ export interface ResearchExtensionHandle {
         claims: readonly Record<string, unknown>[];
     }>;
 }
+export declare const CONTEXT_EVICTED_TOPIC = "pi-research:host.context-evicted";
 export declare function registerResearchExtension(pi: Pi, ports: ResearchExtensionPorts): ResearchExtensionHandle | undefined;

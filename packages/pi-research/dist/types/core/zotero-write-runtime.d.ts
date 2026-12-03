@@ -1,27 +1,5 @@
+export { localServerId, probeZoteroConnector, webKeyAccess, ZOTERO_ENDPOINTS, zoteroLocalWriteConfig, zoteroWebApiConfig, } from "./zotero-channels.js";
 export { connectorTargetId, normalizeZoteroAttachment, normalizeZoteroItem, toConnectorItem, toWebApiItem, ZOTERO_ITEM_TYPES, } from "./zotero-write.js";
-/**
- * Host-controlled Zotero writes. Two channels, one contract:
- *  - connector: the Zotero desktop connector endpoint (http://127.0.0.1:23119/connector/*), read back through the local API.
- *  - web: the Zotero Web API v3 with a write-scoped ZOTERO_API_KEY from the environment, read back through the same API.
- * Every write is dedup-checked by exact DOI first, written at most once, then read back by DOI. Nothing here retries,
- * merges, moves or deletes items; an uncertain outcome stays "unverified" for a human or a later reconcile.
- */
-export declare const ZOTERO_ENDPOINTS: Readonly<{
-    connector: "http://127.0.0.1:23119";
-    localApi: "http://127.0.0.1:23119/api";
-    webApi: "https://api.zotero.org";
-}>;
-export declare function probeZoteroConnector({ fetchImpl, signal, timeoutMs, }?: Record<string, any>): Promise<{
-    reachable: boolean;
-    status: number;
-    version: string | null;
-    error?: undefined;
-} | {
-    reachable: boolean;
-    error: string;
-    status?: undefined;
-    version?: undefined;
-}>;
 /** The library/collection Zotero desktop currently has selected; the connector saves there unless a target is given. */
 export declare function connectorSaveTarget({ fetchImpl, signal }?: Record<string, any>): Promise<{
     libraryId: string | null;
@@ -40,39 +18,11 @@ export declare function localApiSearchByDoi({ fetchImpl, doi, signal }?: Record<
     }[];
 }>;
 export declare function localApiChildren({ fetchImpl, key, signal }?: Record<string, any>): Promise<any[]>;
-export declare function zoteroWebApiConfig(env?: Record<string, string | undefined>): {
-    libraryType: string;
-    libraryId: string;
-    apiKey: string;
-    configured: boolean;
-};
-/**
- * Zotero 10+ local write channel: same v3 routes as the Web API on the desktop's local API (personal
- * library = users/0), authenticated by a local key that Zotero grants through its own dialog plus the
- * Zotero-Server-ID of the database the key belongs to.
- */
-export declare function zoteroLocalWriteConfig(env?: Record<string, string | undefined>): {
-    libraryType: string;
-    libraryId: string;
-    apiKey: string;
-    serverId: string;
-    base: "http://127.0.0.1:23119/api";
-    local: boolean;
-    configured: boolean;
-};
-/** The Zotero-Server-ID the running desktop reports (null when unreachable or older than Zotero 10). */
-export declare function localServerId({ fetchImpl, signal }?: Record<string, any>): Promise<any>;
 export declare function webRequest(fetchImpl: typeof fetch, config: Record<string, any>, path: string, { method, body, signal, timeoutMs, write }?: Record<string, any>): Promise<{
     status: number;
     ok: boolean;
     json: any;
     total: number;
-}>;
-export declare function webKeyAccess({ fetchImpl, config, signal }?: Record<string, any>): Promise<{
-    userID: any;
-    username: any;
-    library: boolean;
-    write: boolean;
 }>;
 export declare function webSearchByDoi({ fetchImpl, config, doi, signal }?: Record<string, any>): Promise<{
     complete: boolean;
