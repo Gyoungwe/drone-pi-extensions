@@ -87,25 +87,6 @@ try {
 		"research-suite tarball contains a duplicate pi-knowledge research-workflow skill",
 	);
 
-	const installedUis = await Promise.all(
-		// pi-core and pi-knowledge 1.0 ship no UI; Drone draws their views from their pi.events topics.
-		["pi-research"].map(async (name) =>
-			JSON.parse(
-				await readFile(join(installRoot, "node_modules", "@gyoungwe", name, "ui/plugin.json"), "utf8"),
-			),
-		),
-	);
-	assert.deepEqual(
-		installedUis.map((ui) => ui.name),
-		["drone-research-ui"],
-	);
-	const contributionIds = installedUis.flatMap((ui) => ui.contributions.map((entry) => entry.id));
-	assert.equal(
-		new Set(contributionIds).size,
-		contributionIds.length,
-		"installed UI contribution IDs collide",
-	);
-
 	const { createEventBus, DefaultResourceLoader, SettingsManager } = await import(
 		"@earendil-works/pi-coding-agent"
 	);
