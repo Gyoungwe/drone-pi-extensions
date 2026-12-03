@@ -3,6 +3,7 @@
  * runtime scheduling; this package owns provider validation and response shape.
  */
 import { URL } from "node:url";
+import { endpointHostScope } from "./endpoint-host-scope.js";
 import type { SemanticConfig } from "./semantic-settings.js";
 
 const MAX_BATCH = 32;
@@ -22,10 +23,6 @@ const CONFIG_KEYS = new Set([
 	"chunkChars",
 	"minSimilarity",
 ]);
-
-function loopback(hostname: string) {
-	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
-}
 
 export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): SemanticConfig {
 	if (!input || typeof input !== "object" || Array.isArray(input))
@@ -105,7 +102,7 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 	}
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 		throw new Error("Semantic provider URL must be plain http(s) without credentials, query, or fragment");
-	const remote = !loopback(url.hostname);
+	const remote = endpointHostScope(trimmedBase) !== "loopback";
 	if (remote && url.protocol === "http:") throw new Error("Remote semantic providers require HTTPS");
 	if (remote && input.remoteConsent !== true)
 		throw new Error("Remote semantic provider requires explicit remoteConsent");

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { endpointHostScope } from "../core/endpoint-host-scope.js";
 import { CloudDav, strongEtag } from "./cloud-dav.js";
 import { cloudNotePath, KNOWLEDGE_MAX_NOTE_BYTES } from "./cloud-paths.js";
 
@@ -81,11 +82,8 @@ export interface CloudWriteResult {
 	reason: CloudErrorCode | "missing_strong_etag" | "write_unverified" | null;
 }
 
-/** Basic auth over plain http would send the password in the clear; only this machine may use it. */
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 /**
- * Origin of a bare `https://host[:port]/` (or loopback `http://`) endpoint; anything else (path,
+ * Origin of a bare `https://host[:port]/` (or local-network `http://`) endpoint; anything else (path,
  * user:password@, http to another host) is refused.
  */
 export function endpointOrigin(endpoint: string): string {
@@ -95,7 +93,8 @@ export function endpointOrigin(endpoint: string): string {
 	} catch {
 		throw new CloudError("invalid_endpoint");
 	}
-	const secure = url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+	const secure =
+		url.protocol === "https:" || (url.protocol === "http:" && endpointHostScope(endpoint) !== "remote");
 	if (!secure || url.href !== `${url.origin}/`) throw new CloudError("invalid_endpoint");
 	return url.origin;
 }
