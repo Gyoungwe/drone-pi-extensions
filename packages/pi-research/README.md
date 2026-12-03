@@ -101,8 +101,9 @@ model, missing credentials or an unsupported provider return `status: "not-confi
 up to five redirects and checks every hop: the host must resolve only to public addresses
 (198.18.0.0/15, the fake-ip range of DNS proxies, also passes). HTML becomes markdown from the
 main/article region; JSON and text stay as they are; binary types are not decoded; the body is
-capped at 2 MiB and the text at `maxChars` (default 30000). The check runs before fetch resolves
-the name again, so DNS rebinding between the two lookups is not covered.
+capped at 2 MiB and the text at `maxChars` (default 30000). The connection checks the address it
+connects to again, so a name that rebinds to a private address after the first check is refused.
+Requests go out directly through node:http(s); proxy environment variables are not used.
 
 `literature_search{query, providers?, years?: {from?, to?}, limit?}` searches OpenAlex, Crossref and
 PubMed (default all; `limit` 1–50 hits per provider, default 10) without keys and sends only the
