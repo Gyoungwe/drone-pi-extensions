@@ -3,7 +3,7 @@ import type { Stats } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { readStateFile } from "./native-read.js";
+import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
 import type { RootDescription, RuntimePorts } from "./ports.js";
 
 /** Node adapter of the ledger runtime: one live caller per tool call, roots re-checked on every port call. */
@@ -152,7 +152,7 @@ async function readJson(name: string, input: unknown, caller: Caller) {
 	const request = input as { root: string; path: string };
 	if (request.root !== (name === "state.readJson" ? HANDLES.json : HANDLES.binary))
 		throw new Error("Native Inquiry root handle was not granted");
-	const raw = await readStateFile(request.path, readAccess(caller));
+	const raw = await readBinaryStateFile(request.path, readAccess(caller));
 	if (name === "state.readBinary" || raw.kind === "missing") return raw;
 	const bytes = Buffer.from(raw.base64, "base64");
 	if (bytes.length > 1024 * 1024) throw new Error("Native Inquiry JSON metadata exceeds 1 MiB");

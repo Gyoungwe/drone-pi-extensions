@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { readBinaryStateFile, writeBinaryStateFile } from "@gyoungwe/node-runtime/binary-state";
+import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
+import { writeBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-write";
 import type { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import type { RuntimePorts, StateReadResult } from "../../src/ports.js";
 

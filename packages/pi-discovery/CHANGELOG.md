@@ -23,3 +23,6 @@ Breaking: the package is now a pure Pi extension (T737).
 - `test:sdk` (needed the Drone host writer) is removed; the real Pi CLI regression covers the
   installed package.
 - Tool `details` carry `v: 1`; tools declare `annotations`, `namespace` and `exposure: "direct"`.
+- Journal JSON writes use the shared node-runtime CAS writer (T748): no-follow temporary files and
+  a parent-identity check. A write cancelled or failing readback after the commit now reports
+  `EBINARYWRITEOUTCOMEUNKNOWN` instead of passing silently or failing without that code.
