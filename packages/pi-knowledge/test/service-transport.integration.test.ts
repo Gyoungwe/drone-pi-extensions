@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
@@ -11,6 +10,7 @@ import { createKnowledgeServicePool } from "../src/core/service.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "../src/core/worker-transport.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 it("runs the existing ticket/read/evidence algorithm through an injected real transport without a domain Worker factory", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-transport-domain-")));
@@ -21,7 +21,7 @@ it("runs the existing ticket/read/evidence algorithm through an injected real tr
 	await writeFile(join(vault, "Home.md"), "# Home\n[[Wiki/Index]]\n");
 	await writeFile(join(vault, "Wiki/Index.md"), "# Wiki\n");
 	await writeFile(join(vault, "Library/Methods/method.md"), "# Method\nOrchid transport evidence.\n");
-	const config = createKnowledgeConfigApi(undefined, directory);
+	const config = settingsConfig(directory);
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",

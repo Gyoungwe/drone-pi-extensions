@@ -12,11 +12,11 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 it("real SDK sessions share one writer while publication proofs and same-workspace read tickets stay separate", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-native-owner-")));
@@ -26,7 +26,7 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 	await writeFile(join(vault, "Home.md"), "# Home\n[[Wiki/Index]]\n");
 	await writeFile(join(vault, "Wiki/Index.md"), "# Wiki\n");
 	await writeFile(join(vault, "Library/Methods/method.md"), "# Method\nBounded local method evidence.\n");
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -100,7 +100,7 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 	const a = await sdk(0);
 	const b = await sdk(1);
 	try {
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", ""); // Explicit owners must not fall back to process configuration.
+		vi.stubEnv("PI_KNOWLEDGE_DIR", ""); // Explicit owners must not fall back to process configuration.
 		a.provider.setResponses([
 			fauxAssistantMessage(
 				[fauxToolCall("knowledge_status", {}), fauxToolCall("research_knowledge_status", {})],

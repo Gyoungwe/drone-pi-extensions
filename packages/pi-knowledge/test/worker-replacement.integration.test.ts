@@ -5,13 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-	closeKnowledgeServices,
 	configureKnowledgeRuntime,
 	configureKnowledgeWorker,
-	getKnowledgeService,
 	KNOWLEDGE_WORKER_LIFECYCLE_EVENT,
-	saveKnowledgeBinding,
-} from "../src/core/index.js";
+} from "../src/core/runtime-host.js";
+import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
+import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
 
 let root: string;
 let vault: string;
@@ -27,7 +26,7 @@ beforeEach(async () => {
 	vault = join(root, "Vault");
 	await mkdir(join(vault, "Library/Methods"), { recursive: true });
 	await writeFile(join(vault, "Library/Methods/method.md"), "# Indexed method\nStable evidence.\n");
-	vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "state"));
+
 	version = "first";
 	rejectStartup = false;
 	rejectMetadata = false;
@@ -63,11 +62,12 @@ beforeEach(async () => {
 afterEach(async () => {
 	await closeKnowledgeServices();
 	vi.unstubAllEnvs();
+	clearEnvironmentVault();
 	await rm(root, { recursive: true, force: true });
 });
 
 it("drains the real SQLite writer before one replacement serves simultaneous callers", async () => {
-	const binding = await saveKnowledgeBinding({
+	const binding = await bindEnvironmentVault(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
@@ -87,7 +87,9 @@ it("drains the real SQLite writer before one replacement serves simultaneous cal
 	expect(lifecycle).toEqual(["start:first", "exit:first", "start:second"]);
 	expect(live.size).toBe(1);
 	expect((await second.request("status")).categoryCounts.method).toBe(1);
-	const db = new DatabaseSync(join(root, "state", binding.vaultId, "index.sqlite"), { readOnly: true });
+	const db = new DatabaseSync(join(root, "pi-knowledge", binding.vaultId, "index.sqlite"), {
+		readOnly: true,
+	});
 	try {
 		expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
 		expect(db.prepare("SELECT count(*) AS count FROM notes").get()?.count).toBe(1);
@@ -97,7 +99,7 @@ it("drains the real SQLite writer before one replacement serves simultaneous cal
 });
 
 it("reports replacement failure after draining and can explicitly retry a repaired resource", async () => {
-	const binding = await saveKnowledgeBinding({
+	const binding = await bindEnvironmentVault(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
@@ -126,7 +128,7 @@ it("reports replacement failure after draining and can explicitly retry a repair
 });
 
 it("preserves the real verified SQLite writer when replacement metadata fails before drain", async () => {
-	const binding = await saveKnowledgeBinding({
+	const binding = await bindEnvironmentVault(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",

@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgePublication } from "../src/core/publication.js";
 import type { ReviewMode } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
@@ -12,6 +11,7 @@ import { createKnowledgeServicePool } from "../src/core/service.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "../src/core/worker-transport.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 it("publication guidance waits for the actual asynchronous review policy", async () => {
 	let finish!: (mode: ReviewMode) => void;
@@ -19,7 +19,7 @@ it("publication guidance waits for the actual asynchronous review policy", async
 		finish = resolve;
 	});
 	const host = createKnowledgeRuntimeHost();
-	const config = createKnowledgeConfigApi(undefined, null);
+	const config = settingsConfig(null);
 	const ui = createKnowledgeUi(host, config);
 	const publication = createKnowledgePublication(
 		ui,
@@ -50,7 +50,7 @@ it("real answer validation waits for strict policy and rejects an unread related
 	await writeFile(join(vault, "Wiki/Index.md"), "# Wiki\n[[Wiki/Orchid]]\n");
 	await writeFile(join(vault, "Wiki/Orchid.md"), "# Orchid\nOrchid method overview.\n");
 	await writeFile(join(vault, "Library/Methods/method.md"), "# Orchid method\nOrchid evidence.\n");
-	const config = createKnowledgeConfigApi(undefined, directory);
+	const config = settingsConfig(directory);
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",

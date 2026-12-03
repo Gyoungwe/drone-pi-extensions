@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
@@ -11,13 +10,14 @@ import { createKnowledgeServicePool } from "../src/core/service.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { createKnowledgeWorkerTransportFactory } from "../src/core/worker-transport.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 it("reports failed drain and pool disposal while releasing the lease only after actual worker exit", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-worker-disposal-")));
 	const vault = join(root, "Vault");
 	await mkdir(vault);
 	const directory = join(root, "state");
-	const config = createKnowledgeConfigApi(undefined, directory);
+	const config = settingsConfig(directory);
 	const binding = await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -78,7 +78,7 @@ it("releases a constructor's acquired lease when the actual worker resource cann
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-worker-startup-")));
 	const vault = join(root, "Vault");
 	await mkdir(vault);
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	const binding = await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -114,7 +114,7 @@ it("closes accepted requests still reading their binding, then permits a later c
 	const vault = join(root, "Vault");
 	await mkdir(vault);
 	const directory = join(root, "state");
-	const config = createKnowledgeConfigApi(undefined, directory);
+	const config = settingsConfig(directory);
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -180,7 +180,7 @@ for (const failure of ["exit", "error"] as const) {
 		const vault = join(root, "Vault");
 		await mkdir(vault);
 		const directory = join(root, "state");
-		const config = createKnowledgeConfigApi(undefined, directory);
+		const config = settingsConfig(directory);
 		const binding = await config.saveKnowledgeBinding({
 			vault,
 			profile: "hybrid",

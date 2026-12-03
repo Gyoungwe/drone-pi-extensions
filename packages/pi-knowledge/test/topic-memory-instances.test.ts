@@ -73,7 +73,7 @@ describe("topic memory owners", () => {
 
 	it("keeps the public compatibility update API's explicit state directory out of metadata", async () => {
 		const directory = join(root, "explicit-state");
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "unrelated-state"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "unrelated-state"));
 		await updateTopic({
 			...scope,
 			directory,
@@ -92,7 +92,7 @@ describe("topic memory owners", () => {
 	it("keeps the same topic identity in separate fixed directories and preserves the existing schema/path", async () => {
 		const a = owner("a");
 		const b = owner("b");
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "unrelated"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "unrelated"));
 		await a.memory.update({ id: "topic", title: "Owner A", summary: "First summary" }, 0);
 		await b.memory.update({ id: "topic", title: "Owner B", summary: "Second summary" }, 0);
 		expect(a.memory.path).toBe(join(root, "a", scope.binding.vaultId, "topic-memory/same-project.json"));

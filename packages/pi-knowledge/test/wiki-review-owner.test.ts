@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { Compile } from "typebox/compile";
 import { afterEach, expect, it } from "vitest";
 import type { KnowledgeDepositMode } from "../src/core/config.js";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { immutableWikiProposalHash } from "../src/core/wiki-policy.js";
 import { createKnowledgeWikiReview } from "../src/core/wiki-review.js";
 import { createLocalWikiReviewPorts } from "../src/core/wiki-review-node.js";
 import { reviewHistoryResultSchema } from "../src/desktop/contract.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -23,7 +23,7 @@ async function fixture(before: string | null = null, depositMode: KnowledgeDepos
 	roots.push(root);
 	const vault = join(root, "Vault");
 	await mkdir(join(vault, "Wiki"), { recursive: true });
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	const binding = await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -179,11 +179,12 @@ it.each(["binding", "proposal", "target", "source", "project"])(
 			await f.io.state.write(path, f.proposal, current!.version);
 			await writeFile(join(f.vault, source), "# Source\nNew evidence version.\n");
 		}
-		if (kind === "binding")
-			await f.config.saveKnowledgeBinding(
-				{ vault: f.vault, profile: "hybrid", depositMode: "rich", subagentPolicy: "none" },
-				f.binding.revision,
-			);
+		if (kind === "binding") {
+			// A different `pi-knowledge.dir` is a different binding (new vaultId).
+			const moved = `${f.vault}-moved`;
+			await mkdir(moved, { recursive: true });
+			await f.config.saveKnowledgeBinding({ vault: moved, profile: "hybrid", depositMode: "rich" });
+		}
 		if (kind === "target") await writeFile(join(f.vault, f.proposal.path), "# Human edit\n");
 		await expect(
 			f.wiki.decideWikiProposal(

@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgeNativeAdapter } from "../src/core/native-session-lifecycle.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import type { KnowledgeService } from "../src/core/service.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
+import { settingsConfig } from "./helpers/settings-config.js";
 
 function latch() {
 	let release!: () => void;
@@ -23,7 +23,7 @@ async function fixture(execute?: (...args: any[]) => Promise<any>) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-native-session-")));
 	const vault = join(root, "Vault");
 	await mkdir(vault);
-	const config = createKnowledgeConfigApi(undefined, join(root, "state"));
+	const config = settingsConfig(join(root, "state"));
 	await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -68,6 +68,7 @@ async function fixture(execute?: (...args: any[]) => Promise<any>) {
 		sessionId: "native-test",
 		sessionManager: { getSessionId: () => "native-test", getBranch: () => [] },
 		isProjectTrusted: () => true,
+		ui: { notify: send },
 	};
 	return {
 		root,
@@ -139,7 +140,7 @@ it("tracks a running registered command before session shutdown completes", asyn
 		await held.promise;
 	});
 	try {
-		const pending = value.commands.get("drone-init")!.handler("", value.ctx);
+		const pending = value.commands.get("pi-knowledge-init")!.handler("", value.ctx);
 		await started.promise;
 		let closed = false;
 		const closing = value.native.dispose().then(() => {
@@ -150,7 +151,7 @@ it("tracks a running registered command before session shutdown completes", asyn
 		held.release();
 		await expect(pending).rejects.toThrow("session has been disposed");
 		await closing;
-		expect(() => value.commands.get("drone-init")!.handler("", value.ctx)).toThrow(
+		expect(() => value.commands.get("pi-knowledge-init")!.handler("", value.ctx)).toThrow(
 			"session has been disposed",
 		);
 	} finally {
@@ -249,7 +250,7 @@ it("scopes native append, messaging, events and branch reads to the owning sessi
 	const messages: unknown[] = [];
 	const owner = {
 		assertActive: vi.fn(),
-		attachSession: (dispose: () => Promise<void>) => () => undefined,
+		attachSession: (_dispose: () => Promise<void>) => () => undefined,
 		run: async (work: () => Promise<unknown>) => work(),
 	};
 	const adapter = createKnowledgeNativeAdapter(

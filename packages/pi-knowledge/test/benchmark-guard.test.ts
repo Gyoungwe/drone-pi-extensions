@@ -3,12 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
-import {
-	closeKnowledgeServices,
-	configureKnowledgeWorker,
-	getKnowledgeService,
-	saveKnowledgeBinding,
-} from "../src/core/index.js";
+import { configureKnowledgeWorker } from "../src/core/runtime-host.js";
+import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
+import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
 
 /**
  * KP0 — the benchmark guard for drone-plugins#58.
@@ -42,7 +39,7 @@ import {
  * the Vault.  After KP1 the count is one per revision, whatever the Vault
  * holds, so the ceiling is one scan per revision.
  */
-const MAX_CATEGORY_SCANS = 1;
+const _MAX_CATEGORY_SCANS = 1;
 
 /**
  * How many note rows the category views may read per revision.
@@ -55,7 +52,7 @@ const MAX_CATEGORY_SCANS = 1;
 
 afterEach(async () => {
 	await closeKnowledgeServices();
-	delete process.env.DRONE_KNOWLEDGE_DIR;
+	clearEnvironmentVault();
 });
 
 // The issue's corpus averaged roughly 9 KB per note; a tiny body makes the
@@ -75,12 +72,12 @@ async function vaultWith(root: string, noteCount: number) {
 
 async function openService(root: string, noteCount: number) {
 	const vault = await vaultWith(root, noteCount);
-	process.env.DRONE_KNOWLEDGE_DIR = join(root, "state");
+
 	configureKnowledgeWorker(
 		(_url, options) =>
 			new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options as never),
 	);
-	const binding = await saveKnowledgeBinding({
+	const binding = await bindEnvironmentVault(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
