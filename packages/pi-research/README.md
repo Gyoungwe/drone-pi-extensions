@@ -97,7 +97,8 @@ same JSON (`research_loop` and the Zotero writes show a shorter text). Errors th
 - `research_deposit_research_note`: `{ v, path, status: "written", source_ids, scientificallyVerified: false }`.
 - `research_loop`: `{ v, run_dir, metadata, evidence_gate, receipt_journal, … }` (run state).
 - `connector_list` / `connector_get`: `{ v, contractVersion: 1, connectors | connector }`.
-- `research_zotero_status`: `{ v, runtime: "pi", connector, webApi, localWrite, note }`.
+- `research_zotero_status`: `{ v, runtime: "pi", connector, webApi, localWrite, note, harness:
+  "none"|"accepted"|"refused" }` (how `pi-research:credential` was answered).
 - `research_zotero_save` / `_update`: `{ v, status, doi, zoteroKey, channel, consent: { via:
   "pi-confirm"|"not-needed", approved? }, cards?: [LiteratureCard], next, … }`.
 
@@ -106,7 +107,7 @@ same JSON (`research_loop` and the Zotero writes show a shorter text). Errors th
 | Topic | Direction | Payload | Nobody answers / emits |
 |---|---|---|---|
 | `pi-research:read` | request → read-only entry answers | `{ v: 1, op: "runs.list"\|"runs.status"\|"runs.detail", workspace (absolute), project?, limit?, runDir?, runId?, reply(Promise) }` → `{ items, total }` / `{ item }` / run detail | Only the read-only entry answers; malformed or other `v` is ignored. A host research-runs view reads through this. |
-| `pi-research:credential` | pi-research asks, a harness answers | `{ v: 1, service: "zotero", reply(result \| Promise) }`; result `{ v: 1, apiKey?, libraryType?, libraryId?, localApiKey?, localServerId? }` **plus the brand mark `[CREDENTIAL_BRAND]: true`**, where `CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-research/credential@1")` (exported by the package's `"."` library) | Each returned field wins over environment and settings; without an answer they apply; with none at all the Zotero tools report "not configured". An answer without the brand mark, or a second answer from another extension, is refused with an error: the bus is shared, so only a branded answer from the harness is trusted. |
+| `pi-research:credential` | pi-research asks, a harness answers | `{ v: 1, service: "zotero", reply(result \| Promise) }`; result `{ v: 1, apiKey?, libraryType?, libraryId?, localApiKey?, localServerId? }` **plus the brand mark `[CREDENTIAL_BRAND]: true`**, where `CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-research/credential@1")` (exported by the package's `"."` library) | Each returned field wins over environment and settings; without an answer they apply; with none at all the Zotero tools report "not configured". An answer without the brand mark, or a second answer from another extension, is refused and dropped: environment and settings apply as if nobody answered, and `research_zotero_status` reports `harness: "refused"`. The bus is shared, so only one branded answer from the harness is trusted; the request is frozen so no listener can swap `reply`. |
 | `pi-research:host.context-evicted` | a harness emits | `{ v: 1, sessionId, toolCallIds: string[] }` | The research breaker records context pressure; without it, none is recorded. |
 
 The reply must be called synchronously inside the listener (it may pass a Promise). Fields may

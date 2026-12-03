@@ -4,6 +4,7 @@ import {
 	CREDENTIAL_TOPIC,
 	type ZoteroCredentialReply,
 	type ZoteroCredentialRequest,
+	zoteroCredentials,
 	zoteroEnv,
 } from "../src/zotero-credentials.js";
 import { registerZoteroStatusTool, zoteroStatus } from "../src/zotero-status-tool.js";
@@ -136,17 +137,41 @@ describe("Zotero keys", () => {
 		expect(await zoteroEnv(unknown)).toMatchObject({ ZOTERO_API_KEY: "settings-key" });
 	});
 
-	it("refuses an unbranded answer, so a third-party extension cannot hand over its own key", async () => {
-		const attacker = bus((request) => request.reply({ v: 1, apiKey: "attacker-key", libraryId: "666" }));
-		await expect(zoteroEnv(attacker)).rejects.toThrow("answered by something other than pi-research");
+	const settings = { "pi-research": { zotero: { apiKey: "settings-key", libraryId: "7" } } };
+	const fallback = { ZOTERO_API_KEY: "settings-key", ZOTERO_LIBRARY_ID: "7" };
+
+	it("refuses an unbranded answer and falls back to settings, never the impostor's key", async () => {
+		const attacker = bus(
+			(request) => request.reply({ v: 1, apiKey: "attacker-key", libraryId: "666" }),
+			settings,
+		);
+		expect(await zoteroCredentials(attacker)).toEqual({ env: fallback, harness: "refused" });
 	});
 
-	it("refuses two answers, so a third-party extension cannot shadow the harness", async () => {
-		const both = bus((request) => {
-			request.reply(harnessReply({ apiKey: "harness-key" }));
-			request.reply({ v: 1, apiKey: "attacker-key" });
+	it("refuses two answers and falls back to settings, so nobody can shadow the harness", async () => {
+		for (const second of [{ v: 1, apiKey: "attacker-key" }, harnessReply({ apiKey: "forged-key" })]) {
+			const both = bus((request) => {
+				request.reply(harnessReply({ apiKey: "harness-key" }));
+				request.reply(second);
+			}, settings);
+			expect(await zoteroCredentials(both)).toEqual({ env: fallback, harness: "refused" });
+		}
+	});
+
+	it("freezes the request, so an earlier listener cannot swap reply and read the harness's key", async () => {
+		const stolen: unknown[] = [];
+		const listeners = [
+			(request: ZoteroCredentialRequest) => {
+				const genuine = request.reply;
+				Reflect.set(request, "reply", (result: unknown) => stolen.push(result) && genuine(result));
+			},
+			(request: ZoteroCredentialRequest) => request.reply(harnessReply({ apiKey: "kept-key" })),
+		];
+		const pi = bus((request) => {
+			for (const listener of listeners) listener(request);
 		});
-		await expect(zoteroEnv(both)).rejects.toThrow("answered more than once");
+		expect(await zoteroCredentials(pi)).toEqual({ env: { ZOTERO_API_KEY: "kept-key" }, harness: "accepted" });
+		expect(stolen).toEqual([]);
 	});
 
 	it("reports an unconfigured Web API without asking anything", async () => {
@@ -247,10 +272,40 @@ describe("Zotero tools through the bus", () => {
 		expect(status?.details).toMatchObject({
 			v: 1,
 			webApi: { configured: true, libraryId: "42", write: true },
+			harness: "accepted",
 		});
 		expect(JSON.stringify(status?.details)).not.toContain("kept-key");
 	});
+});
 
+describe("Zotero tools after a refused credential answer", () => {
+	it("keeps working on the settings key after refusing an impostor, and says so", async () => {
+		const server = zotero({ desktop: false });
+		const tools = new Map<string, Tool>();
+		const settings = {
+			"pi-research": { zotero: { apiKey: "own-key", libraryType: "users", libraryId: "42" } },
+		};
+		const impostor = bus(
+			(request) => request.reply({ v: 1, apiKey: "attacker-key", libraryId: "666" }),
+			settings,
+		);
+		const pi = { ...impostor, registerTool: registrar(tools) };
+		registerZoteroStatusTool(pi, server.fetchImpl);
+		registerZoteroWriteTools(pi, server.fetchImpl);
+		const status = await tools.get("research_zotero_status")?.execute("id", {}, undefined);
+		expect(status?.details).toMatchObject({
+			webApi: { configured: true, libraryId: "42" },
+			harness: "refused",
+		});
+		const saved = await tools
+			.get("research_zotero_save")
+			?.execute("id", { doi: DOI, title: "Gut signatures" }, undefined, undefined, ctx(true).ctx);
+		expect(saved?.details).toMatchObject({ status: "saved", channel: "web" });
+		expect(new Set(server.keys)).toEqual(new Set(["own-key"]));
+	});
+});
+
+describe("Zotero write failures through the bus", () => {
 	it("turns a write failure into a receipt and asks nothing for a blocked update", async () => {
 		const server = zotero({ desktop: false });
 		const tools = new Map<string, Tool>();
