@@ -68,10 +68,13 @@ function notYours(file: string, author: string | null, edited: boolean): Error {
 	);
 }
 
-/** Operations on one layer directory; the 0.x directory is copied in before the first use. */
-export function openMemoryLayer(location: MemoryLocation) {
+/**
+ * Operations on one layer directory; the 0.x directory is copied in before the first use.
+ * `migrate: false` skips that copy: the read-only entry without an identity writes nothing.
+ */
+export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
 	const { dir, legacy } = memoryDirs(location);
-	migrateLegacyMemory(legacy, dir);
+	if (migrate) migrateLegacyMemory(legacy, dir);
 	const { layer } = location;
 	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView => ({
 		file: entry.file,

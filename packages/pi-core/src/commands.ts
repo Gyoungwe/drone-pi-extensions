@@ -3,7 +3,7 @@ import { readCoreSettings } from "./settings.js";
 
 /** Report schema of `/pi-core-doctor` and `/pi-core-example` (README "Commands"). v2: renamed commands. */
 export const COMMAND_SCHEMA_VERSION = 2 as const;
-export const PI_CORE_PACKAGE_VERSION = "1.0.1" as const;
+export const PI_CORE_PACKAGE_VERSION = "1.0.2" as const;
 export const PI_HOST_RANGE = ">=1.1.0 <2.0.0" as const;
 
 /** `/drone-doctor` and `/drone-example` stay as aliases until pi-core 2.0. */
