@@ -1,0 +1,24 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+Breaking: the package is now a pure Pi extension (T737).
+
+- Removed the plugin manifest, the managed Desktop runtime (`dist/runtime.mjs`), the legacy host
+  loader (`./host`, `dist/host.mjs`), the `./native` export, the UI and the Plugin API dependency.
+  The library is the `"."` export (`dist/lib.mjs`, types `src/lib.ts`): `DiscoveryService`, the
+  domain algorithms and port types.
+- Two entries: `dist/index.readonly.mjs` (`discovery_status`, `discovery_list_records`,
+  `discovery_search_records`) and `dist/index.mjs` (all other tools).
+- `discovery_bind_workspace` takes only `acknowledgeExistingData`; status and record tools take no
+  `root`. Status `readiness` is `bound` / `needs-binding` / `select-session`.
+- `discovery_record_inquiry` reaches pi-inquiry through the `pi-inquiry:record` topic.
+- Kernel runs use the harness `compute_sandbox_run` tool through `ctx.executeTool()` when present,
+  else the local Docker/Podman executor (configured by `pi-discovery.containerRuntime`,
+  `pythonImage`, `rImage`).
+- Journal directory: `<project>/.pi/pi-discovery` (or `pi-discovery.dir` / `PI_DISCOVERY_DIR`); a
+  0.x `runs/.drone-discovery` is read in place and moved by the first full-entry call. Execution
+  receipts moved to `<agent dir>/pi-discovery/execution-receipts`.
+- `test:sdk` (needed the Drone host writer) is removed; the real Pi CLI regression covers the
+  installed package.
+- Tool `details` carry `v: 1`; tools declare `annotations`, `namespace` and `exposure: "direct"`.

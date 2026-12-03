@@ -1,91 +1,83 @@
 #!/usr/bin/env node
+// Clean-install the packed tarball: Pi loads both entries together without conflicts, the read-only
+// entry registers only read-only tools, and a TypeScript consumer type-checks the published library.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { installPackedPlugins } from "../../../scripts/packed-plugins.mjs";
+import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
-const exec = promisify(execFile);
-const root = await mkdtemp(join(tmpdir(), "pi-discovery-smoke-"));
+const execFileAsync = promisify(execFile);
+const packageRoot = resolve(import.meta.dirname, "..");
+const repoRoot = resolve(packageRoot, "../..");
+const temp = await mkdtemp(join(tmpdir(), "pi-discovery-smoke-"));
+const installRoot = join(temp, "install");
 try {
-	const packed = JSON.parse(
-		(
-			await exec("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], {
-				cwd: fileURLToPath(new URL("..", import.meta.url)),
-				maxBuffer: 4 * 1024 * 1024,
-			})
-		).stdout,
-	)[0];
-	assert.match(packed.filename, /\.tgz$/u);
-	const prefix = join(root, "installed");
-	await installPackedPlugins(prefix, [join(root, packed.filename)]);
-	const installedRoot = join(prefix, "node_modules/@gyoungwe/pi-discovery");
-	const manifest = JSON.parse(await readFile(join(installedRoot, "plugin.manifest.json"), "utf8"));
-	const packageJson = JSON.parse(await readFile(join(installedRoot, "package.json"), "utf8"));
-	assert.deepEqual(manifest.hosts, ["native-pi", "drone-desktop"]);
-	assert.deepEqual(packageJson.pi.extensions, ["./dist/index.mjs"]);
-	const extension = await import(pathToFileURL(join(installedRoot, packageJson.pi.extensions[0])).href);
-	const registered = new Map();
-	const listeners = new Map();
-	await extension.default({
-		registerTool: (tool) => registered.set(tool.name, tool),
-		on: (name, listener) => listeners.set(name, listener),
-	});
-	assert.deepEqual([...registered.keys()].sort(), [...manifest.tools].sort());
-	assert(
-		[...registered.values()]
-			.filter(
-				(tool) =>
-					![
-						"discovery_bind_workspace",
-						"discovery_create_plan",
-						"discovery_cancel_execution",
-						"discovery_create_kernel",
-						"discovery_execute_kernel",
-						"discovery_close_kernel",
-						"discovery_reconcile_executions",
-						"discovery_record_inquiry",
-					].includes(tool.name),
-			)
-			.every((tool) => tool.drone.readOnly === true),
+	await mkdir(installRoot);
+	const packed = await execFileAsync(
+		"npm",
+		["pack", "--json", "--ignore-scripts", "--pack-destination", temp],
+		{
+			cwd: packageRoot,
+			maxBuffer: 8 * 1024 * 1024,
+		},
 	);
-	const status = await registered.get("discovery_status").execute("smoke", {}, undefined, undefined, {
-		cwd: root,
-		sessionManager: { getSessionId: () => "smoke-native" },
-	});
-	assert.equal(status.details.status, "unconfigured");
-	const { discoveryHostLoader } = await import(
-		pathToFileURL(join(prefix, "node_modules/@gyoungwe/pi-discovery/dist/host.mjs")).href
+	const metadata = JSON.parse(packed.stdout.trim())[0];
+	assert(metadata?.filename?.endsWith(".tgz"), "npm pack did not produce a tarball");
+	await installPackedPlugins(installRoot, [join(temp, metadata.filename)]);
+	const packageDir = join(installRoot, "node_modules/@gyoungwe/pi-discovery");
+	const { packageJson, tools } = await loadPiPackage(packageDir, installRoot);
+	assert.deepEqual(packageJson.dependencies ?? {}, {});
+	assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
+		"discovery_bind_workspace",
+		"discovery_cancel_execution",
+		"discovery_close_kernel",
+		"discovery_create_kernel",
+		"discovery_create_plan",
+		"discovery_execute_kernel",
+		"discovery_execution_environment",
+		"discovery_execution_receipt",
+		"discovery_list_kernels",
+		"discovery_list_records",
+		"discovery_reconcile_executions",
+		"discovery_record_inquiry",
+		"discovery_search_records",
+		"discovery_status",
+	]);
+	// T731 review: the published `types` must resolve without the unpublished @gyoungwe/node-runtime.
+	await writeFile(
+		join(installRoot, "consumer.ts"),
+		'import { DiscoveryService, rankExplorationCandidates, type DiscoveryHostServices } from "@gyoungwe/pi-discovery";\nexport const check: [typeof DiscoveryService, typeof rankExplorationCandidates, DiscoveryHostServices | undefined] = [DiscoveryService, rankExplorationCandidates, undefined];\n',
 	);
-	const { memoryServices } = await import("../test/memory-services.mjs");
-	const host = discoveryHostLoader.create({
-		...memoryServices(),
-		projectId: "smoke",
-		projectRoot: root,
-	});
-	assert.equal((await host.status()).projectId, "smoke");
-	assert.deepEqual(await host.listCriticReviews(), []);
-	assert.deepEqual(await host.listMultipathAssessments(), []);
-	assert.deepEqual(await host.listExplorationPlans(), []);
-	assert.deepEqual(await host.listEvaluations(), []);
-	await host.dispose();
-	await listeners.get("session_shutdown")();
+	await writeFile(
+		join(installRoot, "tsconfig.json"),
+		JSON.stringify({
+			compilerOptions: {
+				target: "ES2022",
+				module: "NodeNext",
+				moduleResolution: "NodeNext",
+				strict: true,
+				noEmit: true,
+				skipLibCheck: true,
+				types: ["node"],
+				typeRoots: [join(repoRoot, "node_modules/@types")],
+			},
+			files: ["consumer.ts"],
+		}),
+	);
+	await execFileAsync(join(repoRoot, "node_modules/.bin/tsc"), ["-p", installRoot], { cwd: installRoot });
 	console.log(
 		JSON.stringify({
-			package: "@gyoungwe/pi-discovery",
-			tarball: packed.filename,
-			cleanInstall: true,
-			hostLoaded: true,
-			readOnly: false,
-			hostServices: "in-memory fixture",
-			nativeEntry: "registered; empty workspace unconfigured (fixture smoke)",
-			formalGui: "NOT_RUN",
+			package: packageJson.name,
+			tarball: metadata.filename,
+			tools: tools.length,
+			types: "ok",
 		}),
 	);
 } finally {
-	await rm(root, { recursive: true, force: true });
+	await rm(temp, { recursive: true, force: true });
 }

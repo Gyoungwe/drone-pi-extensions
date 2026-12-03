@@ -5,7 +5,7 @@ import {
 	registerInquiryStorage,
 	type WorkspaceRun,
 	workspaceLayout,
-} from "../src/index.js";
+} from "../src/lib.js";
 import { artifact } from "./helpers/inquiry-fixtures.js";
 
 describe("workspace promotion", () => {

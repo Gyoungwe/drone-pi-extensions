@@ -1,4 +1,4 @@
-import type { PluginExecutionReceiptResult } from "@gyoungwe/plugin-api/runtime";
+import type { ExecutionReceiptResult } from "./runtime-ports.js";
 import type { KernelOwner, WorkspaceOwner } from "./runtime-state.js";
 import type { WorkspaceContext } from "./runtime-workspace.js";
 import type { DiscoveryService } from "./service.js";
@@ -127,11 +127,11 @@ async function reconcile(
 			}));
 			continue;
 		}
-		let receipt: PluginExecutionReceiptResult;
+		let receipt: ExecutionReceiptResult;
 		try {
 			receipt = (await capabilities.call("execution.receipt", {
 				requestId: intent.requestId,
-			})) as PluginExecutionReceiptResult;
+			})) as ExecutionReceiptResult;
 		} catch (error) {
 			if (
 				!(error instanceof Error) ||

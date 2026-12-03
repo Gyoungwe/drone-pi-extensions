@@ -1,37 +1,28 @@
 {
 	"name": "@gyoungwe/pi-discovery",
-	"version": "0.2.1",
-	"description": "Host-injected discovery algorithms and journals for Drone",
+	"version": "1.0.0",
+	"description": "Discovery journals, exploration plans and sandboxed Python/R logical kernels as a pure Pi extension",
 	"license": "MIT",
 	"publishConfig": {
 		"access": "public"
 	},
 	"type": "module",
-	"main": "./dist/index.mjs",
+	"main": "./dist/lib.mjs",
 	"keywords": [
 		"pi-package",
 		"discovery"
 	],
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
 		]
 	},
 	"exports": {
 		".": {
-			"types": "./src/index.ts",
-			"import": "./dist/index.mjs",
-			"default": "./dist/index.mjs"
-		},
-		"./host": {
-			"types": "./src/host.ts",
-			"import": "./dist/host.mjs",
-			"default": "./dist/host.mjs"
-		},
-		"./native": {
-			"types": "./src/native-runtime.ts",
-			"import": "./dist/index.mjs",
-			"default": "./dist/index.mjs"
+			"types": "./src/lib.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
 		}
 	},
 	"files": [
@@ -39,28 +30,20 @@
 		"src",
 		"package.json",
 		"README.md",
-		"build-manifest.json",
-		"plugin.manifest.json",
-		"ui"
+		"CHANGELOG.md",
+		"build-manifest.json"
 	],
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
 		"typecheck": "tsc --noEmit",
-		"test": "npm run build && node --test test/host.test.mjs test/native.test.mjs test/lifecycle.test.mjs && vitest run test/domain",
-		"test:sdk": "node scripts/check-sdk-sessions.mjs",
+		"test": "npm run build && node --test test/host.test.mjs test/native.test.mjs test/native-entry.test.mjs test/lifecycle.test.mjs && vitest run test/domain",
 		"smoke": "node scripts/smoke.mjs",
 		"check": "npm run typecheck && npm run build:check && npm test && npm run smoke"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},
-	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz"
-	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"devDependencies": {
 		"@types/node": "^22.19.19",
 		"esbuild": "^0.25.12",

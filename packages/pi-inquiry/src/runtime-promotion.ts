@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
-import type { PluginRuntimeCapabilities, PluginRuntimeRootDescription } from "@gyoungwe/plugin-api/runtime";
 import type { InquiryLedgerOwner } from "./ledger-owner.js";
+import type { RootDescription, RuntimePorts } from "./ports.js";
 import type { ReadInput, WriteInput } from "./runtime-schema.js";
 import type { InquiryService } from "./service.js";
 import {
@@ -24,7 +24,7 @@ type FileVersion = {
 type FileStat = { readonly kind: "file" | "directory" | "symlink" | "other"; readonly version: FileVersion };
 type TextRead = { readonly text: string; readonly sha256: string };
 type IndexWrite = { readonly written: true; readonly sha256: string };
-type PromotionRoot = PluginRuntimeRootDescription;
+type PromotionRoot = RootDescription;
 type PromotionPlan = {
 	readonly layout: WorkspaceLayout;
 	readonly executionPlan: WorkspacePromotionPlan;
@@ -38,10 +38,7 @@ const changedError = "Inquiry promotion plan changed; review it again";
 const indexError = "Inquiry results index is not a WorkspaceEntry array";
 const readbackError = "Inquiry results index did not read back";
 
-export function selectPromotionRoot(
-	roots: readonly PluginRuntimeRootDescription[],
-	handle?: string,
-): PromotionRoot {
+export function selectPromotionRoot(roots: readonly RootDescription[], handle?: string): PromotionRoot {
 	const root = roots.find(
 		(item) =>
 			item.kind === "files" &&
@@ -99,7 +96,7 @@ async function planFor(
 
 export async function readPromotionPlan(
 	owner: InquiryLedgerOwner,
-	roots: readonly PluginRuntimeRootDescription[],
+	roots: readonly RootDescription[],
 	input: PlanInput,
 ) {
 	const root = selectPromotionRoot(roots, input.root);
@@ -108,7 +105,7 @@ export async function readPromotionPlan(
 }
 
 async function readExistingIndex(
-	capabilities: PluginRuntimeCapabilities,
+	capabilities: RuntimePorts,
 	root: PromotionRoot,
 	signal: AbortSignal,
 ): Promise<{ readonly entries: readonly WorkspaceEntry[]; readonly expectedHash: string | null }> {
@@ -154,7 +151,7 @@ function mergeEntries(
 }
 
 async function writeMergedIndex(
-	capabilities: PluginRuntimeCapabilities,
+	capabilities: RuntimePorts,
 	root: PromotionRoot,
 	signal: AbortSignal,
 	current: readonly WorkspaceEntry[],
@@ -187,7 +184,7 @@ async function writeMergedIndex(
 }
 
 async function ensureParents(
-	capabilities: PluginRuntimeCapabilities,
+	capabilities: RuntimePorts,
 	root: PromotionRoot,
 	signal: AbortSignal,
 	path: string,
@@ -204,7 +201,7 @@ async function ensureParents(
 }
 
 function createFilesPort(
-	capabilities: PluginRuntimeCapabilities,
+	capabilities: RuntimePorts,
 	root: PromotionRoot,
 	layout: WorkspaceLayout,
 	signal: AbortSignal,
@@ -242,8 +239,8 @@ function assertReviewed(input: PromoteInput, plan: PromotionPlan): void {
 
 export async function promoteRun(
 	owner: InquiryLedgerOwner,
-	roots: readonly PluginRuntimeRootDescription[],
-	capabilities: PluginRuntimeCapabilities,
+	roots: readonly RootDescription[],
+	capabilities: RuntimePorts,
 	input: PromoteInput,
 	signal: AbortSignal,
 ) {

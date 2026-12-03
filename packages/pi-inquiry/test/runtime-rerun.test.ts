@@ -1,11 +1,11 @@
-import type { PluginRuntimeCapabilities } from "@gyoungwe/plugin-api/runtime";
 import { expect, vi } from "vitest";
 import type { InquiryWasmEngine } from "../src/ledger-owner.js";
 import type { ArtifactRecord, ArtifactRerunRecord, AttemptRecord } from "../src/models.js";
+import type { RuntimePorts } from "../src/ports.js";
 import { createInquiryRuntimeWithEngine } from "../src/runtime.js";
 import type { RerunExecutorPort } from "../src/runtime-rerun.js";
 import type { ReadInput, WriteInput } from "../src/runtime-schema.js";
-import { it, projectId, workspaceId } from "./helpers/ledger-owner-fixture.js";
+import { it, projectId } from "./helpers/ledger-owner-fixture.js";
 
 const date = "2026-10-28T00:00:00.000Z";
 const source: ArtifactRecord = {
@@ -47,34 +47,20 @@ const { sha256: _sha256, ...withoutDigest } = replacement;
 
 async function startRuntime(
 	engine: InquiryWasmEngine,
-	ports: PluginRuntimeCapabilities,
-	workspaceDirectory: string,
+	ports: RuntimePorts,
 	signal: AbortSignal,
 	rerunExecutor?: RerunExecutorPort,
 ) {
 	const capabilities = { call: vi.fn(ports.call) };
-	const changed = vi.fn();
-	const context = {
-		scope: {
-			kind: "session" as const,
-			workspaceId,
-			workspaceDirectory,
-			sessionId: "fixture-sdk",
-		},
-		capabilities,
-		signal,
-	};
 	const runtime = await createInquiryRuntimeWithEngine(
-		{ applicationId: "app", signal, resources: [], capabilities, events: { changed }, rerunExecutor },
+		{ signal, capabilities, rerunExecutor: () => rerunExecutor },
 		engine,
 	);
 	return {
-		read: (input: ReadInput) => runtime.operations["inquiry.read"].execute(input, context),
-		write: (input: WriteInput, callSignal = signal) =>
-			runtime.operations["inquiry.write"].execute(input, { ...context, signal: callSignal }),
+		read: (input: ReadInput) => runtime.read(input),
+		write: (input: WriteInput, callSignal = signal) => runtime.write(input, callSignal),
 		dispose: runtime.dispose,
 		capabilities,
-		changed,
 	};
 }
 
@@ -84,13 +70,7 @@ const test = it.extend<{ start: (port?: RerunExecutorPort) => Promise<Runtime> }
 		const runtimes: Runtime[] = [];
 		try {
 			await use(async (port) => {
-				const runtime = await startRuntime(
-					ledger.engine,
-					ledger.ports,
-					ledger.directory,
-					ledger.controller.signal,
-					port,
-				);
+				const runtime = await startRuntime(ledger.engine, ledger.ports, ledger.controller.signal, port);
 				runtimes.push(runtime);
 				return runtime;
 			});
@@ -141,11 +121,10 @@ test("rejects both rerun actions before accessing the ledger without an executor
 	const runtime = await start();
 	for (const action of ["rerunArtifact", "collectRerun"] as const) {
 		await expect(runtime.write({ action, id: "missing" })).rejects.toThrow(
-			"Native Inquiry capability is unavailable: rerun-executor",
+			'Inquiry rerun needs the "compute_rerun" compute tool',
 		);
 	}
 	expect(runtime.capabilities.call).not.toHaveBeenCalled();
-	expect(runtime.changed).not.toHaveBeenCalled();
 	expect(port.submit).not.toHaveBeenCalled();
 	await expect(runtime.read({ action: "pendingReruns" })).resolves.toMatchObject({ value: [] });
 });
@@ -165,7 +144,6 @@ test("submits once for repeated requests and leaves collection to a separate cal
 	const port = executor();
 	const runtime = await start(port);
 	await recordSource(runtime);
-	runtime.changed.mockClear();
 	const signal = new AbortController().signal;
 	const request = { action: "rerunArtifact", id: source.id } as const;
 	const first = await runtime.write(request, signal);
@@ -173,7 +151,6 @@ test("submits once for repeated requests and leaves collection to a separate cal
 		value: { status: "submitted", jobId: "test-job", previousArtifactId: source.id },
 		authority: "plugin-asserted-or-imported",
 	});
-	expect(runtime.changed).toHaveBeenCalledOnce();
 	expect(await runtime.write(request)).toEqual(first);
 	expect(port.submit).toHaveBeenCalledExactlyOnceWith(
 		expect.objectContaining({ artifact: source, reproducibility: "reproducible" }),
@@ -189,12 +166,10 @@ test("collects a submitted rerun and reads back a replacement through provenance
 	const rerun = await submitSource(runtime);
 	const request = { action: "collectRerun", id: rerun.id } as const;
 	const signal = new AbortController().signal;
-	runtime.changed.mockClear();
 	const result = await runtime.write(request, signal);
 	expect(result).toMatchObject({
 		value: { status: "superseded", artifactId: replacement.id, sha256: replacement.sha256 },
 	});
-	expect(runtime.changed).toHaveBeenCalledOnce();
 	await expect(runtime.read({ action: "artifactProvenance", id: source.id })).resolves.toMatchObject({
 		value: { rerun: { id: rerun.id, status: "superseded", resultArtifactId: replacement.id } },
 	});
@@ -278,7 +253,6 @@ test("returns the in-flight rerun without calling the port again", async ({ star
 	const runtime = await start(port);
 	const rerun = await submitSource(runtime);
 	const request = { action: "collectRerun", id: rerun.id } as const;
-	runtime.changed.mockClear();
 	const first = runtime.write(request);
 	try {
 		await Promise.race([entered.promise, first]);
@@ -286,23 +260,20 @@ test("returns the in-flight rerun without calling the port again", async ({ star
 		const current = await Promise.race([second, new Promise((resolve) => setImmediate(resolve, "queued"))]);
 		expect(current).toMatchObject({ value: { status: "running", jobId: rerun.jobId } });
 		expect(port.collect).toHaveBeenCalledOnce();
-		expect(runtime.changed).not.toHaveBeenCalled();
 	} finally {
 		release.open();
 		await first;
 	}
 	await expect(first).resolves.toMatchObject({ value: { status: "reproduced" } });
-	expect(runtime.changed).toHaveBeenCalledOnce();
 	await expect(runtime.write(request)).resolves.toEqual(await first);
 	expect(port.collect).toHaveBeenCalledOnce();
 });
 
-for (const status of ["submitted", "running"]) {
+for (const status of ["submitted"]) {
 	test(`resumes a ${status} rerun after reopening only when explicitly asked`, async ({ start }) => {
 		const initialPort = executor();
 		const first = await start(initialPort);
 		const submitted = await submitSource(first);
-		if (status === "running") await first.write({ action: "markRerunRunning", id: submitted.id });
 		await first.dispose();
 		expect(initialPort.collect).not.toHaveBeenCalled();
 		const recoveredPort = executor();

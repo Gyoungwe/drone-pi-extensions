@@ -4,48 +4,19 @@ import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import register, { nativeDiscoveryExtension } from "../dist/index.mjs";
+import { call, journal, tools } from "./native-fixture.mjs";
 
-async function tools(options) {
-	const registered = new Map();
-	const listeners = new Map();
-	const pi = {
-		registerTool: (tool) => registered.set(tool.name, tool),
-		on: (name, listener) => listeners.set(name, listener),
-	};
-	if (options) await nativeDiscoveryExtension(pi, options);
-	else await register(pi);
-	registered.dispose = () => listeners.get("session_shutdown")?.();
-	return registered;
-}
-const call = (registered, name, cwd, input = {}) =>
-	registered.get(name).execute("test", input, undefined, undefined, {
-		cwd,
-		sessionManager: { getSessionId: () => "unit-session" },
-	});
-const journal = (cwd) => join(cwd, "runs/.drone-discovery");
-
-test("native entry registers exactly its declared tools with explicit write metadata", async () => {
-	const manifest = JSON.parse(await readFile(new URL("../plugin.manifest.json", import.meta.url), "utf8"));
+test("the two entries split read and write tools with Pi annotations", async () => {
 	const registered = await tools();
-	assert.deepEqual([...registered.keys()].sort(), [...manifest.tools].sort());
-	assert(
-		[...registered.values()]
-			.filter(
-				(tool) =>
-					![
-						"discovery_bind_workspace",
-						"discovery_create_plan",
-						"discovery_cancel_execution",
-						"discovery_create_kernel",
-						"discovery_execute_kernel",
-						"discovery_close_kernel",
-						"discovery_reconcile_executions",
-						"discovery_record_inquiry",
-					].includes(tool.name),
-			)
-			.every((tool) => tool.drone.readOnly === true),
-	);
+	const readTools = ["discovery_status", "discovery_list_records", "discovery_search_records"];
+	assert.equal(registered.size, 14);
+	for (const tool of registered.values()) {
+		assert.equal(tool.annotations.readOnlyHint, readTools.includes(tool.name), tool.name);
+		assert.equal(tool.exposure, "direct");
+		assert.equal(tool.namespace.name, "pi-discovery");
+		assert.equal("drone" in tool, false);
+	}
+	assert.equal(registered.get("discovery_cancel_execution").annotations.destructiveHint, true);
 });
 
 test("first-run status is unconfigured and creates no journal", async () => {
@@ -53,9 +24,8 @@ test("first-run status is unconfigured and creates no journal", async () => {
 	try {
 		const status = (await call(await tools(), "discovery_status", root)).details;
 		assert.equal(status.status, "unconfigured");
-		assert.equal(status.execution, "unavailable");
-		assert.equal(status.inquiry.state, "unavailable");
-		await assert.rejects(access(join(root, "runs")), { code: "ENOENT" });
+		assert.equal(status.v, 1);
+		await assert.rejects(access(join(root, ".pi")), { code: "ENOENT" });
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
@@ -176,11 +146,10 @@ test("native plan writing binds the actual workspace and excludes a second nativ
 	try {
 		const bound = (
 			await call(first, "discovery_bind_workspace", root, {
-				root: "native-state",
 				acknowledgeExistingData: false,
 			})
 		).details;
-		assert.equal(bound.readiness, "ready");
+		assert.equal(bound.readiness, "bound");
 		const input = {
 			id: "plan-native",
 			hypothesisId: "hypothesis-native",
@@ -209,7 +178,6 @@ test("native plan writing binds the actual workspace and excludes a second nativ
 		);
 		await assert.rejects(
 			call(second, "discovery_bind_workspace", root, {
-				root: "native-state",
 				acknowledgeExistingData: true,
 			}),
 			/already reserved/,
@@ -217,11 +185,10 @@ test("native plan writing binds the actual workspace and excludes a second nativ
 		await first.dispose();
 		const recovered = (
 			await call(second, "discovery_bind_workspace", root, {
-				root: "native-state",
 				acknowledgeExistingData: true,
 			})
 		).details;
-		assert.equal(recovered.readiness, "ready");
+		assert.equal(recovered.readiness, "bound");
 		assert.equal(
 			(await call(second, "discovery_list_records", root, { journal: "plans" })).details.records[0].id,
 			"plan-native",
@@ -246,7 +213,6 @@ test("refuses to bind mixed legacy project identities without replacing journal 
 		await writeFile(path, original);
 		await assert.rejects(
 			call(registered, "discovery_bind_workspace", root, {
-				root: "native-state",
 				acknowledgeExistingData: true,
 			}),
 			/conflicting project identities/,
@@ -267,7 +233,6 @@ test("an explicit retry after repairing a corrupt journal creates a fresh owner"
 		await writeFile(join(journal(root), "critics.json"), "{bad");
 		await assert.rejects(
 			call(registered, "discovery_bind_workspace", root, {
-				root: "native-state",
 				acknowledgeExistingData: true,
 			}),
 		);
@@ -275,11 +240,10 @@ test("an explicit retry after repairing a corrupt journal creates a fresh owner"
 		assert.equal(
 			(
 				await call(registered, "discovery_bind_workspace", root, {
-					root: "native-state",
 					acknowledgeExistingData: true,
 				})
 			).details.readiness,
-			"ready",
+			"bound",
 		);
 	} finally {
 		await registered.dispose();

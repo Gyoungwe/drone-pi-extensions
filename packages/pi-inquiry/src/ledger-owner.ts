@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
-import type {
-	PluginBinaryStateReadResult,
-	PluginRuntimeCapabilities,
-	PluginRuntimeRootDescription,
-	PluginStateReadResult,
-} from "@gyoungwe/plugin-api/runtime";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
+import type { BinaryStateReadResult, RootDescription, RuntimePorts, StateReadResult } from "./ports.js";
 import { InquiryService } from "./service.js";
 import type { createInquiryWasmEngine, WasmInquiryStorage } from "./wasm-storage.js";
 export type InquiryWasmEngine = Awaited<ReturnType<typeof createInquiryWasmEngine>>;
@@ -41,10 +36,7 @@ export interface InquiryBindingState {
 	root: string;
 	path: string;
 }
-export function parseInquiryBinding(
-	result: PluginStateReadResult,
-	workspaceId: string,
-): InquiryBinding | null {
+export function parseInquiryBinding(result: StateReadResult, workspaceId: string): InquiryBinding | null {
 	if (result.kind === "missing") return null;
 	if (!Check(bindingSchema, result.value) || result.value.workspaceId !== workspaceId)
 		throw new Error("Invalid Inquiry workspace binding");
@@ -65,9 +57,9 @@ export class InquiryLedgerOwner {
 	private current: WasmInquiryStorage | undefined;
 	constructor(
 		private readonly engine: InquiryWasmEngine,
-		private readonly capabilities: PluginRuntimeCapabilities,
+		private readonly capabilities: RuntimePorts,
 		private binding: InquiryBindingState,
-		private readonly root: PluginRuntimeRootDescription,
+		private readonly root: RootDescription,
 	) {}
 	get bindingVersion(): string {
 		return this.binding.version;
@@ -87,23 +79,23 @@ export class InquiryLedgerOwner {
 		);
 		return result;
 	}
-	private async readRaw(): Promise<PluginBinaryStateReadResult> {
+	private async readRaw(): Promise<BinaryStateReadResult> {
 		for (const path of sidecars) {
 			const value = (await this.capabilities.call("state.readBinary", {
 				root: this.root.handle,
 				path,
-			})) as PluginBinaryStateReadResult;
+			})) as BinaryStateReadResult;
 			if (value.kind !== "missing") throw new Error(`Inquiry ledger has an active SQLite sidecar: ${path}`);
 		}
 		const raw = (await this.capabilities.call("state.readBinary", {
 			root: this.root.handle,
 			path: "ledger.sqlite",
-		})) as PluginBinaryStateReadResult;
+		})) as BinaryStateReadResult;
 		for (const path of sidecars) {
 			const value = (await this.capabilities.call("state.readBinary", {
 				root: this.root.handle,
 				path,
-			})) as PluginBinaryStateReadResult;
+			})) as BinaryStateReadResult;
 			if (value.kind !== "missing") throw new Error(`Inquiry ledger has an active SQLite sidecar: ${path}`);
 		}
 		return raw;
@@ -114,7 +106,7 @@ export class InquiryLedgerOwner {
 			path: this.binding.path,
 			value,
 			expectedVersion: this.binding.version,
-		})) as PluginStateReadResult;
+		})) as StateReadResult;
 		if (
 			result.kind !== "value" ||
 			!Check(bindingSchema, result.value) ||
@@ -155,14 +147,14 @@ export class InquiryLedgerOwner {
 	async read<T>(operation: (service: InquiryService) => Promise<T>): Promise<T> {
 		return this.serialize(async () => operation(new InquiryService(await this.openCurrent())));
 	}
-	private async backup(raw: PluginBinaryStateReadResult): Promise<void> {
+	private async backup(raw: BinaryStateReadResult): Promise<void> {
 		const original = this.binding.value.originalVersion;
 		if (original === null) return;
 		const path = `ledger.sqlite.pre-plugin-${original}.bak`;
 		const stored = (await this.capabilities.call("state.readBinary", {
 			root: this.root.handle,
 			path,
-		})) as PluginBinaryStateReadResult;
+		})) as BinaryStateReadResult;
 		if (stored.kind === "value") {
 			if (stored.version !== original)
 				throw new InquiryRecoveryRequired("Original Inquiry backup bytes do not match their recorded SHA");
@@ -176,7 +168,7 @@ export class InquiryLedgerOwner {
 			base64: raw.base64,
 			expectedVersion: null,
 			assertAbsent: sidecars,
-		})) as PluginBinaryStateReadResult;
+		})) as BinaryStateReadResult;
 		if (copied.kind !== "value" || copied.version !== original)
 			throw new Error("Original Inquiry backup did not read back");
 	}
@@ -235,7 +227,7 @@ export class InquiryLedgerOwner {
 						assertAbsent: sidecars,
 					},
 					signal,
-				)) as PluginBinaryStateReadResult;
+				)) as BinaryStateReadResult;
 				if (committed.kind !== "value" || committed.version !== candidateVersion)
 					throw new InquiryRecoveryRequired("Inquiry write has no verified candidate SHA readback");
 				signal.throwIfAborted();
@@ -292,7 +284,7 @@ export class InquiryLedgerOwner {
 			const backup = (await this.capabilities.call("state.readBinary", {
 				root: this.root.handle,
 				path: `ledger.sqlite.pre-plugin-${version}.bak`,
-			})) as PluginBinaryStateReadResult;
+			})) as BinaryStateReadResult;
 			if (
 				backup.kind !== "value" ||
 				backup.version !== version ||
@@ -320,7 +312,7 @@ export class InquiryLedgerOwner {
 					assertAbsent: sidecars,
 				},
 				signal,
-			)) as PluginBinaryStateReadResult;
+			)) as BinaryStateReadResult;
 			if (restored.kind !== "value" || restored.version !== version)
 				throw new InquiryRecoveryRequired("Original Inquiry restore has no SHA readback");
 			signal.throwIfAborted();

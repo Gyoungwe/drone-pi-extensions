@@ -1,44 +1,15 @@
 {
 	"name": "@gyoungwe/pi-inquiry",
-	"version": "0.1.1",
+	"version": "1.0.0",
+	"description": "Workspace Inquiry ledger (questions, attempts, artifacts, findings, decisions, reruns) as a pure Pi extension",
 	"type": "module",
-	"main": "./dist/index.mjs",
-	"types": "./src/native-entry.ts",
+	"main": "./dist/lib.mjs",
+	"types": "./src/lib.ts",
 	"exports": {
 		".": {
-			"types": "./src/native-entry.ts",
-			"import": "./dist/index.mjs"
-		},
-		"./models": "./src/models.ts",
-		"./storage": "./src/storage.ts",
-		"./sqlite-storage": "./src/storage.ts",
-		"./lineage": "./src/lineage.ts",
-		"./provenance": "./src/provenance.ts",
-		"./reproducibility": "./src/reproducibility.ts",
-		"./workspace": "./src/workspace.ts",
-		"./wasm-storage": {
-			"types": "./src/wasm-storage.ts",
-			"import": "./dist/wasm-storage.mjs"
-		},
-		"./host": {
-			"types": "./src/index.ts",
-			"import": "./dist/host.mjs"
-		},
-		"./domain": {
-			"types": "./src/domain.ts",
-			"import": "./dist/domain.mjs"
-		},
-		"./ledger-owner": {
-			"types": "./src/ledger-owner.ts",
-			"import": "./dist/ledger-owner.mjs"
-		},
-		"./runtime": {
-			"types": "./src/runtime.ts",
-			"import": "./dist/runtime.mjs"
-		},
-		"./native": {
-			"types": "./src/native-runtime.ts",
-			"import": "./dist/index.mjs"
+			"types": "./src/lib.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
 		}
 	},
 	"scripts": {
@@ -46,27 +17,20 @@
 		"test": "vitest run",
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
-		"check:domain": "npm run typecheck && npm run build:check && npm test",
 		"smoke": "node scripts/smoke.mjs",
 		"check": "npm run typecheck && npm run build:check && npm run build && npm test && npm run smoke"
 	},
 	"dependencies": {
 		"sql.js": "1.15.2",
-		"typebox": "1.3.7",
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz"
+		"typebox": "1.3.7"
 	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"devDependencies": {
 		"@types/node": "^22.0.0",
 		"typescript": "^5.9.0",
 		"vitest": "^3.2.0",
 		"@types/sql.js": "1.4.11",
-		"@types/react": "^19.2.0",
 		"@gyoungwe/node-runtime": "0.0.0"
 	},
-	"description": "Canonical Inquiry ledger, host-event runtime, and optional Drone Desktop UI plugin",
 	"keywords": [
 		"pi-package",
 		"inquiry"
@@ -80,14 +44,14 @@
 		"src",
 		"dist",
 		"build-manifest.json",
-		"plugin.manifest.json",
 		"README.md",
-		"ui"
+		"CHANGELOG.md"
 	],
 	"license": "MIT",
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
 		]
 	},
 	"peerDependencies": {

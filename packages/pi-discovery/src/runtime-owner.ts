@@ -1,12 +1,8 @@
 import { createHash } from "node:crypto";
-import type {
-	PluginExecutionDescription,
-	PluginExecutionResult,
-	PluginStateReadResult,
-} from "@gyoungwe/plugin-api/runtime";
 import { UnavailableKernelRunner } from "./domain/index.js";
 import { inquiryProvider } from "./inquiry-provider.js";
 import type { DiscoveryHostServices, DiscoveryJournalName } from "./ports.js";
+import type { ExecutionDescription, ExecutionResult, StateReadResult } from "./runtime-ports.js";
 import {
 	type BoundWorkspaceRoot,
 	type ExecutionIntent,
@@ -24,7 +20,6 @@ export const owner = async (
 	{
 		owners,
 		capabilities,
-		events,
 		caller,
 		read,
 		applicationId,
@@ -57,13 +52,12 @@ export const owner = async (
 				path: "owner-state.json",
 				value: next,
 				expectedVersion: metadataVersion,
-			})) as PluginStateReadResult;
+			})) as StateReadResult;
 			metadataVersion = written.version;
 			kernels.clear();
 			intents.clear();
 			for (const item of next.kernels) kernels.set(item.sessionId, item);
 			for (const item of next.intents) intents.set(item.requestId, item);
-			events.changed();
 		});
 		metadataWrites = pending.then(
 			() => undefined,
@@ -89,9 +83,8 @@ export const owner = async (
 					path: `${name}.json`,
 					value,
 					expectedVersion: journals.get(name),
-				})) as PluginStateReadResult;
+				})) as StateReadResult;
 				journals.set(name, written.version);
-				events.changed();
 			},
 		}),
 		authorize: async (operation) => {
@@ -113,7 +106,7 @@ export const owner = async (
 			});
 		},
 		runner: async () => {
-			const environment = (await capabilities.call("execution.describe", null)) as PluginExecutionDescription;
+			const environment = (await capabilities.call("execution.describe", null)) as ExecutionDescription;
 			if (environment.kind !== "container") return new UnavailableKernelRunner();
 			return {
 				capabilities: {
@@ -153,7 +146,7 @@ export const owner = async (
 							image: ownership.image,
 						},
 						request.signal,
-					)) as PluginExecutionResult;
+					)) as ExecutionResult;
 					request.signal?.throwIfAborted();
 					await writeMetadata((state) => ({
 						...state,
@@ -178,7 +171,7 @@ export const owner = async (
 			},
 		},
 		onExecution: async () => {
-			events.changed();
+			// Native tool results carry the execution; nothing else listens.
 		},
 		legacyJournal: async () => undefined,
 	};

@@ -1,10 +1,5 @@
-import type {
-	PluginExecutionReceipt,
-	PluginRuntimeFactoryContext,
-	PluginRuntimeRootDescription,
-	PluginRuntimeScope,
-} from "@gyoungwe/plugin-api/runtime";
 import type { JournalName } from "./native-records.js";
+import type { CallerScope, ExecutionReceipt, RootDescription, RuntimePorts } from "./runtime-ports.js";
 import type { DiscoveryService } from "./service.js";
 
 export interface DiscoveryWorkspaceBinding {
@@ -14,7 +9,7 @@ export interface DiscoveryWorkspaceBinding {
 	readonly workspaceDirectory: string;
 }
 export interface BoundRoot {
-	readonly root: PluginRuntimeRootDescription;
+	readonly root: RootDescription;
 	readonly binding: DiscoveryWorkspaceBinding | null;
 	readonly hasExistingData: boolean;
 }
@@ -49,8 +44,8 @@ export interface ExecutionIntent {
 	readonly sessionId: string;
 	readonly creatorSessionId: string;
 	readonly codeSha256: string;
-	readonly status: "pending" | "not-accepted" | "needs-recovery" | PluginExecutionReceipt["status"];
-	readonly receipt?: PluginExecutionReceipt;
+	readonly status: "pending" | "not-accepted" | "needs-recovery" | ExecutionReceipt["status"];
+	readonly receipt?: ExecutionReceipt;
 }
 export interface OwnerMetadata {
 	readonly schemaVersion: 1;
@@ -112,13 +107,15 @@ export function ownerMetadata(value: unknown): OwnerMetadata {
 	return item as OwnerMetadata;
 }
 
-export type WorkspaceScope = Exclude<PluginRuntimeScope, { kind: "application" }>;
+export type WorkspaceScope = Exclude<CallerScope, { kind: "application" }>;
 export type BoundWorkspaceRoot = BoundRoot & { binding: DiscoveryWorkspaceBinding };
 export type WorkspaceOwnerLookup = (
 	scope: WorkspaceScope,
 	root: BoundWorkspaceRoot,
 ) => Promise<WorkspaceOwner>;
-export type RuntimeState = Pick<
-	PluginRuntimeFactoryContext,
-	"applicationId" | "signal" | "capabilities" | "events"
-> & { readonly owners: Map<string, WorkspaceOwner> };
+export interface RuntimeState {
+	readonly applicationId: string;
+	readonly signal: AbortSignal;
+	readonly capabilities: RuntimePorts;
+	readonly owners: Map<string, WorkspaceOwner>;
+}

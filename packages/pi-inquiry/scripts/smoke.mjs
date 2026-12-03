@@ -1,56 +1,75 @@
 #!/usr/bin/env node
+// Clean-install the packed tarball: Pi loads both entries together without conflicts, the read-only
+// entry registers only read-only tools, and a TypeScript consumer type-checks the published library.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { installPackedPlugins } from "../../../scripts/packed-plugins.mjs";
+import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "..");
-const temp = await mkdtemp(join(tmpdir(), "drone-pi-inquiry-smoke-"));
+const repoRoot = resolve(packageRoot, "../..");
+const temp = await mkdtemp(join(tmpdir(), "pi-inquiry-smoke-"));
 const installRoot = join(temp, "install");
 try {
 	await mkdir(installRoot);
 	const packed = await execFileAsync(
 		"npm",
 		["pack", "--json", "--ignore-scripts", "--pack-destination", temp],
-		{ cwd: packageRoot, maxBuffer: 8 * 1024 * 1024 },
+		{
+			cwd: packageRoot,
+			maxBuffer: 8 * 1024 * 1024,
+		},
 	);
 	const metadata = JSON.parse(packed.stdout.trim())[0];
 	assert(metadata?.filename?.endsWith(".tgz"), "npm pack did not produce a tarball");
-	const tarball = join(temp, metadata.filename);
-	await installPackedPlugins(installRoot, [tarball]);
+	await installPackedPlugins(installRoot, [join(temp, metadata.filename)]);
 	const packageDir = join(installRoot, "node_modules/@gyoungwe/pi-inquiry");
-	const packageJson = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
-	const manifest = JSON.parse(await readFile(join(packageDir, "plugin.manifest.json"), "utf8"));
-	assert.equal(packageJson.name, "@gyoungwe/pi-inquiry");
-	assert.equal(manifest.id, packageJson.name.replace("@gyoungwe/", "drone-"));
-	assert.equal(manifest.version, packageJson.version);
-	assert.deepEqual(packageJson.pi.extensions, ["./dist/index.mjs"]);
-	assert.equal(manifest.entrypoints.extension, packageJson.pi.extensions[0]);
-	assert.equal(manifest.entrypoints.desktopRuntime, "./dist/runtime.mjs");
-	assert.equal(manifest.entrypoints.ui, "./ui/plugin.json");
-	for (const entry of [...Object.values(manifest.entrypoints), "./dist/sql-wasm.wasm"]) {
-		assert((await stat(join(packageDir, entry))).isFile(), `Installed entry is not a file: ${entry}`);
-	}
-	const uiPath = join(packageDir, manifest.entrypoints.ui);
-	const ui = JSON.parse(await readFile(uiPath, "utf8"));
-	assert.equal(ui.version, packageJson.version);
-	assert((await stat(join(dirname(uiPath), ui.main))).isFile(), "Installed UI main is not a file");
-	const extension = await import(pathToFileURL(join(packageDir, manifest.entrypoints.extension)).href);
-	assert.equal(typeof extension.default, "function");
-	const runtime = await import(pathToFileURL(join(packageDir, manifest.entrypoints.desktopRuntime)).href);
-	assert.equal(typeof runtime.createInquiryRuntime, "function");
-	assert.equal(runtime.default, runtime.createInquiryRuntime);
+	assert((await stat(join(packageDir, "dist/sql-wasm.wasm"))).isFile());
+	const { packageJson, tools } = await loadPiPackage(packageDir, installRoot);
+	assert.deepEqual(Object.keys(packageJson.dependencies).sort(), ["sql.js", "typebox"]);
+	assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
+		"inquiry_bind",
+		"inquiry_decision",
+		"inquiry_promote_run",
+		"inquiry_read",
+		"inquiry_record",
+		"inquiry_recover",
+		"inquiry_rerun",
+	]);
+	// T731 review: the published `types` must resolve without the unpublished @gyoungwe/node-runtime.
+	await writeFile(
+		join(installRoot, "consumer.ts"),
+		'import { InquiryService, type QuestionRecord } from "@gyoungwe/pi-inquiry";\nexport const check: [typeof InquiryService, QuestionRecord | undefined] = [InquiryService, undefined];\n',
+	);
+	await writeFile(
+		join(installRoot, "tsconfig.json"),
+		JSON.stringify({
+			compilerOptions: {
+				target: "ES2022",
+				module: "NodeNext",
+				moduleResolution: "NodeNext",
+				strict: true,
+				noEmit: true,
+				skipLibCheck: true,
+				types: ["node"],
+				typeRoots: [join(repoRoot, "node_modules/@types")],
+			},
+			files: ["consumer.ts"],
+		}),
+	);
+	await execFileAsync(join(repoRoot, "node_modules/.bin/tsc"), ["-p", installRoot], { cwd: installRoot });
 	console.log(
 		JSON.stringify({
 			package: packageJson.name,
 			tarball: metadata.filename,
-			installed: true,
+			tools: tools.length,
+			types: "ok",
 		}),
 	);
 } finally {
