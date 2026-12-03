@@ -126,7 +126,10 @@ export function knowledgeDataDirectory(agentDir: string): string {
 	return join(agentDir, SETTINGS_KEY);
 }
 
-/** Pi's agent directory as `getAgentDir()` resolves it, for modules that cannot import the Pi peer. */
+/**
+ * Pi's agent directory as `getAgentDir()` resolves it (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`).
+ * The bundles never import the Pi runtime, so they work when a host imports them directly.
+ */
 export function defaultAgentDirectory(env: NodeJS.ProcessEnv = process.env): string {
 	const configured = text(env.PI_CODING_AGENT_DIR);
 	return configured ? expandPath(configured) : join(homedir(), ".pi", "agent");

@@ -1,9 +1,9 @@
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { CloudRequest } from "./cloud/cloud-service.js";
 import { CLOUD_TOOL, executeCloudTool } from "./cloud/cloud-tool.js";
 import { createKnowledgeConfigApi } from "./core/config.js";
 import { migrateLegacyState } from "./core/legacy-migration.js";
-import { knowledgeDataDirectory } from "./core/settings.js";
+import { defaultAgentDirectory, knowledgeDataDirectory } from "./core/settings.js";
 import { createKnowledgeWritePorts } from "./extension/full-write-ports.js";
 import { type KnowledgeSessionHandle, requestSessionHandle } from "./extension/session-attach.js";
 import { piTool, withMeta, writeAnnotations } from "./extension/tool-meta.js";
@@ -16,7 +16,7 @@ import { registerWriteTopics } from "./extension/write-topics.js";
  * loaded too; it asks lazily and refuses an unbranded or duplicate answer.
  */
 export default function piKnowledge(pi: ExtensionAPI): void {
-	const dataDir = knowledgeDataDirectory(getAgentDir());
+	const dataDir = knowledgeDataDirectory(defaultAgentDirectory());
 	const config = createKnowledgeConfigApi(undefined, dataDir, { settings: () => pi.getSettings() });
 	const ports = createKnowledgeWritePorts(config);
 	const attached: { handle: KnowledgeSessionHandle | null } = { handle: null };

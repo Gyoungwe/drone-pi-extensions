@@ -1,8 +1,8 @@
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createKnowledgeConfigApi } from "./core/config.js";
 import { createKnowledgeRuntime } from "./core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "./core/runtime-host.js";
-import { knowledgeDataDirectory } from "./core/settings.js";
+import { defaultAgentDirectory, knowledgeDataDirectory } from "./core/settings.js";
 import {
 	configureWorker,
 	createNativeSession,
@@ -23,7 +23,7 @@ import { createWriterSlot } from "./extension/write-ports.js";
  * through the package-private `pi-knowledge:session.attach` topic; bot sessions load only this file.
  */
 export default function piKnowledgeReadOnly(pi: ExtensionAPI): void {
-	const config = createKnowledgeConfigApi(undefined, knowledgeDataDirectory(getAgentDir()), {
+	const config = createKnowledgeConfigApi(undefined, knowledgeDataDirectory(defaultAgentDirectory()), {
 		settings: () => pi.getSettings(),
 	});
 	const writer = createWriterSlot();
