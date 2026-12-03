@@ -70,7 +70,7 @@ test("a script that something else loaded is not main", () => {
 for (const [script, expected] of [
 	["check-structure.mjs", /structure: /],
 	["check-lint-baseline.mjs", /lint baseline: /],
-	["check-manifests.mjs", /\S/],
+	["pure-extension.mjs", /Pure Pi extensions checked: /],
 ]) {
 	test(`${script} runs through a symlinked path`, () => {
 		const { stdout, stderr } = run([join(linkedScripts, script)], { cwd: ROOT });

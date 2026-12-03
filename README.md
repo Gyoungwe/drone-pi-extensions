@@ -33,14 +33,11 @@
 ## 开发门槛
 
 ```sh
-node scripts/prepare-plugin-api.mjs
 npm ci
 npm run check
 ```
 
-准备脚本从 Drone GitHub Release 验证 Plugin API 的 SHA-256 和锁文件 SRI，并预填 npm 缓存。`npm run check` 构建各包，再检查构建产物、包级行为和干净安装。构建将已验证的 Plugin API 文件放入运行时包的 `bundleDependencies`，`research-suite` 还捆绑锁定的三个插件。`pi-research` 的 Plugin API peer 为宿主提供的可选类型依赖。
-
-离线安装需要已验证的绝对路径 tarball 和已缓存的第三方依赖。使用 `DRONE_PLUGIN_API_TARBALL=/absolute/plugin-api.tgz node scripts/prepare-plugin-api.mjs --offline -- npm ci --offline --ignore-scripts --no-audit --no-fund`。随后可用相同的 `--offline -- npm run check` 包装命令传递已验证的 API。未发布的同版本开发包可使用 `--worktree --sha256 <hex> -- npm run check`，脚本会在临时副本重新锁定和安装依赖。
+`npm run check` 构建各包，再检查构建产物、纯 Pi extension 约束（`scripts/pure-extension.mjs`）、Pi 包格式、包级行为和干净安装。`research-suite` 捆绑锁定的扩展包。
 
 获授权的发布从 GitHub Actions 的 **Publish plugin release** 手动选择一个 workspace，填写与清单一致的 `expected_version`。工作流要求受保护的 `main` 和可公开的包，在干净安装并加载打包文件后创建 `<slug>-vX.Y.Z` 草稿，回读校验后发布 `.tgz` 与 `SHA256SUMS`。
 

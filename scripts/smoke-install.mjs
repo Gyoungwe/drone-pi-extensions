@@ -50,7 +50,7 @@ try {
 		tarballs[name] = { packageJson, path: join(tarballRoot, metadata.filename) };
 	}
 
-	const api = await installPackedPlugins(
+	await installPackedPlugins(
 		installRoot,
 		packageNames.map((name) => tarballs[name].path),
 	);
@@ -60,9 +60,6 @@ try {
 		const installedRoot = join(installRoot, "node_modules", ...packageJson.name.split("/"));
 		const installed = JSON.parse(await readFile(join(installedRoot, "package.json"), "utf8"));
 		assert.equal(installed.name, packageJson.name, `${name} installed under the wrong package name`);
-		// Pure Pi extensions (docs/PI-EXTENSION-CONVENTIONS.md) publish no plugin manifest.
-		if (packageJson.files?.includes("plugin.manifest.json"))
-			await readFile(join(installedRoot, "plugin.manifest.json"));
 	}
 	const suiteTarball = tarballs["research-suite"].path;
 	const suiteListing = new Set(
@@ -227,7 +224,6 @@ try {
 				packages: packageNames.map((name) => tarballs[name].packageJson.name),
 				installed: true,
 				publicRegistryInstall: false,
-				pluginApi: { source: api.source, version: api.version, sha256: api.sha256 },
 				piCoreTools: [...piCore.tools.keys()],
 				piKnowledgeTools: tools.size,
 				piAnalysisTools: [...piAnalysis.tools.keys()],

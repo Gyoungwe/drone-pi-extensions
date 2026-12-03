@@ -7,10 +7,8 @@
 // `pi -e <dir>`: it reads package.json `pi` (or the conventional directories), loads the
 // declared extensions through the real loader and discovers the declared skills. No Drone
 // manifest, host, loader or Electron is involved. The check fails when an extension does not
-// load, when declared skills are not found, or when a tool the package's Drone manifest declares
-// is not registered by the official entry once the package is configured. Packages may register
-// tools only after their own setup (pi-knowledge waits for a knowledge directory and offers
-// /drone-init first); `--configure-dir-env=NAME` points that variable at an empty temporary
+// load or when declared skills are not found. Packages may register tools only after their own
+// setup (pi-knowledge waits for a knowledge directory and offers /drone-init first); `--configure-dir-env=NAME` points that variable at an empty temporary
 // directory for the configured pass. It does not exercise domain behavior.
 
 import assert from "node:assert/strict";
@@ -52,19 +50,8 @@ async function check(packageArg) {
 		pkg.pi || conventional.length,
 		`${pkg.name}: no package.json "pi" field and no conventional Pi directories`,
 	);
-	const manifestPath = join(root, "plugin.manifest.json");
-	const droneTools = existsSync(manifestPath)
-		? (JSON.parse(await readFile(manifestPath, "utf8")).tools ?? [])
-		: [];
-
 	const unconfigured = await load(root, pkg, conventional, undefined);
 	const configured = configureEnv ? await load(root, pkg, conventional, configureEnv) : unconfigured;
-	const missing = droneTools.filter((tool) => !configured.tools.includes(tool));
-	assert.deepEqual(
-		missing,
-		[],
-		`${pkg.name}: tools declared in plugin.manifest.json are not registered by the official entry`,
-	);
 	return { package: pkg.name, version: pkg.version, unconfigured, ...(configureEnv ? { configured } : {}) };
 }
 

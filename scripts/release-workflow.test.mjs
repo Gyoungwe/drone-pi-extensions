@@ -26,7 +26,7 @@ test("publishing dispatches one existing workspace with its exact expected versi
 	assert.equal(version.type, "string");
 	assert.equal(version.required, true);
 	assert.equal(workflow.concurrency["cancel-in-progress"], false);
-	assert.doesNotMatch(raw, /npm\s+publish|id-token|registry-url|all-pending/u);
+	assert.doesNotMatch(raw, /npm\s+publish|id-token|registry-url|all-pending|plugin-api/iu);
 });
 
 test("release preflight rejects a version mismatch and private candidates", () => {
@@ -48,7 +48,7 @@ test("only the main-branch writer receives the GitHub write token", () => {
 	const workflow = document.toJS();
 	assert.deepEqual(workflow.permissions, {});
 	assert.deepEqual(Object.keys(workflow.jobs), ["build", "release"]);
-	assert.equal(workflow.env.DRONE_PLUGIN_API_RELEASE, "1");
+	assert.equal(workflow.env, undefined);
 	const { build, release } = workflow.jobs;
 	for (const job of [build, release]) {
 		assert.match(job.if, /^github\.ref == 'refs\/heads\/main'$/u);
@@ -60,7 +60,7 @@ test("only the main-branch writer receives the GitHub write token", () => {
 	assert.deepEqual(build.permissions, { contents: "read" });
 	assert.deepEqual(release.permissions, { contents: "write" });
 	assert.equal(release.needs, "build");
-	assert(!workflow.env.GH_TOKEN && !release.env?.GH_TOKEN);
+	assert(!release.env?.GH_TOKEN);
 	assert(!build.steps.some((step) => step.env?.GH_TOKEN));
 	const tokenSteps = release.steps.filter((step) => step.env?.GH_TOKEN);
 	assert.equal(tokenSteps.length, 1);
@@ -84,7 +84,6 @@ test("the build hands off a smoke-tested archive and the writer verifies state a
 		buildRun,
 		"git rev-parse HEAD",
 		"--preflight",
-		"node scripts/prepare-plugin-api.mjs",
 		"npm ci",
 		"npm run check",
 		"npm pack --json --ignore-scripts -w",

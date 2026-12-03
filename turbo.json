@@ -45,7 +45,7 @@
 			],
 			"cache": false
 		},
-		"//#check:manifests": {
+		"//#check:pure-extension": {
 			"dependsOn": ["//#packages:checked"],
 			"cache": false
 		},
@@ -73,7 +73,7 @@
 			"dependsOn": [
 				"//#lint",
 				"//#typecheck",
-				"//#check:manifests",
+				"//#check:pure-extension",
 				"//#test:scripts",
 				"//#smoke:install",
 				"//#smoke:pi-research",
