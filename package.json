@@ -31,7 +31,7 @@
 		"check": "npm run check:turbo",
 		"check:turbo": "npm run check:workspace-versions && npm run build && turbo run check:turbo",
 		"check:workspace-versions": "node scripts/check-workspace-version-saturation.mjs",
-		"test:scripts": "node --test scripts/*.test.mjs",
+		"test:scripts": "node --import ./scripts/test-isolated-home.mjs --test scripts/*.test.mjs",
 		"check:pi-inquiry": "npm run --workspace @gyoungwe/pi-inquiry check",
 		"check:pi-format": "node scripts/check-pi-package-format.mjs --all=packages --configure-dir-env=PI_KNOWLEDGE_DIR"
 	},
