@@ -56,7 +56,7 @@ const readPackage = async (name) => {
 	}
 };
 
-for (const name of bundledPlugins) {
+for (const name of bundled) {
 	const dependency = await readPackage(name);
 	if (dependency.version !== packageJson.dependencies[name])
 		fail(`${name} is ${dependency.version}; expected ${packageJson.dependencies[name]}`);
