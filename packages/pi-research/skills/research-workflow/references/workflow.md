@@ -18,8 +18,10 @@ session before relying on it.
 
 ## 2. Literature and web
 
-Expand `literature-web`. The pinned retrieval entry is `nature-academic-search`
-(CrossRef, PubMed, arXiv, OpenAlex; works without API keys). Web search and fetch tools are
+Expand `literature-web`. The retrieval entry is `nature-academic-search` (CrossRef, PubMed,
+arXiv, OpenAlex; works without API keys). It is not bundled: if it is not installed, say so,
+point the user to Skills & Connections (Drone) or Pi's skill directory, and fall back to the
+search tools this session has. Web search and fetch tools are
 provided by pi-research once that domain is expanded; if none is loaded, say so. Prefer
 primary sources (paper, official documentation, dataset record) over summaries.
 
@@ -44,7 +46,9 @@ source; then report what is still open.
 
 ## 5. Review before delivery
 
-For a report, manuscript, figure or slide deck: expand `writing-review`, run the matching
-review skill on the draft, then fix or disclose each finding. With a knowledge Vault in
+For a report, manuscript, figure or slide deck: if the session has a review bot or a
+specialist reviewer (in Drone, delivering files waits for the review bot), hand the draft to
+it. Otherwise expand the `writing-review` domain, self-review with its skills, fix or disclose
+each finding, and state that the result was not independently reviewed. With a knowledge Vault in
 `strict` review mode, also preflight the final draft with `research_check_answer`.
 Delivery is a visible reply that links the files produced and lists failures.
