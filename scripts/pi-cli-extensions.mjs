@@ -36,7 +36,12 @@ const manifestEntry = {
 };
 const probes = [
 	{ pkg: "pi-analysis", name: "analysis_list_adapters", arguments: {}, expect: /"v": 1, "adapters": \[/ },
-	{ pkg: "pi-knowledge", name: "knowledge_status", arguments: {}, expect: /"v": 1, "status": "unconfigured"/ },
+	{
+		pkg: "pi-knowledge",
+		name: "knowledge_status",
+		arguments: {},
+		expect: /"v": 1, "status": "unconfigured"/,
+	},
 	{
 		pkg: "pi-evidence",
 		name: "evidence_validate_manifest",
