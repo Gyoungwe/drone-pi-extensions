@@ -23,31 +23,9 @@ import { LOCAL_FIRST_GUIDANCE, resolveKnowledgeInterfaceApi } from "./knowledge-
 import { registerTopicWriteTools } from "./knowledge-interface-topic-tools.js";
 import { registerWikiReviewStatusTool, registerWikiTools } from "./knowledge-interface-wiki-tools.js";
 
-/** The slice of a host hook/tool context the session ports read; hosts pass their full context. */
+/** The slice of a Pi hook/tool context the interface reads. */
 export interface KnowledgeSessionContext {
 	readonly signal?: AbortSignal;
-}
-
-export interface KnowledgeInterfaceSessionPorts {
-	initialize(context: KnowledgeSessionContext): Promise<void>;
-	inspect(
-		context: KnowledgeSessionContext,
-	): Promise<{ agentActive: boolean; projectTrusted: boolean; readOnly: boolean }>;
-	/** A borrowed task journal or null; publication reads it structurally. */
-	taskRuntime(): unknown;
-	registerAcceptance(definition: unknown): () => void;
-	readRecords(context: KnowledgeSessionContext): Promise<{
-		state: "durable" | "deferred" | "needs-reopen";
-		error: string | null;
-		records: { type: string; data: unknown }[];
-	}>;
-	appendRecord(
-		type: string,
-		data: unknown,
-		context: KnowledgeSessionContext,
-	): Promise<{ durability: "durable" | "deferred" }>;
-	select(title: string, options: string[], context: KnowledgeSessionContext): Promise<string | undefined>;
-	notify(content: string, context: KnowledgeSessionContext): Promise<void>;
 }
 
 export interface KnowledgeInterfaceDependencies {
@@ -55,7 +33,6 @@ export interface KnowledgeInterfaceDependencies {
 	config: Pick<compatibilityConfig.KnowledgeConfigApi, "readKnowledgeBinding" | "withKnowledgeBinding">;
 	available?: () => boolean;
 	project?: typeof compatibilityProject;
-	session?: KnowledgeInterfaceSessionPorts;
 	services: Pick<ReturnType<typeof compatibilityServices.createKnowledgeServicePool>, "getKnowledgeService">;
 	publication: ReturnType<typeof compatibilityPublication.createKnowledgePublication>;
 	delivery: Pick<typeof compatibilityDelivery, "saveSpecialistExplainer">;

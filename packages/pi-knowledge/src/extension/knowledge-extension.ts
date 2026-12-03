@@ -6,7 +6,7 @@ import { createKnowledgeConfigApi } from "../core/config.js";
 import { currentProject, result } from "../core/extension-helpers.js";
 import { createKnowledgeRuntime, type KnowledgeRuntime } from "../core/knowledge-runtime.js";
 import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.js";
-import { createKnowledgePublication, createManagedKnowledgePublication } from "../core/publication.js";
+import { createKnowledgePublication } from "../core/publication.js";
 import { createKnowledgeRuntimeHost } from "../core/runtime-host.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
 import { knowledgeDataDirectory, UNCONFIGURED_HINT } from "../core/settings.js";
@@ -14,7 +14,6 @@ import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
 import { healthRequest, registerHealthTool } from "./health-tool.js";
 import {
 	createKnowledgeInterface,
-	type KnowledgeInterfaceSessionPorts,
 	registerKnowledgeInterface,
 	registerWikiReviewAcceptance,
 } from "./internal-knowledge-extension.js";
@@ -38,12 +37,7 @@ async function localService(owner: KnowledgeSessionOwner, ctx: any, query = "", 
 	return { binding, cwd, project, service, query };
 }
 
-function registerNativeStatusTools(
-	pi: any,
-	owner: KnowledgeSessionOwner,
-	projectFor = currentProject,
-	session?: KnowledgeInterfaceSessionPorts,
-): void {
+function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projectFor = currentProject): void {
 	const { readKnowledgeBinding } = owner.config;
 	pi.registerTool({
 		name: "knowledge_status",
@@ -141,9 +135,8 @@ function registerNativeStatusTools(
 		handler: async (_args: unknown, ctx: any) => {
 			const binding = await readKnowledgeBinding({ fresh: true });
 			const text = binding ? `Knowledge Vault: ${binding.vault}` : UNCONFIGURED_HINT;
-			if (session) await session.notify(text, ctx);
-			// Pi's notify is synchronous; awaiting keeps a host-supplied async notifier inside the command.
-			else await ctx?.ui?.notify?.(text, binding ? "info" : "warning");
+			// Pi's notify is synchronous; awaiting keeps an async test notifier inside the command.
+			await ctx?.ui?.notify?.(text, binding ? "info" : "warning");
 		},
 	});
 }
@@ -169,110 +162,15 @@ export type KnowledgeSessionOwner = Pick<
 	config: Pick<KnowledgeRuntime["config"], "readKnowledgeBinding" | "withKnowledgeBinding">;
 	services: Pick<KnowledgeRuntime["services"], "getKnowledgeService">;
 };
-interface ManagedSessionComposition {
-	readonly session: KnowledgeInterfaceSessionPorts;
-	readonly project: typeof currentProject;
-	readonly registerReadTools: (pi: any) => void;
-	/**
-	 * Host child session. "evidence": only label the child's answer as unverified material, without Vault
-	 * tools. "read": the existing read-only interface (read tools, read-only specialists, evidence-only publication).
-	 */
-	readonly child?: "evidence" | "read";
-	/**
-	 * For a "read" child: this package's own policy, evaluated at each tool call and hook with the
-	 * caller the host supplies then. The host's child fact is not a grant.
-	 */
-	readonly childReadAllowed?: () => Promise<boolean>;
-}
-
-const CHILD_READ_REFUSED =
-	"This knowledge Vault does not allow subagent reads (its subagent policy is not read-local)";
-
-/** A read child's tools refuse and its hooks stay inert unless the package policy allows reads right now. */
-function childPolicyPi(pi: any, allowed: () => Promise<boolean>) {
-	return new Proxy(pi, {
-		get(target, property) {
-			if (property === "registerTool")
-				return (definition: any) =>
-					target.registerTool({
-						...definition,
-						execute: async (...args: any[]) => {
-							if (!(await allowed())) throw new Error(CHILD_READ_REFUSED);
-							return definition.execute(...args);
-						},
-					});
-			if (property === "on")
-				return (name: string, handler: any) =>
-					target.on(
-						name,
-						name === "session_shutdown"
-							? handler
-							: async (...args: any[]) => ((await allowed()) ? handler(...args) : undefined),
-					);
-			if (property === "registerCommand")
-				return (name: string) => {
-					throw new Error(`A read-only child session cannot register the ${name} command`);
-				};
-			return Reflect.get(target, property, target);
-		},
-	});
-}
-
-/** Adapt only our domain handlers, without pretending to implement the managed Pi context. */
-function managedDomainPi(pi: any, session: KnowledgeInterfaceSessionPorts) {
-	const contextFor = async (context: any) => {
-		const facts = await session.inspect(context);
-		return {
-			cwd: context.cwd,
-			signal: context.signal,
-			hasUI: false,
-			sessionManager: { getSessionId: () => context.sessionManager.getSessionId() },
-			isProjectTrusted: () => facts.projectTrusted,
-		};
-	};
-	return new Proxy(pi, {
-		get(target, property) {
-			if (property === "registerTool")
-				return (definition: any) =>
-					target.registerTool({
-						...definition,
-						execute: async (id: string, input: unknown, signal: AbortSignal, update: unknown, context: any) =>
-							definition.execute(id, input, signal, update, await contextFor(context)),
-					});
-			if (property === "registerCommand")
-				return (name: string, definition: any) =>
-					target.registerCommand(name, {
-						...definition,
-						handler: async (args: string, context: any) =>
-							definition.handler(args, await contextFor(context)),
-					});
-			if (property === "on")
-				return (name: string, handler: any) =>
-					target.on(
-						name,
-						name === "session_shutdown"
-							? handler
-							: async (event: unknown, context: any) => handler(event, await contextFor(context)),
-					);
-			return Reflect.get(target, property, target);
-		},
-	});
-}
-
-function composeNativeSession(owner: KnowledgeSessionOwner, managed?: ManagedSessionComposition) {
+function composeNativeSession(owner: KnowledgeSessionOwner) {
 	owner.assertActive();
 	const controller = new AbortController();
-	const managedPublication = managed
-		? createManagedKnowledgePublication(owner.ui, owner.reviewPolicy, controller.signal)
-		: undefined;
-	const publication =
-		managedPublication ??
-		createKnowledgePublication(
-			owner.ui,
-			owner.reviewPolicy,
-			owner.config as KnowledgeRuntime["config"],
-			controller.signal,
-		);
+	const publication = createKnowledgePublication(
+		owner.ui,
+		owner.reviewPolicy,
+		owner.config as KnowledgeRuntime["config"],
+		controller.signal,
+	);
 	const services = createKnowledgeSessionServices(owner.services, controller.signal);
 	const knowledge = createKnowledgeInterface(
 		{
@@ -285,31 +183,16 @@ function composeNativeSession(owner: KnowledgeSessionOwner, managed?: ManagedSes
 			topics: owner.topics,
 			ui: owner.ui,
 			wiki: owner.wiki,
-			...(managed ? { available: () => true, project: managed.project, session: managed.session } : {}),
 		},
 		owner.extensionHost,
 	);
 	let cleanup: (() => Promise<void>) | null = null;
-	if (managed?.child === "read" && !managed.childReadAllowed)
-		throw new Error("A read child session requires the package read policy");
 	const adapter = createKnowledgeNativeAdapter(
 		owner,
 		controller,
-		(sessionPi) => {
-			const nativePi =
-				managed?.child === "read" && managed.childReadAllowed
-					? childPolicyPi(sessionPi, managed.childReadAllowed)
-					: sessionPi;
-			const pi = managed ? managedDomainPi(nativePi, managed.session) : nativePi;
-			if (managed?.child === "evidence") {
-				publication
-					.registerAnswerPublication(pi, { getCurrent: () => null, evidenceOnly: true })
-					.begin(false);
-				return;
-			}
-			if (managed) managed.registerReadTools(nativePi);
-			else registerNativeStatusTools(nativePi, { ...owner, services });
-			const session = knowledge.registerKnowledgeInterface(pi, { readOnly: managed?.child === "read" });
+		(pi) => {
+			registerNativeStatusTools(pi, { ...owner, services });
+			const session = knowledge.registerKnowledgeInterface(pi);
 			cleanup = session.dispose;
 			pi.on("before_agent_start", (event: any, context: any) => session.beforeStart(event, context));
 		},
@@ -325,12 +208,7 @@ function composeNativeSession(owner: KnowledgeSessionOwner, managed?: ManagedSes
 				);
 		},
 	);
-	return {
-		...adapter,
-		publication,
-		services,
-		...(managedPublication ? { projection: managedPublication.projection } : {}),
-	};
+	return { ...adapter, publication, services };
 }
 
 /** Official CLI keeps its real SDK context and hooks. */
@@ -349,14 +227,6 @@ function registerSpecialistRunner(pi: any, owner: KnowledgeRuntime): void {
 		);
 	});
 	pi.on("session_shutdown", () => unregister?.());
-}
-
-/** Desktop uses the same complete knowledge interface and publication algorithm in its actual package owner. */
-export function createManagedNativeSession(
-	owner: KnowledgeSessionOwner,
-	composition: ManagedSessionComposition,
-) {
-	return composeNativeSession(owner, composition);
 }
 
 /** Official Pi factory shape; each registration receives a fresh session adapter. */

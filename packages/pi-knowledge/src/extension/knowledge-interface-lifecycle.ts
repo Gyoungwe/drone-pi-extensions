@@ -288,7 +288,6 @@ async function knowledgeStart(
 }
 
 async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context) {
-	if (s.api.session) await s.api.session.initialize(ctx);
 	// Custom-message runs keep the current turn; message_start handles task auto-continuations.
 	if (event.messageType === "custom") return {};
 	resetStartTurn(s, event, ctx);

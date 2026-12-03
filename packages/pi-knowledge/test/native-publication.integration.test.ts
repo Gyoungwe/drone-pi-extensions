@@ -50,7 +50,6 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 		acquireKnowledgeWriterLease(input, join(root, "leases")),
 	);
 	const native = createNativeSession(owner);
-	const observer = createKnowledgePublication(owner.ui, owner.reviewPolicy, config, native.signal);
 	const observedPublication: string[] = [];
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
@@ -184,16 +183,6 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 			isError: false,
 			content: [expect.objectContaining({ text: "Actual SDK read evidence.\n" })],
 		});
-		const untrustedProofCopy = structuredClone(toolMessage);
-		expect(
-			observer.projectKnowledgeEvent({
-				type: "message_end",
-				message: untrustedProofCopy,
-			})?.message?.content,
-		).not.toContainEqual(expect.objectContaining({ type: "toolCall" }));
-		expect(observer.projectKnowledgeSnapshot([structuredClone(toolMessage)])[0].content).not.toContainEqual(
-			expect.objectContaining({ type: "toolCall" }),
-		);
 		expect(JSON.stringify(sdk.session.messages)).not.toContain(progress);
 		expect(JSON.stringify(sdk.session.messages)).not.toContain(thinking);
 		const persisted = await readFile(sdk.session.sessionFile!, "utf8");
