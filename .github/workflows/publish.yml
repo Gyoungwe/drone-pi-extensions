@@ -210,7 +210,19 @@ jobs:
           done
           (cd "$public_dir" && sha256sum --check --strict -- SHA256SUMS)
 
-          release_metadata="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+          # Six attempts, as the replaced `curl --retry 5`: the release is already public, so a transient API error must not fail it.
+          metadata_read=false
+          for attempt in 1 2 3 4 5 6; do
+            if release_metadata="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"; then
+              metadata_read=true
+              break
+            fi
+            if [[ "$attempt" -lt 6 ]]; then
+              echo "Release metadata for $tag attempt $attempt/6 failed, retrying in 2s" >&2
+              sleep 2
+            fi
+          done
+          test "$metadata_read" = true
           jq -e --argjson expected_prerelease "$PRERELEASE" \
             '.draft == false and .prerelease == $expected_prerelease' <<< "$release_metadata" >/dev/null
 

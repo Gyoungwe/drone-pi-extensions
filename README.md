@@ -24,7 +24,7 @@
 | `@gyoungwe/pi-analysis` | 原生 Pi 科学分析 adapter/readiness 门禁 | 已发布 0.3.0；0.3.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
 | `@gyoungwe/pi-discovery` | 原生 Pi 发现入口、可选 Drone runtime 与面板 | 已发布 0.2.0；0.2.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
 | `@gyoungwe/pi-inquiry` | 规范 Inquiry 账本、宿主事件运行时与可选 Desktop UI | 已发布 0.1.0（仅 GitHub Release，不发 npm）；0.1.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化；正式 DMG GUI 验收仍为 `NOT_RUN` |
-| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.6.0；0.6.1 候选捆绑 `pi-core@1.0.0`、`pi-knowledge@0.5.1` 和 `pi-research@0.5.0` |
+| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.6.1；1.0.0 候选：纯 Pi 包，捆绑 `pi-core@1.0.1`、`pi-knowledge@1.0.0` 和 `pi-research@1.0.0` |
 
 当前有 8 个工作区。升级到合并后的候选包前，卸载曾单独安装的 `@gyoungwe/desktop-ui-pack`、`@gyoungwe/pi-workbench` 和 `@gyoungwe/pi-connectors`，以免重复注册工具或界面贡献。
 
