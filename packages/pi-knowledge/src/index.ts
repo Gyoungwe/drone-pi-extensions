@@ -29,7 +29,7 @@ function registerCloudTool(pi: ExtensionAPI, config: ReturnType<typeof createKno
 								config,
 								events: pi.events,
 								settings: () => pi.getSettings(),
-								confirmOverwrite: overwriteConfirmation(ctx),
+								confirmOverwrite: overwriteConfirmation(ctx, signal),
 							},
 							params,
 							signal,

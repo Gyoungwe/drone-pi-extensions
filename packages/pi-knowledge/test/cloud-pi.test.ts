@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CREDENTIAL_TOPIC, cloudSettings, resolveCredential } from "../src/cloud/cloud-config.js";
 import { createNodeCloudVault } from "../src/cloud/cloud-node.js";
 import { runCloudAction } from "../src/cloud/cloud-service.js";
+import { overwriteConfirmation } from "../src/cloud/cloud-tool.js";
 import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
@@ -159,6 +160,17 @@ describe("WebDAV details and overwrites", () => {
 		);
 		expect(events.emitted).toEqual([CREDENTIAL_TOPIC]);
 	});
+});
+
+it("dismisses the overwrite question when the tool is aborted and refuses without a UI", async () => {
+	const pending = (_title: string, _message: string, opts?: { signal?: AbortSignal }) =>
+		new Promise<boolean>((resolve) => opts?.signal?.addEventListener("abort", () => resolve(false)));
+	const abort = new AbortController();
+	const answer = overwriteConfirmation({ hasUI: true, ui: { confirm: pending } }, abort.signal)("Wiki/a.md");
+	abort.abort();
+	await expect(answer).resolves.toBe(false);
+	const headless = overwriteConfirmation({ hasUI: false, ui: { confirm: async () => true } }, undefined);
+	await expect(headless("Wiki/a.md")).resolves.toBe(false);
 });
 
 describe("node Vault port", () => {
