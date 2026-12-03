@@ -46,11 +46,11 @@ it("runs the existing ticket/read/evidence algorithm through an injected real tr
 	);
 	const ui = createKnowledgeUi(domain, config);
 	const acquire = (input: Parameters<typeof acquireKnowledgeWriterLease>[0]) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases"));
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root);
 	const services = createKnowledgeServicePool(
 		domain,
 		config,
-		createSemanticSettingsApi(undefined, directory),
+		createSemanticSettingsApi(() => undefined),
 		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(adapter, config, ui.invalidateKnowledgeUi, acquire),
 	);
@@ -99,7 +99,7 @@ it("runs the existing ticket/read/evidence algorithm through an injected real tr
 		const defaultServices = createKnowledgeServicePool(
 			adapter,
 			config,
-			createSemanticSettingsApi(undefined, directory),
+			createSemanticSettingsApi(() => undefined),
 			createKnowledgeReviewPolicy(config),
 			createKnowledgeWorkerTransportFactory(adapter, config, ui.invalidateKnowledgeUi, acquire),
 		);

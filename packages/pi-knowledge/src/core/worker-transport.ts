@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Worker } from "node:worker_threads";
+import { assertInsideCacheRoot } from "./cache-root.js";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import type {
 	KnowledgeRuntimeHost,
@@ -8,14 +9,14 @@ import type {
 	KnowledgeWorkerMetadata,
 } from "./runtime-host.js";
 import type { KnowledgeServiceTransport, KnowledgeServiceTransportFactory } from "./service-transport.js";
-import type { acquireKnowledgeWriterLease } from "./writer-lease.js";
+import type { KnowledgeWriterLease, KnowledgeWriterLeaseInput } from "./writer-lease.js";
 
 /** CLI adapter: all Worker protocol, process liveness and SQLite lease ownership live here. */
 export function createKnowledgeWorkerTransportFactory(
 	runtime: KnowledgeRuntimeHost,
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
 	invalidateKnowledgeUi: () => void,
-	acquireWriterLease: typeof acquireKnowledgeWriterLease | null,
+	acquireWriterLease: ((input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease) | null,
 ): KnowledgeServiceTransportFactory {
 	const { createKnowledgeWorker, knowledgeWorkerMetadata, emitKnowledgeWorkerLifecycle } = runtime;
 	class KnowledgeWorkerTransport implements KnowledgeServiceTransport {
@@ -37,7 +38,7 @@ export function createKnowledgeWorkerTransportFactory(
 		lifecycle: KnowledgeWorkerLifecycleStage;
 		private readyPromise: Promise<{ version: string }>;
 		private ready: boolean;
-		private writerLease: ReturnType<typeof acquireKnowledgeWriterLease> | undefined;
+		private writerLease: KnowledgeWriterLease | undefined;
 		private leaseReleaseError: unknown;
 		private workerFailure: unknown;
 		private worker: Worker;
@@ -75,7 +76,7 @@ export function createKnowledgeWorkerTransportFactory(
 					(arg) => !arg.startsWith("--input-type") && !arg.startsWith("--test"),
 				),
 			};
-			mkdirSync(dirname(workerOptions.workerData.database), {
+			mkdirSync(assertInsideCacheRoot(directory, dirname(workerOptions.workerData.database)), {
 				recursive: true,
 			});
 			// The 0.2 compatibility pool opts out until native/Desktop lifetimes

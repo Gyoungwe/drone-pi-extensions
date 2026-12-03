@@ -120,9 +120,8 @@ type KnowledgeServiceFactory = (...args: Parameters<ServiceFactory>) => Promise<
 // core/publication.ts likewise infers `null` for every defaulted publication port.
 type PublicationFactory = KnowledgeInterfaceDependencies["publication"]["registerAnswerPublication"];
 interface AnswerPublicationOptions {
-	runtime?: unknown;
 	getCurrent(ctx: KnowledgeHookContext): unknown;
-	evidenceOnly?: boolean;
+	evidenceOnly?: () => boolean;
 	getDeliveryFooter?: () => string | null;
 	getTaskFeedback?: () => unknown;
 	getTaskRuntime?: () => unknown;
@@ -201,7 +200,6 @@ export function explainerCard(event: KnowledgeToolEvent) {
 export function resolveKnowledgeInterfaceApi(
 	dependencies: KnowledgeInterfaceApiDependencies,
 	initialHost: KnowledgeExtensionHost,
-	legacyRuntimeHandshake: boolean,
 ) {
 	const { publishExplainer, deliveryContract } = dependencies.host;
 	const { readKnowledgeBinding, withKnowledgeBinding } = dependencies.config;
@@ -211,7 +209,10 @@ export function resolveKnowledgeInterfaceApi(
 	const hostRef = { current: initialHost };
 	const core = widenedCorePorts(dependencies);
 	const api = {
-		legacyRuntimeHandshake,
+		requireWriter: () => {
+			if (!dependencies.writer) throw new Error("Knowledge writes need the full pi-knowledge entry");
+			return dependencies.writer();
+		},
 		publishExplainer,
 		// Pi may omit a start prompt; the host lookup still receives the raw value.
 		deliveryContract: deliveryContract as KnowledgeDeliveryLookup,

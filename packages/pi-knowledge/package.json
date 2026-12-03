@@ -1,10 +1,10 @@
 {
 	"name": "@gyoungwe/pi-knowledge",
-	"version": "0.5.1",
-	"description": "Native Pi knowledge and Vault tools with optional Drone Desktop knowledge UI",
+	"version": "1.0.0",
+	"description": "Local knowledge Vault for Pi: search, read, cite, topic memory, Wiki review and WebDAV sync",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Gyoungwe/drone-plugins.git",
+		"url": "https://github.com/Gyoungwe/drone-pi-extensions.git",
 		"directory": "packages/pi-knowledge"
 	},
 	"publishConfig": {
@@ -15,32 +15,27 @@
 	],
 	"license": "MIT",
 	"type": "module",
-	"main": "./dist/index.mjs",
+	"main": "./dist/lib.mjs",
 	"exports": {
 		".": {
-			"types": "./dist/host.d.ts",
-			"import": "./dist/index.mjs",
-			"default": "./dist/index.mjs"
-		},
-		"./host": {
-			"types": "./dist/host.d.ts",
-			"import": "./dist/host.mjs",
-			"default": "./dist/host.mjs"
+			"types": "./dist/lib.d.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
 		}
 	},
 	"files": [
 		"dist",
 		"lib",
 		"skills",
-		"plugin.manifest.json",
 		"package.json",
 		"README.md",
-		"build-manifest.json",
-		"ui"
+		"CHANGELOG.md",
+		"build-manifest.json"
 	],
 	"pi": {
 		"extensions": [
-			"./dist/index.mjs"
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
 		],
 		"skills": [
 			"./skills/*"
@@ -49,29 +44,19 @@
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
-		"smoke": "node scripts/smoke.mjs && node scripts/smoke-ui.mjs",
-		"typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+		"smoke": "node scripts/smoke.mjs",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run",
-		"test:styles": "node scripts/check-styles.mjs",
 		"bench:semantic": "node bench/run.mjs",
 		"check": "npm run build:check && npm run typecheck && npm test && npm run smoke"
 	},
 	"dependencies": {
-		"@gyoungwe/plugin-api": "https://github.com/Gyoungwe/Drone/releases/download/plugin-api-v3.0.0/gyoungwe-plugin-api-3.0.0.tgz",
 		"@xmldom/xmldom": "0.8.13",
 		"chardet": "2.2.0",
 		"diff": "9.0.0",
-		"graphology": "^0.26.0",
-		"graphology-communities-louvain": "^2.0.2",
-		"graphology-layout-forceatlas2": "^0.10.1",
-		"graphology-types": "^0.24.8",
 		"markdownlint": "0.42.2",
-		"sigma": "^3.0.3",
 		"yaml": "2.9.1"
 	},
-	"bundleDependencies": [
-		"@gyoungwe/plugin-api"
-	],
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
 	},

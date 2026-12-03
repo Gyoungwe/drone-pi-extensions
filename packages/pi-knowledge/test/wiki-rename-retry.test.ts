@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { renameWithRetry } from "../src/core/wiki-review.js";
+import { renameWithRetry } from "../src/core/wiki-review-node.js";
 
 const fail = (code: string) => Object.assign(new Error(code), { code });
 

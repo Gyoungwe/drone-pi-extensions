@@ -4,13 +4,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-	configureKnowledgeRuntime,
-	configureKnowledgeWorker,
-	KNOWLEDGE_WORKER_LIFECYCLE_EVENT,
-} from "../src/core/runtime-host.js";
-import { closeKnowledgeServices, getKnowledgeService } from "../src/core/service.js";
-import { bindEnvironmentVault, clearEnvironmentVault } from "./helpers/settings-config.js";
+import { KNOWLEDGE_WORKER_LIFECYCLE_EVENT } from "../src/core/runtime-host.js";
+import { singleOwner } from "./helpers/single-owner.js";
+
+const owner = singleOwner();
+const { configureKnowledgeRuntime, configureKnowledgeWorker, getKnowledgeService, closeKnowledgeServices } =
+	owner;
 
 let root: string;
 let vault: string;
@@ -62,12 +61,12 @@ beforeEach(async () => {
 afterEach(async () => {
 	await closeKnowledgeServices();
 	vi.unstubAllEnvs();
-	clearEnvironmentVault();
+	await owner.dispose();
 	await rm(root, { recursive: true, force: true });
 });
 
 it("drains the real SQLite writer before one replacement serves simultaneous callers", async () => {
-	const binding = await bindEnvironmentVault(root, {
+	const binding = await owner.bind(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
@@ -99,7 +98,7 @@ it("drains the real SQLite writer before one replacement serves simultaneous cal
 });
 
 it("reports replacement failure after draining and can explicitly retry a repaired resource", async () => {
-	const binding = await bindEnvironmentVault(root, {
+	const binding = await owner.bind(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",
@@ -128,7 +127,7 @@ it("reports replacement failure after draining and can explicitly retry a repair
 });
 
 it("preserves the real verified SQLite writer when replacement metadata fails before drain", async () => {
-	const binding = await bindEnvironmentVault(root, {
+	const binding = await owner.bind(root, {
 		vault,
 		profile: "hybrid",
 		depositMode: "verified",

@@ -18,7 +18,7 @@ import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createKnowledgeUi } from "../src/core/ui-state.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 // Pi 1.7's faux provider simulates per-session prompt caching, so prompt tokens may be
 // reported as cacheWrite/cacheRead instead of input.
@@ -46,8 +46,8 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 	host.configureKnowledgeWorker(
 		(_url, options) => new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options),
 	);
-	const owner = createKnowledgeRuntime(config, host, {}, (input) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases")),
+	const owner = createKnowledgeRuntime(config, host, attachedWriter(config), {}, (input) =>
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 	);
 	const native = createNativeSession(owner);
 	const observedPublication: string[] = [];

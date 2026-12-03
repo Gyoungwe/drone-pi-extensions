@@ -1,0 +1,8 @@
+/**
+ * Library export (`"."` → `dist/lib.mjs`): the contract a host may compile against. It registers
+ * nothing; the Pi entries are `dist/index.mjs` and `dist/index.readonly.mjs` (README "Contract").
+ */
+
+export { CREDENTIAL_TOPIC, type CredentialRequest } from "./cloud/cloud-config.js";
+export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
+export type * from "./read/contract.js";

@@ -35,23 +35,38 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("knowledge writer lease", () => {
-	it("excludes both shared Vault and shared index writers and releases a partial acquisition", () => {
-		const first = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory);
+	it("refuses a lease directory outside the cache root, including through a symlink", () => {
+		const cacheRoot = join(root, "cache");
+		mkdirSync(cacheRoot);
 		expect(() =>
-			acquireKnowledgeWriterLease({ vault, indexPath: join(root, "other.sqlite") }, leaseDirectory),
+			acquireKnowledgeWriterLease({ vault, indexPath }, join(root, "elsewhere"), cacheRoot),
+		).toThrow("cache write outside");
+		symlinkSync(join(root, "outside"), join(cacheRoot, "leases"), "dir");
+		mkdirSync(join(root, "outside"));
+		expect(() =>
+			acquireKnowledgeWriterLease({ vault, indexPath }, join(cacheRoot, "leases"), cacheRoot),
+		).toThrow("cache write outside");
+		expect(readdirSync(join(root, "outside"))).toEqual([]);
+	});
+
+	it("excludes both shared Vault and shared index writers and releases a partial acquisition", () => {
+		const first = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root);
+		expect(() =>
+			acquireKnowledgeWriterLease({ vault, indexPath: join(root, "other.sqlite") }, leaseDirectory, root),
 		).toThrow("already reserved");
-		expect(() => acquireKnowledgeWriterLease({ vault: otherVault, indexPath }, leaseDirectory)).toThrow(
+		expect(() => acquireKnowledgeWriterLease({ vault: otherVault, indexPath }, leaseDirectory, root)).toThrow(
 			"already reserved",
 		);
 		const unrelated = acquireKnowledgeWriterLease(
 			{ vault: otherVault, indexPath: join(root, "other.sqlite") },
 			leaseDirectory,
+			root,
 		);
 		unrelated.release();
 		first.release();
 		first.release();
 		expect(readdirSync(leaseDirectory)).toEqual([]);
-		const successor = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory);
+		const successor = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root);
 		successor.release();
 		expect(readdirSync(vault)).toEqual([]);
 	});
@@ -62,18 +77,22 @@ describe("knowledge writer lease", () => {
 		const indexAlias = join(root, "index-alias.sqlite");
 		symlinkSync(vault, alias, "dir");
 		symlinkSync(indexPath, indexAlias, "file");
-		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory);
+		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root);
 		expect(() =>
-			acquireKnowledgeWriterLease({ vault: alias, indexPath: join(root, "other.sqlite") }, leaseDirectory),
+			acquireKnowledgeWriterLease(
+				{ vault: alias, indexPath: join(root, "other.sqlite") },
+				leaseDirectory,
+				root,
+			),
 		).toThrow("already reserved");
 		expect(() =>
-			acquireKnowledgeWriterLease({ vault: otherVault, indexPath: indexAlias }, leaseDirectory),
+			acquireKnowledgeWriterLease({ vault: otherVault, indexPath: indexAlias }, leaseDirectory, root),
 		).toThrow("already reserved");
 		owner.release();
 	});
 
 	it("does not delete a replaced lease while releasing its other resource", () => {
-		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory);
+		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root);
 		const replaced = join(leaseDirectory, readdirSync(leaseDirectory)[0]);
 		unlinkSync(replaced);
 		writeFileSync(replaced, "different-owner\n");
@@ -94,25 +113,28 @@ describe("knowledge writer lease", () => {
 		const script = `
 import { pathToFileURL } from 'node:url';
 const { acquireKnowledgeWriterLease } = await import(pathToFileURL(process.argv[1]));
-const lease = acquireKnowledgeWriterLease({vault:process.argv[2],indexPath:process.argv[3]},process.argv[4]);
+const lease = acquireKnowledgeWriterLease({vault:process.argv[2],indexPath:process.argv[3]},process.argv[4],process.argv[6]);
 if (process.argv[5] === 'release') lease.release();
 process.stdout.write('acquired');`;
 		const args = ["--input-type=module", "-e", script, bundle, vault, indexPath, leaseDirectory];
-		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory);
-		const blocked = spawnSync(process.execPath, [...args, "release"], {
+		const cacheRoot = [root];
+		const owner = acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root);
+		const blocked = spawnSync(process.execPath, [...args, "release", ...cacheRoot], {
 			encoding: "utf8",
 		});
 		expect(blocked.status).not.toBe(0);
 		expect(blocked.stderr).toContain("already reserved");
 		owner.release();
 		expect(
-			execFileSync(process.execPath, [...args, "release"], {
+			execFileSync(process.execPath, [...args, "release", ...cacheRoot], {
 				encoding: "utf8",
 			}),
 		).toBe("acquired");
 		expect(readdirSync(leaseDirectory)).toEqual([]);
-		expect(execFileSync(process.execPath, [...args, "crash"], { encoding: "utf8" })).toBe("acquired");
-		expect(() => acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory)).toThrow(
+		expect(execFileSync(process.execPath, [...args, "crash", ...cacheRoot], { encoding: "utf8" })).toBe(
+			"acquired",
+		);
+		expect(() => acquireKnowledgeWriterLease({ vault, indexPath }, leaseDirectory, root)).toThrow(
 			"already reserved",
 		);
 		expect(readdirSync(leaseDirectory)).toHaveLength(2);

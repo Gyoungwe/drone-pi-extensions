@@ -1,28 +1,9 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	createSemanticSettingsApi,
-	createSemanticSettingsState,
-	validateSemanticConfig,
-} from "../src/core/semantic-settings.js";
+import { describe, expect, it } from "vitest";
+import { createSemanticSettingsApi, validateSemanticConfig } from "../src/core/semantic-settings.js";
 
-let root: string;
-let vaultId: string;
+const vaultId = "0123456789abcdef01234567";
 
-beforeEach(async () => {
-	root = await realpath(await mkdtemp(join(tmpdir(), "drone-semantic-package-")));
-	vaultId = "0123456789abcdef01234567";
-	await mkdir(join(root, vaultId), { recursive: true });
-});
-
-afterEach(async () => {
-	vi.unstubAllEnvs();
-	await rm(root, { recursive: true, force: true });
-});
-
-describe("semantic settings package", () => {
+describe("semantic settings", () => {
 	it("validates provider safety and preserves disabled defaults", () => {
 		expect(validateSemanticConfig({})).toMatchObject({ enabled: false, provider: "none" });
 		expect(() =>
@@ -33,28 +14,26 @@ describe("semantic settings package", () => {
 		);
 	});
 
-	it("does not create a missing state directory while reading defaults", async () => {
-		const absent = "abcdef0123456789abcdef01";
-		const api = createSemanticSettingsApi(undefined, root);
-		expect(await api.readSemanticSettings(absent)).toMatchObject({ revision: 0, enabled: false });
-		await expect(stat(join(root, absent))).rejects.toMatchObject({ code: "ENOENT" });
-		await api.saveSemanticSettings(absent, { provider: "none" }, 0);
-		expect((await api.readSemanticSettings(absent)).revision).toBe(1);
+	it("reads pi-knowledge.semantic, revision 0 when absent and a stable digest otherwise", async () => {
+		expect(await createSemanticSettingsApi(() => undefined).readSemanticSettings(vaultId)).toMatchObject({
+			revision: 0,
+			enabled: false,
+		});
+		const config = { provider: "ollama", enabled: true, baseUrl: "http://127.0.0.1:11434", model: "e" };
+		const first = await createSemanticSettingsApi(() => config).readSemanticSettings(vaultId);
+		const again = await createSemanticSettingsApi(() => ({ ...config })).readSemanticSettings(vaultId);
+		const changed = await createSemanticSettingsApi(() => ({ ...config, model: "f" })).readSemanticSettings(
+			vaultId,
+		);
+		expect(first).toMatchObject({ enabled: true, provider: "ollama" });
+		expect(first.revision).toBeGreaterThan(0);
+		expect(again.revision).toBe(first.revision);
+		expect(changed.revision).not.toBe(first.revision);
 	});
 
-	it("keeps revision compare-and-swap and default timestamps per state", async () => {
-		const first = createSemanticSettingsApi(createSemanticSettingsState(), root);
-		const second = createSemanticSettingsApi(createSemanticSettingsState(), root);
-		const initial = await first.readSemanticSettings(vaultId);
-		expect(initial.revision).toBe(0);
-		const saved = await first.saveSemanticSettings(vaultId, { provider: "ollama", enabled: false }, 0);
-		expect(saved.revision).toBe(1);
-		await expect(
-			first.saveSemanticSettings(vaultId, { provider: "ollama", enabled: false }, 0),
-		).rejects.toThrow("stale");
-		expect(await second.readSemanticSettings(vaultId)).toMatchObject({ revision: 1 });
-		expect(JSON.parse(await readFile(join(root, vaultId, "semantic.json"), "utf8"))).toMatchObject({
-			revision: 1,
-		});
+	it("rejects a non-object setting instead of silently disabling search", async () => {
+		await expect(createSemanticSettingsApi(() => "ollama").readSemanticSettings(vaultId)).rejects.toThrow(
+			"pi-knowledge.semantic",
+		);
 	});
 });

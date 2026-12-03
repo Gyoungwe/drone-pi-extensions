@@ -1,15 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import type { KnowledgeConfigApi } from "./config.js";
-import * as compatibilityConfig from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import {
 	createSpecialistBudget,
 	decideSpecialistRun,
 	specialistRequestSignature,
 } from "./orchestration-policy.js";
-import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
-import * as compatibilitySpecialists from "./specialist-host.js";
+import type { KnowledgeRuntimeHost } from "./runtime-host.js";
+import type { createKnowledgeSpecialistHost } from "./specialist-host.js";
 import type { SpecialistCapability, SpecialistRequest } from "./specialist-model-loop.js";
 import {
 	accumulateUsage,
@@ -31,13 +30,12 @@ import {
 	visibleUsage,
 } from "./specialist-run-support.js";
 import type { createKnowledgeUi } from "./ui-state.js";
-import * as compatibilityUi from "./ui-state.js";
 
 export function createKnowledgeSpecialistTools(
 	runtime: Pick<KnowledgeRuntimeHost, "deliveryContract">,
 	config: Pick<KnowledgeConfigApi, "readKnowledgeBinding">,
 	specialists: Pick<
-		ReturnType<typeof compatibilitySpecialists.createKnowledgeSpecialistHost>,
+		ReturnType<typeof createKnowledgeSpecialistHost>,
 		"knowledgeSpecialistHost" | "specialistQueueSnapshot" | "specialistSettings" | "withSpecialistSlot"
 	>,
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "noteKnowledgeSpecialist">,
@@ -78,8 +76,8 @@ export function createKnowledgeSpecialistTools(
 		pi: SpecialistPi,
 		{
 			getCurrent,
-			readOnly = false,
-		}: { getCurrent(ctx: SpecialistRunContext): SpecialistTurn; readOnly?: boolean },
+			readOnly = () => false,
+		}: { getCurrent(ctx: SpecialistRunContext): SpecialistTurn; readOnly?: () => boolean },
 	) {
 		let epoch = 0,
 			goal = "",
@@ -187,7 +185,7 @@ export function createKnowledgeSpecialistTools(
 			};
 			if (generation !== epoch || getCurrent(ctx) !== c || parentSignal?.aborted)
 				return skip("parent-turn-changed", "cancelled");
-			if (readOnly) return skip("permission-denied");
+			if (readOnly()) return skip("permission-denied");
 			if (!host) return skip("host-unavailable");
 			if (decision.decision !== "run") {
 				remember({ decision: decision.decision, reasonCode: decision.reasonCode });
@@ -522,7 +520,7 @@ export function createKnowledgeSpecialistTools(
 			return compactSpecialistOutcome(result, budget);
 		}
 		async function orient(ctx: SpecialistRunContext) {
-			if (oriented || readOnly) return handoffs;
+			if (oriented || readOnly()) return handoffs;
 			oriented = true;
 			const generation = epoch;
 			if (!shouldOrientKnowledge(goal)) return handoffs;
@@ -565,13 +563,3 @@ export function createKnowledgeSpecialistTools(
 	}
 	return { knowledgeReadStart, shouldOrientKnowledge, createKnowledgeSpecialists };
 }
-
-// pi-knowledge 0.2 compatibility. Remove after all native/Desktop adapters
-// use explicit owners and per-session publication instances in 0.3.
-const compatibility = createKnowledgeSpecialistTools(
-	compatibilityKnowledgeRuntimeHost,
-	compatibilityConfig,
-	compatibilitySpecialists,
-	compatibilityUi,
-);
-export const { knowledgeReadStart, shouldOrientKnowledge, createKnowledgeSpecialists } = compatibility;

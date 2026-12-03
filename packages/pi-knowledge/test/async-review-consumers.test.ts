@@ -67,10 +67,10 @@ it("real answer validation waits for strict policy and rejects an unread related
 	const services = createKnowledgeServicePool(
 		host,
 		config,
-		createSemanticSettingsApi(undefined, directory),
+		createSemanticSettingsApi(() => undefined),
 		{ readReviewMode: () => policy },
 		createKnowledgeWorkerTransportFactory(host, config, ui.invalidateKnowledgeUi, (input) =>
-			acquireKnowledgeWriterLease(input, join(root, "leases")),
+			acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 		),
 	);
 	try {

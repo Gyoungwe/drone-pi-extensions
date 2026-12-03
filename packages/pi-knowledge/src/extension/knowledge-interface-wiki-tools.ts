@@ -7,6 +7,7 @@ import {
 	wikiProposalCard,
 } from "./knowledge-interface-shared.js";
 import { appendFooter, requireTurn } from "./knowledge-interface-turn.js";
+import { ARCHIVE_EXPLAINER_SPEC, DELEGATE_SPEC, PROPOSE_WIKI_SPEC } from "./write-tool-specs.js";
 
 /** Tool parameters as Pi validated them against the schemas below. */
 interface DelegateParameters {
@@ -26,16 +27,6 @@ interface ArchiveExplainerParameters {
 }
 /** Callers hand over only completed answers (delegateKnowledge returns early otherwise). */
 type SpecialistAnswer = Extract<Awaited<ReturnType<Session["specialists"]["run"]>>, { status: "completed" }>;
-
-/** A fresh schema per tool, as each registration owned its own literal before T633. */
-const sourcePaths = () => ({
-	type: "array",
-	description:
-		"Vault-relative Markdown SOURCE notes read this turn, e.g. Library/Papers/source.md. Never results/*.pdf or URLs.",
-	items: { type: "string" },
-	minItems: 1,
-	maxItems: 12,
-});
 
 async function delegatedWiki(
 	s: Session,
@@ -123,23 +114,7 @@ async function delegateKnowledge(s: Session, id: string, p: DelegateParameters, 
 
 function delegateTool(s: Session) {
 	return {
-		name: "research_delegate_knowledge",
-		drone: { capabilities: ["research", "knowledge"], subagent: "exclude" },
-		label: "Obsidian · 专用子智能体",
-		description:
-			"Delegate bounded knowledge work to an isolated navigator, evidence curator, Wiki editor, or Show Me explainer. No parent history or ambient skills are copied. Returns compact results only; publication/approval remains host-controlled.",
-		parameters: {
-			type: "object",
-			properties: {
-				role: { type: "string", enum: ["navigator", "evidence", "wiki", "explainer"] },
-				task: { type: "string", maxLength: 4000 },
-				source_paths: { type: "array", items: { type: "string" }, maxItems: 6 },
-				run_dir: { type: "string" },
-				topic_id: { type: "string" },
-				target_path: { type: "string" },
-			},
-			required: ["role", "task"],
-		},
+		...DELEGATE_SPEC,
 		execute: async (id: string, p: DelegateParameters, _signal: unknown, _update: unknown, ctx: Context) =>
 			delegateKnowledge(s, id, p, ctx),
 	};
@@ -147,28 +122,7 @@ function delegateTool(s: Session) {
 
 function archiveExplainerTool(s: Session) {
 	return {
-		name: "research_archive_explainer",
-		drone: {
-			capabilities: ["research", "knowledge", "visualization"],
-			subagent: "exclude",
-			activity: { text: "正在归档 Show Me 讲解…", phase: "archive" },
-			flow: "explainer",
-			flowCards: explainerCard,
-		},
-		label: "Obsidian · 归档 Show Me 讲解",
-		description:
-			"Archive a generated HTML/Markdown explainer from the configured results directory into Library/Explainers plus a versioned attachment. Presentation layer only; source paths must be actual current-turn evidence reads and the explainer cannot support Wiki evidence.",
-		parameters: {
-			type: "object",
-			properties: {
-				result_file: { type: "string" },
-				topic_id: { type: "string" },
-				title: { type: "string" },
-				summary: { type: "string", maxLength: 4000 },
-				source_paths: sourcePaths(),
-			},
-			required: ["result_file", "title", "source_paths"],
-		},
+		...ARCHIVE_EXPLAINER_SPEC,
 		execute: async (
 			_id: string,
 			p: ArchiveExplainerParameters,
@@ -194,31 +148,7 @@ function archiveExplainerTool(s: Session) {
 
 function proposeWikiTool(s: Session) {
 	return {
-		name: "research_propose_wiki_update",
-		drone: {
-			capabilities: ["research", "knowledge"],
-			subagent: "exclude",
-			activity: { text: "正在准备待审核的 Wiki 修改…", phase: "deposit" },
-			flow: "wiki-proposal",
-			flowCards: wikiProposalCard,
-		},
-		label: "Obsidian · 更新 Wiki",
-		description:
-			"Write a Wiki update from actual read source_paths (Vault-relative .md notes). In automatic review mode a new page, or a page previously written by the agent, is written immediately (status=applied); a page with human edits, or strict review mode, stays pending until the user accepts it in Wiki review (pending text is not live knowledge). Do not retry a write just because a reminder remains.",
-		parameters: {
-			type: "object",
-			properties: {
-				path: {
-					type: "string",
-					description: "Target Wiki Markdown path, e.g. Wiki/topic.md; distinct from source_paths.",
-				},
-				title: { type: "string" },
-				markdown: { type: "string", maxLength: 24000 },
-				rationale: { type: "string", maxLength: 1000 },
-				source_paths: sourcePaths(),
-			},
-			required: ["path", "title", "markdown", "rationale", "source_paths"],
-		},
+		...PROPOSE_WIKI_SPEC,
 		execute: async (_id: string, p: WikiProposalInput, _signal: unknown, _update: unknown, ctx: Context) => {
 			const c = requireTurn(s, ctx);
 			const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, p);
@@ -231,7 +161,6 @@ function proposeWikiTool(s: Session) {
 function wikiReviewStatusTool(s: Session) {
 	return {
 		name: "research_wiki_review_status",
-		drone: { readOnly: true, capabilities: ["research", "knowledge"] },
 		label: "Obsidian · 查看 Wiki 候选",
 		description:
 			"List or preview staged Wiki updates; this tool cannot approve or publish them. A pending candidate is not searchable knowledge or verified evidence.",
@@ -247,15 +176,12 @@ function wikiReviewStatusTool(s: Session) {
 	};
 }
 
-/** Delegation, explainer archive and Wiki proposal tools plus the review status; registered for writable sessions. */
-export function registerWikiTools(s: Session) {
-	s.api.registerTool(s.pi, delegateTool(s));
-	s.api.registerTool(s.pi, archiveExplainerTool(s));
-	s.api.registerTool(s.pi, proposeWikiTool(s));
-	registerWikiReviewStatusTool(s);
+/** Delegation, explainer archive and Wiki proposal tools; the full entry exposes them. */
+export function wikiWriteTools(s: Session) {
+	return [delegateTool(s), archiveExplainerTool(s), proposeWikiTool(s)];
 }
 
-/** Lists or previews staged Wiki updates from storage and the Vault; it never writes, so read-only sessions get it too. */
+/** Lists or previews staged Wiki updates from storage and the Vault; it never writes. */
 export function registerWikiReviewStatusTool(s: Session) {
 	s.api.registerTool(s.pi, wikiReviewStatusTool(s));
 }

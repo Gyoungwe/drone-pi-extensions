@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createKnowledgeConfigApi, type KnowledgeBinding } from "../src/core/config.js";
+import type { KnowledgeBinding } from "../src/core/config.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
-import { createTopicMemoryApi, readTopic, updateTopic } from "../src/core/topic-memory.js";
+import { createTopicMemoryApi } from "../src/core/topic-memory.js";
+import { localTopicMemoryStorage, READ_ONLY_WRITE } from "../src/core/topic-memory-store.js";
+import { writeTopicDocument } from "../src/core/topic-memory-write.js";
 
 let root: string;
 const binding: KnowledgeBinding = {
@@ -29,8 +31,7 @@ afterEach(async () => {
 
 function owner(name: string) {
 	const runtime = createKnowledgeRuntimeHost();
-	const config = createKnowledgeConfigApi(undefined, join(root, name));
-	const api = createTopicMemoryApi(runtime, config);
+	const api = createTopicMemoryApi(runtime, localTopicMemoryStorage(join(root, name), writeTopicDocument));
 	return { runtime, api, memory: api.createTopicMemory(scope) };
 }
 
@@ -71,22 +72,15 @@ describe("topic memory owners", () => {
 		expect((await memory.read()).revision).toBe(2);
 	});
 
-	it("keeps the public compatibility update API's explicit state directory out of metadata", async () => {
-		const directory = join(root, "explicit-state");
-		vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "unrelated-state"));
-		await updateTopic({
-			...scope,
-			directory,
-			expectedRevision: 0,
-			id: "topic",
-			title: "Public API",
-		});
-		expect(await readTopic({ ...scope, directory, id: "topic" })).toMatchObject([{ title: "Public API" }]);
-		const document = JSON.parse(
-			await readFile(join(directory, scope.binding.vaultId, "topic-memory/same-project.json"), "utf8"),
-		);
-		expect(document.topics[0]).not.toHaveProperty("binding");
-		expect(document.topics[0]).not.toHaveProperty("directory");
+	it("reads without a writer and refuses to write, as the read-only entry does", async () => {
+		const { memory } = owner("a");
+		await memory.update({ id: "topic", title: "Written" }, 0);
+		const readOnly = createTopicMemoryApi(
+			createKnowledgeRuntimeHost(),
+			localTopicMemoryStorage(join(root, "a"), null),
+		).createTopicMemory(scope);
+		expect(await readOnly.get("topic")).toMatchObject({ matches: [{ title: "Written" }] });
+		await expect(readOnly.update({ id: "topic", title: "Blocked" }, 1)).rejects.toThrow(READ_ONLY_WRITE);
 	});
 
 	it("keeps the same topic identity in separate fixed directories and preserves the existing schema/path", async () => {

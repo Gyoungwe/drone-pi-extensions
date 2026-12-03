@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { runRuntimeExclusive } from "../src/core/runtime-host.js";
+import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
+
+const { runRuntimeExclusive } = createKnowledgeRuntimeHost();
 
 function gate() {
 	let release!: () => void;

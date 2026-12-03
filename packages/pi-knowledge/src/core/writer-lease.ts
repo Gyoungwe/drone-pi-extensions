@@ -10,8 +10,8 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { assertInsideCacheRoot } from "./cache-root.js";
 
 export interface KnowledgeWriterLease {
 	release(): void;
@@ -76,15 +76,16 @@ function acquireFile(path: string): KnowledgeWriterLease {
 }
 
 /**
- * One local OS user shares these leases across CLI/Desktop and module copies.
- * Neither a live second writer nor an unverified crash residue is taken over.
- * The directory parameter is a resource-port seam for isolated tests/brokers;
- * production local adapters use the fixed user location, never per-workspace roots.
+ * One local OS user shares these leases across Pi processes and module copies (Drone runs the
+ * same entries in-process). Neither a live second writer nor an unverified crash residue is taken
+ * over. Lease files live under `cacheRoot` (the package data directory) or the call is refused.
  */
 export function acquireKnowledgeWriterLease(
 	input: KnowledgeWriterLeaseInput,
-	leaseDirectory = join(homedir(), ".drone", "runtime-leases", "knowledge-writers"),
+	leaseDirectory: string,
+	cacheRoot: string,
 ): KnowledgeWriterLease {
+	assertInsideCacheRoot(cacheRoot, leaseDirectory);
 	const resources = [`vault:${realpathSync(input.vault)}`, `index:${canonicalIndex(input.indexPath)}`];
 	mkdirSync(leaseDirectory, { recursive: true, mode: 0o700 });
 	const locks: KnowledgeWriterLease[] = [];

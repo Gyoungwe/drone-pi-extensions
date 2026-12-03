@@ -1,7 +1,7 @@
 import { type ClaimSetComparison, compareClaimSets, type KnowledgeClaim } from "./claim-conflicts.js";
-import { type KnowledgeBinding, type KnowledgeConfigApi, knowledgeDirectory } from "./config.js";
-import { canRead, readNoteFile, validateNote } from "./files.js";
-import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import type { KnowledgeBinding } from "./config.js";
+import { canRead, type readNoteFile, validateNote } from "./files.js";
+import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import {
 	conflictRecord,
 	digest,
@@ -16,17 +16,7 @@ import {
 	text,
 	validateSource,
 } from "./topic-memory-schema.js";
-import {
-	atomicWrite,
-	blank,
-	ensureWithin,
-	memoryPath,
-	projectKey,
-	readDocument,
-	requireDirectory,
-	type TopicDocument,
-	validateDocument,
-} from "./topic-memory-store.js";
+import { blank, projectKey, type TopicDocument, validateDocument } from "./topic-memory-store.js";
 
 export {
 	TOPIC_MEMORY_LIMITS,
@@ -50,7 +40,6 @@ export type TopicMemoryStorageFactory = (binding: KnowledgeBinding, project: str
 export interface TopicMemoryOptions {
 	binding?: KnowledgeBinding | null;
 	project?: string;
-	directory?: string | null;
 }
 /** Tool metadata for update(); unknown keys are rejected at runtime. */
 export type TopicUpdateInput = Readonly<Record<string, unknown>>;
@@ -139,24 +128,19 @@ function compact(topic: TopicRecord) {
 
 function createTopicMemoryWithHost(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
-	config: Pick<KnowledgeConfigApi, "knowledgeDirectory"> | undefined,
-	{ binding, project, directory = config?.knowledgeDirectory() }: TopicMemoryOptions = {},
-	storageFactory?: TopicMemoryStorageFactory,
+	{ binding, project }: TopicMemoryOptions,
+	storageFactory: TopicMemoryStorageFactory,
 ) {
 	if (!binding?.vaultId) throw new Error("Topic memory requires a bound Vault");
 	const scope = { vaultId: binding.vaultId, project: projectKey(project) };
-	const storage = storageFactory?.(binding, scope.project);
-	const path = storage ? storage.key : memoryPath(requireDirectory(directory), scope.vaultId, scope.project);
+	const storage = storageFactory(binding, scope.project);
+	const path = storage.key;
 	const read = async () => {
-		if (storage) {
-			const value = await storage.read();
-			if (value === null) return blank(scope.vaultId, scope.project);
-			if (Buffer.byteLength(JSON.stringify(value)) > TOPIC_MEMORY_LIMITS.maxFileBytes)
-				throw new Error("Topic memory file exceeds size limit");
-			return validateDocument(value, scope.vaultId, scope.project);
-		}
-		await ensureWithin(requireDirectory(directory), path);
-		return readDocument(path, scope.vaultId, scope.project);
+		const value = await storage.read();
+		if (value === null) return blank(scope.vaultId, scope.project);
+		if (Buffer.byteLength(JSON.stringify(value)) > TOPIC_MEMORY_LIMITS.maxFileBytes)
+			throw new Error("Topic memory file exceeds size limit");
+		return validateDocument(value, scope.vaultId, scope.project);
 	};
 	const mutate = async (
 		expectedRevision: number | null | undefined,
@@ -192,8 +176,7 @@ function createTopicMemoryWithHost(
 				const evict = new Set(archived.slice(-remove).map((topic) => topic.id));
 				value.topics = value.topics.filter((topic) => !evict.has(topic.id));
 			}
-			if (storage) await storage.write(value, current.revision);
-			else await atomicWrite(path, value);
+			await storage.write(value, current.revision);
 			return value;
 		});
 	const context = (topic: TopicRecord) => {
@@ -274,9 +257,7 @@ function createTopicMemoryWithHost(
 						stale.push({ path: source.path, reason: "out-of-scope" });
 						continue;
 					}
-					const current = storage
-						? await storage.readSource(source.path)
-						: await readNoteFile(binding.vault, source.path);
+					const current = await storage.readSource(source.path);
 					if (current.hash !== source.hash) stale.push({ path: source.path, reason: "changed" });
 				} catch {
 					stale.push({ path: source.path, reason: "missing-or-invalid" });
@@ -504,11 +485,10 @@ function createTopicMemoryWithHost(
 /** Topic state belongs to the composed owner's directory and exclusive-write queue. */
 export function createTopicMemoryApi(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
-	config: Pick<KnowledgeConfigApi, "knowledgeDirectory"> | undefined,
-	storageFactory?: TopicMemoryStorageFactory,
+	storageFactory: TopicMemoryStorageFactory,
 ) {
 	const createTopicMemory = (options: TopicMemoryOptions = {}) =>
-		createTopicMemoryWithHost(runtime, config, options, storageFactory);
+		createTopicMemoryWithHost(runtime, options, storageFactory);
 	async function listTopics(options: TopicMemoryOptions & { query?: string } = {}) {
 		return (await createTopicMemory(options).list(options.query || "")).topics;
 	}
@@ -520,9 +500,9 @@ export function createTopicMemoryApi(
 	async function updateTopic(
 		options: TopicMemoryOptions & TopicUpdateInput & { expectedRevision?: number } = {},
 	) {
-		const { binding, project, directory, expectedRevision, ...input } = options;
+		const { binding, project, expectedRevision, ...input } = options;
 		if (!safeInteger(expectedRevision)) throw new Error("expectedRevision is required");
-		return createTopicMemory({ binding, project, directory }).update(input, expectedRevision);
+		return createTopicMemory({ binding, project }).update(input, expectedRevision);
 	}
 
 	async function archiveTopic(options: TopicMemoryOptions & { id?: string; expectedRevision?: number } = {}) {
@@ -532,10 +512,3 @@ export function createTopicMemoryApi(
 
 	return { createTopicMemory, listTopics, readTopic, updateTopic, archiveTopic };
 }
-
-// pi-knowledge 0.2 compatibility. Remove once every native/Desktop consumer uses
-// the same explicitly composed 0.3 runtime owner instead of module facades.
-export const { createTopicMemory, listTopics, readTopic, updateTopic, archiveTopic } = createTopicMemoryApi(
-	compatibilityKnowledgeRuntimeHost,
-	{ knowledgeDirectory },
-);

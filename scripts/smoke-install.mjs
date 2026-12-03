@@ -73,8 +73,7 @@ try {
 	for (const required of [
 		"package/node_modules/@gyoungwe/pi-core/dist/index.mjs",
 		"package/node_modules/@gyoungwe/pi-knowledge/dist/index.mjs",
-		"package/node_modules/@gyoungwe/pi-knowledge/ui/plugin.json",
-		"package/node_modules/@gyoungwe/pi-knowledge/ui/bundle.js",
+		"package/node_modules/@gyoungwe/pi-knowledge/dist/index.readonly.mjs",
 		"package/node_modules/@gyoungwe/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json",
 		"package/node_modules/@gyoungwe/pi-research/dist/index.mjs",
 		"package/node_modules/@gyoungwe/plugin-api/package.json",
@@ -88,20 +87,17 @@ try {
 	);
 
 	const installedUis = await Promise.all(
-		["pi-core", "pi-knowledge", "pi-research"].map(async (name) =>
+		// pi-knowledge 1.0 ships no UI; Drone draws its knowledge views from pi-knowledge:read.
+		["pi-core", "pi-research"].map(async (name) =>
 			JSON.parse(
 				await readFile(join(installRoot, "node_modules", "@gyoungwe", name, "ui/plugin.json"), "utf8"),
 			),
 		),
 	);
-	const [coreUi, knowledgeUi] = installedUis;
+	const [coreUi] = installedUis;
 	assert.deepEqual(
 		installedUis.map((ui) => ui.name),
-		["drone-task-ui", "drone-knowledge-ui", "drone-research-ui"],
-	);
-	assert.deepEqual(
-		knowledgeUi.contributions.map((entry) => entry.region),
-		["knowledge.page", "knowledge.surface"],
+		["drone-task-ui", "drone-research-ui"],
 	);
 	assert.deepEqual(
 		coreUi.contributions.filter((entry) => entry.region === "panel.tab").map((entry) => entry.id),
@@ -189,12 +185,12 @@ try {
 	await suiteLoader.reload();
 	const suiteLoaded = suiteLoader.getExtensions();
 	assert.deepEqual(suiteLoaded.errors, [], JSON.stringify(suiteLoaded.errors));
-	assert.equal(suiteLoaded.extensions.length, 3);
+	assert.equal(suiteLoaded.extensions.length, 4);
 	const suiteCore = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-core/dist/index.mjs"),
 	);
 	const suiteKnowledge = suiteLoaded.extensions.find((item) =>
-		item.path.endsWith("@gyoungwe/pi-knowledge/dist/index.mjs"),
+		item.path.endsWith("@gyoungwe/pi-knowledge/dist/index.readonly.mjs"),
 	);
 	const suiteResearch = suiteLoaded.extensions.find((item) =>
 		item.path.endsWith("@gyoungwe/pi-research/dist/index.mjs"),
@@ -208,18 +204,17 @@ try {
 		assert(!suiteKnowledge.tools.has(name), `${name} leaked into bundled pi-knowledge`);
 
 	const piRoot = join(installRoot, "node_modules", "@gyoungwe", "pi-knowledge");
-	const previousKnowledgeDir = process.env.DRONE_KNOWLEDGE_DIR;
-	process.env.DRONE_KNOWLEDGE_DIR = join(smokeRoot, "unconfigured");
-	const { default: register } = await import(pathToFileURL(join(piRoot, "dist/index.mjs")).href);
+	const previousKnowledgeDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = join(smokeRoot, "unconfigured");
+	const { default: register } = await import(pathToFileURL(join(piRoot, "dist/index.readonly.mjs")).href);
 	const tools = new Map();
 	const commands = new Map();
 	const pi = {
 		events: createEventBus(),
 		on() {},
 		appendEntry() {},
+		getSettings: () => ({}),
 		getCommands: () => [...commands.keys()].map((name) => ({ name })),
-		readSemanticSettings: async () => ({}),
-		saveSemanticSettings: async () => undefined,
 		sendMessage: async () => undefined,
 		sendUserMessage: async () => undefined,
 		registerTool(definition) {
@@ -256,8 +251,8 @@ try {
 			}),
 		);
 	} finally {
-		if (previousKnowledgeDir === undefined) delete process.env.DRONE_KNOWLEDGE_DIR;
-		else process.env.DRONE_KNOWLEDGE_DIR = previousKnowledgeDir;
+		if (previousKnowledgeDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previousKnowledgeDir;
 	}
 } finally {
 	await rm(smokeRoot, { recursive: true, force: true });

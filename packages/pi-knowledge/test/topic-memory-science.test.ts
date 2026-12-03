@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { KnowledgeClaim } from "../src/core/claim-conflicts.js";
 import type { KnowledgeBinding } from "../src/core/config.js";
-import { createTopicMemory } from "../src/core/topic-memory.js";
+import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
+import { createTopicMemoryApi } from "../src/core/topic-memory.js";
+import { localTopicMemoryStorage } from "../src/core/topic-memory-store.js";
+import { writeTopicDocument } from "../src/core/topic-memory-write.js";
 
 const binding: KnowledgeBinding = {
 	version: 1,
@@ -19,7 +22,11 @@ const binding: KnowledgeBinding = {
 
 it("keeps incomparable observations unresolved across reopening instead of using summary similarity", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "topic-science-"));
-	const options = { binding, project: "science", directory };
+	const options = { binding, project: "science" };
+	const { createTopicMemory } = createTopicMemoryApi(
+		createKnowledgeRuntimeHost(),
+		localTopicMemoryStorage(directory, writeTopicDocument),
+	);
 	const previous: KnowledgeClaim = {
 		claim: "X increases expression",
 		subject: "X",

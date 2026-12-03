@@ -1,12 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { link, lstat, mkdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { KnowledgeConfigApi } from "./config.js";
-import { readNoteFile } from "./files.js";
-import { containedVaultFile } from "./layout.js";
+import { containedVaultFile } from "./vault-paths.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
+import { createLocalWikiReviewReader, digest } from "./wiki-review-read.js";
 
-const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** Windows editors/indexers can temporarily lock the atomic replacement target. */
 export async function renameWithRetry(
@@ -29,33 +28,14 @@ export async function renameWithRetry(
 	}
 }
 
-/** Native Pi adapter. Desktop supplies the host's existing scoped capabilities instead. */
+/** Local review store with atomic, version-checked writes; only the full entry loads it. */
 export function createLocalWikiReviewPorts(
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
 ): WikiReviewPorts {
-	async function statePath(path: string) {
-		const root = config.knowledgeDirectory();
-		if (!root) throw new Error("No application knowledge directory");
-		return containedVaultFile(root, path);
-	}
+	const reader = createLocalWikiReviewReader(config);
+	const { statePath } = reader;
 	const state: WikiReviewPorts["state"] = {
-		async read(path) {
-			const full = await statePath(path);
-			let bytes: Buffer;
-			try {
-				const info = await lstat(full);
-				if (!info.isFile() || info.isSymbolicLink()) throw new Error("Expected a regular review record");
-				bytes = await readFile(full);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-				throw error;
-			}
-			if (bytes.length > 256 * 1024) throw new Error("Wiki proposal exceeds its storage budget");
-			return { value: JSON.parse(bytes.toString("utf8")), version: digest(bytes) };
-		},
-		async list(path) {
-			return readdir(await statePath(path));
-		},
+		...reader.state,
 		async write(path, value, expectedVersion) {
 			const full = await statePath(path);
 			await mkdir(dirname(full), { recursive: true, mode: 0o700 });
@@ -83,14 +63,7 @@ export function createLocalWikiReviewPorts(
 		},
 	};
 	const files: WikiReviewPorts["files"] = {
-		async read(binding, path) {
-			try {
-				return await readNoteFile(binding.vault, path);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-				throw error;
-			}
-		},
+		...reader.files,
 		async write(binding, path, text, expectedHash, check) {
 			let parent = binding.vault;
 			for (const part of path.split("/").slice(0, -1)) {

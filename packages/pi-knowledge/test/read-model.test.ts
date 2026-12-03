@@ -10,7 +10,7 @@ import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createNativeSession } from "../src/extension/knowledge-extension.js";
 import { createKnowledgeReadModel } from "../src/read/read-model.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 it("reads and refreshes Desktop overview/search through the native owner's one real index", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-desktop-read-")));
@@ -23,8 +23,8 @@ it("reads and refreshes Desktop overview/search through the native owner's one r
 		workers++;
 		return new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options);
 	});
-	const owner = createKnowledgeRuntime(config, host, {}, (input) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases")),
+	const owner = createKnowledgeRuntime(config, host, attachedWriter(config), {}, (input) =>
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 	);
 	const readModel = createKnowledgeReadModel(owner);
 	try {

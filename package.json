@@ -33,7 +33,7 @@
 		"check:workspace-versions": "node scripts/check-workspace-version-saturation.mjs",
 		"test:scripts": "node --test scripts/*.test.mjs",
 		"check:pi-inquiry": "npm run --workspace @gyoungwe/pi-inquiry check",
-		"check:pi-format": "node scripts/check-pi-package-format.mjs --all=packages --configure-dir-env=DRONE_KNOWLEDGE_DIR"
+		"check:pi-format": "node scripts/check-pi-package-format.mjs --all=packages --configure-dir-env=PI_KNOWLEDGE_DIR"
 	},
 	"engines": {
 		"node": ">=20"

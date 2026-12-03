@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type KnowledgeBinding, type KnowledgeConfigApi, withKnowledgeBinding } from "./config.js";
-import { compatibilityKnowledgeRuntimeHost, type KnowledgeRuntimeHost } from "./runtime-host.js";
+import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
+import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import type { SpecialistAnswer } from "./specialist-model-loop.js";
 import type { SpecialistFailure, SpecialistSkip } from "./specialist-run-support.js";
 
@@ -112,9 +112,3 @@ export function createSpecialistDelivery(
 
 	return { saveSpecialistExplainer };
 }
-
-// pi-knowledge 0.2 compatibility. Remove once every native/Desktop consumer uses
-// the same explicitly composed 0.3 runtime owner instead of module facades.
-export const { saveSpecialistExplainer } = createSpecialistDelivery(compatibilityKnowledgeRuntimeHost, {
-	withKnowledgeBinding,
-});

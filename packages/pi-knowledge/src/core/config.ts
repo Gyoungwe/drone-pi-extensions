@@ -157,12 +157,3 @@ export function createKnowledgeConfigApi(
 		},
 	};
 }
-
-// 0.2 compatibility: module-level APIs read the environment-selected Vault and the default data
-// directory. Remove with the module facades in pi-knowledge 3.0.
-const defaultApi = createKnowledgeConfigApi();
-export const knowledgeDirectory = (): string | null => knowledgeDataDirectory(defaultAgentDirectory());
-export const readKnowledgeBinding = (options?: ReadKnowledgeBindingOptions) =>
-	defaultApi.readKnowledgeBinding(options);
-export const withKnowledgeBinding = <T>(binding: KnowledgeBinding, operation: BindingOperation<T>) =>
-	defaultApi.withKnowledgeBinding(binding, operation);

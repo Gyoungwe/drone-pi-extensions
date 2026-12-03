@@ -12,7 +12,7 @@ import { immutableWikiProposalHash } from "../src/core/wiki-policy.js";
 import { createKnowledgeWikiReview } from "../src/core/wiki-review.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
 import { createKnowledgeReviewModel } from "../src/read/reviews.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -35,8 +35,8 @@ it("shares CLI review projection through broker state and real SQLite with scope
 		(_url, options) => new Worker(new URL("../lib/knowledge/runtime/worker.mjs", import.meta.url), options),
 		() => ({ version: "review-test" }),
 	);
-	const owner = createKnowledgeRuntime(config, host, {}, (input) =>
-		acquireKnowledgeWriterLease(input, join(root, "leases")),
+	const owner = createKnowledgeRuntime(config, host, attachedWriter(config), {}, (input) =>
+		acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 	);
 	const reviews = createKnowledgeReviewModel(owner);
 	const pending = join(state, binding.vaultId, "wiki-review/pending");

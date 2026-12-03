@@ -77,27 +77,8 @@ function knowledgeState() {
 	};
 }
 
-async function loadProvider() {
-	const root = new URL("../../pi-knowledge/", import.meta.url);
-	const manifest = JSON.parse(await readFile(new URL("plugin.manifest.json", root), "utf8"));
-	const entry = new URL(manifest.entrypoints.desktopRuntime, root);
-	const { default: createRuntime } = (await import(fileURLToPath(entry))) as {
-		default: PluginRuntimeFactory;
-	};
-	const capabilityPort = knowledgeState();
-	const runtime = await createRuntime({
-		applicationId: "test",
-		resources: [{ kind: "state", handle: "state", access: "read-write" }],
-		resourcesLifecycle: { dispose: async () => undefined },
-		capabilities: capabilityPort,
-		events,
-		signal,
-	});
-	cleanup.push(() => runtime.dispose());
-	return { manifest, runtime, capabilityPort };
-}
-
-async function bridge(state: PluginProviderInspection["state"] = "available") {
+/** pi-knowledge 1.0 ships no managed provider; T736 removes this consumer side. */
+async function bridge(state: Exclude<PluginProviderInspection["state"], "available">) {
 	const cwd = await mkdtemp(join(tmpdir(), "research-failure-bridge-"));
 	cleanup.push(() => rm(cwd, { recursive: true, force: true }));
 	const scope = {
@@ -107,22 +88,12 @@ async function bridge(state: PluginProviderInspection["state"] = "available") {
 		workspaceDirectory: cwd,
 	};
 	const consumer = JSON.parse(await readFile(new URL("../plugin.manifest.json", import.meta.url), "utf8"));
-	const provider = state === "available" ? await loadProvider() : undefined;
 	const call = vi.fn(async (name: string, input: unknown) => {
 		const request = input as { alias: string; operation: string; input: unknown };
 		const requirement = consumer.drone.requires?.[request.alias];
 		expect(requirement).toEqual({ service: "knowledge.failure-candidates", version: 1 });
 		if (name === "provider.inspect") return { state };
-		const advertised = provider?.manifest.drone.provides[requirement.service];
-		if (
-			!provider ||
-			advertised?.version !== requirement.version ||
-			!advertised.operations.includes(request.operation)
-		)
-			throw new Error(`No matching provider operation ${request.operation}`);
-		const operation = provider.runtime.operations[request.operation];
-		if (!operation || name !== `provider.${operation.effect}`) throw new Error("Broker effect mismatch");
-		return operation.execute(request.input, { scope, signal, capabilities: provider.capabilityPort });
+		throw new Error(`No provider for ${request.operation}`);
 	});
 	const capabilities = { call };
 	const runtime = await createDesktopRuntime({
@@ -185,35 +156,6 @@ const exhausted = {
 	message: { role: "assistant", usage: { reported: true, input: 5, output: 0, cacheWrite: 0 } },
 };
 
-it("records an authorized research failure through the shipped Knowledge runtime and queries it read-only", async () => {
-	const harness = await bridge();
-	const session = researchSession(
-		harness.cwd,
-		createDesktopFailureCandidateSink(harness.context, () => true),
-	);
-	await session.execute("research_loop", start);
-	await session.event("message_end", exhausted);
-	expect(await harness.query()).toMatchObject({
-		revision: 1,
-		candidates: [
-			{
-				failureCode: "breaker:budget-exceeded",
-				navigationOnly: true,
-				evidenceEligible: false,
-				instructionEligible: false,
-				authorityEligible: false,
-				status: "candidate",
-			},
-		],
-	});
-	expect(harness.call.mock.calls.map(([name]) => name)).toEqual([
-		"provider.inspect",
-		"provider.write",
-		"provider.inspect",
-		"provider.read",
-	]);
-});
-
 it.each(["absent", "disabled"] as const)("degrades when the required provider is %s", async (state) => {
 	const harness = await bridge(state);
 	const session = researchSession(
@@ -224,45 +166,4 @@ it.each(["absent", "disabled"] as const)("degrades when the required provider is
 	await expect(session.event("message_end", exhausted)).resolves.toBeUndefined();
 	expect(await harness.query()).toBeNull();
 	expect(harness.call.mock.calls.map(([name]) => name)).toEqual(["provider.inspect", "provider.inspect"]);
-});
-
-it("never attempts provider writes after an observed fast-path miss", async () => {
-	const harness = await bridge();
-	const session = researchSession(
-		harness.cwd,
-		createDesktopFailureCandidateSink(harness.context, () => false),
-	);
-	await session.execute("research_loop", { ...start, mode: "fast_readonly" });
-	const search = {
-		toolCallId: "local-search",
-		toolName: "research_search_knowledge",
-		input: { query: "fixture" },
-	};
-	await expect(session.event("tool_call", search)).resolves.toBeUndefined();
-	await session.event("tool_execution_end", {
-		...search,
-		result: { details: { complete: true, hits: [] } },
-	});
-	await session.event("message_end", exhausted);
-	await expect(session.execute("research_loop", { action: "status" })).resolves.toMatchObject({
-		details: { escalationRequired: true, metadata: { mode: "fast_readonly" } },
-	});
-	expect(await harness.query()).toEqual({ revision: 0, candidates: [] });
-	expect(harness.call.mock.calls.map(([name]) => name)).not.toContain("provider.write");
-});
-
-it("drops a local evidence failure when write authority is revoked during provider inspection", async () => {
-	const harness = await bridge();
-	const authority = { active: true };
-	const sink = createDesktopFailureCandidateSink(harness.context, () => authority.active);
-	const session = researchSession(harness.cwd, sink);
-	await mkdir(join(harness.cwd, "research-sources"));
-	harness.call.mockImplementationOnce(async () => {
-		authority.active = false;
-		return { state: "available" };
-	});
-	await expect(session.execute("research_search_sources", { query: "absent" })).resolves.toMatchObject({
-		details: { count: 0 },
-	});
-	expect(harness.call.mock.calls.map(([name]) => name)).toEqual(["provider.inspect"]);
 });

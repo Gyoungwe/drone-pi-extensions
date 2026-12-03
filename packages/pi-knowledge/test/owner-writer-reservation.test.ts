@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { createKnowledgeRuntime } from "../src/core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { acquireKnowledgeWriterLease } from "../src/core/writer-lease.js";
-import { settingsConfig } from "./helpers/settings-config.js";
+import { attachedWriter, settingsConfig } from "./helpers/settings-config.js";
 
 function latch() {
 	let release!: () => void;
@@ -35,8 +35,8 @@ it("retains the owner's writer reservation across worker failure until accepted 
 			workers.push(worker);
 			return worker;
 		});
-		return createKnowledgeRuntime(config, host, {}, (input) =>
-			acquireKnowledgeWriterLease(input, join(root, "leases")),
+		return createKnowledgeRuntime(config, host, attachedWriter(config), {}, (input) =>
+			acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 		);
 	}
 	const first = owner();

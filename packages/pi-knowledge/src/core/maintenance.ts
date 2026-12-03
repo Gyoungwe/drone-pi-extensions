@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readNoteFile } from "./files.js";
-import { containedVaultFile } from "./layout.js";
+import { containedVaultFile } from "./vault-paths.js";
 
 /** Worker payloads cross as `unknown`; `jobs` items are index-runtime.ts `jobs` rows. */
 interface NavigationJob {

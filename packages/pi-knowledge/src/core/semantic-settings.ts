@@ -1,7 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { knowledgeDirectory } from "./config.js";
+import { createHash } from "node:crypto";
 import { ENV_NAME } from "./semantic-provider.js";
 
 export type SemanticProvider = "none" | "ollama" | "openai-compatible";
@@ -24,34 +21,10 @@ export interface SemanticSettings extends SemanticConfig {
 	updatedAt: string;
 }
 
-export interface SemanticSettingsState {
-	defaultUpdatedAt: Map<string, string>;
-}
-
 export interface SemanticSettingsApi {
 	readSemanticSettings(vaultId: string): Promise<SemanticSettings>;
-	saveSemanticSettings(
-		vaultId: string,
-		input: Partial<SemanticConfig>,
-		expectedRevision: number,
-	): Promise<SemanticSettings>;
 }
 
-const MAX_FILE_BYTES = 256 * 1024;
-const SETTINGS_KEYS = new Set([
-	"version",
-	"revision",
-	"updatedAt",
-	"enabled",
-	"provider",
-	"baseUrl",
-	"model",
-	"credentialEnv",
-	"remoteConsent",
-	"timeoutMs",
-	"chunkChars",
-	"minSimilarity",
-]);
 const CONFIG_KEYS = new Set([
 	"enabled",
 	"provider",
@@ -165,190 +138,24 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 	};
 }
 
-export function createSemanticSettingsState(): SemanticSettingsState {
-	return { defaultUpdatedAt: new Map() };
-}
+/** Epoch timestamp: settings carry no edit time, and a stable value keeps embeddings comparable. */
+const SETTINGS_TIME = new Date(0).toISOString();
 
-function pathFor(vaultId: string, directory: string | null): string {
-	if (!/^[a-f0-9]{24}$/.test(vaultId || "")) throw new Error("Invalid Vault binding");
-	if (!directory) throw new Error("Application knowledge directory is not configured");
-	return join(directory, vaultId, "semantic.json");
-}
-
-async function assertDirectory(path: string, create: boolean): Promise<void> {
-	try {
-		const stat = await lstat(path);
-		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Semantic settings path is unsafe");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		if (create) {
-			await mkdir(path, { recursive: true, mode: 0o700 });
-			const stat = await lstat(path);
-			if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Semantic settings path is unsafe");
-		}
-	}
-	let ancestor = path;
-	for (let depth = 0; depth < 8 && ancestor !== dirname(ancestor); depth++) {
-		try {
-			if ((await lstat(ancestor)).isSymbolicLink()) throw new Error("Semantic settings ancestor is unsafe");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-		ancestor = dirname(ancestor);
-	}
-}
-
-async function assertFile(path: string): Promise<void> {
-	try {
-		const stat = await lstat(path);
-		if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES)
-			throw new Error("Semantic settings file is unsafe or too large");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-}
-
-function normalize(value: unknown, revision: unknown, updatedAt: unknown = null): SemanticSettings {
-	if (
-		!value ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		(value as { version?: unknown }).version !== 1
-	)
-		throw new Error("Invalid or future semantic settings schema");
-	for (const key of Object.keys(value))
-		if (!SETTINGS_KEYS.has(key)) throw new Error(`Unknown semantic setting: ${key}`);
-	if (!Number.isSafeInteger(revision) || Number(revision) < 0)
-		throw new Error("Invalid semantic settings revision");
-	const raw = value as Record<string, unknown>;
-	const config = validateSemanticConfig({
-		enabled: raw.enabled as boolean | undefined,
-		provider: raw.provider as SemanticProvider | undefined,
-		baseUrl: raw.baseUrl as string | undefined,
-		model: raw.model as string | undefined,
-		credentialEnv: raw.credentialEnv as string | undefined,
-		remoteConsent: raw.remoteConsent as boolean | undefined,
-		timeoutMs: raw.timeoutMs as number | undefined,
-		chunkChars: raw.chunkChars as number | undefined,
-		minSimilarity: raw.minSimilarity as number | undefined,
-	});
-	if (updatedAt !== null && (typeof updatedAt !== "string" || Number.isNaN(Date.parse(updatedAt))))
-		throw new Error("Invalid semantic settings updatedAt");
+/**
+ * Semantic search reads `pi-knowledge.semantic` (one config for every Vault). Missing settings are
+ * revision 0 (disabled); otherwise the revision is a digest, so any edit invalidates old vectors.
+ */
+export function createSemanticSettingsApi(semantic: () => unknown): SemanticSettingsApi {
 	return {
-		version: 1,
-		revision: Number(revision),
-		...config,
-		updatedAt: (updatedAt as string | null) ?? new Date().toISOString(),
-	};
-}
-
-function defaultSettings(state: SemanticSettingsState, path: string): SemanticSettings {
-	const updatedAt = state.defaultUpdatedAt.get(path) || new Date().toISOString();
-	state.defaultUpdatedAt.set(path, updatedAt);
-	return { version: 1, revision: 0, ...validateSemanticConfig({}), updatedAt };
-}
-
-export type SemanticSettingsDocument =
-	| { kind: "missing"; version: null }
-	| { kind: "value"; value: unknown; version: string };
-export interface SemanticSettingsStorage {
-	read(vaultId: string): Promise<SemanticSettingsDocument>;
-	write(vaultId: string, value: SemanticSettings, expectedVersion: string | null): Promise<void>;
-}
-
-/** One normalization/revision algorithm for local CLI files and authorized Desktop JSON. */
-export function createStoredSemanticSettingsApi(
-	storage: SemanticSettingsStorage,
-	state: SemanticSettingsState = createSemanticSettingsState(),
-): SemanticSettingsApi {
-	function unpack(vaultId: string, document: SemanticSettingsDocument) {
-		if (document.kind === "missing") return defaultSettings(state, vaultId);
-		const value = document.value as Record<string, unknown>;
-		return normalize(value, value?.revision, value?.updatedAt);
-	}
-	return {
-		readSemanticSettings: async (vaultId) => unpack(vaultId, await storage.read(vaultId)),
-		async saveSemanticSettings(vaultId, input, expectedRevision) {
-			const document = await storage.read(vaultId),
-				current = unpack(vaultId, document);
-			if (!Number.isSafeInteger(expectedRevision) || expectedRevision !== current.revision)
-				throw new Error("Semantic settings revision is stale");
-			const value = normalize({ version: 1, ...input }, current.revision + 1);
-			await storage.write(vaultId, value, document.version);
-			const saved = unpack(vaultId, await storage.read(vaultId));
-			if (JSON.stringify(saved) !== JSON.stringify(value))
-				throw new Error("Semantic settings write readback did not match");
-			return saved;
+		async readSemanticSettings() {
+			const value = semantic();
+			if (value === undefined || value === null)
+				return { version: 1, revision: 0, ...validateSemanticConfig({}), updatedAt: SETTINGS_TIME };
+			if (typeof value !== "object" || Array.isArray(value))
+				throw new Error("pi-knowledge.semantic must be an object");
+			const config = validateSemanticConfig(value as Partial<SemanticConfig>);
+			const digest = createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 12);
+			return { version: 1, revision: Number.parseInt(digest, 16) + 1, ...config, updatedAt: SETTINGS_TIME };
 		},
 	};
 }
-
-function localSemanticStorage(directory: () => string | null): SemanticSettingsStorage {
-	async function read(vaultId: string): Promise<SemanticSettingsDocument> {
-		const path = pathFor(vaultId, directory());
-		await assertDirectory(dirname(path), false);
-		await assertFile(path);
-		let raw: string;
-		try {
-			raw = await readFile(path, "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing", version: null };
-			throw error;
-		}
-		if (Buffer.byteLength(raw) > MAX_FILE_BYTES) throw new Error("Semantic settings file is too large");
-		return { kind: "value", value: JSON.parse(raw), version: createHash("sha256").update(raw).digest("hex") };
-	}
-	const queues = new Map<string, Promise<void>>();
-	return {
-		read,
-		write(vaultId, value, expectedVersion) {
-			const prior = queues.get(vaultId) ?? Promise.resolve();
-			// A previous caller observes its own rejection; it must not poison later queued writes.
-			const operation = prior
-				.catch(() => undefined)
-				.then(async () => {
-					const path = pathFor(vaultId, directory());
-					if ((await read(vaultId)).version !== expectedVersion)
-						throw new Error("Semantic settings revision is stale");
-					await assertDirectory(dirname(path), true);
-					const temp = join(dirname(path), `semantic.${randomUUID()}.tmp`);
-					try {
-						await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-						await rename(temp, path);
-					} finally {
-						try {
-							await unlink(temp);
-						} catch (error) {
-							if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-						}
-					}
-				});
-			queues.set(vaultId, operation);
-			return operation.finally(() => {
-				if (queues.get(vaultId) === operation) queues.delete(vaultId);
-			});
-		},
-	};
-}
-export function createSemanticSettingsApi(
-	state: SemanticSettingsState = createSemanticSettingsState(),
-	directory: string | null = knowledgeDirectory(),
-): SemanticSettingsApi {
-	return semanticSettingsApiForDirectory(state, () => directory);
-}
-function semanticSettingsApiForDirectory(
-	state: SemanticSettingsState,
-	directory: () => string | null,
-): SemanticSettingsApi {
-	return createStoredSemanticSettingsApi(localSemanticStorage(directory), state);
-}
-
-// pi-knowledge 0.2 compatibility; remove the dynamic directory facade after
-// native/Desktop consumers share the explicitly composed 0.3 owner.
-const defaultApi = semanticSettingsApiForDirectory(createSemanticSettingsState(), knowledgeDirectory);
-export const readSemanticSettings = (vaultId: string) => defaultApi.readSemanticSettings(vaultId);
-export const saveSemanticSettings = (
-	vaultId: string,
-	input: Partial<SemanticConfig>,
-	expectedRevision: number,
-) => defaultApi.saveSemanticSettings(vaultId, input, expectedRevision);

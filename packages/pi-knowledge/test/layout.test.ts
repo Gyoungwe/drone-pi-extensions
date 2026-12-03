@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	containedVaultFile,
 	createVaultFileOnly,
 	initializeProjectContext,
 	initializeSharedNavigation,
@@ -12,6 +11,7 @@ import {
 	updateVaultNavigation,
 	VaultFileConflictError,
 } from "../src/core/layout.js";
+import { containedVaultFile } from "../src/core/vault-paths.js";
 
 let vault: string;
 

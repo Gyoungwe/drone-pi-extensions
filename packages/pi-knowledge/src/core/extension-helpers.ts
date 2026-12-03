@@ -1,16 +1,21 @@
 import { resolveWorkspaceProject, type SessionContextLike, sessionEntriesOf } from "./project-identity.js";
 
 /** Tool result envelope shared by knowledge extension adapters. */
-export interface KnowledgeToolResult<T = unknown> {
-	content: Array<{ type: "text"; text: string }>;
-	details: T;
-}
-
 /** JSON-safe result envelope for a knowledge tool. */
-export function result<T>(data: T): KnowledgeToolResult<T> {
+/** `details` contract version (README "Tool results"). */
+export const DETAILS_VERSION = 1;
+
+/**
+ * Tool result whose `details` is a plain object with `v` first; a list goes into `items`, so the
+ * JSON text and `details` always carry the same fields.
+ */
+export function result<T>(data: T) {
+	const details = Array.isArray(data)
+		? { v: DETAILS_VERSION, items: data }
+		: { v: DETAILS_VERSION, ...(data as object) };
 	return {
-		content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
-		details: data,
+		content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }],
+		details: details as T & { v: typeof DETAILS_VERSION },
 	};
 }
 
