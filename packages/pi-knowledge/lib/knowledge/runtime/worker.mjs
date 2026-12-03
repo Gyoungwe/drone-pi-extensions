@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { createRequire as __droneCreateRequire } from "node:module";
-const require = __droneCreateRequire(import.meta.url);
+import { createRequire as __piKnowledgeCreateRequire } from "node:module";
+const require = __piKnowledgeCreateRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
