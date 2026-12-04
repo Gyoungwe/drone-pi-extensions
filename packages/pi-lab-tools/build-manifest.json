@@ -2,6 +2,8 @@
   "version": 1,
   "generator": "packages/pi-lab-tools/scripts/build.mjs",
   "inputs": {
+    "../node-runtime/src/fs-atomic.ts": "6019d0ea33dcdcda0a85365b971c09cc08fba5e8829836c4badca139742a5eca",
+    "../node-runtime/src/pi-settings.ts": "94cc3f4956ee40462a2f59ae93c2ee761d117c5c6598c6b10e0409425c4f55e8",
     "node_modules/typebox/build/guard/emit.mjs": "fc72ddfb82b9406c3c6b0fb07245930296e16168b801b3be44bb290b859ec842",
     "node_modules/typebox/build/guard/globals.mjs": "e020f5c629058f1abeb07ab91e2204a2603c4eea70b08be85776826dd9d556ed",
     "node_modules/typebox/build/guard/guard.mjs": "4c92552bad06900475f87ff075df1654bc2ac2b27c90e8dc72118613923464ca",
@@ -371,7 +373,7 @@
     "node_modules/typebox/build/type/types/unsafe.mjs": "141d72b5b92600f2f2db54ce61793ee439f9e47c5303b56fd804ddc34adb26e7",
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
-    "src/bio/env-registry.ts": "18e203013e4db7e9e18e187843a3bc320ca32d415e2329c86a4a0c63d6e00aac",
+    "src/bio/env-registry.ts": "44e80b175e09a902b9b714ad81f2d3f2e59ae98ed7cd84f05f90902a71e0ec22",
     "src/bio/environment-tool.ts": "a82b8372f3caa71c7a9ab3520db7898b0bb35c08610a75fe178f815b0a69cb92",
     "src/bio/environment.ts": "3f4f86a7a03e5aa6cdcd3e24a2c775b6e0467f0083ad6cee649eeaf7f85d12fe",
     "src/bio/exec.ts": "1f3da1ee25c1e350751e6f7ca71d8592a53fc751e431be8e4e236d40a3087f72",
@@ -382,20 +384,21 @@
     "src/index.ts": "81a15ff1d64f654eb67fc2573eacb7b910df4836fecd49b0f8c6e9048c6d22db",
     "src/remote-policy.ts": "e7a2150162472b3dbd9046a910ca8c4be1e6305f0bb68ee7cafdf0b8e89fc733",
     "src/ssh-config.ts": "412f430cb16aae9d8c15aa58de7605ec64dbf013d1d42e20a11d199f873eaa49",
-    "src/ssh-hosts.ts": "04b89a0c701c2cc0c991438c40133893397c9c363a92fd93e650f5fa9daa5b33",
+    "src/ssh-hosts.ts": "d6730d70d179193c4a60f1762c51bbf8913970f65df69e503fa37722f4d614db",
     "src/ssh.ts": "31b336318d06315dda58395988a71f0f210cc15b668b43a126370ac3a5b3b752",
+    "../node-runtime/src/error-message.ts": "9857fe1f71d7a7c5d18dc38471a932d008b6f3627d2a01287cd03e99b809f6ff",
     "src/bio/databases-data.ts": "24c6768704df4f538a3ea725bd80c773ccec6f4b22914e436da3f06527849668",
     "src/bio/databases.ts": "b7215c721c4698456c214eba3ce62c2af17ba6d1e1bf5271d35319c95bff6baf",
     "src/compute/catalog.ts": "94b79e84799aab605a216f0d4cd5204e0304c8159f6d2a65bcb8f839744ae17f",
-    "src/compute/route.ts": "aeff496ae8f24694e39c61512a4dbb13550124c0cd8ae167e05174875fb419b6",
+    "src/compute/route.ts": "77257d425f6a92a61634b8c69653ddbb61383d18eacf6eb453877ee41ed7807c",
     "src/compute/tool.ts": "8701fa6ac50bd5c1dc797ded452b5199e03a03c959b0ff169203e1a25215a830",
     "src/index.readonly.ts": "0e2f4e8657a28d096a9ccbb9c70fc16794a3e484ab67bbaee3001d7281546de9",
     "src/show-image.ts": "eff8f3303531eb32e6c25858275db0699a4d950d976541b644493f33a629f56a",
     "src/lib.ts": "9c6fd2a2e0826f117edeb8dcfbb07aa89592945a54116f550dceea4e32531b16"
   },
   "outputs": {
-    "dist/index.mjs": "166969a555ed341a9a0395fbe173fb86145231f73e8aa71f469179408b3a6611",
-    "dist/index.readonly.mjs": "deac259931de6ccb139fb40b13d320d69e30e098f73369ba26144935f74677fd",
+    "dist/index.mjs": "d0a8c70badc7c0db238ae42a138fa6294f2b39977bb80873c0c244a4f7497bf4",
+    "dist/index.readonly.mjs": "0a211c298aba77edc311e2305541f691d753fff1638c0e584dbf60f676bc9e7f",
     "dist/lib.mjs": "9b7b1c06957d91644a88e429d4ca399149e967ab36ad0962596d235c2feb0676"
   }
 }

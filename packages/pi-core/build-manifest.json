@@ -2,6 +2,7 @@
   "version": 1,
   "generator": "packages/pi-core/scripts/build.mjs",
   "inputs": {
+    "../node-runtime/src/path-safety.ts": "8fe64bea7b89e694956ddaaeda8ecc5b24f22fc7e855a69a0dbb753276dfd8b5",
     "node_modules/typebox/build/guard/emit.mjs": "fc72ddfb82b9406c3c6b0fb07245930296e16168b801b3be44bb290b859ec842",
     "node_modules/typebox/build/guard/globals.mjs": "e020f5c629058f1abeb07ab91e2204a2603c4eea70b08be85776826dd9d556ed",
     "node_modules/typebox/build/guard/guard.mjs": "4c92552bad06900475f87ff075df1654bc2ac2b27c90e8dc72118613923464ca",
@@ -393,7 +394,7 @@
     "src/task-runtime/file-inspection.ts": "f5e186600790b6c18e366cf5d760a8feb194a5fc4d9d5b0f376bf27549c2c6fb",
     "src/task-runtime/host-language.ts": "ecdb3431d790d03f07c70a260ad16e31f0e74417c9bfefc3bf9959671c200fc2",
     "src/task-runtime/host-topics.ts": "b02e1f5f8b01cce05c7497a19b4a2636ce7ca365f89ec7fc733559a6d985aa33",
-    "src/task-runtime/legacy-checkpoint.ts": "fedf1e54f6a22f7c8c97577d4a1317d7b5376af24e501def4d42e68f33ceec47",
+    "src/task-runtime/legacy-checkpoint.ts": "d2f8a734c16b0162339f2b366311c7a3e5de22977d31921afc6e26b5c4b25770",
     "src/task-runtime/native-adapter.ts": "00fef66ded3d216dc8fc7a604b5f0045b34015878c6bdcc68b5c7145ebaa6a23",
     "src/task-runtime/native-storage.ts": "16d0ca67c9440c3d25905cfb54d592a95109d0471db0d49caecff723171e8853",
     "src/task-runtime/owner.ts": "c0586eb890b034108ac382fcc2fa363c230543dac1a98596997168cd0e11bb26",
@@ -419,7 +420,7 @@
     "src/task-runtime/workbench-checkpoint.ts": "64634180f7d7cd8fe106c54d4e1e844a12132d4d1b0c41ab5e36e6763baf3f24",
     "src/task-runtime/workbench-command.ts": "915cf450d815c297c936a8b6dacae0a4e6d05e368f36de307521548eee1beb3a",
     "src/task-runtime/workbench-continuation.ts": "bc428b676ea14ca1e3b69dca4f4905f7a6acb722fb9d0cf320a678d56702fe9c",
-    "src/task-runtime/workbench-files.ts": "3d81b0a1a1b9eadb9b8f29b629a04f5a734e89f1b1d14b3ad72984ca34f8ec8a",
+    "src/task-runtime/workbench-files.ts": "84f2907763efdc4620ed59e56f6d1ee0f2eb2692bb3b73f9cc56ef74fa0b6f5f",
     "src/task-runtime/workbench-guard.ts": "f25b8da30d8c8f24d85eedc351fd5c611162395e13152446335e2aa2b5b5cdda",
     "src/task-runtime/workbench-handoff.ts": "dabde1429c36f6b137363e53b2e35a9ee93ffb2ea1d88103526dd4e37b2849cc",
     "src/task-runtime/workbench-observation.ts": "b2cbae4bd843adc18d0374e7e823d5e2f9af989be060de61d9a84324ec73665c",
@@ -446,7 +447,7 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "2d42d61ffd64d7b72823c29b51da1e042239882c3ecdc219c57457ec56046e5d",
+    "dist/index.mjs": "8f3fa9555d5f988e2f74f2541121f5b1782c6aa310d6c386612760406dbc9e0e",
     "dist/index.readonly.mjs": "e25e8ef4d0f7a460a6029eaf09dfcba15e5eb1d3c6af8980f098b68008de8761",
     "dist/lib.mjs": "db4881837303ccc2e2b8f0e990496e99bffda329184cab67c68a5e9529ce4234",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"

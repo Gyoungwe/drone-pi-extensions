@@ -16183,6 +16183,11 @@ function splitLines(text4) {
   return result;
 }
 
+// ../node-runtime/src/error-message.ts
+function errorMessage2(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // src/core/kb-health-catalog.ts
 var HEALTH_SCHEMA = "knowledge-health/1";
 var HEALTH_CATEGORIES = [
@@ -16670,7 +16675,7 @@ async function runHealthCheck(source, args) {
     try {
       bytes = await source.files.readBytes(path3);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = errorMessage2(error);
       findings.push(finding(path3, /1 MiB/u.test(detail) ? "too-large" : "unreadable", { detail }));
       continue;
     }
