@@ -435,9 +435,9 @@
     "src/workbench.ts": "4f4058372b08d95c2c56b4dd10467079ca12d76cf1cba05b0597a0ce429e379d",
     "src/index.readonly.ts": "81f3ca29a380ee001090a5745c52731f02d382afa2c16e9642a9049887678ef7",
     "src/memory/prompt.ts": "99a27f227a8e670bb60d910da1bf16053d3c851f3d24e9ddb2bf2699383a635b",
-    "src/tools/ask-user-contract.ts": "f329fea5993bf9ef52387bc51575ce4aa755685c2858f1b5080915f61a887ceb",
+    "src/tools/ask-user-contract.ts": "2b06a7f5ac907f5c0e6be5e75d73480a53c7620a54116975ce7817be5c8df749",
     "src/tools/ask-user-tui.ts": "7052288e1f4a4b43fa75b67d24c1223831fc3e45c3a9978c7ea465faae463c97",
-    "src/tools/ask-user.ts": "7e8055489ba7fdc5d853b2e3b9f3baa060230b250ed658290cf1d5e7b660d9c1",
+    "src/tools/ask-user.ts": "2c8b5c6e15133f017a32074b719d0e4a304413de909a382fa7571bc2eaae9a5e",
     "src/tools/status-contract.ts": "045af62e97d30e843b61c906dd740a84fe099869b7120f0fead5dc6f4f2ff977",
     "src/tools/status.ts": "bd478ec656b6b3a049d0cfefdbcde1c42da17013a32ea12a29e41c275cebe5e1",
     "src/lib.ts": "deca6c3b13a390a706275b554243f09b82cb80bc163f5d99c713f7a9a9360ea4",
@@ -447,7 +447,7 @@
   },
   "outputs": {
     "dist/index.mjs": "2d42d61ffd64d7b72823c29b51da1e042239882c3ecdc219c57457ec56046e5d",
-    "dist/index.readonly.mjs": "b8de6528f0e7a5208611964bd45a0a564f1ecfd1f3b1efb7d50b28ca76e60f5b",
+    "dist/index.readonly.mjs": "e25e8ef4d0f7a460a6029eaf09dfcba15e5eb1d3c6af8980f098b68008de8761",
     "dist/lib.mjs": "db4881837303ccc2e2b8f0e990496e99bffda329184cab67c68a5e9529ce4234",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
