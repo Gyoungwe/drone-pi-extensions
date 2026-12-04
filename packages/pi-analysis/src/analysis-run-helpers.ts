@@ -174,6 +174,9 @@ export async function assertTrustedInputPath(
 	rawPath: string,
 	label: string,
 ): Promise<void> {
+	if (rawPath.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(rawPath) || /^file:/iu.test(rawPath)) {
+		throw new Error(`${label} must be a local path within the trusted project directory`);
+	}
 	const candidate = resolve(trustedCwd, rawPath);
 	if (!isWithin(candidate, trustedCwd)) {
 		throw new Error(`${label} must stay within the trusted project directory`);

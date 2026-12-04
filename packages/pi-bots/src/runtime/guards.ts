@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
 import type { BotDefinition, BotPermission, HandoffBrief, RunBudget } from "../types.js";
@@ -137,7 +137,7 @@ function canonicalizePath(targetPath: string): string {
 
 function isInsideDir(targetPath: string, rootDir: string): boolean {
 	const rel = relative(canonicalizePath(rootDir), canonicalizePath(targetPath));
-	return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function extractTargetPath(input: unknown): string | undefined {
@@ -215,7 +215,7 @@ export function isReviewWriteBlocked(
 		return `Blocked: review bot cannot invoke write/exec tool "${toolName}".`;
 	}
 	const descriptor = registeredTools?.find((t) => t.name.toLowerCase() === lower);
-	if (descriptor?.annotations && descriptor.annotations.readOnlyHint !== true) {
+	if (descriptor && descriptor.annotations?.readOnlyHint !== true) {
 		return `Blocked: review bot cannot invoke non-read-only tool "${toolName}".`;
 	}
 	return undefined;

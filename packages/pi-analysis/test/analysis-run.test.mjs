@@ -329,3 +329,33 @@ test("analysis_run rejects R formula injection in conditionColumn and workspace-
 		await rm(outsideDir, { recursive: true, force: true });
 	}
 });
+
+test("analysis_run rejects tilde and URI input paths that R read.delim would expand", async () => {
+	const workDir = await makeTempWorkspace("pi-analysis-uri-");
+	try {
+		const tool = registerRunTool(["discovery_execute_kernel"]);
+		const ctx = {
+			cwd: workDir,
+			isProjectTrusted: () => true,
+			tools: [{ name: "discovery_execute_kernel" }],
+			executeTool: async () => {
+				throw new Error("should not reach kernel");
+			},
+		};
+		for (const badPath of ["~/secret.tsv", "file:///etc/passwd", "https://example.invalid/counts.tsv"]) {
+			await assert.rejects(
+				() =>
+					tool.execute(
+						"bad-input",
+						baseParams({ inputs: { countMatrix: badPath, sampleDesign: "design.tsv" } }),
+						undefined,
+						undefined,
+						ctx,
+					),
+				/local path within the trusted project directory/i,
+			);
+		}
+	} finally {
+		await rm(workDir, { recursive: true, force: true });
+	}
+});

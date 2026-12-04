@@ -35,7 +35,7 @@ export function sanitizeBotId(raw: string): string {
 function assertSingleLineScalar(value: string, label: string): string {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) {
+		if (code <= 0x1f || code === 0x7f || code === 0x85 || code === 0x2028 || code === 0x2029) {
 			throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
 		}
 	}
@@ -89,7 +89,7 @@ function parseCalls(raw: unknown, isReview: boolean): "*" | string[] {
 }
 
 function quoteYaml(value: string): string {
-	return /[:#[\]{}&*!|>'"%@`\n\r]/u.test(value) ||
+	return /[,:#[\]{}&*!|>'"%@`\n\r]/u.test(value) ||
 		/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/iu.test(value) ||
 		value.startsWith("-") ||
 		value.startsWith(" ") ||

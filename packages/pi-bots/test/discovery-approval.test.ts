@@ -152,6 +152,9 @@ it("blocks symlink and tilde writes to agents/ and hardens review bot write/tool
 	expect(
 		isAgentDirWriteBlocked("write", { path: "agents-link/escape.md" }, projectDir, agentDir),
 	).toBeDefined();
+	expect(
+		isAgentDirWriteBlocked("write", { path: ".pi/agents/..escape.md" }, projectDir, agentDir),
+	).toBeDefined();
 
 	const homeAgentDir = join(homedir(), ".pi", "agent");
 	expect(
@@ -180,5 +183,9 @@ it("blocks symlink and tilde writes to agents/ and hardens review bot write/tool
 			{ name: "custom_mutator", annotations: { readOnlyHint: false } },
 		]),
 	).toBeDefined();
+	expect(isReviewWriteBlocked("unannotated_mutator", [{ name: "unannotated_mutator" }])).toBeDefined();
+	expect(
+		isReviewWriteBlocked("custom_reader", [{ name: "custom_reader", annotations: { readOnlyHint: true } }]),
+	).toBeUndefined();
 	expect(isReviewWriteBlocked("handoff_report")).toBeUndefined();
 });
