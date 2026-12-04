@@ -34,9 +34,9 @@ There is no full (write) entry because the package has no write tools
 ## Tools
 
 All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
-`namespace: { name: "pi-evidence" }` and `exposure: "direct"`. None is `deferred`: plain Pi keeps
-`tool_search` off by default, so a deferred tool would answer "not found" until the user enables
-`"defaultTools": ["+tool_search"]`.
+`namespace: { name: "domain.writing-review" }` and `exposure: "deferred"`. In plain Pi enable
+`tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with
+`drone-harness` to activate the domain automatically.
 
 | Tool | Used for |
 |---|---|

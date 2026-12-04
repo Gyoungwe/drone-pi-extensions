@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Bumped bundled `@gyoungwe/pi-knowledge` and `@gyoungwe/pi-research` to `1.0.1` (`domain.<id>` namespaces and `exposure: "deferred"`; T768e / T774); `@gyoungwe/pi-core` remains `1.0.2` (`direct`).
+
 ## 1.0.0 (unreleased)
 
 Breaking: the suite is a plain Pi package (T736).

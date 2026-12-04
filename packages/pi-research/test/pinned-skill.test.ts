@@ -56,6 +56,7 @@ describe("research-workflow pinned skill", () => {
 			await readFile(join(workflowDir, "SKILL.md"), "utf8"),
 		);
 		expect(frontmatter.metadata).toEqual({ pin: true, domain: "research-planning" });
+		expect("alwaysWith" in frontmatter).toBe(false);
 		expect(Buffer.byteLength(body)).toBeLessThanOrEqual(1536);
 	});
 

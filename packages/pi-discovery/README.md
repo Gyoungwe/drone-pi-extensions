@@ -38,7 +38,9 @@ signed with a per-process key and were never verifiable after a restart, so none
 
 ## Tools
 
-All tools are `exposure: "direct"` in namespace `pi-discovery`. Only the three read-only-entry
+All tools are `exposure: "deferred"` in namespace `domain.data-compute` (in plain Pi enable
+`tool_search` with `"defaultTools": ["+tool_search"]` or `--tools +tool_search`, or pair with
+`drone-harness`). Only the three read-only-entry
 tools set `readOnlyHint: true`. `discovery_list_kernels`, `discovery_execution_receipt` and
 `discovery_execution_environment` do not write but live in the full entry, because kernel
 ownership and receipt keys exist only in that entry's process memory and the environment probe

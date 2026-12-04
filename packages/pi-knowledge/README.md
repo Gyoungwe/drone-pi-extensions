@@ -71,8 +71,9 @@ Both entries are in `pi.extensions`; plain Pi loads both and gets the full featu
 
 ## Tools
 
-All tools carry `namespace: { name: "pi-knowledge" }` and `exposure: "direct"` (plain Pi keeps
-`tool_search` off, so a deferred tool would be unreachable).
+All tools carry `namespace: { name: "domain.knowledge-base" }` and `exposure: "deferred"`: in
+plain Pi enable `tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or
+pair with `drone-harness` to activate the domain automatically.
 
 | Entry | Tools | Annotations |
 |---|---|---|

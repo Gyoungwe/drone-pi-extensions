@@ -57,8 +57,8 @@
 | 工具产出的结构化结果 | 工具结果 `details`，必须是普通对象，第一层带 `v`；列表放进对象的字段里，不能用“数组加属性”（`{ v, ...details }` 展开和 JSON 文本都会丢掉数组上的属性）；需要随分支回放的状态放这里 |
 | 进模型上下文的提示 | `pi.sendMessage({ customType: "<顶层键>.<名词>", details })` |
 | 读写分级 | `annotations`：只读工具必须设 `readOnlyHint: true`；会删改用户数据的设 `destructiveHint: true`；访问外网设 `openWorldHint: true`。不再用 `drone: { readOnly, capabilities }` |
-| 分组 | `namespace.name` = 顶层键，`description` 一句话说明包的用途 |
-| 曝光 | 常用工具 `direct`；只给编排脚本调用的 `codemode`；不常用、要搜才出现的 `deferred`；提问用户或编排其他工具的 `model-only`；撤回旧工具用 `hidden` |
+| 分组 | 通用底座包用 `namespace.name` = 顶层键；领域包用 `namespace.name` = `domain.<id>`（`<id>` 取自 Drone 能力层领域表），`description` 一句话说明用途 |
+| 曝光 | 常驻底座工具（如 `pi-core`）用 `direct`；领域包工具统一 `deferred`，由 `tool_search` 或 `drone-harness` 按领域激活（普通 Pi 需开启 `+tool_search`）；只给编排脚本调用的 `codemode`；提问用户或编排其他工具的 `model-only`；撤回旧工具用 `hidden` |
 
 Drone 宿主界面按 `customType`、工具名和 `details` 选渲染组件；这些格式就是扩展对外的契约，按第 3 节的版本规则维护并写进 README。
 

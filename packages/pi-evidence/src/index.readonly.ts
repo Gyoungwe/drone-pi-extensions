@@ -22,11 +22,11 @@ export const EVIDENCE_DETAILS_VERSION = 1;
 const shared = {
 	annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 	namespace: {
-		name: "pi-evidence",
-		description: "Validate evidence manifests, analysis handoffs, capsules and replay proofs; never writes.",
+		name: "domain.writing-review",
+		description:
+			"Writing and review evidence validation: manifests, analysis handoffs, capsules and replay proofs; never writes.",
 	},
-	// Plain Pi keeps `tool_search` off by default, so a `deferred` tool would be unreachable.
-	exposure: "direct",
+	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;
 
 function result(details: object) {

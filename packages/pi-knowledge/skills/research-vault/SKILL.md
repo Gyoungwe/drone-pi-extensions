@@ -1,8 +1,6 @@
 ---
 name: research-vault
 description: "知识库（Obsidian Vault）：检索、阅读并引用本地笔记，主题记忆，Wiki 更新与审阅，整理和同步。Use for knowledge-base setup, search, citation, topic memory, Wiki review, tidy or sync."
-# Transitional: the pre-T768 Drone router pins by alwaysWith; delete in T768e.
-alwaysWith: [knowledge, research]
 metadata:
   pin: true
   domain: knowledge-base

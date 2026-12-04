@@ -32,9 +32,9 @@ There is no full (write) entry because the package has no write tools
 ## Tools
 
 All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
-`namespace: { name: "pi-analysis" }` and `exposure: "direct"`: they are the three steps of every
-analysis planning turn (list → assess → prepare), so hiding them behind search would cost a
-round trip each time.
+`namespace: { name: "domain.single-cell-omics" }` and `exposure: "deferred"`. In plain Pi enable
+`tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with
+`drone-harness` to activate the domain automatically.
 
 ## Contract for Drone and other consumers
 

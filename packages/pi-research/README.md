@@ -55,10 +55,11 @@ tool finds earlier reads in the session branch (`research_read_source` details).
 
 ## Tools
 
-The research tools are `exposure: "direct"` with `namespace: { name: "pi-research" }`. The two web
-tools and `literature_search` are `exposure: "deferred"` with `namespace: { name: "domain.literature-web" }` (literature and
-web search): Pi's `tool_search` finds them, so in plain Pi turn it on with `"defaultTools":
-["+tool_search"]` or `--tools +tool_search`.
+Every tool is `exposure: "deferred"`: local research, connector, web and literature tools use
+`namespace: { name: "domain.literature-web" }`, and the three Zotero tools (`research_zotero_*`)
+use `namespace: { name: "domain.knowledge-base" }`. In plain Pi enable `tool_search`
+(`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with `drone-harness` to
+activate domains automatically.
 
 | Tool | Entry | Annotations | Used for |
 |---|---|---|---|

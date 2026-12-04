@@ -69,18 +69,29 @@ const probes = [
 	},
 ];
 
-/** Names of every read-only tool the unpacked packages register, via Pi's resource loader. */
+/** Read-only tools the unpacked packages register, split into direct vs deferred via Pi's loader. */
 async function readOnlyToolNames(work, packages) {
-	const names = [];
+	const direct = [];
+	const deferred = [];
 	for (const { pkg } of packages) {
 		const loadDir = join(work, `${pkg}-load`);
 		await mkdir(loadDir);
 		const { tools } = await loadPiPackage(join(work, pkg), loadDir);
-		for (const { definition } of tools)
-			if (definition.annotations?.readOnlyHint === true && definition.exposure !== "deferred")
-				names.push(definition.name);
+		for (const { definition } of tools) {
+			if (pkg !== "pi-core") {
+				assert.equal(definition.exposure, "deferred", `${pkg}:${definition.name} must be deferred`);
+				assert.match(
+					definition.namespace?.name ?? "",
+					/^domain\./u,
+					`${pkg}:${definition.name} must use domain.<id> namespace`,
+				);
+			}
+			if (definition.annotations?.readOnlyHint === true) {
+				(definition.exposure === "deferred" ? deferred : direct).push(definition.name);
+			}
+		}
 	}
-	return names;
+	return { direct, deferred };
 }
 
 /**
@@ -122,9 +133,14 @@ async function readOnlySessionRun({ env, project, probe, memoryFile }) {
 	calls.push({ name: "memory_save", arguments: memoryNote });
 	calls.push({ name: "memory_save", arguments: { action: "read", file: memoryFile } });
 	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
+	const activate = readOnlySessions.flatMap(({ read, write }) => [read, write]);
 	const result = await run(pi, args, {
 		cwd: project,
-		env: { ...env, PI_CLI_PROBE_CALLS: JSON.stringify(calls) },
+		env: {
+			...env,
+			PI_CLI_PROBE_CALLS: JSON.stringify(calls),
+			PI_CLI_PROBE_ACTIVATE: JSON.stringify(activate),
+		},
 	});
 	for (const { read, write } of readOnlySessions) {
 		const lines = result.stdout.split("\n");
@@ -172,17 +188,39 @@ try {
 		await run(pi, ["install", unpacked], { cwd: project, env });
 	}
 	const probe = join(root, "scripts/fixtures/pi-cli-probe-extension.mjs");
-	const calls = probes.map(({ name, arguments: args }) => ({ name, arguments: args }));
-	// Plain Pi keeps `tool_search` off, so a `deferred` tool is "not found". Call every other
-	// read-only tool with empty arguments: a validation error is fine, being unreachable is not.
+	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const readOnly = await readOnlyToolNames(work, probes);
-	const reachability = readOnly.filter((name) => !calls.some((call) => call.name === name));
+
+	// 1) Unactivated plain Pi: domain deferred tools are hidden ("not found"), pi-core direct tools work.
+	const unactivatedCalls = probes.map(({ name, arguments: callArgs }) => ({ name, arguments: callArgs }));
+	const unactivated = await run(pi, args, {
+		cwd: project,
+		env: { ...env, PI_CLI_PROBE_CALLS: JSON.stringify(unactivatedCalls) },
+	});
+	for (const { pkg, name, expect } of probes) {
+		const line = unactivated.stdout.split("\n").find((item) => item.startsWith(`PROBE ${name} `));
+		assert(line, `${name} was not probed in unactivated Pi:\n${unactivated.stdout}\n${unactivated.stderr}`);
+		if (pkg === "pi-core") {
+			assert.match(line, / error=false /, line);
+			assert.match(line, expect, line);
+		} else {
+			assert.match(line, /not found/u, `deferred tool ${name} must stay hidden before activation: ${line}`);
+		}
+	}
+
+	// 2) Activated via setActiveTools: every probed and other read-only tool is callable.
+	const calls = probes.map(({ name, arguments: callArgs }) => ({ name, arguments: callArgs }));
+	const allReadOnly = [...readOnly.direct, ...readOnly.deferred];
+	const reachability = allReadOnly.filter((name) => !calls.some((call) => call.name === name));
 	calls.push(...reachability.map((name) => ({ name, arguments: {} })));
 	calls.push({ name: "memory_save", arguments: memoryNote });
-	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const result = await run(pi, args, {
 		cwd: project,
-		env: { ...env, PI_CLI_PROBE_CALLS: JSON.stringify(calls) },
+		env: {
+			...env,
+			PI_CLI_PROBE_CALLS: JSON.stringify(calls),
+			PI_CLI_PROBE_ACTIVATE: JSON.stringify(readOnly.deferred),
+		},
 	});
 	for (const { name, expect } of probes) {
 		const line = result.stdout.split("\n").find((item) => item.startsWith(`PROBE ${name} `));

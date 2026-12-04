@@ -4,10 +4,12 @@ One Pi package that bundles `pi-core`, `pi-knowledge` and `pi-research` at exact
 official Pi discovers their extensions and skills without a second package resolution. The suite
 has no code of its own besides prompts.
 
-## Unpublished 1.0.0 candidate
+## Unpublished 1.0.1 candidate
 
-1.0.0 drops the Drone plugin manifest (`plugin.manifest.json`): the suite is a plain Pi package
-(T736). It pins `pi-core@1.0.2`, `pi-knowledge@1.0.0` and `pi-research@1.0.0`. The latest release
+1.0.1 updates bundled `pi-knowledge@1.0.1` (`domain.knowledge-base`) and `pi-research@1.0.1`
+(`domain.literature-web` and `domain.knowledge-base`) to `exposure: "deferred"`, while keeping
+`pi-core@1.0.2` tools `direct`. Plain Pi users need `"defaultTools": ["+tool_search"]` (or
+`--tools +tool_search`), or `drone-harness`, to activate deferred domain tools. The latest release
 is 0.6.1; published suites are immutable. See [CHANGELOG](CHANGELOG.md).
 
 ```sh

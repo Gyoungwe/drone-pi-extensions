@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-discovery",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Discovery journals, exploration plans and sandboxed Python/R logical kernels as a pure Pi extension",
 	"license": "MIT",
 	"publishConfig": {

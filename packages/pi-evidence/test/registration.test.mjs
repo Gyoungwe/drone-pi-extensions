@@ -17,12 +17,12 @@ extension.default({
 assert.deepEqual([...tools.keys()], extension.EVIDENCE_TOOLS);
 for (const tool of tools.values()) {
 	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
-	assert.equal(tool.namespace.name, "pi-evidence");
+	assert.equal(tool.namespace.name, "domain.writing-review");
 	assert.equal("drone" in tool, false);
 }
 assert.deepEqual(
 	[...tools.values()].map((tool) => tool.exposure),
-	["direct", "direct", "direct", "direct"],
+	["deferred", "deferred", "deferred", "deferred"],
 );
 
 const manifestResult = await tools.get("evidence_validate_manifest").execute("manifest", {

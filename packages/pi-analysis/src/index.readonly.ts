@@ -21,10 +21,11 @@ export const ANALYSIS_DETAILS_VERSION = 1;
 const shared = {
 	annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 	namespace: {
-		name: "pi-analysis",
-		description: "Versioned scientific analysis adapters and readiness gates; never executes workflows.",
+		name: "domain.single-cell-omics",
+		description:
+			"Single-cell and transcriptomics analysis adapters and readiness gates; never executes workflows.",
 	},
-	exposure: "direct",
+	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;
 
 function result(details: object) {

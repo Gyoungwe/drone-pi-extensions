@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Switched all tools to `namespace: { name: "domain.single-cell-omics" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
+
 ## 1.0.0 (unreleased)
 
 Breaking: the package is now a pure Pi extension (T732).

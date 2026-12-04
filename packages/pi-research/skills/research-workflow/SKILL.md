@@ -1,8 +1,6 @@
 ---
 name: research-workflow
 description: "默认科研工作方式：先查知识库和记忆，再检索文献或上网；结论带证据和来源；交付前审稿。Default method for scientific questions, literature, analysis and research write-ups."
-# Transitional: the pre-T768 Drone router pins by alwaysWith; delete in T768e.
-alwaysWith: research
 metadata:
   pin: true
   domain: research-planning

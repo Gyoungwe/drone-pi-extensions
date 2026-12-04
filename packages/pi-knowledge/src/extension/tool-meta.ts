@@ -1,11 +1,9 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { SETTINGS_KEY } from "../core/settings.js";
 
-/** Tool group shown by Pi (convention §4). */
+/** Tool group shown by Pi (convention §4; capability domain `knowledge-base`). */
 export const NAMESPACE = {
-	name: SETTINGS_KEY,
-	description:
-		"Local knowledge Vault: search, read and cite notes, topic memory, Wiki review and WebDAV sync.",
+	name: "domain.knowledge-base",
+	description: "Knowledge Vault: notes, topics, Wiki & WebDAV sync.",
 } as const;
 
 export interface ToolAnnotations {
@@ -29,10 +27,11 @@ export const WRITE_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
 };
 
 /**
- * Plain Pi keeps `tool_search` off, so every tool is `direct`; Drone's own UI-only metadata is gone.
+ * Domain tools are `deferred` under `domain.knowledge-base` (convention §4, T768 §4.6);
+ * plain Pi needs `+tool_search` (or `drone-harness`) to activate them.
  */
 export function withMeta<T extends object>(definition: T & { name: string }, annotations: ToolAnnotations) {
-	return { ...definition, annotations, namespace: NAMESPACE, exposure: "direct" as const };
+	return { ...definition, annotations, namespace: NAMESPACE, exposure: "deferred" as const };
 }
 
 export function writeAnnotations(name: string): ToolAnnotations {

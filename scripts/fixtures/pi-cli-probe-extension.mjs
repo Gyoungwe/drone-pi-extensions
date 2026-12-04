@@ -4,6 +4,7 @@
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 const calls = JSON.parse(process.env.PI_CLI_PROBE_CALLS ?? "[]");
+const activate = JSON.parse(process.env.PI_CLI_PROBE_ACTIVATE ?? "[]");
 
 function report(context) {
 	const lines = context.messages
@@ -24,6 +25,11 @@ export default function piCliProbe(pi) {
 		),
 		report,
 	]);
+	if (activate.length > 0) {
+		pi.on("session_start", () => {
+			pi.setActiveTools([...new Set([...pi.getActiveTools(), ...activate])]);
+		});
+	}
 	pi.registerProvider("pi-cli-probe", {
 		baseUrl: "http://127.0.0.1:9",
 		apiKey: "probe",

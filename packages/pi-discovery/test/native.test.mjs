@@ -12,8 +12,8 @@ test("the two entries split read and write tools with Pi annotations", async () 
 	assert.equal(registered.size, 14);
 	for (const tool of registered.values()) {
 		assert.equal(tool.annotations.readOnlyHint, readTools.includes(tool.name), tool.name);
-		assert.equal(tool.exposure, "direct");
-		assert.equal(tool.namespace.name, "pi-discovery");
+		assert.equal(tool.exposure, "deferred");
+		assert.equal(tool.namespace.name, "domain.data-compute");
 		assert.equal("drone" in tool, false);
 	}
 	assert.equal(registered.get("discovery_cancel_execution").annotations.destructiveHint, true);

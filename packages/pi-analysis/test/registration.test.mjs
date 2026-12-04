@@ -27,8 +27,8 @@ extension.default({
 assert.deepEqual([...tools.keys()], extension.ANALYSIS_TOOLS);
 for (const tool of tools.values()) {
 	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
-	assert.equal(tool.namespace.name, "pi-analysis");
-	assert.equal(tool.exposure, "direct");
+	assert.equal(tool.namespace.name, "domain.single-cell-omics");
+	assert.equal(tool.exposure, "deferred");
 	assert.equal("drone" in tool, false);
 }
 
