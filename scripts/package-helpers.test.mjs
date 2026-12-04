@@ -21,6 +21,10 @@ test("deniedFsOrProcessImports flags write and child_process imports", () => {
 	assert.ok(
 		deniedFsOrProcessImports('import { execFile } from "node:child_process";', true).includes("execFile"),
 	);
+	assert.deepEqual(
+		deniedFsOrProcessImports('import { utimesSync, lutimesSync, lchmodSync, lchownSync } from "node:fs";'),
+		["utimesSync", "lutimesSync", "lchmodSync", "lchownSync"],
+	);
 });
 
 test("assertBundleImports rejects forbidden workspace or host imports", () => {

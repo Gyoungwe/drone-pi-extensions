@@ -17,7 +17,10 @@ export function resolvePiAgentDir(
 	override?: string,
 ): string {
 	const configured = trimmed(override) ?? trimmed(env.PI_CODING_AGENT_DIR);
-	return configured ? expandHomePath(configured) : join(homedir(), ".pi", "agent");
+	if (!configured) return join(homedir(), ".pi", "agent");
+	if (configured === "~") return homedir();
+	if (configured.startsWith("~/")) return join(homedir(), configured.slice(2));
+	return resolve(configured);
 }
 
 export function pickSettingWithLegacy(opts: {

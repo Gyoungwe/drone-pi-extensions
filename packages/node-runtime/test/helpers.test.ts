@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { errorMessage } from "../src/error-message.js";
 import {
@@ -19,6 +19,7 @@ import {
 } from "../src/json-guard.js";
 import {
 	assertNoSymlinkEscape,
+	canonicalizePathSync,
 	isPathWithin,
 	resolveTrustedDir,
 	resolveTrustedPath,
@@ -103,14 +104,19 @@ describe("fs-atomic", () => {
 
 describe("path-safety", () => {
 	it("checks containment and rejects symlink escape", async () => {
-		const root = await realpath(await makeTempDir());
+		const rawRoot = await makeTempDir();
+		const root = await realpath(rawRoot);
 		const outside = await realpath(await makeTempDir());
 		expect(isPathWithin(root, root)).toBe(true);
 		expect(isPathWithin(join(root, "sub"), root)).toBe(true);
 		expect(isPathWithin(`${root}-other`, root)).toBe(false);
+		expect(isPathWithin("/tmp/sub", "/")).toBe(true);
+		expect(isPathWithin(join(root, "sub"), `${root}/`)).toBe(true);
+		expect(isPathWithin(`${root}/../other`, root)).toBe(false);
 
 		const nested = await resolveTrustedPath(root, "a/b/c", "target");
 		expect(nested).toBe(join(root, "a", "b", "c"));
+		expect(await resolveTrustedPath(rawRoot, "a/b/c", "target")).toBe(join(rawRoot, "a", "b", "c"));
 		await expect(resolveTrustedPath(root, "../escape", "target")).rejects.toThrow("must stay within");
 
 		const link = join(root, "escape-link");
@@ -118,7 +124,19 @@ describe("path-safety", () => {
 		await expect(assertNoSymlinkEscape(join(link, "new-dir"), root, "target")).rejects.toThrow(
 			"traverses a symlink outside",
 		);
+
+		const dangling = join(root, "dangling-escape");
+		await symlink(join(outside, "future-file.txt"), dangling);
+		await expect(resolveTrustedPath(root, "dangling-escape", "target")).rejects.toThrow(
+			"traverses a symlink outside",
+		);
+		await expect(resolveTrustedPath(root, "dangling-escape/nested", "target")).rejects.toThrow(
+			"traverses a symlink outside",
+		);
+		expect(isPathWithin(canonicalizePathSync(dangling), root)).toBe(false);
+
 		expect(await resolveTrustedDir(root, ".", "root")).toBe(root);
+		expect(await resolveTrustedDir(rawRoot, ".", "root")).toBe(root);
 	});
 });
 
@@ -129,6 +147,7 @@ describe("pi-settings", () => {
 		expect(resolvePiAgentDir({})).toBe(join(homedir(), ".pi", "agent"));
 		expect(resolvePiAgentDir({ PI_CODING_AGENT_DIR: "~/custom-pi" })).toBe(join(homedir(), "custom-pi"));
 		expect(resolvePiAgentDir({ PI_CODING_AGENT_DIR: "/a" }, "~/override")).toBe(join(homedir(), "override"));
+		expect(resolvePiAgentDir({ PI_CODING_AGENT_DIR: "./local-agent" })).toBe(resolve("./local-agent"));
 
 		const legacy: string[] = [];
 		expect(

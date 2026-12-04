@@ -67,11 +67,16 @@ function choice<T extends string>(name: string, value: unknown, allowed: readonl
 /** Resolve settings with precedence environment > project settings > global settings > default. */
 export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): KnowledgeSettings {
 	const env = source.env ?? process.env;
-	const root = isRecord(source.settings()) ? (source.settings() as Record<string, unknown>) : {};
+	const raw = source.settings();
+	const root = isRecord(raw) ? raw : {};
 	const own = isRecord(root[SETTINGS_KEY]) ? root[SETTINGS_KEY] : {};
 	const legacy: string[] = [];
-	const pick = (key: string, envName: string, legacyName?: string): unknown =>
-		pickSettingWithLegacy({ env, settings: own, key, envName, legacyName, legacy }) ?? own[key];
+	const pick = (key: string, envName: string, legacyName?: string): unknown => {
+		const fromEnv = text(env[envName]);
+		if (fromEnv) return fromEnv;
+		if (own[key] !== undefined) return own[key];
+		return pickSettingWithLegacy({ env, settings: {}, key, envName, legacyName, legacy });
+	};
 	const dir = text(pick("dir", "PI_KNOWLEDGE_DIR"));
 	const researchRoot = text(pick("researchRoot", "PI_KNOWLEDGE_RESEARCH_ROOT", LEGACY.researchRoot));
 	// Kept even when `dir` is set: a host that moved the Vault into settings still owes the one-time

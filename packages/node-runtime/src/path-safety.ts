@@ -1,19 +1,53 @@
-import { realpathSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
+const MAX_SYMLINK_DEPTH = 32;
+
 export function isPathWithin(target: string, root: string): boolean {
-	return target === root || target.startsWith(`${root}${sep}`);
+	const resolvedTarget = resolve(target);
+	const resolvedRoot = resolve(root);
+	if (resolvedTarget === resolvedRoot) return true;
+	const prefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
+	return resolvedTarget.startsWith(prefix);
 }
 export const isWithin = isPathWithin;
 
-export function canonicalizePathSync(targetPath: string): string {
+export function canonicalizePathSync(targetPath: string, depth = 0): string {
+	if (depth > MAX_SYMLINK_DEPTH) throw new Error(`Too many symlink levels: ${targetPath}`);
 	const resolved = resolve(targetPath);
 	try {
 		return realpathSync(resolved);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(resolved) === resolved) throw error;
-		return join(canonicalizePathSync(dirname(resolved)), basename(resolved));
+		const parent = canonicalizePathSync(dirname(resolved), depth);
+		try {
+			if (lstatSync(resolved).isSymbolicLink()) {
+				return canonicalizePathSync(resolve(parent, readlinkSync(resolved)), depth + 1);
+			}
+		} catch (lstatError) {
+			if ((lstatError as NodeJS.ErrnoException).code !== "ENOENT") throw lstatError;
+		}
+		return join(parent, basename(resolved));
+	}
+}
+
+async function canonicalizePath(targetPath: string, depth = 0): Promise<string> {
+	if (depth > MAX_SYMLINK_DEPTH) throw new Error(`Too many symlink levels: ${targetPath}`);
+	const resolved = resolve(targetPath);
+	try {
+		return await realpath(resolved);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(resolved) === resolved) throw error;
+		const parent = await canonicalizePath(dirname(resolved), depth);
+		try {
+			if ((await lstat(resolved)).isSymbolicLink()) {
+				return canonicalizePath(resolve(parent, await readlink(resolved)), depth + 1);
+			}
+		} catch (lstatError) {
+			if ((lstatError as NodeJS.ErrnoException).code !== "ENOENT") throw lstatError;
+		}
+		return join(parent, basename(resolved));
 	}
 }
 
@@ -24,19 +58,10 @@ export async function assertNoSymlinkEscape(
 	rootLabel = "trusted directory",
 ): Promise<void> {
 	if (!isPathWithin(candidate, trustedRoot)) throw new Error(`${label} must stay within the ${rootLabel}`);
-	let probe = candidate;
-	while (true) {
-		try {
-			if (!isPathWithin(await realpath(probe), trustedRoot))
-				throw new Error(`${label} traverses a symlink outside the ${rootLabel}`);
-			return;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			const parent = dirname(probe);
-			if (parent === probe) throw new Error(`Unable to resolve trusted ancestor for ${label}`);
-			probe = parent;
-		}
-	}
+	const canonicalRoot = await canonicalizePath(trustedRoot);
+	const canonicalCandidate = await canonicalizePath(candidate);
+	if (!isPathWithin(canonicalCandidate, canonicalRoot))
+		throw new Error(`${label} traverses a symlink outside the ${rootLabel}`);
 }
 
 export async function resolveTrustedPath(
@@ -58,8 +83,9 @@ export async function resolveTrustedDir(
 	rootLabel = "trusted directory",
 ): Promise<string> {
 	const candidate = await resolveTrustedPath(trustedRoot, rawDir, label, rootLabel);
+	const canonicalRoot = await canonicalizePath(trustedRoot);
 	const realDir = await realpath(candidate);
-	if (!isPathWithin(realDir, trustedRoot)) throw new Error(`${label} resolved outside the ${rootLabel}`);
+	if (!isPathWithin(realDir, canonicalRoot)) throw new Error(`${label} resolved outside the ${rootLabel}`);
 	if (!(await stat(realDir)).isDirectory()) throw new Error(`${label} must be a directory`);
 	return realDir;
 }

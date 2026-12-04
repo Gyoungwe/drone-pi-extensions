@@ -8,6 +8,11 @@
 | `./binary-state-write` | 二进制状态的 CAS 写与写后回读；`writeJsonStateFile` 在其上做 1 MiB JSON CAS 写 |
 | `./reservations` | 同用户资源预留（租约） |
 | `./execution` | Docker/Podman 容器执行、执行回执存储与事务 |
+| `./fs-atomic` | 原子写文件与 JSON（含 `mkdir`/`mode`/`verify` 选项；只读入口严禁引入） |
+| `./path-safety` | 路径边界校验、符号链接/悬空符号链接逃逸拦截与受信任目录解析（纯只读） |
+| `./json-guard` | 对象与受限文本守卫、JSON 安全读取（纯只读） |
+| `./pi-settings` | `~` 路径展开、Pi agent 目录解析、带 legacy 追踪的设置读取与语言解析（纯只读） |
+| `./error-message` | 未知异常对象转可读错误文本（纯只读） |
 
 ## 来源
 
