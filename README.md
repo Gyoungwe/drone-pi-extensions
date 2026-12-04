@@ -1,58 +1,103 @@
 # Drone Pi Extensions
 
-仓库：[Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（原 drone-plugins，旧地址自动跳转；本机目录名暂不改）。
+仓库：[Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（原 `drone-plugins`，旧地址自动跳转）。
 
-## 仓库定位（2026-12-02 负责人定）
+## 仓库定位
 
-- **发布什么**：适用于所有 Pi 的 extension（扩展）。每个包是标准 Pi 包（`package.json` 的 `pi` 字段），装进普通 Pi（`pi install`）就能用，不依赖 Drone 宿主。
-- **不发布什么**：界面（扩展不带 UI，界面由 Drone 宿主自带）、Drone 宿主、科研 harness、`@gyoungwe/plugin-api`。本仓没有“插件”这个概念，只有 Pi extension。
-- **依赖关系**：本仓 → 只依赖 Pi 公开接口和声明的 Pi peer。Drone 主仓库（[Gyoungwe/Drone](https://github.com/Gyoungwe/Drone)）→ 把本仓发布的扩展随 App 内置，与宿主同进程运行；harness 通过 `pi.events` 话题、会话条目和工具结果消费扩展，不导入扩展源码。`plugin-api` 不再发版：其 Node 工具代码挪进本仓后停止维护。
-- **约定**：配置键、数据目录、话题命名、只读入口和 harness 接法见 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)。
+- **发布什么**：适用于任意原生 Pi 的纯 Pi extension（扩展）。每个公开包都是标准 Pi 包（通过 `package.json` 的 `pi` 字段声明入口、skills 或 prompts），直接装进普通 Pi 即可运行，不依赖 Drone 宿主，无宿主隔离，不含内置 UI。
+- **不发布什么**：界面（由 Drone 宿主自带）、Drone 宿主、科研 harness、以及已停止维护的 `@gyoungwe/plugin-api`（其 Node 工具代码已迁入本仓内部包 `packages/node-runtime`）。
+- **与 Drone 主仓的关系**：[Gyoungwe/Drone](https://github.com/Gyoungwe/Drone) 将本仓发布的扩展包随 App 内置并在同进程运行；宿主与扩展仅通过工具结果 `details`、`pi.appendEntry`、`ctx.ui` 和版本化 `pi.events` 话题交互，不导入扩展源码。
+- **扩展编写约定**：配置键、数据目录、话题命名、只读入口和降级规则见 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)（`docs/` 中其余早期文档为历史迁移记录，与当前约定冲突时以约定为准）。
 
-> **过渡说明**：下文及 `docs/` 里的旧记录仍把这些包叫“插件”，并描述 `plugin.manifest.json`、托管后台、宿主能力调用、`plugin-api` 依赖和 Desktop UI 包。这些属于正在退役的托管模式（Drone 方案第 8 节逐单删除），以上方定位和约定为准。
+## 扩展包版本与定位（2026-12-04 核对）
 
-## 当前状态
+本仓共 10 个公开 Pi 扩展包，当前源码版本均已发布为 Drone `0.35.0` 预发布（GitHub Release `Pre-release`，标签格式 `<slug>-vX.Y.Z`），待 0.35.0 发版验收完成后统一转为正式版：
 
-仓库已进入首个插件迁移阶段：`pi-knowledge` 作为独立的 `@gyoungwe` 包发布，运行时使用提交在本仓库内的自包含 bundle；宿主实现和私有源代码不作为外部依赖。
+| 包名 | 源码版本 | 当前 GitHub Release | 发布状态 | 定位 |
+|---|---|---|---|---|
+| `@gyoungwe/pi-core` | `1.1.0` | `pi-core-v1.1.0` | `Pre-release`（0.35.0 预发布；上版正式 `v0.3.1`） | 任务授权与进度、结构化提问、`todo` 与两层长期记忆 |
+| `@gyoungwe/pi-bots` | `0.1.0` | `pi-bots-v0.1.0` | `Pre-release`（0.35.0 预发布；首个版本） | Bot 定义、受控子代理派发、交接报告与 Bot 记忆身份 |
+| `@gyoungwe/pi-lab-tools` | `0.1.0` | `pi-lab-tools-v0.1.0` | `Pre-release`（0.35.0 预发布；首个版本） | 远程 SSH 执行、生物数据库查询、生信环境管理、图像展示与 bulk RNA-seq 路线规划 |
+| `@gyoungwe/pi-knowledge` | `1.0.1` | `pi-knowledge-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.5.1`） | 本地知识 Vault：检索、阅读、引用、主题记忆、Wiki 审阅与 WebDAV 同步（含 skills） |
+| `@gyoungwe/pi-research` | `1.0.1` | `pi-research-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.5.0`） | 证据门控研究检索、阅读、研究运行与 Zotero 工具（含 skills） |
+| `@gyoungwe/pi-inquiry` | `1.0.1` | `pi-inquiry-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.1.1`） | 工作区 Inquiry 账本（问题、尝试、产物、发现、决策、重跑） |
+| `@gyoungwe/pi-discovery` | `1.0.1` | `pi-discovery-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.2.1`） | 探索日志、探索计划与沙箱 Python/R 逻辑内核 |
+| `@gyoungwe/pi-analysis` | `1.0.1` | `pi-analysis-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.3.1`） | 可移植科学分析 adapter 与 readiness 门禁（只读扩展） |
+| `@gyoungwe/pi-evidence` | `1.0.1` | `pi-evidence-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.3.1`） | 可移植证据清单、溯源、检查点与回放证明（只读扩展） |
+| `@gyoungwe/research-suite` | `1.0.1` | `research-suite-v1.0.1` | `Pre-release`（0.35.0 预发布；上版正式 `v0.6.1`） | 聚合 Pi 包：捆绑 `pi-core@1.1.0`、`pi-knowledge@1.0.1`、`pi-research@1.0.1` 与对应 skills/prompts |
 
-| 包 | 目的 | 状态（GitHub Release `<slug>-vX.Y.Z`，2026-11-30 核对） |
-|---|---|---|
-| `@gyoungwe/pi-core` | 任务授权与进度、`ask_user`、`todo`、两层长期记忆（纯 Pi extension，另有记忆库接口） | 已发布 1.0.1；1.0.2 候选：只读入口提供按身份限制读写的 `memory_save`，见包 CHANGELOG |
-| `@gyoungwe/pi-research` | 研究证据、来源闭环与连接器 | 已发布 0.4.1；0.5.0 候选：只读子会话，子会话 PDF 走宿主 `document.pdfText` |
-| `@gyoungwe/pi-knowledge` | 原生 Pi 知识 / Vault 与同包可选 UI | 已发布 0.5.0；0.5.1 候选：只读钩子声明为 read、无授权项目目录时按无项目检索、声明 `background-model-spend` |
-| `@gyoungwe/pi-evidence` | 可移植证据合同与只读校验工具 | 已发布 0.3.0；0.3.1 候选：`evidence_validate_manifest` 缺 `entries` 时给可读错误 |
-| `@gyoungwe/pi-analysis` | 原生 Pi 科学分析 adapter/readiness 门禁 | 已发布 0.3.0；0.3.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
-| `@gyoungwe/pi-discovery` | 原生 Pi 发现入口、可选 Drone runtime 与面板 | 已发布 0.2.0；0.2.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化 |
-| `@gyoungwe/pi-inquiry` | 规范 Inquiry 账本、宿主事件运行时与可选 Desktop UI | 已发布 0.1.0（仅 GitHub Release，不发 npm）；0.1.1 候选：按 plugin-api 3.0.0 重新构建，无功能变化；正式 DMG GUI 验收仍为 `NOT_RUN` |
-| `@gyoungwe/research-suite` | 聚合包 | 已发布 0.6.1；1.0.0 候选：纯 Pi 包，捆绑 `pi-core@1.0.2`、`pi-knowledge@1.0.0` 和 `pi-research@1.0.0` |
+另含 1 个内部私有工作区 `packages/node-runtime`（`@gyoungwe/node-runtime`，`private: true`），提供二进制状态、资源预留与容器执行辅助代码，构建时内联至各扩展产物，不单独发布。
 
-当前有 8 个工作区。升级到合并后的候选包前，卸载曾单独安装的 `@gyoungwe/desktop-ui-pack`、`@gyoungwe/pi-workbench` 和 `@gyoungwe/pi-connectors`，以免重复注册工具或界面贡献。
+## 仓库结构
 
-`@gyoungwe/pi-inquiry@0.1.0`：原 SQLite 领域代码保留 Git 历史，同包标准 Pi 入口、受管理 `inquiry.runtime@1` 与可选 UI 共用原格式 SQL/WASM owner，已接入 4 路宿主事件桥（`inquiry.compute`、`inquiry.decision`、`inquiry.local-execution`、`inquiry.task-terminal`）、两阶段 `inquiry.rerun` 宿主能力与 `workspace-write` promotion 权限，已取消 `private` 标志并就绪通过 GitHub Release 分发（不发 npm，不加入宿主默认锁定插件）；来源与迁移背景见 [Inquiry 候选记录](docs/inquiry-sqlite-migration-candidate.md)，正式 DMG GUI 验收仍为 `NOT_RUN`。
+```text
+packages/
+  pi-core/            # 核心扩展（授权、提问、任务、记忆）
+  pi-bots/            # Bot 与子代理扩展
+  pi-lab-tools/       # 实验室与生信工具扩展
+  pi-knowledge/       # 本地知识库扩展（含 skills）
+  pi-research/        # 证据研究与 Zotero 扩展（含 skills）
+  pi-inquiry/         # Inquiry 账本扩展
+  pi-discovery/       # Discovery 与逻辑内核扩展
+  pi-analysis/        # 科学分析只读扩展
+  pi-evidence/        # 证据清单只读扩展
+  research-suite/     # 聚合包（pi-core + pi-knowledge + pi-research + prompts）
+  node-runtime/       # 内部私有 Node 运行时工具（不发布）
+scripts/              # 纯扩展约束、结构/膨胀棘轮、Pi 包格式与安装冒烟脚本
+docs/                 # 纯 Pi 扩展约定与历史迁移归档
+.githooks/            # pre-commit 门禁钩子
+.github/workflows/    # CI 与授权发布工作流
+```
 
-## 开发门槛
+## 安装使用
+
+每个公开扩展包均通过 GitHub Release 分发 `.tgz` 与 `SHA256SUMS`，可在原生 Pi（基线 `@earendil-works/pi-coding-agent@1.7.0`，Node `>=20`）中独立安装使用：
 
 ```sh
+# 从 GitHub Release 下载对应包的 .tgz 后通过 Pi 安装
+pi install /path/to/gyoungwe-pi-core-1.1.0.tgz
+
+# 或安装聚合包一次启用 pi-core + pi-knowledge + pi-research
+pi install /path/to/gyoungwe-research-suite-1.0.1.tgz
+```
+
+Drone 桌面端在主仓构建时按锁定清单内置上述扩展，用户无需手动安装。
+
+## 本地构建、测试与门禁
+
+```sh
+# 1. 安装依赖（并启用 .githooks/pre-commit）
 npm ci
+
+# 2. 全量构建 10 个扩展包
+npm run build
+
+# 3. 完整检查门禁（版本饱和检查、构建、lint/结构棘轮、typecheck、纯扩展约束、
+#    脚本测试、Pi 包格式检查、各包行为测试、pack 检查与干净安装冒烟）
 npm run check
 ```
 
-`npm run check` 构建各包，再检查构建产物、纯 Pi extension 约束（`scripts/pure-extension.mjs`）、Pi 包格式、包级行为和干净安装。`research-suite` 捆绑锁定的扩展包。
+常用单项检查命令：
 
-获授权的发布从 GitHub Actions 的 **Publish plugin release** 手动选择一个 workspace，填写与清单一致的 `expected_version`。工作流要求受保护的 `main` 和可公开的包，在干净安装并加载打包文件后创建 `<slug>-vX.Y.Z` 草稿，回读校验后发布 `.tgz` 与 `SHA256SUMS`。勾选 `prerelease` 可发成预发布（旧版 Drone 宿主不会选到）；以后可用 `gh release edit <tag> --prerelease=false` 转为正式版。
+```sh
+npm run lint                       # biome + lint 基线 + 结构棘轮（scripts/check-structure.mjs）
+npm run typecheck                  # 全仓 TypeScript 类型检查
+npm run check:pure-extension       # 纯 Pi extension 约束检查（scripts/pure-extension.mjs）
+npm run check:pi-format            # Pi 包格式校验（scripts/check-pi-package-format.mjs）
+npm run check:workspace-versions   # 工作区依赖版本一致性检查
+npm run test:scripts               # 门禁与工具脚本单元测试
+npm run smoke:install              # 打包产物干净安装与加载冒烟
+npm run check:<package-dir>        # 单包构建与测试（如 npm run check:pi-core）
+```
 
-Knowledge category precedence and the 0.2.1 / suite 0.1.10 source candidates are documented in [the category repair record](docs/knowledge-category-fix.md). The repair record preserves its historical scope; public release verification is recorded separately below.
+提交前钩子（`.githooks/pre-commit`）自动执行三项检查，也可手动运行：
 
-2026-10-25 的 0.2.1 / 0.2.0 / 0.1.10 正式发布、公开包验收与完整性回读见 [发布记录](docs/knowledge-research-npm-2026-10-25.md)。三个版本均已公开，其他账户与平台边界保持未完成。
+```sh
+node scripts/check-bloat.mjs --staged
+node scripts/check-staged.mjs
+node scripts/check-structure.mjs
+```
 
-知识整页迁移、候选合同和原生 suite 收口状态见 [2026-10-25 候选验收](docs/knowledge-page-closure-2026-10-25.md)。
+## 授权发布
 
-2026-10-26 原生 Pi 同包知识 UI 迁移子项、旧 UI 停用顺序与尚未完成的后端边界见 [迁移记录](docs/knowledge-ui-co-package-2026-10-26.md)。这不是新版本发布或整个 P2 完成声明。
-
-P2 后台依赖、通用能力、单写者和旧数据接管方案见 [知识 runtime 迁移计划](docs/native-knowledge-runtime-plan.md)。其中基础修复、显式 owner 与完整原生组合已有真实 SDK 回归；Desktop 只读概览/搜索与两原生工具已通过同 owner、授权 broker、双受限进程和实际 SDK 派发；完整 Desktop 业务、旧桥与宿主后台退出仍未完成。
-
-同 owner 的知识正文/双向链接/图谱/分类/jobs 阅读闭包与 CLI transport 抽取见 [阅读闭包候选](docs/native-knowledge-reading-2026-10-26.md)；这仍不代表完整 Desktop 迁移或正式发布。
-
-审核策略的异步状态端口、独立授权设置写入和剩余 owner 边界见 [状态与设置候选](docs/native-knowledge-state-2026-10-26.md)。
-
-候选审阅列表、精确只读预览、真实 coordinator 范围与剩余审核写入见 [审阅阅读候选](docs/native-knowledge-review-2026-10-26.md)。
+获授权的发布通过 GitHub Actions 的 **Publish plugin release**（`.github/workflows/publish.yml`）手动触发：选择目标 workspace，填写与对应 `package.json` 一致的 `expected_version`。工作流要求受保护的 `main` 分支和公开包，完成干净安装与加载验证后创建 `<slug>-vX.Y.Z` 草稿，回读校验通过后发布 `.tgz` 与 `SHA256SUMS`。勾选 `prerelease` 可发布为预发布（旧版 Drone 宿主不会选到）；发版转正时执行 `gh release edit <tag> --prerelease=false`。
