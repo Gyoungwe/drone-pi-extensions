@@ -28,7 +28,7 @@
     "src/tools/items.ts": "716138f61442f11ec48bbabb9d92b2b391410e16bfcd938d0b256b79fb3f60b0",
     "src/tools/propose.ts": "df99b77dfd25ae2a2e952775afc37939ebffbe383b70fdd9673b3e491d91557e",
     "src/tools/subagent.ts": "2a5ed96b53912995674bc39bc0e62ebd5aee9829b26571309ddb5433c43de5c3",
-    "src/tools/waits.ts": "2f503b4df1b357810f7ce2fe1279c48d2898a52a9183aba8c8f6f38072e7b37c",
+    "src/tools/waits.ts": "657f3945587f54aacf879cd5e44bae20e178dbfb8727af7d5982a992b3ea23a1",
     "src/types.ts": "f8356017f946c6ea9b4dbec91793d1b1c649225d90e7b32da6a1adc3ae71e8f4",
     "src/index.readonly.ts": "37fd2eaa65de6698f7b5b703430e95849565271103b15c2e71b73d99f8139359",
     "src/tools/child-tools.ts": "42d2fa330643938bc13870042199dcf4db7ae9d6048211eb6420ee3ad7b2cc3b",
@@ -38,7 +38,7 @@
     "src/store.ts": "f65ba977ef07b7b7e0e7ce478a4fd54274a48fb5e4a8146ba4403df460d06423"
   },
   "outputs": {
-    "dist/index.mjs": "f90226e8db21c162ac34f583e9c0360411294a8ca6da32b5e0ef2b15e87cf041",
+    "dist/index.mjs": "e21add1d98d8b923225b6cd6d5c0182e5fa75ec6f81772df035da11d1fcdcaad",
     "dist/index.readonly.mjs": "bc5f6d316bdbbe55c1dbd4b9e0e46832ee8a79b46f89816c27dc1cfdeb23a2cb",
     "dist/lib.mjs": "ec00204f8ee9cb268ab7cc5db858e484cdb535f3e5b5fb78ee81d5836acb5f83",
     "dist/store.mjs": "121b222589a2849f5d6e36f430987d016e035cd5dfc149b5943e0f46e28c3dcb"

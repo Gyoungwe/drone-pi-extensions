@@ -374,12 +374,12 @@
     "src/commands.ts": "fb73134cba8952d194149d306b1e728caa99e5ea9a3134b5c0afdae8711b01db",
     "src/index.ts": "c373e692ba266e0fa447b7fd2077c42c76973e2b6f9e9071c41c9fd935f9b84e",
     "src/memory/context.ts": "cd22dc3580588e16cad97162d59da0ffb03d65605d2921f17b44c905d8350369",
-    "src/memory/entries.ts": "d9f0a87fd2ed9570a5dc4038856dfb41717a24ca945070d208d070738b99bc41",
+    "src/memory/entries.ts": "c2e5ddae51f79d84a8e7446b15a09ced97b249a66934380c83696d1f405e908d",
     "src/memory/files.ts": "c99017878e9b78cf9f11480dd07a8980b297a748d745fb4a05ec531ae71c7cb7",
     "src/memory/locations.ts": "b55d9c19dc2bcb1acee6699dc11316048201e3f5d0a16b18e9372c78661e0eb4",
     "src/memory/migrate.ts": "80da057251be86549ebe65c4160be076a56e6994247613378569a9990a8e5253",
     "src/memory/revisions.ts": "6edc88f99e92c3275e11635e6600456b28e3b58d11f30fd2941fdb20dce22849",
-    "src/memory/store.ts": "7856b41eebad56c2bce38bcac2c7c25f7625e313c5e8d9f0dcb10a3dfe403e5d",
+    "src/memory/store.ts": "f9c702295bb092cb625a6ff2f3b0b3f65cc88a76d2743d65d5847c1d2d40ae2d",
     "src/memory/tool.ts": "6e06226348984b9c69b83d6c5117f01b3398bf6031872aaf4b349208f1cb4317",
     "src/milestone-plan.ts": "519059c22f63b7f5ee692b96ccb444e01c0612a6a0e8aa257e55dbb2b3565a9b",
     "src/settings.ts": "c9327c5dbd5eeebc1915a9c53d837f7c620bb89f86eddaf1d027e8677fd1f048",
@@ -446,9 +446,9 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "eea354a94cae70685aff65e2b9cd2643807edf25960a008bbbbbac5a4a26da37",
-    "dist/index.readonly.mjs": "751f672de90aaaa7ce5408c716f0eb3352b7f6104b0028e717c9423beed931c2",
-    "dist/lib.mjs": "9f1173382a42ffd9a02dfd204bdf1253032f51717fb4a9d311848e6fb5da9019",
+    "dist/index.mjs": "2d42d61ffd64d7b72823c29b51da1e042239882c3ecdc219c57457ec56046e5d",
+    "dist/index.readonly.mjs": "b8de6528f0e7a5208611964bd45a0a564f1ecfd1f3b1efb7d50b28ca76e60f5b",
+    "dist/lib.mjs": "db4881837303ccc2e2b8f0e990496e99bffda329184cab67c68a5e9529ce4234",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
 }
