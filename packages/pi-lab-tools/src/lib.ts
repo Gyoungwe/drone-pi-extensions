@@ -1,0 +1,66 @@
+/**
+ * Pure Node library export (`dist/lib.mjs`, zero `@earendil-works/*` imports, no default export).
+ */
+export type { BioDbAction, BioDbDetails, BioDbFetch, BioDbSource } from "./bio/databases-data.ts";
+export {
+	BIO_DB_ENDPOINTS,
+	enaFileReportUrl,
+	enaSearchUrl,
+	ensemblIdUrl,
+	ensemblLine,
+	ensemblReleaseUrl,
+	ensemblSequenceUrl,
+	ensemblSymbolUrl,
+	formatNcbiSummary,
+	NCBI_DATABASES,
+	ncbiFastaUrl,
+	ncbiSearchUrl,
+	ncbiSummaryUrl,
+	tsvToLines,
+	uniprotEntryUrl,
+	uniprotSearchUrl,
+} from "./bio/databases-data.ts";
+export type {
+	ComputeTaskBinding,
+	ComputeWorkflowSpec,
+	RnaseqExecutionPlan,
+	RnaseqIntentInput,
+	RnaseqJobSpec,
+	RnaseqPreflight,
+	RnaseqRunConfig,
+} from "./compute/catalog.ts";
+export {
+	createRnaseqWorkflowSpec,
+	hashWorkflowSpec,
+	RNASEQ_COMMIT,
+	RNASEQ_CONTAINER,
+	RNASEQ_CONTAINER_DIGEST,
+	RNASEQ_PIPELINE,
+	RNASEQ_REVISION,
+	RNASEQ_TEST_PROFILE,
+	validateRnaseqConfig,
+} from "./compute/catalog.ts";
+export type {
+	ComputeRouteToolDetails,
+	EnvManager,
+	EnvRecord,
+	EnvRegistry,
+	ExecutionRoute,
+	RemoteCommandVerdict,
+	RemotePolicyRequest,
+	ResourceRequest,
+	ShowImageDetails,
+	SshHostEntry,
+	SshHostsRequest,
+} from "./contracts.ts";
+export {
+	BIO_DATABASES_NAMESPACE,
+	DATA_COMPUTE_NAMESPACE,
+	ENV_MANAGER_VALUES,
+	FIGURES_PRESENTATION_NAMESPACE,
+	LAB_TOOLS_REMOTE_POLICY_TOPIC,
+	LAB_TOOLS_SSH_HOSTS_TOPIC,
+	RUN_ON_CUSTOM_TYPE,
+} from "./contracts.ts";
+export { detectDangerousRemoteCommand } from "./remote-policy.ts";
+export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.ts";
