@@ -2,7 +2,7 @@
   "version": 1,
   "generator": "packages/pi-core/scripts/build.mjs",
   "inputs": {
-    "../node-runtime/src/path-safety.ts": "8fe64bea7b89e694956ddaaeda8ecc5b24f22fc7e855a69a0dbb753276dfd8b5",
+    "../node-runtime/src/path-safety.ts": "5131003e6c877b3713ed1c8fb5e359a560db50b7dbcc8c812b10d63069a8aad0",
     "node_modules/typebox/build/guard/emit.mjs": "fc72ddfb82b9406c3c6b0fb07245930296e16168b801b3be44bb290b859ec842",
     "node_modules/typebox/build/guard/globals.mjs": "e020f5c629058f1abeb07ab91e2204a2603c4eea70b08be85776826dd9d556ed",
     "node_modules/typebox/build/guard/guard.mjs": "4c92552bad06900475f87ff075df1654bc2ac2b27c90e8dc72118613923464ca",
@@ -447,7 +447,7 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "8f3fa9555d5f988e2f74f2541121f5b1782c6aa310d6c386612760406dbc9e0e",
+    "dist/index.mjs": "6c9d8e5d29e20433daa29b94167854134e18d4fb1344fde9b9bec7371aa1cfcd",
     "dist/index.readonly.mjs": "e25e8ef4d0f7a460a6029eaf09dfcba15e5eb1d3c6af8980f098b68008de8761",
     "dist/lib.mjs": "db4881837303ccc2e2b8f0e990496e99bffda329184cab67c68a5e9529ce4234",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"

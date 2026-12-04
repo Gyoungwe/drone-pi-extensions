@@ -3,7 +3,7 @@
   "generator": "packages/pi-lab-tools/scripts/build.mjs",
   "inputs": {
     "../node-runtime/src/fs-atomic.ts": "6019d0ea33dcdcda0a85365b971c09cc08fba5e8829836c4badca139742a5eca",
-    "../node-runtime/src/pi-settings.ts": "94cc3f4956ee40462a2f59ae93c2ee761d117c5c6598c6b10e0409425c4f55e8",
+    "../node-runtime/src/pi-settings.ts": "6c0fa78a5d9b8d4fba1b16251c4864b14e6435eb8b26152e0b9be0d14b0b221d",
     "node_modules/typebox/build/guard/emit.mjs": "fc72ddfb82b9406c3c6b0fb07245930296e16168b801b3be44bb290b859ec842",
     "node_modules/typebox/build/guard/globals.mjs": "e020f5c629058f1abeb07ab91e2204a2603c4eea70b08be85776826dd9d556ed",
     "node_modules/typebox/build/guard/guard.mjs": "4c92552bad06900475f87ff075df1654bc2ac2b27c90e8dc72118613923464ca",
@@ -397,8 +397,8 @@
     "src/lib.ts": "9c6fd2a2e0826f117edeb8dcfbb07aa89592945a54116f550dceea4e32531b16"
   },
   "outputs": {
-    "dist/index.mjs": "d0a8c70badc7c0db238ae42a138fa6294f2b39977bb80873c0c244a4f7497bf4",
-    "dist/index.readonly.mjs": "0a211c298aba77edc311e2305541f691d753fff1638c0e584dbf60f676bc9e7f",
+    "dist/index.mjs": "f0a64775c54ebd9a4a2335c1def0c896e30ae01781d9e20643647958d7e1e76b",
+    "dist/index.readonly.mjs": "8acb74288c105097a0b392e57179d0168d6455fd1e2370db0608d6f66631aef5",
     "dist/lib.mjs": "9b7b1c06957d91644a88e429d4ca399149e967ab36ad0962596d235c2feb0676"
   }
 }

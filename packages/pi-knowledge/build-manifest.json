@@ -95,7 +95,7 @@
 		"src/core/service-worker-responses.ts": "f2393138daafba84d50cb2afdb637651186300193562a21ecc10d5fbf2782c61",
 		"src/core/service.ts": "da65a97cea5a4a9d07ca21ce522c38f3cda0de2afd1f66f81d1075a161c46a36",
 		"src/core/session-services.ts": "3228f2b1b108eb49039798fcdcf597dd14bd16a67eb7d5759f24dfc8b2b08348",
-		"src/core/settings.ts": "939ce5e4c887f5eaba9026d8e97f80f594aab1f79e7985400ffc0c93cf214f3b",
+		"src/core/settings.ts": "38df9f3669deede0ab3e20fa2ee6a8daaebb46fff6e774a4fc0ffaa8940e4b5a",
 		"src/core/specialist-contract.ts": "d977b1be5b2edb5273802726dd14e4fcff67418af80347d0ec8fb1b803d9c91c",
 		"src/core/specialist-delivery.ts": "8f439218adea1d0aa847cc8d3a66aba9e600378fe44ad80c49bb947de0d675ba",
 		"src/core/specialist-host.ts": "5c481e46e8c0bb8675d538494f48cfdb7893dd41fd0e0d24eef81fd9b43e7908",
@@ -165,11 +165,11 @@
 		"src/tidy/tidy-service.ts": "fa71e2b859620af7aa625fe1e7f709121219d7d00dab15158af02ad913a3193d"
 	},
 	"outputs": {
-		"dist/index.mjs": "c128d682ad06d93beaafd05a4e9399453fde3c69d1be1e0ab9d1d4bea3a449b1",
-		"dist/index.readonly.mjs": "791c6306e5c92f914dd38575a99b7501722e3874c151851808fab5b64cb692bd",
+		"dist/index.mjs": "b72a80e65af86357cf02069ffd5c240cca845b23c22701849ba61d1b768ba3b7",
+		"dist/index.readonly.mjs": "a194b75e7993f7511a04b91a6221de5bb301e1950a67f071554fabb639bd90ec",
 		"dist/lib.mjs": "b2dd46b1e59a58099770ed5f18c9129633de87f2007913f366a961955dc98444",
 		"lib/knowledge/runtime/worker.mjs": "c957e1472377a1d66f2bb5960b4a2b5a77f75d62d6bd2ed46ba3ced98497d06f",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "13aae7fbace72af3c24659e9b90626d82e562e4176574950efddbc08197706be"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "bff197555e0981c510c0912125bfa3de2a58977fd19c4544b022e61a16605326"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
