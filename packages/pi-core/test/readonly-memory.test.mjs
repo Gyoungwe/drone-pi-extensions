@@ -21,7 +21,7 @@ const note = (name) => ({ type: "feedback", name, body: `${name} body` });
 describe("read-only entry: memory_save limited by the session identity", () => {
 	it("registers memory_save and no other write tool", async () => {
 		const h = await readOnlyHost();
-		expect([...h.tools.keys()].sort()).toEqual(["ask_user", "memory_save", "workbench_status"]);
+		expect([...h.tools.keys()].sort()).toEqual(["ask_user", "memory_save", "set_status", "workbench_status"]);
 		const writers = [...h.tools.values()].filter((tool) => tool.annotations?.readOnlyHint !== true);
 		expect(writers.map((tool) => tool.name)).toEqual(["memory_save"]);
 	});

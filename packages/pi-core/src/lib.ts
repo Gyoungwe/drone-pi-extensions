@@ -3,21 +3,43 @@
  * the same files as `memory_save`, needs no Pi session and registers nothing; every change here is
  * made as the user, who may change every entry. Contract: README "Contract with Drone".
  */
-import type { MemoryClaim, MemoryType } from "./memory/entries.js";
-import type { MemoryLocation } from "./memory/locations.js";
+import type { MemoryClaim, MemorySource, MemoryType } from "./memory/entries.js";
+import type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 import type { MemoryRevision } from "./memory/revisions.js";
-import { type MemoryChange, type MemoryEntryView, openMemoryLayer, USER_AUTHOR } from "./memory/store.js";
+import {
+	type MemoryChange,
+	type MemoryEntryView,
+	type MemorySourceQuery,
+	openMemoryLayer,
+	USER_AUTHOR,
+} from "./memory/store.js";
 
 export type { MemoryAccess, MemoryIdentity } from "./memory/context.js";
 export { MEMORY_CHANGED_TOPIC, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./memory/context.js";
-export type { MemoryClaim, MemoryType } from "./memory/entries.js";
-export { MEMORY_TYPES } from "./memory/entries.js";
+export type { MemoryClaim, MemorySource, MemorySourceKind, MemoryType } from "./memory/entries.js";
+export { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export type { MemoryRevision } from "./memory/revisions.js";
-export type { MemoryChange, MemoryEntryView } from "./memory/store.js";
+export type { MemoryChange, MemoryEntryView, MemorySourceQuery } from "./memory/store.js";
 export { TASK_STATUS_MESSAGE } from "./task-runtime/task-types.js";
+export type {
+	AskAnswer,
+	AskAnswerInput,
+	AskHostResponse,
+	AskOption,
+	AskQuestion,
+	AskQuestionSummary,
+	AskQuestionType,
+	AskRecommendation,
+	AskRecommendationConfidence,
+	AskRequestKind,
+	AskRequestPayload,
+	AskToolDetails,
+} from "./tools/ask-user-contract.js";
+export { ASK_RESPONSE_BRAND, ASK_TOPIC } from "./tools/ask-user-contract.js";
+export type { StatusKind, StatusPhase, StatusToolDetails } from "./tools/status-contract.js";
 export type { TodoItem, TodoStatus, WorkbenchMemory, WorkbenchSnapshot } from "./workbench.js";
-export { WORKBENCH_ENTRY } from "./workbench.js";
+export { TODO_REMINDER_CUSTOM_TYPE, WORKBENCH_ENTRY } from "./workbench.js";
 
 export const MEMORY_LIBRARY_VERSION = 1 as const;
 
@@ -40,6 +62,7 @@ export interface UserMemoryInput {
 	description?: string;
 	body: string;
 	claim?: MemoryClaim;
+	sources?: readonly MemorySource[];
 	/** Edit this entry; without it a new entry is created and never replaces another one. */
 	file?: string;
 }
@@ -75,4 +98,12 @@ export function undoMemoryRevision(location: MemoryLocation, revisionId: number)
 /** Newest last; pass `file` for one entry's history. */
 export function memoryHistory(location: MemoryLocation, file?: string): MemoryHistory {
 	return { v: 1, layer: location.layer, revisions: openMemoryLayer(location).history(file) };
+}
+
+/** Reverse lookup: every memory entry in `location` linked to `query.ref` (and optional `query.kind`). */
+export function findMemoriesBySource(
+	location: MemoryLocation,
+	query: MemorySourceQuery,
+): { v: 1; layer: MemoryLayer; matches: MemoryEntryView[] } {
+	return { v: 1, layer: location.layer, matches: openMemoryLayer(location).findBySource(query) };
 }

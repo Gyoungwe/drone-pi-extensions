@@ -17,6 +17,7 @@ const sourceRoot = join(packageRoot, "src");
 const distRoot = join(packageRoot, "dist");
 const outputPath = join(distRoot, "index.mjs");
 const readonlyOutputPath = join(distRoot, "index.readonly.mjs");
+const extensionOutputPath = join(distRoot, "extension.mjs");
 const packageJsonPath = join(packageRoot, "package.json");
 const buildManifestPath = join(packageRoot, "build-manifest.json");
 const checkOnly = process.argv.includes("--check");
@@ -28,8 +29,11 @@ const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
 function validateMetadata() {
 	if (packageJson.name !== "@gyoungwe/pi-analysis") throw new Error("unexpected package name");
 	if (packageJson.main !== "./dist/index.mjs") throw new Error("main must point at the library bundle");
-	if (JSON.stringify(packageJson.pi?.extensions) !== JSON.stringify(["./dist/index.readonly.mjs"]))
-		throw new Error("pi.extensions must list only the read-only entry");
+	if (
+		JSON.stringify(packageJson.pi?.extensions) !==
+		JSON.stringify(["./dist/extension.mjs", "./dist/index.readonly.mjs"])
+	)
+		throw new Error("pi.extensions must list extension.mjs and index.readonly.mjs");
 	if (packageJson.peerDependencies?.["@earendil-works/pi-coding-agent"] !== ">=1.1.0 <2.0.0")
 		throw new Error("Pi coding-agent must remain a peer dependency >=1.1.0 <2.0.0");
 	if (Object.keys(packageJson.dependencies ?? {}).length > 0)
@@ -38,9 +42,12 @@ function validateMetadata() {
 
 function validateSource() {
 	for (const file of [
+		"analysis-run-helpers.ts",
+		"analysis-run.ts",
 		"assembly.ts",
 		"bulk-rnaseq.ts",
 		"evidence-plan.ts",
+		"extension.ts",
 		"index.readonly.ts",
 		"index.ts",
 		"registry.ts",
@@ -53,6 +60,7 @@ function validateDeclarations() {
 	for (const file of [
 		"index.d.ts",
 		"index.readonly.d.ts",
+		"extension.d.ts",
 		"assembly.d.ts",
 		"bulk-rnaseq.d.ts",
 		"registry.d.ts",
@@ -63,22 +71,31 @@ function validateDeclarations() {
 }
 
 function validateBundle(output, kind) {
-	const forbidden = [
+	const commonForbidden = [
 		/(?:from|import\s*\(|require\s*\()\s*["']electron["']/u,
 		/(?:from|import\s*\(|require\s*\()\s*["']@drone\//u,
 		/(?:from|import\s*\(|require\s*\()\s*["']\.\.\/\.\./u,
 		/(?:from|import\s*\(|require\s*\()\s*["']@gyoungwe\//u,
 		/(?:from|import\s*\(|require\s*\()\s*["']@earendil-works\//u,
+		/(?:from|import\s*\(|require\s*\()\s*["'](?:node:)?child_process["']/u,
 	];
+	const forbidden =
+		kind === "full-extension"
+			? commonForbidden
+			: [...commonForbidden, /(?:from|import\s*\(|require\s*\()\s*["'](?:node:)?fs(?:\/promises)?["']/u];
 	for (const pattern of forbidden) {
-		if (pattern.test(output)) throw new Error(`bundle contains forbidden import: ${pattern}`);
+		if (pattern.test(output)) throw new Error(`${kind} bundle contains forbidden import: ${pattern}`);
 	}
+	if (kind === "extension" && output.includes(JSON.stringify("analysis_run")))
+		throw new Error("read-only bundle must not register analysis_run");
 	const markers =
 		kind === "extension"
 			? ["analysis_list_adapters", "analysis_assess_readiness", "analysis_prepare_evidence"]
-			: ["createAnalysisAdapterRegistry", "bulk-rnaseq", "assembly"];
+			: kind === "full-extension"
+				? ["analysis_run"]
+				: ["createAnalysisAdapterRegistry", "bulk-rnaseq", "assembly"];
 	for (const marker of markers) {
-		if (!output.includes(kind === "extension" ? JSON.stringify(marker) : marker))
+		if (!output.includes(kind === "library" ? marker : JSON.stringify(marker)))
 			throw new Error(`${kind} bundle is missing ${marker}`);
 	}
 }
@@ -89,7 +106,7 @@ validateSource();
 if (!checkOnly) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
-	const [libraryBuild, extensionBuild] = await Promise.all([
+	const [libraryBuild, readonlyBuild, fullExtensionBuild] = await Promise.all([
 		build({
 			entryPoints: [join(sourceRoot, "index.ts")],
 			outfile: outputPath,
@@ -112,12 +129,23 @@ if (!checkOnly) {
 			sourcemap: false,
 			logLevel: "silent",
 		}),
+		build({
+			entryPoints: [join(sourceRoot, "extension.ts")],
+			outfile: extensionOutputPath,
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			packages: "bundle",
+			metafile: true,
+			sourcemap: false,
+			logLevel: "silent",
+		}),
 	]);
 	await execFileAsync("tsc", ["-p", join(packageRoot, "tsconfig.build.json")], {
 		cwd: workspaceRoot,
 		maxBuffer: 8 * 1024 * 1024,
 	});
-	for (const path of [outputPath, readonlyOutputPath]) {
+	for (const path of [outputPath, readonlyOutputPath, extensionOutputPath]) {
 		const output = await readFile(path, "utf8");
 		if (!output.startsWith("// @ts-nocheck")) await writeFile(path, `// @ts-nocheck\n${output}`, "utf8");
 	}
@@ -125,7 +153,8 @@ if (!checkOnly) {
 	for (const input of [
 		...new Set([
 			...Object.keys(libraryBuild.metafile?.inputs || {}),
-			...Object.keys(extensionBuild.metafile?.inputs || {}),
+			...Object.keys(readonlyBuild.metafile?.inputs || {}),
+			...Object.keys(fullExtensionBuild.metafile?.inputs || {}),
 		]),
 	].sort()) {
 		const normalized = input.replaceAll("\\", "/");
@@ -145,8 +174,10 @@ if (!checkOnly) {
 				outputs: {
 					"dist/index.mjs": sha256(await readFile(outputPath)),
 					"dist/index.readonly.mjs": sha256(await readFile(readonlyOutputPath)),
+					"dist/extension.mjs": sha256(await readFile(extensionOutputPath)),
 					"dist/index.d.ts": sha256(await readFile(join(distRoot, "index.d.ts"))),
 					"dist/index.readonly.d.ts": sha256(await readFile(join(distRoot, "index.readonly.d.ts"))),
+					"dist/extension.d.ts": sha256(await readFile(join(distRoot, "extension.d.ts"))),
 				},
 			},
 			null,
@@ -157,5 +188,6 @@ if (!checkOnly) {
 
 validateDeclarations();
 validateBundle(await readFile(readonlyOutputPath, "utf8"), "extension");
+validateBundle(await readFile(extensionOutputPath, "utf8"), "full-extension");
 validateBundle(await readFile(outputPath, "utf8"), "library");
 console.log(`pi-analysis package artifacts ${checkOnly ? "are present" : "built"}`);

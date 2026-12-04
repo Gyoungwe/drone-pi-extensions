@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Switched all tools to `exposure: "deferred"` with capability-domain namespaces (T768e / T774): local research, connector, web and literature tools use `domain.literature-web`; Zotero tools (`research_zotero_*`) use `domain.knowledge-base`. Plain Pi users enable `+tool_search` or pair with `drone-harness`.
+- Removed transitional `alwaysWith` frontmatter from `skills/research-workflow/SKILL.md`.
+
 ## 1.0.0 (unreleased)
 
 - `research-workflow` is rewritten as a pinned skill (T768g): default research method, domain

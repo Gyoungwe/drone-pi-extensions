@@ -133,6 +133,10 @@ try {
 	const { installed, files } = await packAndInstall();
 	const { packageJson, tools } = await loadPiPackage(installed, join(root, "load"));
 	assert.deepEqual(packageJson.pi.extensions, ["./dist/index.mjs", "./dist/index.readonly.mjs"]);
+	for (const { definition } of tools) {
+		assert.equal(definition.exposure, "deferred", definition.name);
+		assert.equal(definition.namespace?.name, "domain.knowledge-base", definition.name);
+	}
 	const full = join(installed, "dist/index.mjs");
 	const readOnly = join(installed, "dist/index.readonly.mjs");
 

@@ -23,23 +23,19 @@ directory. It needs no Drone host.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.readonly.mjs` | The only `pi.extensions` entry. Registers the three read-only tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/extension.mjs` | Full `pi.extensions` entry. Registers `analysis_run` (readiness-gated execution delegated to `@gyoungwe/pi-discovery`'s `discovery_execute_kernel`, required-output validation, and evidence capture via `@gyoungwe/pi-evidence`). Never runs analysis scripts through direct `child_process`. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry (zero filesystem write or process imports). Registers the three read-only tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/index.mjs` (package `"."` export, types `dist/index.d.ts`) | Library: `createAnalysisAdapterRegistry`, the adapters, `AnalysisAdapterRegistry`, the analysis contract types, `createAnalysisContext`, `analysisAdapterSnapshotSha256`, the bulk scientific-plan and numerical-comparator API. Registers no tools. Replaces 0.x `./host`. |
-
-There is no full (write) entry because the package has no write tools
-([conventions §5](../../docs/PI-EXTENSION-CONVENTIONS.md)).
 
 ## Tools
 
-All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
-`namespace: { name: "pi-analysis" }` and `exposure: "direct"`: they are the three steps of every
-analysis planning turn (list → assess → prepare), so hiding them behind search would cost a
-round trip each time.
+All tools set `namespace: { name: "domain.single-cell-omics" }` and `exposure: "deferred"`. The three read-only tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`; `analysis_run` sets `annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }`. In plain Pi enable `tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with `drone-harness` to activate the domain automatically.
 
 ## Contract for Drone and other consumers
 
 - **Tool results (`details`, `v: 1`).** Every result's `details` is an object whose first key is
   `v: 1`; the text content is the same object as JSON.
+  - `analysis_run`: `{ v, status: "completed" | "blocked" | "failed", adapter, method, workflow?, runDir?, outputs?, validation?, methodology?, execution?, evidence?, reason?, assessment? }`. First adapter supported: `bulk-rnaseq@1.1.0` (`drone/deseq2-counts@1.0.0`).
   - `analysis_list_adapters`: `{ v, adapters: [{ identity, contract, adapterSnapshotSha256 }] }`.
   - `analysis_assess_readiness`: `{ v, status: "ready" | "blocked", adapter, method,
     requiredOutputs, assessment, adapterSnapshotSha256, execution: "host-required" }`.
@@ -47,8 +43,9 @@ round trip each time.
     "drone-analysis-evidence-plan"`, `version: 1`); `evidence_validate_analysis_plan` of
     `@gyoungwe/pi-evidence` accepts it as is.
   - Invalid input throws, so Pi returns the tool result with `isError: true`.
-- **Events.** None: the package emits and subscribes to no `pi.events` topic, writes no
-  `appendEntry` records and sends no messages. 0.x had no managed runtime, so nothing moved.
+- **Events.** The full entry (`dist/extension.mjs`) emits `pi-evidence:capture/v1` as a fallback if
+  `evidence_capture` is not callable through `ctx.executeTool`. The read-only entry emits and
+  subscribes to no `pi.events` topic.
 - **Library.** The `"."` export is the API the Drone host uses to build plans, validate
   artifacts and compare numerical results. `adapterSnapshotSha256` values are unchanged from 0.x.
 

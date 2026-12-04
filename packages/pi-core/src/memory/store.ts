@@ -4,7 +4,10 @@ import {
 	type MemoryClaim,
 	type MemoryEntry,
 	type MemoryFile,
+	type MemorySource,
+	type MemorySourceKind,
 	memorySlug,
+	normalizeMemorySources,
 	parseMemory,
 	readMemoryText,
 	serializeMemory,
@@ -32,8 +35,14 @@ export interface MemoryEntryView {
 	body: string;
 	author: string | null;
 	claim: MemoryClaim | null;
+	sources: MemorySource[];
 	externallyModified: boolean;
 	hash: string;
+}
+
+export interface MemorySourceQuery {
+	kind?: MemorySourceKind;
+	ref: string;
 }
 
 /** The receipt of a change; also the payload of `pi-core:memory.changed` (without the body). */
@@ -55,6 +64,7 @@ export interface SaveInput {
 	description?: string;
 	body: string;
 	claim?: MemoryClaim;
+	sources?: readonly MemorySource[];
 	/** Update this exact file (the library's "edit"); without it the entry gets its own name. */
 	file?: string;
 }
@@ -68,6 +78,41 @@ function notYours(file: string, author: string | null, edited: boolean): Error {
 	);
 }
 
+function buildEntryView(dir: string, entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView {
+	return {
+		file: entry.file,
+		name: entry.name,
+		description: entry.description,
+		type: entry.type,
+		body: entry.body,
+		author: entry.author ?? null,
+		claim: entry.claim ?? null,
+		sources: entry.sources ?? [],
+		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
+		hash: contentHash(entry.text),
+	};
+}
+
+function buildMemoryChange(
+	layer: MemoryLocation["layer"],
+	revision: MemoryRevision,
+	actor: MemoryActor,
+	extra: { renamed?: boolean } = {},
+): MemoryChange {
+	const after = revision.after ?? revision.before;
+	return {
+		v: 1,
+		action: revision.action,
+		layer,
+		file: revision.file,
+		actor,
+		claim: (after && parseMemory(after)?.claim) || null,
+		revisionId: revision.id,
+		hash: revision.afterHash,
+		...extra,
+	};
+}
+
 /**
  * Operations on one layer directory; the 0.x directory is copied in before the first use.
  * `migrate: false` skips that copy: the read-only entry without an identity writes nothing.
@@ -76,35 +121,9 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 	const { dir, legacy } = memoryDirs(location);
 	if (migrate) migrateLegacyMemory(legacy, dir);
 	const { layer } = location;
-	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView => ({
-		file: entry.file,
-		name: entry.name,
-		description: entry.description,
-		type: entry.type,
-		body: entry.body,
-		author: entry.author ?? null,
-		claim: entry.claim ?? null,
-		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
-		hash: contentHash(entry.text),
-	});
-	const change = (
-		revision: MemoryRevision,
-		actor: MemoryActor,
-		extra: { renamed?: boolean } = {},
-	): MemoryChange => {
-		const after = revision.after ?? revision.before;
-		return {
-			v: 1,
-			action: revision.action,
-			layer,
-			file: revision.file,
-			actor,
-			claim: (after && parseMemory(after)?.claim) || null,
-			revisionId: revision.id,
-			hash: revision.afterHash,
-			...extra,
-		};
-	};
+	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView =>
+		buildEntryView(dir, entry, rows);
+	const change: Change = (revision, actor, extra) => buildMemoryChange(layer, revision, actor, extra);
 	const guard = (actor: MemoryActor, existing: MemoryFile) => {
 		const edited = externallyModified(dir, existing.file, existing.text);
 		if (!canModify(actor, existing.author ?? null, edited))
@@ -120,6 +139,16 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 		read: (file: string): MemoryEntryView | null => {
 			const entry = listMemoryDir(dir).find((item) => item.file === file);
 			return entry ? view(entry) : null;
+		},
+		findBySource: (query: MemorySourceQuery): MemoryEntryView[] => {
+			const ref = query.ref.trim();
+			if (!ref) return [];
+			const rows = readRevisions(dir);
+			return listMemoryDir(dir)
+				.filter((entry) =>
+					entry.sources?.some((source) => source.ref === ref && (!query.kind || source.kind === query.kind)),
+				)
+				.map((entry) => view(entry, rows));
 		},
 		save: (actor: MemoryActor, input: SaveInput): MemoryChange => save(dir, actor, input, guard, change),
 		forget: (actor: MemoryActor, file: string): MemoryChange | null => {
@@ -155,6 +184,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		});
 	const before = readMemoryText(dir, file) ?? null;
 	const author = existing ? existing.author : actor === null ? undefined : actor;
+	const sources = normalizeMemorySources(input.sources);
 	const entry: MemoryEntry = {
 		type: input.type,
 		name: input.name,
@@ -162,6 +192,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		body: input.body,
 		...(author ? { author } : {}),
 		claim: input.claim ?? "judgment",
+		...(sources.length ? { sources } : {}),
 	};
 	const after = serializeMemory(entry);
 	restoreMemoryText(dir, file, after);

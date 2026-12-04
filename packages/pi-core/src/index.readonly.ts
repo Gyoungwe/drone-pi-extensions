@@ -5,6 +5,7 @@ import { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
 import { makeAskUserTool } from "./tools/ask-user.js";
 import { toolMeta, versioned } from "./tools/shared.js";
+import { makeStatusTool } from "./tools/status.js";
 import { readWorkbench } from "./workbench.js";
 
 const workbenchStatus: ToolDefinition = {
@@ -25,7 +26,8 @@ const workbenchStatus: ToolDefinition = {
  * identity it only reads.
  */
 export default function piCoreReadOnly(pi: ExtensionAPI) {
-	pi.registerTool(makeAskUserTool());
+	pi.registerTool(makeAskUserTool(pi.events));
+	pi.registerTool(makeStatusTool());
 	pi.registerTool(workbenchStatus);
 	pi.on("session_start", () => {
 		// Pi reports a load error when two entries register one tool name, so this copy registers

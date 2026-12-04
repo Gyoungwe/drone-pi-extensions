@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-analysis",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Portable scientific analysis adapters and readiness gates as a read-only Pi extension",
 	"keywords": [
 		"pi-package",
@@ -27,6 +27,7 @@
 	],
 	"pi": {
 		"extensions": [
+			"./dist/extension.mjs",
 			"./dist/index.readonly.mjs"
 		]
 	},

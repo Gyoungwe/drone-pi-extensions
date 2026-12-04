@@ -7,6 +7,7 @@ import { readCoreSettings } from "./settings.js";
 import { useLanguageSettings } from "./task-runtime/host-language.js";
 import { createTaskApplication } from "./task-runtime/owner.js";
 import { makeTodoTool } from "./tools/todo.js";
+import { registerTodoReminder } from "./tools/todo-reminder.js";
 
 /** Copy 0.x memory (`.pi/memory`, `<agentDir>/memory/global`) once; the old directories stay. */
 function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
@@ -31,6 +32,7 @@ export default function piCore(pi: ExtensionAPI) {
 	}).attach(pi);
 	registerCoreCommands(pi);
 	pi.registerTool(makeTodoTool(pi));
+	registerTodoReminder(pi);
 	pi.registerTool(makeMemorySaveTool(pi));
 	pi.on("session_start", (_event, ctx) => {
 		migrateMemory(pi, ctx);

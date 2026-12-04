@@ -1,8 +1,9 @@
 # @gyoungwe/pi-core
 
-**1.0.2 is an unpublished patch candidate** (latest release 1.0.1): the read-only entry provides `memory_save`, limited by the session identity. 1.0.0 turned the package
-into a pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
-dependency. See [CHANGELOG](CHANGELOG.md).
+**1.1.0** adds the structured `pi-core:ask/v1` host-claim contract and TUI questionnaire fallback for
+`ask_user`, restores `set_status` and `todo` compaction reminders (`todo-reminder`), and adds
+bidirectional memory provenance (`sources`, `by_source`, `findMemoriesBySource`). See
+[CHANGELOG](CHANGELOG.md).
 
 Task authorization and progress for long jobs, structured questions to the user, the session
 task list, and long-term memory in two layers (project and global). Works in plain Pi; Drone
@@ -38,8 +39,8 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full entry: the task runtime (`task_*`), `todo`, `memory_save`, the commands, memory migration. |
-| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `workbench_status`, the memory index in the system prompt, and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.mjs` | Full entry: the task runtime (`task_*`), `todo`, `todo-reminder` compaction hook, `memory_save`, the commands, memory migration. |
+| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the memory index in the system prompt, and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
 | `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
 
@@ -51,11 +52,12 @@ All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi kee
 |---|---|---|---|
 | `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full | not read-only, `direct` | One authorization per job, tracked user actions, status, recovery. `task_status` writes nothing but reads the full entry's in-memory journal, so it stays there. |
 | `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
-| `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`forget`/`undo`); `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` works. When both entries load, the full entry's copy is used. |
-| `ask_user` | read-only | read-only, `model-only` | Single/multi/text questions through `ctx.ui`; no UI means `cancelled`. |
+| `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`by_source`/`forget`/`undo`) with optional structured `sources`; `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` and `by_source` work. When both entries load, the full entry's copy is used. |
+| `ask_user` | read-only | read-only, `model-only` | Structured single/multi/preview/text questions with recommendations: host synchronous claim on `pi-core:ask/v1`, TUI `ctx.ui.custom` questionnaire fallback, or `ctx.ui` select/input; no UI means `cancelled`. |
+| `set_status` | read-only | read-only, `direct` | Live user-visible status updates (`plan`/`update`/`summary` and 11 phases); calls `ctx.ui.setStatus("pi-core", status)` when UI is available. |
 | `workbench_status` | read-only | read-only, `direct` | The session task list and notes. |
 
-Removed: `set_status` and `deliver_files` (Drone's harness provides them), `workbench_plan`,
+Removed: `deliver_files` (Drone's harness provides it), `workbench_plan`,
 `workbench_todo`, `workbench_memory_save`.
 
 Commands: `/pi-core-doctor` (JSON report of host version, tools, commands) and
@@ -66,8 +68,10 @@ Commands: `/pi-core-doctor` (JSON report of host version, tools, commands) and
 
 Each entry is a Markdown file with frontmatter `name`, `description`, `type`
 (`user`/`feedback`/`project`/`reference`; `memory_save` writes `user`/`feedback`), optional
-`author` and `claim` (`fact`/`judgment`; new entries default to `judgment`, entries without a claim
-are unverified judgments). `MEMORY.md` is the generated index; `.history.jsonl` keeps the last 200
+`author`, `claim` (`fact`/`judgment`; new entries default to `judgment`, entries without a claim
+are unverified judgments), and optional `sources` (single-line JSON array of up to 16 `{kind, ref, label?}`
+links with `kind` in `doi|zotero|wiki|handoff|artifact|url|note`; omitted when empty so older entries
+stay byte-identical). `MEMORY.md` is the generated index; `.history.jsonl` keeps the last 200
 revisions (full before/after text) for undo.
 
 Authors never come from tool parameters. The author is the session identity from
@@ -84,6 +88,7 @@ else project.
 
 | Topic | Direction | Payload | Nobody answers |
 |---|---|---|---|
+| `pi-core:ask/v1` | request, pi-core → host | `{v:1, sessionId, toolCallId, title?, kind?, questions, signal?, claim(), reply(response)}`; first synchronous `claim()` wins and resolves asynchronously via `reply({kind:"answer", mode?, answers})` or `reply({kind:"cancel"})` (optional brand `Symbol.for("@gyoungwe/pi-core/ask-response@1")`). | Immediately falls back to TUI `ctx.ui.custom` or sequential `ctx.ui.select`/`input`. |
 | `pi-core:memory.context` | request, pi-core → harness | `{v:1, sessionId, cwd, reply}`; answer `{[Symbol.for("@gyoungwe/pi-core/memory-context@1")]: true, v:1, author:"bot:<id>", defaultLayer?, access?:{project?,global?: "off"\|"read"\|"readwrite"}}` (may be a Promise). More than one answer, a missing brand, or an author other than `bot:<id>` means no identity. | No identity. |
 | `pi-core:memory.changed` | pi-core → subscribers | `{v:1, action:"save"\|"forget"\|"undo", layer, file, actor, claim, revisionId, hash, renamed?, sessionId, projectPath?}` — never the entry text. | — |
 | `pi-core:task.authorized` | pi-core → subscribers | `{v:1, sessionId, cwd, authorization}` on every change of the write authorization; `authorization` is `{taskId, writeRoots, contractHash, approvedAt, maxCalls, maxAutoResumes, acceptances}` or `null` when it ends. | — |
@@ -125,14 +130,16 @@ pi-knowledge 0.x over `drone:runtime/v1`, `drone:task-runtime/v1`, `drone:accept
 - `pi.appendEntry("pi-core.workbench", {v:1, todos, memory, updatedAt})`: the session Workbench.
 - `pi.sendMessage({customType: "pi-core.task-status", display: true, content, details:{v:1, operational, reportId, command, taskView, taskStorage}})`:
   the task card. Drone renders it from `taskView` (tasks, milestones, actions, revision). Sent only once a task exists.
+- `customType: "todo-reminder"` (hidden context message injected once after `session_compact` when `todo` has items, `details:{v:1, todos}`).
 - `customType: "pi-core.task-context"` (hidden context) and `"pi-core.task-continue"` (hidden automatic continuation, `details:{v:1, taskId, nonce}`).
 - Task checkpoints keep their 0.x entry types (`drone-task-session-v1`, …) so existing sessions restore.
 
 ### Tool results (`details`)
 
 `todo`: `{v:1, todos}`. `memory_save`: `{v:1, target, action, layer, file, actor, claim, revisionId, hash, renamed?}`,
-read `{v:1, action:"read", target, layer, file, entry}`, workbench `{v:1, action:"save", target:"workbench", memory}`.
-`ask_user`: `{v:1, cancelled, reason?, answers:{[id]:{values, labels}}}`. `workbench_status`: the Workbench record.
+read `{v:1, action:"read", target, layer, file, entry}`, by_source `{v:1, action:"by_source", target, layer, sourceRef, sourceKind?, matches}`, workbench `{v:1, action:"save", target:"workbench", memory}`.
+`ask_user`: `{v:1, title?, cancelled, reason?, mode?, questions?, answers:{[id]:{values, labels, indices, customText?, note?, optionNotes?, recommendation?}}}`.
+`set_status`: `{v:1, status, phase, uiOnly:true, kind?, detail?, next?}`. `workbench_status`: the Workbench record.
 `task_*`: `{v:1, operational:true}` with the report as JSON text.
 
 ### Library (`import … from "@gyoungwe/pi-core"`)
@@ -144,12 +151,13 @@ required for `project`), runs synchronously in the host's process and acts as th
 |---|---|
 | `listMemories(location)` | `{v:1, layer, dir, entries: MemoryEntryView[]}` |
 | `readMemory(location, file)` | `{v:1, layer, entry: MemoryEntryView \| null}` |
-| `saveMemoryAsUser(location, {type, name, body, description?, claim?, file?})` | `MemoryChange`; with `file` it edits that entry (keeps its author), without it creates a new one |
+| `saveMemoryAsUser(location, {type, name, body, description?, claim?, sources?, file?})` | `MemoryChange`; with `file` it edits that entry (keeps its author), without it creates a new one |
 | `forgetMemoryAsUser(location, file)` | `MemoryChange \| null` |
 | `undoMemoryRevision(location, revisionId)` | `MemoryChange` |
 | `memoryHistory(location, file?)` | `{v:1, layer, revisions: MemoryRevision[]}` (newest last) |
+| `findMemoriesBySource(location, {ref, kind?})` | `{v:1, layer, matches: MemoryEntryView[]}` |
 
-`MemoryEntryView` is `{file, name, description, type, body, author, claim, externallyModified, hash}`;
+`MemoryEntryView` is `{file, name, description, type, body, author, claim, sources, externallyModified, hash}`;
 `MemoryChange` is the `pi-core:memory.changed` payload without `sessionId`/`projectPath`. Entries the
 library writes are read by `memory_save` and the other way round.
 

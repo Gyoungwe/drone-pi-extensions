@@ -25,21 +25,17 @@ directory. It needs no Drone host.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.readonly.mjs` | The only `pi.extensions` entry. Registers the four read-only tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/extension.mjs` | Full (write-capable) `pi.extensions` entry. Registers `evidence_capture` and subscribes to `pi-evidence:capture/v1` to hash verified workspace outputs and atomically write `evidence-manifest.json` and `evidence-capsule.json`. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry (zero filesystem write or process imports). Registers the four read-only validation tools below. A Drone bot child session selects it with the package resource filter `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/index.mjs` (package `"."` export) | Library: every validator, `createEvidenceCapsule`, `verifyAttestation`, `evidenceFailureCandidate`, … Registers no tools. |
-
-There is no full (write) entry because the package has no write tools
-([conventions §5](../../docs/PI-EXTENSION-CONVENTIONS.md)).
 
 ## Tools
 
-All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`,
-`namespace: { name: "pi-evidence" }` and `exposure: "direct"`. None is `deferred`: plain Pi keeps
-`tool_search` off by default, so a deferred tool would answer "not found" until the user enables
-`"defaultTools": ["+tool_search"]`.
+All tools set `namespace: { name: "domain.writing-review" }` and `exposure: "deferred"`. The four validation tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }`; `evidence_capture` sets `annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }`. In plain Pi enable `tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with `drone-harness` to activate the domain automatically.
 
 | Tool | Used for |
 |---|---|
+| `evidence_capture` | Hashing verified analysis outputs inside the trusted workspace/runDir, self-validating manifest & capsule, and atomically writing `evidence-manifest.json` and `evidence-capsule.json`. |
 | `evidence_validate_manifest` | Every artifact delivery and replay. |
 | `evidence_verify_replay` | The replay comparison a session runs after re-execution. |
 | `evidence_validate_analysis_plan` | Checking an `analysis_prepare_evidence` handoff before recording outputs. |
@@ -49,15 +45,17 @@ All tools set `annotations: { readOnlyHint: true, destructiveHint: false, openWo
 
 - **Tool results (`details`, `v: 1`).** Every result's `details` is an object whose first key
   is `v: 1`; the text content is the same object as JSON.
+  - `evidence_capture`: `{ v, manifestPath, capsulePath, checkpointId, manifest, capsuleSummary }`.
   - `evidence_validate_analysis_plan`: `{ v, valid: true, plan }`.
   - `evidence_validate_manifest`: `{ v, valid, errors, entries, totalBytes, verifications }`.
     (0.x returned the verification array with extra properties; `verifications` now holds it.)
   - `evidence_validate_capsule`: `{ v, valid: true, checkpointId, analysisId }`.
   - `evidence_verify_replay`: `{ v, status, detail, outputChecks, environmentMatched }`.
   - Invalid input throws, so Pi returns the tool result with `isError: true`.
-- **Events.** None: the package emits and subscribes to no `pi.events` topic, writes no
-  `appendEntry` records and sends no messages. (0.x's managed Desktop runtime had no host
-  operations, fact delivery or projection either, so nothing moved to events.)
+- **Events.** The full entry (`dist/extension.mjs`) listens on `pi-evidence:capture/v1` (synchronous
+  `claim()` + asynchronous `reply(promise)`) so sibling extensions such as `@gyoungwe/pi-analysis`
+  can request evidence capture even without direct `ctx.executeTool`. The read-only entry emits and
+  subscribes to no `pi.events` topic.
 - **Library.** The `"."` export's validators and the formats below (`drone-evidence-capsule`,
   `drone-evidence-attestation`, `drone-analysis-evidence-plan` version 1) are the public API.
 

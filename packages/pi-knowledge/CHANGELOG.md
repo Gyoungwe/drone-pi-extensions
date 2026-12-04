@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Switched all tools (including `knowledge_cloud_sync`) to `namespace: { name: "domain.knowledge-base" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
+- Removed transitional `alwaysWith` frontmatter from `skills/research-vault/SKILL.md`.
+
 ## 1.0.0 (unreleased)
 
 - `research-vault` is cut from 24.6 KB to a pinned core under 2 KB (T768g); setup, evidence,

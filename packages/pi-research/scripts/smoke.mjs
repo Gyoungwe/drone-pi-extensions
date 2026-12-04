@@ -109,10 +109,15 @@ const writeTools = [
 assert.deepEqual([...tools.keys()].sort(), [...readOnlyTools, ...writeTools].sort());
 for (const name of readOnlyTools) assert.equal(tools.get(name).annotations.readOnlyHint, true, name);
 for (const name of writeTools) assert.equal(tools.get(name).annotations.readOnlyHint, false, name);
-// The web and literature tools are found through tool_search under the literature-and-web domain (T768 §4.6).
-for (const name of ["web_search", "fetch_content", "literature_search"]) {
-	assert.equal(tools.get(name).exposure, "deferred", name);
-	assert.equal(tools.get(name).namespace.name, "domain.literature-web", name);
+// Every tool is deferred under its capability domain (T768 §4.6): Zotero under knowledge-base, rest under literature-web.
+const zoteroTools = new Set(["research_zotero_status", "research_zotero_save", "research_zotero_update"]);
+for (const [name, definition] of tools) {
+	assert.equal(definition.exposure, "deferred", name);
+	assert.equal(
+		definition.namespace.name,
+		zoteroTools.has(name) ? "domain.knowledge-base" : "domain.literature-web",
+		name,
+	);
 }
 const connectorIds = [
 	"arxiv",

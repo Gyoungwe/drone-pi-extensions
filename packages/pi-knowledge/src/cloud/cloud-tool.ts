@@ -1,3 +1,4 @@
+import { NAMESPACE } from "../extension/tool-meta.js";
 import { type CloudDependencies, type CloudRequest, runCloudAction } from "./cloud-service.js";
 
 const previewSchema = {
@@ -29,7 +30,8 @@ export const CLOUD_TOOL = {
 		additionalProperties: false,
 	},
 	annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-	exposure: "direct",
+	namespace: NAMESPACE,
+	exposure: "deferred",
 } as const;
 
 /**

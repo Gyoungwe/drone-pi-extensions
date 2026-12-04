@@ -38,6 +38,7 @@ try {
 	await readFile(join(packageDir, "dist/index.d.ts"), "utf8");
 	const names = tools.map((tool) => tool.definition.name);
 	assert.deepEqual(names, [
+		"analysis_run",
 		"analysis_list_adapters",
 		"analysis_assess_readiness",
 		"analysis_prepare_evidence",
@@ -50,7 +51,8 @@ try {
 			.map((adapter) => adapter.identity.id),
 		["assembly", "bulk-rnaseq"],
 	);
-	const listed = await tools[0].definition.execute("smoke", {});
+	const listTool = tools.find((tool) => tool.definition.name === "analysis_list_adapters");
+	const listed = await listTool.definition.execute("smoke", {});
 	assert.equal(listed.details.v, 1);
 	console.log(
 		JSON.stringify({

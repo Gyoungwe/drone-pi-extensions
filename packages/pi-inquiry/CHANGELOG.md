@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Switched all tools to `namespace: { name: "domain.research-planning" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
+
 ## 1.0.0 (unreleased)
 
 - Host events (`pi-inquiry:host.*`) are buffered as deep-frozen copies, so neither the publisher nor a later listener can change what the next approved write projects (T750).

@@ -36,6 +36,8 @@
 		"//#packages:checked": {
 			"dependsOn": [
 				"@gyoungwe/pi-core#check",
+				"@gyoungwe/pi-bots#check",
+				"@gyoungwe/pi-lab-tools#check",
 				"@gyoungwe/pi-knowledge#check",
 				"@gyoungwe/pi-research#check",
 				"@gyoungwe/pi-inquiry#check",

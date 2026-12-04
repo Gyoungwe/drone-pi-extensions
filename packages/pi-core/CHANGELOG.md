@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 (unpublished)
+
+- `ask_user` adds the `pi-core:ask/v1` structured host-claim contract (synchronous `claim()` + async `reply()`, `ASK_TOPIC`, `ASK_RESPONSE_BRAND`, `preview` questions, structured `recommendation`, `allowCustomText`, `elaborate` mode), a terminal TUI multi-question fallback via `ctx.ui.custom`, and preserves sequential `ctx.ui.select`/`input` and `no-ui` fallbacks (T763 / T776).
+- Added read-only `set_status` tool in `dist/index.readonly.mjs` (`StatusToolDetails` exported from `src/lib.ts`; updates `ctx.ui.setStatus("pi-core", status)` when UI is available) (T763 / T776).
+- Added `todo-reminder` compaction hook in `dist/index.mjs` (`TODO_REMINDER_CUSTOM_TYPE = "todo-reminder"` exported from `src/lib.ts`): restores active `todo` items once into model context after `session_compact` and warms state on `session_start`/`session_tree` (T763 / T776).
+- Added bidirectional memory provenance (B4): optional `sources` (`doi`, `zotero`, `wiki`, `handoff`, `artifact`, `url`, `note`) in frontmatter (byte-identical when absent), `memory_save` `action: "by_source"` (allowed read-only without identity), and `findMemoriesBySource` in `src/lib.ts` (T776).
+
 ## 1.0.2 (unpublished)
 
 - The read-only entry registers `memory_save` (the same tool as the full entry), limited by the `pi-core:memory.context` identity: `access` decides each layer, `defaultLayer` applies, and with no identity it only reads (T758).

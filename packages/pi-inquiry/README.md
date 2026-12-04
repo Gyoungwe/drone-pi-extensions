@@ -40,7 +40,9 @@ on disk is the shared state).
 
 ## Tools
 
-All tools are `exposure: "direct"` (plain Pi keeps `tool_search` off) in namespace `pi-inquiry`.
+All tools are `exposure: "deferred"` in namespace `domain.research-planning`. In plain Pi enable
+`tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with
+`drone-harness` to activate the domain automatically.
 
 | Tool | Annotations | Purpose |
 |---|---|---|

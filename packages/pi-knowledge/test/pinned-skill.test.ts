@@ -73,6 +73,7 @@ describe("research-vault pinned skill", () => {
 			await readFile(join(vaultDir, "SKILL.md"), "utf8"),
 		);
 		expect(frontmatter.metadata).toEqual({ pin: true, domain: "knowledge-base" });
+		expect("alwaysWith" in frontmatter).toBe(false);
 		expect(Buffer.byteLength(body)).toBeLessThanOrEqual(2048);
 	});
 

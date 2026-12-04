@@ -9,11 +9,13 @@ on:
         type: choice
         options:
           - pi-analysis
+          - pi-bots
           - pi-core
           - pi-discovery
           - pi-evidence
           - pi-inquiry
           - pi-knowledge
+          - pi-lab-tools
           - pi-research
           - research-suite
       expected_version:

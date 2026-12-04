@@ -5,8 +5,9 @@ import type { ReadInput, WriteInput } from "./runtime-schema.js";
 
 /** Model-facing Inquiry tools. Host pipeline inputs (events, rerun completion) never appear here. */
 export const namespace = {
-	name: "pi-inquiry",
-	description: "Workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns",
+	name: "domain.research-planning",
+	description:
+		"Research planning and workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns",
 };
 type Run = (
 	context: ExtensionToolContext,
@@ -49,7 +50,7 @@ export function readTool(runtime: InquiryRuntime, run: Run): ToolDefinition {
 		},
 		annotations: { readOnlyHint: true, openWorldHint: false },
 		namespace,
-		exposure: "direct",
+		exposure: "deferred",
 		async execute(
 			_id,
 			params: { action: string; id?: string; taskId?: string; runId?: string },
@@ -200,7 +201,7 @@ export function writeTools(runtime: InquiryRuntime, run: Run): ToolDefinition[] 
 		...spec,
 		label: `Inquiry · ${spec.name.slice("inquiry_".length).replaceAll("_", " ")}`,
 		namespace,
-		exposure: "direct",
+		exposure: "deferred",
 		async execute(_id, params: Record<string, unknown>, signal, _update, context) {
 			const request = input(params);
 			return result(await run(context, signal, (callSignal) => runtime.write(request, callSignal)));

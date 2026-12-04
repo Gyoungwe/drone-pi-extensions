@@ -19,9 +19,9 @@ import type { createWorkspaceAccess } from "./runtime-workspace.js";
 import { listRecords, readOverview } from "./runtime-workspace.js";
 
 export const namespace = {
-	name: "pi-discovery",
+	name: "domain.data-compute",
 	description:
-		"Discovery journals, exploration plans and creator-owned logical kernels for sandboxed Python/R runs",
+		"Data and compute pipelines: discovery journals, exploration plans and creator-owned logical kernels for sandboxed Python/R runs",
 };
 type Run = NativeHost["run"];
 const result = (value: unknown) => {
@@ -39,7 +39,7 @@ function define(spec: Spec, run: Run, before?: (context: ExtensionToolContext) =
 	return {
 		...definition,
 		namespace,
-		exposure: "direct",
+		exposure: "deferred",
 		async execute(_id, params: Record<string, unknown>, signal, _update, context) {
 			before?.(context);
 			return result(await run(context, signal, (caller) => invoke(params, caller.signal)));

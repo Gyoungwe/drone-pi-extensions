@@ -19,6 +19,7 @@ const READ_ONLY = [
 	"literature_search",
 ];
 const WEB = new Set(["web_search", "fetch_content", "literature_search"]);
+const ZOTERO = new Set(["research_zotero_status", "research_zotero_save", "research_zotero_update"]);
 const FULL = [
 	"research_deposit_research_note",
 	"research_loop",
@@ -42,8 +43,10 @@ it("splits every tool into exactly one entry, the read-only one carrying only re
 	expect([...pi.owners].filter(([, owner]) => owner === "full").map(([name]) => name)).toEqual(FULL);
 	for (const [name, tool] of pi.tools) {
 		expect(tool.annotations?.readOnlyHint, name).toBe(pi.owners.get(name) === "readonly");
-		expect(tool.exposure, name).toBe(WEB.has(name) ? "deferred" : "direct");
-		expect(tool.namespace?.name, name).toBe(WEB.has(name) ? "domain.literature-web" : "pi-research");
+		expect(tool.exposure, name).toBe("deferred");
+		expect(tool.namespace?.name, name).toBe(
+			ZOTERO.has(name) ? "domain.knowledge-base" : "domain.literature-web",
+		);
 		expect(tool, name).not.toHaveProperty("drone");
 	}
 	expect(pi.tools.get("research_zotero_update")?.annotations).toMatchObject({ destructiveHint: true });

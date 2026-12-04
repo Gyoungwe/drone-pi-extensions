@@ -17,6 +17,8 @@ const execFileAsync = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 const packageNames = [
 	"pi-core",
+	"pi-bots",
+	"pi-lab-tools",
 	"pi-discovery",
 	"pi-knowledge",
 	"pi-research",
@@ -121,14 +123,39 @@ try {
 		"todo",
 		"memory_save",
 		"ask_user",
+		"set_status",
 		"workbench_status",
 	]);
+	const piBots = await discoverInstalled("pi-bots", [
+		"subagent",
+		"handoff_candidates",
+		"item_open",
+		"item_update",
+		"item_note",
+		"item_close",
+		"bot_wait",
+		"bot_propose",
+		"bot_roster",
+		"item_list",
+		"item_show",
+	]);
+	const piLabTools = await discoverInstalled("pi-lab-tools", [
+		"ssh",
+		"bio_environment",
+		"bio_env_registry",
+		"ssh_hosts",
+		"bio_db",
+		"show_image",
+		"compute_route",
+	]);
 	const piAnalysis = await discoverInstalled("pi-analysis", [
+		"analysis_run",
 		"analysis_list_adapters",
 		"analysis_assess_readiness",
 		"analysis_prepare_evidence",
 	]);
 	const piEvidence = await discoverInstalled("pi-evidence", [
+		"evidence_capture",
 		"evidence_validate_analysis_plan",
 		"evidence_validate_manifest",
 		"evidence_validate_capsule",
@@ -228,6 +255,8 @@ try {
 				installed: true,
 				publicRegistryInstall: false,
 				piCoreTools: [...piCore.tools.keys()],
+				piBotsTools: [...piBots.tools.keys()],
+				piLabToolsTools: [...piLabTools.tools.keys()],
 				piKnowledgeTools: tools.size,
 				piAnalysisTools: [...piAnalysis.tools.keys()],
 				piEvidenceTools: [...piEvidence.tools.keys()],

@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-knowledge",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Local knowledge Vault for Pi: search, read, cite, topic memory, Wiki review and WebDAV sync",
 	"repository": {
 		"type": "git",

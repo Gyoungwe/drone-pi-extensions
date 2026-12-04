@@ -50,8 +50,8 @@ it("splits read and write tools across the two entries with Pi annotations", asy
 		"inquiry_recover",
 	]);
 	for (const tool of pi.tools.values()) {
-		expect(tool.exposure).toBe("direct");
-		expect(tool.namespace?.name).toBe("pi-inquiry");
+		expect(tool.exposure).toBe("deferred");
+		expect(tool.namespace?.name).toBe("domain.research-planning");
 		expect(tool.annotations?.readOnlyHint).toBe(tool.name === "inquiry_read");
 		expect("drone" in tool).toBe(false);
 	}

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const host = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
 const extension = await import(pathToFileURL(join(root, "dist/index.readonly.mjs")).href);
+const fullExtension = await import(pathToFileURL(join(root, "dist/extension.mjs")).href);
 
 assert.deepEqual(
 	host
@@ -25,10 +26,21 @@ extension.default({
 	},
 });
 assert.deepEqual([...tools.keys()], extension.ANALYSIS_TOOLS);
+const fullTools = new Map();
+fullExtension.default({
+	registerTool(tool) {
+		fullTools.set(tool.name, tool);
+	},
+});
+assert.deepEqual([...fullTools.keys()], fullExtension.ANALYSIS_RUN_TOOLS);
+assert.equal(fullTools.get("analysis_run").annotations.readOnlyHint, false);
+assert.equal(fullTools.get("analysis_run").annotations.openWorldHint, true);
+assert.equal(fullTools.get("analysis_run").namespace.name, "domain.single-cell-omics");
+assert.equal(fullTools.get("analysis_run").exposure, "deferred");
 for (const tool of tools.values()) {
 	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
-	assert.equal(tool.namespace.name, "pi-analysis");
-	assert.equal(tool.exposure, "direct");
+	assert.equal(tool.namespace.name, "domain.single-cell-omics");
+	assert.equal(tool.exposure, "deferred");
 	assert.equal("drone" in tool, false);
 }
 

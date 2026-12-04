@@ -20,7 +20,12 @@ function fakePi() {
 	const events = createEventBus();
 	const tools = new Map<
 		string,
-		{ execute: (...args: unknown[]) => Promise<unknown>; annotations?: unknown }
+		{
+			execute: (...args: unknown[]) => Promise<unknown>;
+			annotations?: unknown;
+			namespace?: { name: string };
+			exposure?: string;
+		}
 	>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<unknown> }>();
 	const hooks: [string, Handler][] = [];
@@ -80,6 +85,10 @@ describe("two entries share one session", () => {
 			expect(host.notices).toEqual([]);
 			const tool = host.tools.get("research_update_topic");
 			expect(tool).toBeDefined();
+			for (const [name, registered] of host.tools) {
+				expect(registered.exposure, name).toBe("deferred");
+				expect(registered.namespace?.name, name).toBe("domain.knowledge-base");
+			}
 			// The call reaches the session (which then wants a prepared turn), not the attach error.
 			await expect(run(tool, host.ctx)).rejects.not.toThrow(MISSING_READONLY_ENTRY);
 			await expect(run(tool, host.ctx)).rejects.toThrow();

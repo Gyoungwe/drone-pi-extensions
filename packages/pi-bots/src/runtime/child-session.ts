@@ -1,0 +1,220 @@
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	type ExtensionAPI,
+	type ExtensionContext,
+	type ExtensionUIContext,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { BOT_EVENTS, type EventBusLike, requestSingle } from "../events.js";
+import type { BotDefinition, HandoffBrief, RunContext } from "../types.js";
+import { getRuntimeState } from "./state.js";
+
+const LOCAL_MAX_SLOTS = 6;
+
+export interface ChildSessionHandle {
+	sessionId: string;
+	prompt: (text: string) => Promise<void>;
+	subscribe?: (listener: (event: unknown) => void) => () => void;
+	abort?: () => Promise<void>;
+	dispose?: () => void;
+	getLastAssistantText?: () => string | undefined;
+	getTokenUsage?: () => number;
+}
+
+export function buildChildPrompt(input: {
+	bot: BotDefinition;
+	task: string;
+	brief?: HandoffBrief;
+	playbook?: string;
+	reviewFiles?: string[];
+	previousSummary?: string;
+	source?: "interactive" | "channel" | "schedule";
+}): string {
+	const sections: string[] = [];
+	if (input.source === "channel") sections.push("来源：频道");
+	if (input.source === "schedule") sections.push("来源：例行任务");
+	if (input.previousSummary) {
+		sections.push(`Previous run summary (follow-up):\n${input.previousSummary}`);
+	}
+	if (input.brief) {
+		sections.push(
+			[
+				"Task Brief:",
+				`- Goal: ${input.brief.goal}`,
+				`- Scope: ${input.brief.scope}`,
+				`- Acceptance: ${input.brief.acceptance}`,
+				`- Verify: ${input.brief.verify}`,
+				`- Report: ${input.brief.report}`,
+			].join("\n"),
+		);
+	}
+	if (input.playbook) sections.push(`Playbook: ${input.playbook}`);
+	if (input.reviewFiles && input.reviewFiles.length > 0) {
+		sections.push(`Files to review:\n${input.reviewFiles.map((f) => `- ${f}`).join("\n")}`);
+	}
+	sections.push(`Task:\n${input.task}`);
+	return sections.join("\n\n");
+}
+
+function proxyChildUi(parentUi?: ExtensionUIContext): Partial<ExtensionUIContext> | undefined {
+	if (!parentUi) return undefined;
+	return {
+		confirm: (title, message) => parentUi.confirm(title, message),
+		select: (title, options) => parentUi.select(title, options),
+		input: (title, placeholder) => parentUi.input(title, placeholder),
+		notify: (message, level) => parentUi.notify(message, level),
+	};
+}
+
+export async function acquireSlot(
+	events: EventBusLike,
+	runId: string,
+	background: boolean,
+): Promise<{ granted: boolean; release: () => Promise<void>; reason?: string }> {
+	const reply = await requestSingle<{ granted?: boolean; leaseId?: string; reason?: string }>(
+		events,
+		BOT_EVENTS.slot,
+		{ action: "acquire", runId, background },
+	);
+	if (reply.claimed) {
+		if (reply.value?.granted !== true) {
+			return {
+				granted: false,
+				reason: reply.value?.reason ?? "No global subagent slot available.",
+				release: async () => undefined,
+			};
+		}
+		const leaseId = reply.value.leaseId;
+		return {
+			granted: true,
+			release: async () => {
+				await requestSingle(events, BOT_EVENTS.slot, { action: "release", runId, leaseId });
+			},
+		};
+	}
+
+	const slots = getRuntimeState().localSlots;
+	const limit = background ? Math.max(1, LOCAL_MAX_SLOTS - 1) : LOCAL_MAX_SLOTS;
+	if (slots.size >= limit) {
+		return {
+			granted: false,
+			reason: `Local subagent concurrency limit reached (${slots.size}/${limit}).`,
+			release: async () => undefined,
+		};
+	}
+	slots.add(runId);
+	return {
+		granted: true,
+		release: async () => {
+			slots.delete(runId);
+		},
+	};
+}
+
+async function createNativeChildSession(options: {
+	pi: ExtensionAPI;
+	ctx: ExtensionContext;
+	runCtx: RunContext;
+	agentDir: string;
+}): Promise<ChildSessionHandle> {
+	const { pi, ctx, runCtx, agentDir } = options;
+	const allowedPackages = runCtx.bot.extensions.map((source) => ({
+		source,
+		extensions: ["**/*.readonly.*"],
+	}));
+	const childSettings = SettingsManager.inMemory(
+		allowedPackages.length > 0 ? { packages: allowedPackages } : {},
+	);
+	const loader = new DefaultResourceLoader({
+		cwd: runCtx.cwd,
+		agentDir,
+		settingsManager: childSettings,
+		eventBus: pi.events,
+		noExtensions: allowedPackages.length === 0,
+		noSkills: runCtx.bot.skills.length === 0,
+		noPromptTemplates: true,
+		extensionsOverride: (base) => ({
+			...base,
+			extensions: base.extensions.filter(
+				(ext) => ext.path.startsWith("<inline:") || /\.readonly\.[^/]+$/u.test(ext.resolvedPath ?? ext.path),
+			),
+		}),
+	});
+	await loader.reload();
+	const { session } = await createAgentSession({
+		cwd: runCtx.cwd,
+		agentDir,
+		tools: runCtx.bot.tools,
+		resourceLoader: loader,
+		settingsManager: childSettings,
+		sessionManager: SessionManager.inMemory(),
+	});
+	const uiProxy = proxyChildUi(ctx.hasUI ? ctx.ui : undefined);
+	if (uiProxy) {
+		await session.bindExtensions({ uiContext: uiProxy as ExtensionUIContext });
+	}
+	let lastText = "";
+	const unsub = session.subscribe((event) => {
+		const rec = event as { type?: string; message?: { role?: string; content?: unknown } };
+		if (
+			rec.type === "message_end" &&
+			rec.message?.role === "assistant" &&
+			Array.isArray(rec.message.content)
+		) {
+			const text = rec.message.content
+				.filter(
+					(part): part is { type: "text"; text: string } =>
+						part?.type === "text" && typeof part.text === "string",
+				)
+				.map((part) => part.text)
+				.join("\n");
+			if (text) lastText = text;
+		}
+	});
+	return {
+		sessionId: session.sessionId,
+		prompt: (text) => session.prompt(text),
+		subscribe: (listener) => session.subscribe(listener),
+		abort: () => session.abort(),
+		dispose: () => {
+			unsub();
+			session.dispose();
+		},
+		getLastAssistantText: () => lastText,
+		getTokenUsage: () => session.getSessionStats().tokens.total,
+	};
+}
+
+export async function spawnChildSession(options: {
+	pi: ExtensionAPI;
+	ctx: ExtensionContext;
+	runCtx: RunContext;
+	promptSegments: string[];
+	continueRunId?: string;
+	agentDir: string;
+}): Promise<ChildSessionHandle> {
+	const { pi, ctx, runCtx, promptSegments, continueRunId, agentDir } = options;
+	const hostSpawn = await requestSingle<{ session?: ChildSessionHandle }>(
+		pi.events,
+		BOT_EVENTS.sessionSpawn,
+		{
+			botId: runCtx.botId,
+			cwd: runCtx.cwd,
+			tools: runCtx.bot.tools,
+			extensions: runCtx.bot.extensions,
+			skills: runCtx.bot.skills,
+			model: runCtx.bot.model,
+			promptSegments,
+			parentSessionId: runCtx.parentSessionId,
+			runContext: runCtx,
+			permission: runCtx.effectivePermission,
+			...(continueRunId ? { continueRunId } : {}),
+		},
+	);
+	if (hostSpawn.claimed && hostSpawn.value?.session) {
+		return hostSpawn.value.session;
+	}
+	return createNativeChildSession({ pi, ctx, runCtx, agentDir });
+}
