@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { ENV_MANAGER_VALUES, type EnvRecord, type EnvRegistry } from "../contracts.js";
 import { BIO_TOOLS, parseVersion } from "./environment.js";
 
@@ -93,17 +93,7 @@ export async function loadRegistry(agentDir: string): Promise<EnvRegistry> {
 
 /** Atomic write to `<agentDir>/pi-lab-tools/bio-envs.json`. */
 export async function saveRegistry(agentDir: string, registry: EnvRegistry): Promise<void> {
-	const file = registryPath(agentDir);
-	await mkdir(dirname(file), { recursive: true });
-	const tmp = `${file}.${randomUUID()}.tmp`;
-	const normalized = normalizeRegistry(registry);
-	try {
-		await writeFile(tmp, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
-		await rename(tmp, file);
-	} catch (error) {
-		await unlink(tmp).catch(() => undefined);
-		throw error;
-	}
+	await writeJsonAtomic(registryPath(agentDir), normalizeRegistry(registry), { mkdir: true });
 }
 
 export function upsertEnv(registry: EnvRegistry, record: EnvRecord): EnvRegistry {

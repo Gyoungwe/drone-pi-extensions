@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import type { TodoItem } from "../workbench.js";
 import { isReadOnlyTool } from "./tool-manifest.js";
 import { clean as safe, type TaskEntry, type TaskToolResult } from "./workbench-state.js";
@@ -58,9 +59,7 @@ async function observeLegacyFile(cwd: string, path: string) {
 		const rel = relative(base, full);
 		if (
 			!rel ||
-			isAbsolute(rel) ||
-			rel === ".." ||
-			rel.startsWith(`..${sep}`) ||
+			!isPathWithin(full, base) ||
 			rel
 				.split(sep)
 				.some((part) => part.startsWith(".") || /^(?:auth|credentials|secrets?)(?:\.|$)/i.test(part))

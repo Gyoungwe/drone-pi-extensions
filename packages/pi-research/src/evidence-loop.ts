@@ -1,5 +1,5 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { type BranchRead, branchReads } from "./evidence-branch.js";
 import { safeSegment } from "./evidence-loop-parse.js";
 import { nodeSourceFiles } from "./evidence-node-files.js";
@@ -64,10 +64,9 @@ export function registerDepositTool(pi: Pi, files: SourceFiles = nodeSourceFiles
 			const slug = safeSegment(params?.slug || String(params.title).slice(0, 48).replace(/\s+/g, "-"));
 			const path = join(cwd, ".pi", "research-notes", `${slug}.md`);
 			if (!contained(cwd, path)) throw new Error("note path escapes workspace");
-			await mkdir(dirname(path), { recursive: true });
-			const temporary = `${path}.${process.pid}.tmp`;
-			await writeFile(temporary, noteText(String(params.title), String(params.markdown), sources), "utf8");
-			await rename(temporary, path);
+			await writeFileAtomic(path, noteText(String(params.title), String(params.markdown), sources), {
+				mkdir: true,
+			});
 			return versionedResult({
 				path: relative(cwd, path).split(sep).join("/"),
 				status: "written",

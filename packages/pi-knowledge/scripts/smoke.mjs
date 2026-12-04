@@ -4,11 +4,9 @@
 // drive a real SDK session (offline faux model) unconfigured, configured with both entries, and
 // with only the read-only entry selected by the package resource filter (the bot-session setup).
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices,
@@ -18,10 +16,10 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { packTarball } from "../../../scripts/lib/package-smoke.mjs";
 import { installPackedPlugins } from "../../../scripts/packed-plugins.mjs";
 import { loadPiPackage } from "../../../scripts/pi-extension-load.mjs";
 
-const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "..");
 const root = await realpath(await mkdtemp(join(tmpdir(), "pi-knowledge-smoke-")));
 const previous = { agentDir: process.env.PI_CODING_AGENT_DIR, dir: process.env.PI_KNOWLEDGE_DIR };
@@ -31,15 +29,7 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 delete process.env.PI_KNOWLEDGE_DIR;
 
 async function packAndInstall() {
-	const output = await execFileAsync(
-		"npm",
-		["pack", "--json", "--ignore-scripts", "--pack-destination", root],
-		{
-			cwd: packageRoot,
-			maxBuffer: 8 * 1024 * 1024,
-		},
-	);
-	const pack = JSON.parse(output.stdout.trim())[0];
+	const { metadata: pack, tarball } = await packTarball(packageRoot, root);
 	const files = new Set(pack.files.map((file) => file.path));
 	for (const required of [
 		"dist/index.mjs",
@@ -57,7 +47,7 @@ async function packAndInstall() {
 		assert(!/^(?:ui\/|plugin\.manifest\.json|src\/)/u.test(path), `npm pack must not ship ${path}`);
 	const installRoot = join(root, "install");
 	await mkdir(installRoot, { recursive: true });
-	await installPackedPlugins(installRoot, [join(root, pack.filename)]);
+	await installPackedPlugins(installRoot, [tarball]);
 	return { installed: join(installRoot, "node_modules/@gyoungwe/pi-knowledge"), files: files.size };
 }
 

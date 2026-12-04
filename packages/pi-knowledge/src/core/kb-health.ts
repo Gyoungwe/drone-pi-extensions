@@ -1,3 +1,4 @@
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { canRead } from "./files.js";
 import type { KnowledgeIndexFiles } from "./index-runtime-ports.js";
 import { PROJECT_SLUG } from "./ingest-frontmatter.js";
@@ -207,7 +208,7 @@ export async function runHealthCheck(
 		try {
 			bytes = await source.files.readBytes(path);
 		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
+			const detail = errorMessage(error);
 			findings.push(finding(path, /1 MiB/u.test(detail) ? "too-large" : "unreadable", { detail }));
 			continue;
 		}

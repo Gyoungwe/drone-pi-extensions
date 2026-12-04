@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import { Type } from "typebox";
 import {
 	DATA_COMPUTE_NAMESPACE,
@@ -15,8 +16,9 @@ import { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./s
 export type { EventBusLike };
 export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost };
 
-export function resolveAgentDir(home = homedir()): string {
-	return process.env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
+export function resolveAgentDir(home?: string): string {
+	if (process.env.PI_CODING_AGENT_DIR?.trim() || home === undefined) return resolvePiAgentDir();
+	return join(home, ".pi", "agent");
 }
 
 /** Read-only fallback host discovery from `<agentDir>/drone/compute/hosts.json` and `~/.ssh/config`. */

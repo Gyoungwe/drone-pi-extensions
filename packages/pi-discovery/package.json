@@ -49,5 +49,10 @@
 		"esbuild": "^0.25.12",
 		"typescript": "^5.9.0",
 		"@gyoungwe/node-runtime": "0.0.0"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Gyoungwe/drone-pi-extensions.git",
+		"directory": "packages/pi-discovery"
 	}
 }

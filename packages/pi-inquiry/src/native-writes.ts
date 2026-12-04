@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -7,6 +7,7 @@ import {
 	writeBinaryStateFile,
 	writeJsonStateFile,
 } from "@gyoungwe/node-runtime/binary-state-write";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
 import { inquiryBindingPath } from "./ledger-owner.js";
 import { filesPort } from "./native-files.js";
@@ -47,11 +48,11 @@ async function repointBinding(
 	if (!previous.includes(binding.binaryPath as string)) return;
 	await beforeWrite();
 	const updated = `${JSON.stringify({ ...binding, binaryPath: target }, null, 2)}\n`;
-	const temporary = join(dirname(file), `.binding-${randomUUID()}.tmp`);
-	await writeFile(temporary, updated, { flag: "wx", mode: 0o600 });
-	await rename(temporary, file);
-	if ((await readFile(file, "utf8")) !== updated)
-		throw new Error("Migrated Inquiry binding did not read back");
+	await writeFileAtomic(file, updated, {
+		mode: 0o600,
+		verify: true,
+		verifyError: "Migrated Inquiry binding did not read back",
+	});
 }
 
 interface WriteState {

@@ -24,18 +24,10 @@
 			"semicolons": "always"
 		}
 	},
-	"css": {
-		"parser": {
-			"tailwindDirectives": true
-		}
-	},
 	"linter": {
 		"enabled": true,
 		"rules": {
 			"preset": "recommended",
-			"a11y": {
-				"useButtonType": "off"
-			},
 			"correctness": {
 				"noUnsafeFinally": "off"
 			},

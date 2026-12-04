@@ -1,3 +1,6 @@
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
+import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
+
 /**
  * Package configuration (docs/PI-EXTENSION-CONVENTIONS.md §1): the `"pi-research"` key of Pi
  * settings, overridden by `PI_RESEARCH_*` environment variables. Zotero keeps its own
@@ -44,9 +47,7 @@ export interface ResearchConfig {
 }
 
 function record(value: unknown): Record<string, unknown> {
-	return value && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {};
+	return isRecord(value) ? value : {};
 }
 
 function text(value: unknown): string | undefined {
@@ -57,13 +58,15 @@ function text(value: unknown): string | undefined {
 export function researchConfig(settings: unknown, env: Env = process.env): ResearchConfig {
 	const own = record(record(settings)["pi-research"]);
 	const legacy: string[] = [];
-	const value = (key: ResearchSettingKey) => {
-		const configured = text(env[NEW_ENV[key]]) ?? text(own[key]);
-		if (configured) return configured;
-		const old = text(env[LEGACY_ENV[key]]);
-		if (old) legacy.push(LEGACY_ENV[key]);
-		return old;
-	};
+	const value = (key: ResearchSettingKey) =>
+		pickSettingWithLegacy({
+			env,
+			settings: own,
+			key,
+			envName: NEW_ENV[key],
+			legacyName: LEGACY_ENV[key],
+			legacy,
+		});
 	const zotero = record(own.zotero);
 	return {
 		sourceDir: value("sourceDir") ?? "research-sources",

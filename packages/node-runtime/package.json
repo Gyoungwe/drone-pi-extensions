@@ -9,9 +9,15 @@
 		"./binary-state-read": "./src/binary-state-read.ts",
 		"./binary-state-write": "./src/binary-state-write.ts",
 		"./reservations": "./src/reservations.ts",
-		"./execution": "./src/execution.ts"
+		"./execution": "./src/execution.ts",
+		"./fs-atomic": "./src/fs-atomic.ts",
+		"./path-safety": "./src/path-safety.ts",
+		"./json-guard": "./src/json-guard.ts",
+		"./pi-settings": "./src/pi-settings.ts",
+		"./error-message": "./src/error-message.ts"
 	},
 	"scripts": {
+		"test": "vitest run",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {

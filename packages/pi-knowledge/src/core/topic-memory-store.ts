@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { readNoteFile } from "./files.js";
 import type { TopicMemoryStorageFactory } from "./topic-memory.js";
 import {
@@ -47,9 +48,7 @@ export async function ensureWithin(root: string, target: string) {
 		? join(actualRoot, lexicalParent.slice(lexicalRoot.length))
 		: lexicalParent;
 	const parent = await realpath(rebased).catch(() => rebased);
-	const rel = relative(actualRoot, parent);
-	if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
-		throw new Error("Topic memory path escapes knowledge directory");
+	if (!isPathWithin(parent, actualRoot)) throw new Error("Topic memory path escapes knowledge directory");
 	let cursor = actualRoot;
 	for (const part of relative(actualRoot, rebased).split(sep).filter(Boolean)) {
 		cursor = join(cursor, part);

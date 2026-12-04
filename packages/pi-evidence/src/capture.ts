@@ -1,6 +1,8 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { asRecord, readBoundedText } from "@gyoungwe/node-runtime/json-guard";
+import { isPathWithin, resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import { type AnalysisEvidencePlan, validateAnalysisEvidencePlan } from "./analysis-plan.js";
 import {
 	EVIDENCE_CAPSULE_LIMIT,
@@ -56,50 +58,14 @@ export interface EvidenceCaptureResult {
 	readonly capsuleSummary: EvidenceCapsuleSummary;
 }
 
-function asRecord(value: unknown, label: string): Record<string, unknown> {
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error(`${label} must be an object`);
-	return value as Record<string, unknown>;
-}
-
 function readRequiredText(value: unknown, label: string, maxLength = 256): string {
-	if (typeof value !== "string") throw new Error(`${label} must be a non-empty string`);
-	const trimmed = value.trim();
-	if (!trimmed || trimmed.length > maxLength || trimmed.includes("\u0000"))
-		throw new Error(`${label} must be a non-empty bounded string`);
-	return trimmed;
-}
-
-function isWithin(target: string, root: string): boolean {
-	return target === root || target.startsWith(`${root}${sep}`);
+	return readBoundedText(value, label, { maxLength, requireString: true });
 }
 
 async function resolveTrustedRunDir(trustedCwd: string, rawRunDir: string): Promise<string> {
-	const candidate = resolve(trustedCwd, rawRunDir);
-	if (!isWithin(candidate, trustedCwd))
-		throw new Error("runDir must stay within the trusted working directory");
-	let probe = candidate;
-	while (true) {
-		try {
-			const realProbe = await realpath(probe);
-			if (!isWithin(realProbe, trustedCwd))
-				throw new Error("runDir traverses a symlink outside the trusted working directory");
-			break;
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (code !== "ENOENT") throw error;
-			const parent = dirname(probe);
-			if (parent === probe) throw new Error("Unable to resolve trusted ancestor for runDir");
-			probe = parent;
-		}
-	}
+	const candidate = await resolveTrustedPath(trustedCwd, rawRunDir, "runDir", "trusted working directory");
 	await mkdir(candidate, { recursive: true });
-	const trustedRunDir = await realpath(candidate);
-	if (!isWithin(trustedRunDir, trustedCwd))
-		throw new Error("runDir resolved outside the trusted working directory");
-	const info = await stat(trustedRunDir);
-	if (!info.isDirectory()) throw new Error("runDir must be a directory");
-	return trustedRunDir;
+	return resolveTrustedDir(trustedCwd, candidate, "runDir", "trusted working directory");
 }
 
 async function resolveTrustedFile(
@@ -122,11 +88,11 @@ async function resolveTrustedFile(
 		}
 	}
 	if (!realPath) throw new Error(`Output file does not exist: ${rawPath}`);
-	if (!isWithin(realPath, trustedRunDir) && !isWithin(realPath, trustedCwd))
+	if (!isPathWithin(realPath, trustedRunDir) && !isPathWithin(realPath, trustedCwd))
 		throw new Error(`Output path escapes trusted workspace or run directory: ${rawPath}`);
 	const info = await stat(realPath);
 	if (!info.isFile()) throw new Error(`Output path must be a regular file: ${rawPath}`);
-	const rel = isWithin(realPath, trustedRunDir)
+	const rel = isPathWithin(realPath, trustedRunDir)
 		? relative(trustedRunDir, realPath)
 		: relative(trustedCwd, realPath);
 	const evidencePath = rel.split(sep).join("/");
@@ -170,17 +136,6 @@ function extractEnvironmentFingerprint(
 		}
 	}
 	return "captured-host";
-}
-
-async function writeFileAtomic(filePath: string, content: string): Promise<void> {
-	const tempPath = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-	try {
-		await writeFile(tempPath, content, "utf8");
-		await rename(tempPath, filePath);
-	} catch (error) {
-		await unlink(tempPath).catch(() => undefined);
-		throw error;
-	}
 }
 
 async function collectArtifacts(

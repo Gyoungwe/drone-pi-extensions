@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { getPiBotsPaths } from "../paths.js";
 import { listHandoffs } from "../store/handoffs.js";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
@@ -334,7 +335,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		return finalizeOutcome(input, prepared, actualSessionId, childHandle);
 	} catch (error) {
 		const status: RunStatus = input.signal?.aborted ? "aborted" : "failed";
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		upsertRunRecord(
 			{
 				...runRecord,

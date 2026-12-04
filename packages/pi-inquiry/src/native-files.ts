@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile, rename } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { type Caller, HANDLES } from "./native-root.js";
 
 /** Workspace file port for run promotion: confined to the workspace, no symlinks, each mutation approved. */
@@ -117,13 +118,7 @@ async function writeIndex(caller: Caller, approve: Approve, input: FileRequest) 
 		if (!missing(error)) throw error;
 	}
 	if (current !== (input.expectedHash ?? null)) throw new Error("Inquiry results index changed after review");
-	const temporary = join(caller.scope.workspaceDirectory, "results", `.index-${randomUUID()}.tmp`);
-	try {
-		await writeFile(temporary, text, { flag: "wx", mode: 0o644 });
-		await rename(temporary, target);
-	} finally {
-		await rm(temporary, { force: true });
-	}
+	await writeFileAtomic(target, text, { mode: 0o644 });
 	return { written: true, sha256: sha(text), bytes: Buffer.byteLength(text) };
 }
 

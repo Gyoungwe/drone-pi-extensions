@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, readFile } from "node:fs/promises";
 import { homedir as osHomedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
+import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import { zoteroLibraryEnvValue } from "./zotero-library.js";
 import {
 	mergeZoteroMcpConfig,
@@ -36,7 +38,7 @@ function homeOf(homeDir?: string) {
 }
 
 function agentDir(override?: string) {
-	return override || process.env.PI_CODING_AGENT_DIR || join(osHomedir(), ".pi", "agent");
+	return resolvePiAgentDir(process.env, override);
 }
 
 function mcpPath(dir?: string) {
@@ -130,11 +132,8 @@ export async function registerZoteroMcp({
 		value = parsed;
 	}
 	value = mergeZoteroMcpConfig(value, command, { enable, libraryType });
-	await mkdir(dirname(path), { recursive: true });
-	const tempPath = `${path}.${process.pid}.tmp`;
-	await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-	await chmod(tempPath, 0o600);
-	await rename(tempPath, path);
+	await writeJsonAtomic(path, value, { mkdir: true, mode: 0o600 });
+	await chmod(path, 0o600);
 	return readZoteroMcp({ agentDirectory });
 }
 

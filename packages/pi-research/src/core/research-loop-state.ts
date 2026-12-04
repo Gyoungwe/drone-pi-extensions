@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
+import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { ClaimBinding, ClaimSourceRecord } from "./claim-bindings.js";
 import type { LiteratureReceipt } from "./literature-receipt.js";
 import type { SlowPathBreakerReceipt, SlowPathState } from "./research-breaker.js";
@@ -169,15 +170,10 @@ export async function readResearchMetadata(path: string): Promise<ResearchRunMet
 }
 
 export async function writeResearchMetadata(path: string, value: ResearchRunMetadata) {
-	const bytes = `${JSON.stringify(value, null, 2)}\n`;
-	const temp = `${path}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(temp, bytes, { flag: "wx" });
-		await rename(temp, path);
-	} finally {
-		await rm(temp, { force: true });
-	}
-	if ((await readFile(path, "utf8")) !== bytes) throw new Error("Research metadata readback differed");
+	await writeJsonAtomic(path, value, {
+		verify: true,
+		verifyError: "Research metadata readback differed",
+	});
 }
 
 export function revisionOf(metadata: ResearchRunMetadata) {

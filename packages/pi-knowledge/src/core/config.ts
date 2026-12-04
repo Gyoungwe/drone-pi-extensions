@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import {
 	defaultAgentDirectory,
 	type KnowledgeSettings,
@@ -84,9 +85,7 @@ async function legacyVault(stateDir: string): Promise<string | null> {
 		value = JSON.parse((await readFile(join(stateDir, "binding.json"), "utf8")).replace(/^\uFEFF/, ""));
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") return null;
-		throw new Error(
-			`Legacy knowledge binding cannot be read: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		throw new Error(`Legacy knowledge binding cannot be read: ${errorMessage(error)}`);
 	}
 	const vault = value && typeof value === "object" ? (value as { vault?: unknown }).vault : undefined;
 	if (typeof vault !== "string" || !isAbsolute(vault))

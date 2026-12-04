@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 export interface ResearchRunUiListInput {
 	resultsRoot: string;
 	project?: string | null;
@@ -45,21 +47,17 @@ function text(value: unknown, max = 480): string {
 function validHash(value: unknown): string | null {
 	return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null;
 }
-function within(root: string, target: string): boolean {
-	const rel = relative(resolve(root), resolve(target));
-	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
-}
 function safeRunDir(resultsRoot: string, candidate: string): string {
 	const runDir = resolve(resultsRoot, candidate);
 	const parts = relative(resolve(resultsRoot), runDir).split(sep);
-	if (!within(resultsRoot, runDir) || parts.length !== 2 || !parts[1]?.startsWith("run-"))
+	if (!isPathWithin(runDir, resolve(resultsRoot)) || parts.length !== 2 || !parts[1]?.startsWith("run-"))
 		throw new Error("research run is outside the configured results root");
 	return runDir;
 }
 async function readJson(path: string): Promise<Json | null> {
 	try {
 		const value = JSON.parse(await readFile(path, "utf8"));
-		return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+		return isRecord(value) ? value : null;
 	} catch {
 		return null;
 	}
@@ -165,11 +163,11 @@ async function sourceManifest(
 		let currentHash: string | null = null,
 			size: number | null = Number.isFinite(Number(item?.size_bytes)) ? Number(item.size_bytes) : null;
 		const candidate = path.startsWith("/") ? path : join(runDir, path);
-		if (within(runDir, candidate)) {
+		if (isPathWithin(resolve(candidate), resolve(runDir))) {
 			const current = await hashFile(candidate);
 			currentHash = current.hash;
 			size = current.size ?? size;
-		} else if (vaultRoot && within(vaultRoot, join(vaultRoot, path))) {
+		} else if (vaultRoot && isPathWithin(resolve(join(vaultRoot, path)), resolve(vaultRoot))) {
 			const current = await hashFile(join(vaultRoot, path));
 			currentHash = current.hash;
 			size = current.size ?? size;

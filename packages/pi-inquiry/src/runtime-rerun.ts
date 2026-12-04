@@ -1,3 +1,4 @@
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import type { InquiryLedgerOwner } from "./ledger-owner.js";
 import { validateArtifactLineage } from "./lineage.js";
 import type { ArtifactProvenance, ArtifactRecord, ArtifactRerunRecord } from "./models.js";
@@ -63,7 +64,7 @@ function submitRerun(
 }
 
 function failedCollection(error: unknown): { readonly error: string } {
-	return { error: (error instanceof Error ? error.message : String(error)) || "Rerun collection failed" };
+	return { error: errorMessage(error) || "Rerun collection failed" };
 }
 
 async function collectOutcome(

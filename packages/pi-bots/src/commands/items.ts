@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { BOT_EVENTS } from "../events.js";
 import { answerItemAsk, readItems } from "../store/items.js";
 import type { ItemRecord, ItemStatus } from "../types.js";
@@ -117,7 +118,7 @@ async function handleItemCommand(
 			"info",
 		);
 	} catch (error) {
-		const msg = error instanceof Error ? error.message : String(error);
+		const msg = errorMessage(error);
 		notify(ctx, `Failed to answer item "${itemId}": ${msg}`, "error");
 	}
 }

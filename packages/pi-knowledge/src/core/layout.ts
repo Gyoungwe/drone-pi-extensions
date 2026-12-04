@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { readNoteFile } from "./files.js";
 import { containedVaultFile } from "./vault-paths.js";
 import { MANAGED_END, MANAGED_START } from "./wiki-policy.js";
@@ -162,13 +163,7 @@ export async function updateVaultNavigation(
 	if (original === null) {
 		await writeFile(full, updated, { encoding: "utf8", flag: "wx" });
 	} else {
-		const temporary = `${full}.${randomUUID()}.tmp`;
-		await writeFile(temporary, updated, { encoding: "utf8", flag: "wx" });
-		try {
-			await rename(temporary, full);
-		} finally {
-			await unlink(temporary).catch(() => undefined);
-		}
+		await writeFileAtomic(full, updated);
 	}
 	return { path, changed: true };
 }

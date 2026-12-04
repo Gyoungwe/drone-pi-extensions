@@ -4,6 +4,8 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
+import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
 import type { RootDescription, RuntimePorts } from "./ports.js";
 
 /** Node adapter of the ledger runtime: one live caller per tool call, roots re-checked on every port call. */
@@ -47,11 +49,9 @@ export const canonicalId = (path: string) =>
 
 /** `PI_INQUIRY_DIR` > project settings > global settings (conventions section 1). */
 export function configuredDirectory(pi: ExtensionAPI): string | undefined {
-	const fromEnv = process.env.PI_INQUIRY_DIR?.trim();
-	if (fromEnv) return fromEnv;
-	const value = (pi.getSettings() as Record<string, unknown>)["pi-inquiry"];
-	const dir = value && typeof value === "object" ? (value as { dir?: unknown }).dir : undefined;
-	return typeof dir === "string" && dir.trim() ? dir.trim() : undefined;
+	const raw = pi.getSettings();
+	const own = isRecord(raw) && isRecord(raw["pi-inquiry"]) ? raw["pi-inquiry"] : {};
+	return pickSettingWithLegacy({ env: process.env, settings: own, key: "dir", envName: "PI_INQUIRY_DIR" });
 }
 
 async function realDirectory(path: string): Promise<boolean> {

@@ -1,7 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 
 export interface WorkspaceConfig {
 	resultsRoot: string;
@@ -41,17 +43,12 @@ const defaultWorkspaceConfig: WorkspaceConfigLoader = async (cwd) => ({
 	resultsRoot: resolve(cwd, "results"),
 });
 
-function within(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
 async function runPath(cwd: string, runDir: string, loadConfig: WorkspaceConfigLoader): Promise<string> {
 	const config = await loadConfig(cwd);
 	const root = await realpath(config.resultsRoot);
 	const run = await realpath(resolve(cwd, runDir || ""));
 	const parts = relative(root, run).split(sep);
-	if (!within(root, run) || parts.length !== 2 || !parts[1]?.startsWith("run-")) {
+	if (!isPathWithin(run, root) || parts.length !== 2 || !parts[1]?.startsWith("run-")) {
 		throw new Error("Expected existing run inside results root");
 	}
 	await readFile(join(run, "metadata.json"), "utf8");
@@ -86,9 +83,7 @@ async function readObservations(path: string): Promise<ObservationRecord[]> {
 }
 
 async function atomic(path: string, value: unknown): Promise<void> {
-	const temp = `${path}.${randomUUID()}.tmp`;
-	await writeFile(temp, JSON.stringify(value, null, 2));
-	await rename(temp, path);
+	await writeFileAtomic(path, JSON.stringify(value, null, 2));
 }
 
 function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
@@ -180,7 +175,7 @@ export async function recordRunProvenance({
 		}
 		const path = await realpath(resolve(root, item.path));
 		if (
-			!within(root, path) ||
+			!isPathWithin(path, root) ||
 			/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|auth\.json|credentials(?:\.json)?|\.ssh|\.git)(?:[\\/]|$)/i.test(
 				path,
 			)
@@ -377,8 +372,6 @@ export async function saveMethodsSection({
 	const run = await runPath(cwd, runDir, loadWorkspaceConfig);
 	const path = join(run, "METHODS.md");
 	const document = `<!-- drone:methods approved_at=${approvedAt} — reviewed by the user; software versions are as declared in reproducibility-manifest.json -->\n\n${content}\n`;
-	const temp = `${path}.${randomUUID()}.tmp`;
-	await writeFile(temp, document, "utf8");
-	await rename(temp, path);
+	await writeFileAtomic(path, document);
 	return { path, bytes: Buffer.byteLength(document) };
 }

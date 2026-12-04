@@ -1,8 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { readNoteFile } from "./files.js";
-import { containedVaultFile } from "./vault-paths.js";
+import { updateVaultNavigation } from "./layout.js";
 
 /** Worker payloads cross as `unknown`; `jobs` items are index-runtime.ts `jobs` rows. */
 interface NavigationJob {
@@ -17,49 +13,8 @@ interface NavigationService {
 	request(op: string, args?: Record<string, unknown>): Promise<unknown>;
 }
 
-const START = "<!-- pi-agent:managed:start -->",
-	END = "<!-- pi-agent:managed:end -->";
-const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-export async function updateNavigation(vault: string, path: string, heading: string, body: string) {
-	if (
-		!["Home.md", "Wiki/Index.md", "Library/Index.md"].includes(path) &&
-		!/^Projects\/[a-z0-9-]+\/Index\.md$/.test(path)
-	)
-		throw new Error("Not an allowed navigation target");
-	const full = await containedVaultFile(vault, path);
-	let original: string | null = null;
-	try {
-		original = (await readNoteFile(vault, path)).text;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	const base = original ?? `${heading}\n\n## Human review\n`;
-	const start = base.indexOf(START),
-		end = base.indexOf(END),
-		block = `${START}\n${body.trim()}\n${END}`;
-	if (
-		start < 0 !== end < 0 ||
-		end < start ||
-		(start >= 0 && (base.indexOf(START, start + 1) >= 0 || base.indexOf(END, end + 1) >= 0))
-	)
-		throw new Error("Invalid navigation managed markers");
-	const updated =
-		start >= 0
-			? base.slice(0, start) + block + base.slice(end + END.length)
-			: `${base.trimEnd()}\n\n${block}\n`;
-	if (updated === original) return { path, changed: false };
-	// Optimistic check protects observed edits. This is not an OS-wide editing lock.
-	if (original !== null && (await readNoteFile(vault, path)).hash !== hash(original))
-		throw new Error("Human navigation changed; update was not applied");
-	await mkdir(dirname(full), { recursive: true });
-	if (original === null) {
-		await writeFile(full, updated, { flag: "wx" });
-		return { path, changed: true };
-	}
-	const temporary = `${full}.${randomUUID()}.tmp`;
-	await writeFile(temporary, updated, { flag: "wx" });
-	await rename(temporary, full);
-	return { path, changed: true };
+export function updateNavigation(vault: string, path: string, heading: string, body: string) {
+	return updateVaultNavigation(vault, path, heading, body);
 }
 export async function runNavigationMaintenance(
 	service: NavigationService,

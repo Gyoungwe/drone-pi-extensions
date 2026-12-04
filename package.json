@@ -1,8 +1,8 @@
 {
-	"name": "@drone/plugins-workspace",
+	"name": "@gyoungwe/drone-pi-extensions",
 	"version": "0.1.0",
 	"private": true,
-	"description": "Drone capability and Desktop UI plugins",
+	"description": "Pure Pi extensions for scientific research workflows",
 	"type": "module",
 	"workspaces": [
 		"packages/*"
