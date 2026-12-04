@@ -4,17 +4,29 @@ import { readCoreSettings } from "../settings.js";
 import { toolMeta, versioned } from "../tools/shared.js";
 import { addWorkbenchMemory, readWorkbench, WORKBENCH_ENTRY } from "../workbench.js";
 import { announceChange, assertLayerAccess, type MemoryIdentity, requestMemoryIdentity } from "./context.js";
+import { MEMORY_SOURCE_KINDS } from "./entries.js";
 import type { MemoryLayer } from "./locations.js";
 import { type MemoryChange, openMemoryLayer } from "./store.js";
 
 export const MEMORY_SAVE_TOOL = "memory_save";
 
+const sourceKindSchema = Type.Union(MEMORY_SOURCE_KINDS.map((kind) => Type.Literal(kind)));
+
 const params = Type.Object({
 	action: Type.Optional(
-		Type.Union([Type.Literal("save"), Type.Literal("read"), Type.Literal("forget"), Type.Literal("undo")], {
-			description:
-				'Default "save". "read"/"forget" take `file`; "undo" takes `revision` from a save/forget result.',
-		}),
+		Type.Union(
+			[
+				Type.Literal("save"),
+				Type.Literal("read"),
+				Type.Literal("by_source"),
+				Type.Literal("forget"),
+				Type.Literal("undo"),
+			],
+			{
+				description:
+					'Default "save". "read"/"forget" take `file`; "by_source" takes `sourceRef` (and optional `sourceKind`); "undo" takes `revision`.',
+			},
+		),
 	),
 	target: Type.Optional(
 		Type.Union([Type.Literal("durable"), Type.Literal("workbench")], {
@@ -44,6 +56,18 @@ const params = Type.Object({
 	),
 	file: Type.Optional(Type.String({ maxLength: 120 })),
 	revision: Type.Optional(Type.Integer({ minimum: 1 })),
+	sources: Type.Optional(
+		Type.Array(
+			Type.Object({
+				kind: sourceKindSchema,
+				ref: Type.String({ minLength: 1, maxLength: 500 }),
+				label: Type.Optional(Type.String({ maxLength: 200 })),
+			}),
+			{ maxItems: 16, description: "Provenance links for this memory entry." },
+		),
+	),
+	sourceRef: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+	sourceKind: Type.Optional(sourceKindSchema),
 });
 type Params = Static<typeof params>;
 
@@ -75,6 +99,7 @@ function saveDurable({ params: p, identity, layer, open }: Call) {
 		description: p.description,
 		body,
 		claim: p.claim,
+		sources: p.sources,
 	});
 	const note = change.renamed ? `\nA same-named entry belongs to someone else; saved as ${change.file}.` : "";
 	return receipt(
@@ -90,9 +115,25 @@ function readDurable({ params: p, identity, layer, open }: Call) {
 	return versioned({ action: "read", target: "durable", layer, file: p.file, entry });
 }
 
+function bySourceDurable({ params: p, identity, layer, open }: Call) {
+	const sourceRef = p.sourceRef?.trim();
+	if (!sourceRef) throw new Error('"by_source" needs `sourceRef`');
+	assertLayerAccess(identity, layer, "read");
+	const matches = open().findBySource({ ref: sourceRef, ...(p.sourceKind ? { kind: p.sourceKind } : {}) });
+	return versioned({
+		action: "by_source",
+		target: "durable",
+		layer,
+		sourceRef,
+		...(p.sourceKind ? { sourceKind: p.sourceKind } : {}),
+		matches,
+	});
+}
+
 async function run(pi: Pick<ExtensionAPI, "events" | "getSettings">, call: Call) {
 	const { params: p, identity, layer, open } = call;
 	if (p.action === "read") return readDurable(call);
+	if (p.action === "by_source") return bySourceDurable(call);
 	if (p.action === "forget" || p.action === "undo") {
 		assertLayerAccess(identity, layer, "write");
 		const actor = identity?.author ?? null;
@@ -131,7 +172,7 @@ function saveWorkbench(pi: Pick<ExtensionAPI, "appendEntry">, p: Params, ctx: Ex
  * note — is refused and only "read" stays open. With an answer, `access` decides per layer.
  */
 function assertIdentityForWrite(identity: MemoryIdentity | null, p: Params) {
-	if (identity || (p.action === "read" && p.target !== "workbench")) return;
+	if (identity || ((p.action === "read" || p.action === "by_source") && p.target !== "workbench")) return;
 	throw new Error(
 		"memory_save from the read-only pi-core entry writes only for a session with a harness identity (pi-core:memory.context); without one it can only read.",
 	);

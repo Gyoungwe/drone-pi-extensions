@@ -9,7 +9,17 @@ import { join } from "node:path";
 export const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
 export type MemoryClaim = "fact" | "judgment";
+export const MEMORY_SOURCE_KINDS = ["doi", "zotero", "wiki", "handoff", "artifact", "url", "note"] as const;
+export type MemorySourceKind = (typeof MEMORY_SOURCE_KINDS)[number];
+export interface MemorySource {
+	kind: MemorySourceKind;
+	ref: string;
+	label?: string;
+}
 export const MEMORY_INDEX = "MEMORY.md";
+const MAX_MEMORY_SOURCES = 16;
+const SOURCE_KIND_SET = new Set<string>(MEMORY_SOURCE_KINDS);
+const hasControlChars = (s: string) => /[\r\n\x00-\x1f\x7f]/u.test(s);
 
 export interface MemoryEntry {
 	name: string;
@@ -20,6 +30,34 @@ export interface MemoryEntry {
 	author?: string;
 	/** Absent on older entries; they are shown as unverified judgments, never as facts. */
 	claim?: MemoryClaim;
+	/** Structured provenance links; omitted when empty so older entries stay byte-identical. */
+	sources?: MemorySource[];
+}
+
+export function normalizeMemorySources(raw: unknown): MemorySource[] {
+	if (!Array.isArray(raw)) return [];
+	const out: MemorySource[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const candidate = item as { kind?: unknown; ref?: unknown; label?: unknown };
+		if (typeof candidate.kind !== "string" || !SOURCE_KIND_SET.has(candidate.kind)) continue;
+		if (typeof candidate.ref !== "string" || hasControlChars(candidate.ref)) continue;
+		const ref = candidate.ref.trim();
+		if (!ref) continue;
+		if (
+			candidate.label !== undefined &&
+			(typeof candidate.label !== "string" || hasControlChars(candidate.label))
+		)
+			continue;
+		const label = typeof candidate.label === "string" ? candidate.label.trim() : "";
+		const key = `${candidate.kind}\0${ref}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ kind: candidate.kind as MemorySourceKind, ref, ...(label ? { label } : {}) });
+		if (out.length >= MAX_MEMORY_SOURCES) break;
+	}
+	return out;
 }
 
 export type MemoryFile = MemoryEntry & { file: string; text: string };
@@ -40,13 +78,24 @@ export function memorySlug(name: string): string {
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** Author and claim are written only when set, so an older entry rewritten stays byte-identical. */
+/** Author, claim and sources are written only when set, so an older entry rewritten stays byte-identical. */
 export function serializeMemory(entry: MemoryEntry): string {
+	const sources = normalizeMemorySources(entry.sources);
 	const extra = [
 		...(entry.author ? [`author: ${oneLine(entry.author)}\n`] : []),
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
+		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 	];
 	return `---\nname: ${oneLine(entry.name)}\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
+}
+
+function parseSourcesField(raw: string | undefined): MemorySource[] {
+	if (!raw) return [];
+	try {
+		return normalizeMemorySources(JSON.parse(raw));
+	} catch {
+		return [];
+	}
 }
 
 export function parseMemory(text: string): MemoryEntry | null {
@@ -59,6 +108,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 	}
 	const type = fields.type as MemoryType;
 	if (!fields.name || !MEMORY_TYPES.includes(type)) return null;
+	const sources = parseSourcesField(fields.sources);
 	return {
 		name: fields.name,
 		description: fields.description ?? "",
@@ -66,6 +116,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 		body: (m[2] ?? "").trim(),
 		...(fields.author ? { author: fields.author } : {}),
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
+		...(sources.length ? { sources } : {}),
 	};
 }
 

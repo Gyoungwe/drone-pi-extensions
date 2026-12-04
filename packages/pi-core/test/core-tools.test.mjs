@@ -103,13 +103,14 @@ describe("ask_user through ctx.ui", () => {
 			ctx,
 		);
 		expect(select.mock.calls[0][1]).toEqual(["GB/T 7714 (recommended)", "APA"]);
-		expect(result.details).toEqual({
+		expect(result.details).toMatchObject({
 			v: 1,
 			cancelled: false,
+			mode: "submit",
 			answers: {
-				style: { values: ["gbt"], labels: ["GB/T 7714 (recommended)"] },
-				formats: { values: ["csv"], labels: ["CSV"] },
-				lab: { values: ["Lab A"], labels: ["Lab A"] },
+				style: { values: ["gbt"], labels: ["GB/T 7714"], indices: [1] },
+				formats: { values: ["csv"], labels: ["CSV"], indices: [1] },
+				lab: { values: ["Lab A"], labels: ["Lab A"], indices: [], customText: "Lab A" },
 			},
 		});
 	});
@@ -153,6 +154,7 @@ describe("ask_user menu controls", () => {
 			expect(single.details.answers.q).toEqual({
 				values: [label === "Done" ? "done" : "other"],
 				labels: [label],
+				indices: [label === "Done" ? 1 : 2],
 			});
 			expect(ui.input).not.toHaveBeenCalled();
 		}

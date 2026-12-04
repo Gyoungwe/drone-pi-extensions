@@ -4,6 +4,8 @@
  * `pi-core.workbench` entries, so it follows branches and both entry points read the same state.
  */
 export const WORKBENCH_ENTRY = "pi-core.workbench";
+/** Custom message type injected into model context after compaction to restore the active todo list. */
+export const TODO_REMINDER_CUSTOM_TYPE = "todo-reminder";
 
 export type TodoStatus = "pending" | "in_progress" | "completed";
 export interface TodoItem {

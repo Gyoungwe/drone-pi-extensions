@@ -4,7 +4,10 @@ import {
 	type MemoryClaim,
 	type MemoryEntry,
 	type MemoryFile,
+	type MemorySource,
+	type MemorySourceKind,
 	memorySlug,
+	normalizeMemorySources,
 	parseMemory,
 	readMemoryText,
 	serializeMemory,
@@ -32,8 +35,14 @@ export interface MemoryEntryView {
 	body: string;
 	author: string | null;
 	claim: MemoryClaim | null;
+	sources: MemorySource[];
 	externallyModified: boolean;
 	hash: string;
+}
+
+export interface MemorySourceQuery {
+	kind?: MemorySourceKind;
+	ref: string;
 }
 
 /** The receipt of a change; also the payload of `pi-core:memory.changed` (without the body). */
@@ -55,6 +64,7 @@ export interface SaveInput {
 	description?: string;
 	body: string;
 	claim?: MemoryClaim;
+	sources?: readonly MemorySource[];
 	/** Update this exact file (the library's "edit"); without it the entry gets its own name. */
 	file?: string;
 }
@@ -84,6 +94,7 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 		body: entry.body,
 		author: entry.author ?? null,
 		claim: entry.claim ?? null,
+		sources: entry.sources ?? [],
 		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
 		hash: contentHash(entry.text),
 	});
@@ -121,6 +132,16 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 			const entry = listMemoryDir(dir).find((item) => item.file === file);
 			return entry ? view(entry) : null;
 		},
+		findBySource: (query: MemorySourceQuery): MemoryEntryView[] => {
+			const ref = query.ref.trim();
+			if (!ref) return [];
+			const rows = readRevisions(dir);
+			return listMemoryDir(dir)
+				.filter((entry) =>
+					entry.sources?.some((source) => source.ref === ref && (!query.kind || source.kind === query.kind)),
+				)
+				.map((entry) => view(entry, rows));
+		},
 		save: (actor: MemoryActor, input: SaveInput): MemoryChange => save(dir, actor, input, guard, change),
 		forget: (actor: MemoryActor, file: string): MemoryChange | null => {
 			const existing = listMemoryDir(dir).find((item) => item.file === file);
@@ -155,6 +176,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		});
 	const before = readMemoryText(dir, file) ?? null;
 	const author = existing ? existing.author : actor === null ? undefined : actor;
+	const sources = normalizeMemorySources(input.sources);
 	const entry: MemoryEntry = {
 		type: input.type,
 		name: input.name,
@@ -162,6 +184,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		body: input.body,
 		...(author ? { author } : {}),
 		claim: input.claim ?? "judgment",
+		...(sources.length ? { sources } : {}),
 	};
 	const after = serializeMemory(entry);
 	restoreMemoryText(dir, file, after);
