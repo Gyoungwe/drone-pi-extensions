@@ -19,7 +19,13 @@ export interface MemorySource {
 export const MEMORY_INDEX = "MEMORY.md";
 const MAX_MEMORY_SOURCES = 16;
 const SOURCE_KIND_SET = new Set<string>(MEMORY_SOURCE_KINDS);
-const hasControlChars = (s: string) => /[\r\n\x00-\x1f\x7f]/u.test(s);
+const hasControlChars = (s: string) => {
+	for (let i = 0; i < s.length; i++) {
+		const code = s.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+};
 
 export interface MemoryEntry {
 	name: string;

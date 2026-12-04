@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { createAnalysisContext } from "./analysis-contract.js";
+import { type AnalysisAdapter, createAnalysisContext } from "./analysis-contract.js";
 import {
 	buildBulkRnaseqScript,
 	CORE_DE_COLUMNS,
@@ -178,6 +178,59 @@ async function delegateKernelExecution(
 	return { ok: true, sessionId, receipt };
 }
 
+async function finalizeAnalysisRun(
+	pi: ExtensionAPI,
+	ctx: ExtensionToolContext,
+	adapter: AnalysisAdapter,
+	context: ReturnType<typeof createAnalysisContext>,
+	plan: ReturnType<AnalysisAdapter["buildPlan"]>,
+	params: ReturnType<typeof parseAnalysisRunParams>,
+	relativeRunDir: string,
+	delegated: { sessionId: string; receipt?: Record<string, unknown> },
+	validation: Awaited<ReturnType<typeof validateDifferentialResults>>,
+	signal: AbortSignal | undefined,
+): Promise<Record<string, unknown>> {
+	const environmentFingerprint = extractEnvironmentFingerprint(params.environment, delegated.receipt);
+	const evidence = await captureEvidenceForRun(
+		pi,
+		ctx,
+		{
+			analysisId: context.id,
+			runDir: relativeRunDir,
+			outputs: [
+				{
+					path: "differential-results.tsv",
+					role: "output",
+					mediaType: "text/tab-separated-values",
+					label: "Differential expression results",
+				},
+			],
+			...(delegated.receipt ? { executionReceipt: delegated.receipt } : {}),
+			...(environmentFingerprint ? { environmentFingerprint } : {}),
+			analysisPlan: createAnalysisEvidencePlan(context, plan),
+		},
+		signal,
+	);
+	return {
+		status: "completed",
+		adapter: adapter.identity,
+		method: plan.method,
+		workflow: adapter.contract.workflow,
+		runDir: relativeRunDir,
+		outputs: [{ path: validation.path, bytes: validation.bytes, sha256: validation.sha256 }],
+		validation: { ...validation, coreColumns: [...CORE_DE_COLUMNS] },
+		methodology: buildMethodology(
+			adapter.contract.workflow,
+			plan.method,
+			params,
+			environmentFingerprint,
+			plan.assessment.inferentialClaimsAllowed,
+		),
+		execution: { sessionId: delegated.sessionId, receipt: delegated.receipt },
+		evidence,
+	};
+}
+
 /**
  * Execute the 4-step readiness-gated analysis loop:
  * 1) readiness gate, 2) trust + discovery_execute_kernel delegation,
@@ -240,43 +293,16 @@ export async function executeAnalysisRun(
 			execution: delegated.receipt,
 		};
 	}
-	const environmentFingerprint = extractEnvironmentFingerprint(params.environment, delegated.receipt);
-	const evidence = await captureEvidenceForRun(
+	return finalizeAnalysisRun(
 		pi,
 		ctx,
-		{
-			analysisId: context.id,
-			runDir: relativeRunDir,
-			outputs: [
-				{
-					path: "differential-results.tsv",
-					role: "output",
-					mediaType: "text/tab-separated-values",
-					label: "Differential expression results",
-				},
-			],
-			...(delegated.receipt ? { executionReceipt: delegated.receipt } : {}),
-			...(environmentFingerprint ? { environmentFingerprint } : {}),
-			analysisPlan: createAnalysisEvidencePlan(context, plan),
-		},
+		adapter,
+		context,
+		plan,
+		params,
+		relativeRunDir,
+		delegated,
+		validation,
 		signal,
 	);
-	return {
-		status: "completed",
-		adapter: adapter.identity,
-		method: plan.method,
-		workflow: adapter.contract.workflow,
-		runDir: relativeRunDir,
-		outputs: [{ path: validation.path, bytes: validation.bytes, sha256: validation.sha256 }],
-		validation: { ...validation, coreColumns: [...CORE_DE_COLUMNS] },
-		methodology: buildMethodology(
-			adapter.contract.workflow,
-			plan.method,
-			params,
-			environmentFingerprint,
-			plan.assessment.inferentialClaimsAllowed,
-		),
-		execution: { sessionId: delegated.sessionId, receipt: delegated.receipt },
-		evidence,
-	};
 }

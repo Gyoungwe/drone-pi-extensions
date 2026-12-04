@@ -1,6 +1,6 @@
 import { statfs } from "node:fs/promises";
 import { cpus, freemem, totalmem } from "node:os";
-import { onPath, run } from "./exec.ts";
+import { onPath, run } from "./exec.js";
 import {
 	detectPlatform,
 	formatPlatform,
@@ -8,7 +8,7 @@ import {
 	type PlatformInfo,
 	parseNvidiaSmi,
 	parseUname,
-} from "./platform.ts";
+} from "./platform.js";
 
 export const BIO_TOOLS: Record<string, string[]> = {
 	samtools: ["--version"],

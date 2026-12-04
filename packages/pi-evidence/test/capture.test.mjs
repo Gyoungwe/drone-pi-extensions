@@ -27,7 +27,7 @@ function loadAllTools() {
 				const list = handlers.get(topic) ?? [];
 				list.push(handler);
 				handlers.set(topic, list);
-				return () => {};
+				return () => undefined;
 			},
 			emit(topic, payload) {
 				for (const handler of handlers.get(topic) ?? []) handler(payload);
@@ -37,6 +37,62 @@ function loadAllTools() {
 	readonlyExt.default(api);
 	fullExt.default(api);
 	return { tools, events: api.events };
+}
+
+const samplePlan = {
+	format: "drone-analysis-evidence-plan",
+	version: 1,
+	analysis: { id: "de-01", version: "analysis-contract-1" },
+	adapter: { id: "bulk-rnaseq", version: "1.1.0" },
+	adapterSnapshotSha256: "a".repeat(64),
+	method: { id: "DESeq2", version: "1.48.2" },
+	requiredOutputs: ["differential-results.tsv"],
+	readiness: { ok: true, inferentialClaimsAllowed: true, gates: [], warnings: [] },
+	execution: "host-required",
+	evidence: "host-supplied",
+};
+
+async function verifyCapturedArtifacts(tools, captured, tsvContent) {
+	assert.equal(captured.details.v, 1);
+	assert.equal(captured.details.manifest.entries.length, 1);
+	assert.equal(captured.details.manifest.entries[0].path, "differential-results.tsv");
+	assert.equal(captured.details.manifest.entries[0].bytes, Buffer.byteLength(tsvContent));
+	assert.equal(captured.details.manifest.entries[0].accessLevel, "restricted");
+	assert.equal(captured.details.manifest.entries[0].producedByJobId, "req-42");
+	assert.equal(captured.details.capsuleSummary.disclosure, "restricted");
+	assert.equal(captured.details.capsuleSummary.fileCount, 1);
+
+	const manifestDisk = JSON.parse(await readFile(captured.details.manifestPath, "utf8"));
+	const capsuleRaw = await readFile(captured.details.capsulePath, "utf8");
+	const capsuleDisk = JSON.parse(capsuleRaw);
+
+	const manifestChecked = await tools
+		.get("evidence_validate_manifest")
+		.execute("val-m", { manifest: manifestDisk });
+	assert.equal(manifestChecked.details.valid, true);
+	assert.equal(manifestChecked.details.entries.length, 1);
+
+	const capsuleChecked = await tools
+		.get("evidence_validate_capsule")
+		.execute("val-c", { serialized: capsuleRaw });
+	assert.equal(capsuleChecked.details.valid, true);
+	assert.equal(capsuleChecked.details.checkpointId, captured.details.checkpointId);
+	assert.equal(capsuleChecked.details.analysisId, "de-01");
+
+	const replayChecked = await tools.get("evidence_verify_replay").execute("val-r", {
+		checkpoint: capsuleDisk.checkpoint,
+		environmentFingerprint: "container:sha256:deseq2-image",
+		outputs: [
+			{
+				path: "differential-results.tsv",
+				bytes: manifestDisk.entries[0].bytes,
+				sha256: manifestDisk.entries[0].sha256,
+			},
+		],
+	});
+	assert.equal(replayChecked.details.status, "reproduced");
+	assert.equal(replayChecked.details.environmentMatched, true);
+	assert.equal(replayChecked.details.outputChecks[0].matched, true);
 }
 
 test("evidence_capture writes manifest and capsule that pass validate_manifest, validate_capsule, and verify_replay", async () => {
@@ -54,19 +110,6 @@ test("evidence_capture writes manifest and capsule that pass validate_manifest, 
 		assert.equal(captureTool.namespace.name, "domain.writing-review");
 		assert.equal(captureTool.exposure, "deferred");
 
-		const plan = {
-			format: "drone-analysis-evidence-plan",
-			version: 1,
-			analysis: { id: "de-01", version: "analysis-contract-1" },
-			adapter: { id: "bulk-rnaseq", version: "1.1.0" },
-			adapterSnapshotSha256: "a".repeat(64),
-			method: { id: "DESeq2", version: "1.48.2" },
-			requiredOutputs: ["differential-results.tsv"],
-			readiness: { ok: true, inferentialClaimsAllowed: true, gates: [], warnings: [] },
-			execution: "host-required",
-			evidence: "host-supplied",
-		};
-
 		const captured = await captureTool.execute(
 			"cap-1",
 			{
@@ -82,54 +125,14 @@ test("evidence_capture writes manifest and capsule that pass validate_manifest, 
 				],
 				executionReceipt: { requestId: "req-42", image: "sha256:deseq2-image" },
 				environmentFingerprint: "container:sha256:deseq2-image",
-				analysisPlan: plan,
+				analysisPlan: samplePlan,
 				disclosure: "restricted",
 			},
 			undefined,
 			undefined,
 			{ cwd: workDir },
 		);
-
-		assert.equal(captured.details.v, 1);
-		assert.equal(captured.details.manifest.entries.length, 1);
-		assert.equal(captured.details.manifest.entries[0].path, "differential-results.tsv");
-		assert.equal(captured.details.manifest.entries[0].bytes, Buffer.byteLength(tsvContent));
-		assert.equal(captured.details.manifest.entries[0].accessLevel, "restricted");
-		assert.equal(captured.details.manifest.entries[0].producedByJobId, "req-42");
-		assert.equal(captured.details.capsuleSummary.disclosure, "restricted");
-		assert.equal(captured.details.capsuleSummary.fileCount, 1);
-
-		const manifestDisk = JSON.parse(await readFile(captured.details.manifestPath, "utf8"));
-		const capsuleRaw = await readFile(captured.details.capsulePath, "utf8");
-		const capsuleDisk = JSON.parse(capsuleRaw);
-
-		const manifestChecked = await tools
-			.get("evidence_validate_manifest")
-			.execute("val-m", { manifest: manifestDisk });
-		assert.equal(manifestChecked.details.valid, true);
-		assert.equal(manifestChecked.details.entries.length, 1);
-
-		const capsuleChecked = await tools
-			.get("evidence_validate_capsule")
-			.execute("val-c", { serialized: capsuleRaw });
-		assert.equal(capsuleChecked.details.valid, true);
-		assert.equal(capsuleChecked.details.checkpointId, captured.details.checkpointId);
-		assert.equal(capsuleChecked.details.analysisId, "de-01");
-
-		const replayChecked = await tools.get("evidence_verify_replay").execute("val-r", {
-			checkpoint: capsuleDisk.checkpoint,
-			environmentFingerprint: "container:sha256:deseq2-image",
-			outputs: [
-				{
-					path: "differential-results.tsv",
-					bytes: manifestDisk.entries[0].bytes,
-					sha256: manifestDisk.entries[0].sha256,
-				},
-			],
-		});
-		assert.equal(replayChecked.details.status, "reproduced");
-		assert.equal(replayChecked.details.environmentMatched, true);
-		assert.equal(replayChecked.details.outputChecks[0].matched, true);
+		await verifyCapturedArtifacts(tools, captured, tsvContent);
 	} finally {
 		await rm(workDir, { recursive: true, force: true });
 	}
@@ -143,93 +146,30 @@ test("evidence_capture rejects path traversal, external symlinks, directories, a
 		await mkdir(runDir, { recursive: true });
 		const secretFile = join(outsideDir, "secret.txt");
 		await writeFile(secretFile, "top-secret", "utf8");
-		const escapedLink = join(runDir, "escape.tsv");
-		await symlink(secretFile, escapedLink);
-		const subDir = join(runDir, "nested");
-		await mkdir(subDir, { recursive: true });
+		await symlink(secretFile, join(runDir, "escape.tsv"));
+		await mkdir(join(runDir, "nested"), { recursive: true });
 
-		const { tools } = loadAllTools();
-		const captureTool = tools.get("evidence_capture");
-
-		await assert.rejects(
-			() =>
-				captureTool.execute(
-					"trav-1",
-					{
-						analysisId: "sec-01",
-						runDir: "runs/sec-01",
-						outputs: [{ path: "../../../../etc/hosts" }],
-					},
-					undefined,
-					undefined,
-					{ cwd: workDir },
-				),
-			/escapes trusted workspace|does not exist/i,
-		);
-
-		await assert.rejects(
-			() =>
-				captureTool.execute(
-					"trav-2",
-					{
-						analysisId: "sec-01",
-						runDir: "../outside-run",
-						outputs: [{ path: "x.tsv" }],
-					},
-					undefined,
-					undefined,
-					{ cwd: workDir },
-				),
-			/runDir must stay within/i,
-		);
-
-		await assert.rejects(
-			() =>
-				captureTool.execute(
-					"sym-1",
-					{
-						analysisId: "sec-01",
-						runDir: "runs/sec-01",
-						outputs: [{ path: "escape.tsv" }],
-					},
-					undefined,
-					undefined,
-					{ cwd: workDir },
-				),
-			/escapes trusted workspace/i,
-		);
-
-		await assert.rejects(
-			() =>
-				captureTool.execute(
-					"dir-1",
-					{
-						analysisId: "sec-01",
-						runDir: "runs/sec-01",
-						outputs: [{ path: "nested" }],
-					},
-					undefined,
-					undefined,
-					{ cwd: workDir },
-				),
-			/regular file/i,
-		);
-
-		await assert.rejects(
-			() =>
-				captureTool.execute(
-					"missing-1",
-					{
-						analysisId: "sec-01",
-						runDir: "runs/sec-01",
-						outputs: [{ path: "does-not-exist.tsv" }],
-					},
-					undefined,
-					undefined,
-					{ cwd: workDir },
-				),
-			/does not exist/i,
-		);
+		const captureTool = loadAllTools().tools.get("evidence_capture");
+		const invalidCases = [
+			["trav-1", "runs/sec-01", "../../../../etc/hosts", /escapes trusted workspace|does not exist/i],
+			["trav-2", "../outside-run", "x.tsv", /runDir must stay within/i],
+			["sym-1", "runs/sec-01", "escape.tsv", /escapes trusted workspace/i],
+			["dir-1", "runs/sec-01", "nested", /regular file/i],
+			["missing-1", "runs/sec-01", "does-not-exist.tsv", /does not exist/i],
+		];
+		for (const [id, relRunDir, outPath, pattern] of invalidCases) {
+			await assert.rejects(
+				() =>
+					captureTool.execute(
+						id,
+						{ analysisId: "sec-01", runDir: relRunDir, outputs: [{ path: outPath }] },
+						undefined,
+						undefined,
+						{ cwd: workDir },
+					),
+				pattern,
+			);
+		}
 	} finally {
 		await rm(workDir, { recursive: true, force: true });
 		await rm(outsideDir, { recursive: true, force: true });

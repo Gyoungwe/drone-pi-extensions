@@ -78,15 +78,8 @@ function notYours(file: string, author: string | null, edited: boolean): Error {
 	);
 }
 
-/**
- * Operations on one layer directory; the 0.x directory is copied in before the first use.
- * `migrate: false` skips that copy: the read-only entry without an identity writes nothing.
- */
-export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
-	const { dir, legacy } = memoryDirs(location);
-	if (migrate) migrateLegacyMemory(legacy, dir);
-	const { layer } = location;
-	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView => ({
+function buildEntryView(dir: string, entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView {
+	return {
 		file: entry.file,
 		name: entry.name,
 		description: entry.description,
@@ -97,25 +90,40 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 		sources: entry.sources ?? [],
 		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
 		hash: contentHash(entry.text),
-	});
-	const change = (
-		revision: MemoryRevision,
-		actor: MemoryActor,
-		extra: { renamed?: boolean } = {},
-	): MemoryChange => {
-		const after = revision.after ?? revision.before;
-		return {
-			v: 1,
-			action: revision.action,
-			layer,
-			file: revision.file,
-			actor,
-			claim: (after && parseMemory(after)?.claim) || null,
-			revisionId: revision.id,
-			hash: revision.afterHash,
-			...extra,
-		};
 	};
+}
+
+function buildMemoryChange(
+	layer: MemoryLocation["layer"],
+	revision: MemoryRevision,
+	actor: MemoryActor,
+	extra: { renamed?: boolean } = {},
+): MemoryChange {
+	const after = revision.after ?? revision.before;
+	return {
+		v: 1,
+		action: revision.action,
+		layer,
+		file: revision.file,
+		actor,
+		claim: (after && parseMemory(after)?.claim) || null,
+		revisionId: revision.id,
+		hash: revision.afterHash,
+		...extra,
+	};
+}
+
+/**
+ * Operations on one layer directory; the 0.x directory is copied in before the first use.
+ * `migrate: false` skips that copy: the read-only entry without an identity writes nothing.
+ */
+export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
+	const { dir, legacy } = memoryDirs(location);
+	if (migrate) migrateLegacyMemory(legacy, dir);
+	const { layer } = location;
+	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView =>
+		buildEntryView(dir, entry, rows);
+	const change: Change = (revision, actor, extra) => buildMemoryChange(layer, revision, actor, extra);
 	const guard = (actor: MemoryActor, existing: MemoryFile) => {
 		const edited = externallyModified(dir, existing.file, existing.text);
 		if (!canModify(actor, existing.author ?? null, edited))

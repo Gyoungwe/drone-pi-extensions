@@ -3,7 +3,7 @@ import {
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 	type RemoteCommandVerdict,
 	type RemotePolicyRequest,
-} from "./contracts.ts";
+} from "./contracts.js";
 
 export interface RemoteContextLike {
 	cwd?: string;

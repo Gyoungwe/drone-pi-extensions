@@ -84,7 +84,9 @@ describe("ask_user: pi-core:ask/v1 host claim & async reply", () => {
 		expect(res.content[0].text).toContain("Method: DESeq2");
 		expect(res.content[0].text).toContain("elaborate");
 	});
+});
 
+describe("ask_user: pi-core:ask/v1 abort & validation", () => {
 	it("aborts cleanly when signal fires while waiting on host reply", async () => {
 		const h = await readOnlyHost();
 		h.events.on(ASK_TOPIC, (req) => {

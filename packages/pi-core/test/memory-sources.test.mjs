@@ -7,7 +7,7 @@ import { branded, memoryHost } from "./memory-helpers.mjs";
 
 const project = (h) => ({ layer: "project", projectPath: h.project });
 
-describe("B4 bidirectional memory provenance (sources & reverse lookup)", () => {
+describe("B4 bidirectional memory provenance (serialization)", () => {
 	it("keeps entries without sources byte-for-byte identical to 1.0", () => {
 		const legacy =
 			"---\nname: Cite GB/T 7714\ndescription: Citation rule\ntype: feedback\nauthor: bot:main\nclaim: fact\n---\n\nAlways use GB/T 7714.\n";
@@ -43,7 +43,9 @@ describe("B4 bidirectional memory provenance (sources & reverse lookup)", () => 
 		});
 		expect(parsed.sources.some((s) => s.ref.includes("\n"))).toBe(false);
 	});
+});
 
+describe("B4 bidirectional memory provenance (reverse lookup & access)", () => {
 	it("saves sources via memory_save and supports cross-entry reverse lookup via tool and library", async () => {
 		const h = await memoryHost();
 		h.pi.registerTool(makeMemorySaveTool(h.pi));

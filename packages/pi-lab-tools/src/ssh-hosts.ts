@@ -9,8 +9,8 @@ import {
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
 	type SshHostEntry,
 	type SshHostsRequest,
-} from "./contracts.ts";
-import { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.ts";
+} from "./contracts.js";
+import { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.js";
 
 export type { EventBusLike };
 export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost };

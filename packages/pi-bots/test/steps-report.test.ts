@@ -10,81 +10,122 @@ import type { HandoffStepsSummary, WaitRecord } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
 const TEST_ROOT = "/tmp/T781/steps-report";
+const envState = {
+	prevAgentDir: process.env.PI_CODING_AGENT_DIR,
+	prevHome: process.env.HOME,
+	tempDir: "",
+	agentDir: "",
+	cwd: "",
+};
+
+function setupSharedHostAndChild() {
+	const mainHost = createFakeHost({ cwd: envState.cwd, sessionId: "sess-main-steps" });
+	piBots(mainHost.pi);
+
+	const childHost = createFakeHost({
+		cwd: envState.cwd,
+		sessionId: "sess-child-steps",
+		events: mainHost.pi.events,
+	});
+	getRuntimeState().runContexts.set("sess-child-steps", {
+		runId: "run-steps-1",
+		rootRunId: "run-steps-1",
+		sessionId: "sess-child-steps",
+		parentSessionId: "sess-main-steps",
+		botId: "analysis",
+		bot: parseBotMarkdown("---\nname: Analysis\nid: analysis\n---\nAnalyze data.\n", {
+			sourcePath: join(envState.agentDir, "agents", "analysis.md"),
+			sourceKind: "bundled",
+		}),
+		callChain: ["main", "analysis"],
+		depth: 1,
+		round: 1,
+		effectivePermission: "ask",
+		parentHasUser: true,
+		cwd: envState.cwd,
+		budget: {
+			maxDepth: 3,
+			maxTotalRuns: 12,
+			maxParallelPerParent: 3,
+			maxPairRounds: 2,
+			maxTokens: 500_000,
+		},
+	});
+	piBotsReadOnly(childHost.pi);
+	return { mainHost, childHost };
+}
+
+beforeEach(() => {
+	resetRuntimeStateForTests();
+	envState.tempDir = join(TEST_ROOT, `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+	const homeDir = join(envState.tempDir, "home");
+	envState.agentDir = join(envState.tempDir, "agent");
+	envState.cwd = join(envState.tempDir, "project");
+	mkdirSync(homeDir, { recursive: true });
+	mkdirSync(envState.agentDir, { recursive: true });
+	mkdirSync(envState.cwd, { recursive: true });
+	process.env.HOME = homeDir;
+	process.env.PI_CODING_AGENT_DIR = envState.agentDir;
+});
+
+afterEach(() => {
+	if (envState.prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = envState.prevAgentDir;
+	if (envState.prevHome === undefined) delete process.env.HOME;
+	else process.env.HOME = envState.prevHome;
+	if (envState.tempDir) rmSync(envState.tempDir, { recursive: true, force: true });
+});
+
+describe("T769g handoff_report.steps validation", () => {
+	it("rejects invalid step numbers and statuses", async () => {
+		const { mainHost, childHost } = setupSharedHostAndChild();
+		await mainHost.emitHook("session_start", {});
+		await childHost.emitHook("session_start", {});
+		const artifactFile = join(envState.cwd, "de.tsv");
+		writeFileSync(artifactFile, "gene\tlog2fc\nTP53\t2.1\n");
+		const handoffReport = must(childHost.tools.get("handoff_report"), "handoff_report");
+
+		await expect(
+			handoffReport.execute(
+				"ho-bad-1",
+				{
+					verdict: "pass",
+					summary: "Bad step number",
+					evidence: [{ path: artifactFile }],
+					steps: [{ n: 0, status: "done" }],
+				},
+				undefined,
+				undefined,
+				childHost.ctx,
+			),
+		).rejects.toThrow(/positive integer/u);
+
+		await expect(
+			handoffReport.execute(
+				"ho-bad-2",
+				{
+					verdict: "pass",
+					summary: "Bad step status",
+					evidence: [{ path: artifactFile }],
+					steps: [{ n: 1, status: "unknown" }],
+				},
+				undefined,
+				undefined,
+				childHost.ctx,
+			),
+		).rejects.toThrow(/done.*skipped.*blocked/u);
+	});
+});
 
 describe("T769g handoff_report.steps and handoff.completed wait integration", () => {
-	const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
-	const prevHome = process.env.HOME;
-	let tempDir = "";
-	let agentDir = "";
-	let cwd = "";
-
-	beforeEach(() => {
-		resetRuntimeStateForTests();
-		tempDir = join(TEST_ROOT, `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-		const homeDir = join(tempDir, "home");
-		agentDir = join(tempDir, "agent");
-		cwd = join(tempDir, "project");
-		mkdirSync(homeDir, { recursive: true });
-		mkdirSync(agentDir, { recursive: true });
-		mkdirSync(cwd, { recursive: true });
-		process.env.HOME = homeDir;
-		process.env.PI_CODING_AGENT_DIR = agentDir;
-	});
-
-	afterEach(() => {
-		if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
-		if (prevHome === undefined) delete process.env.HOME;
-		else process.env.HOME = prevHome;
-		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
-	});
-
-	function setupSharedHostAndChild() {
-		const mainHost = createFakeHost({ cwd, sessionId: "sess-main-steps" });
-		piBots(mainHost.pi);
-
-		const childHost = createFakeHost({
-			cwd,
-			sessionId: "sess-child-steps",
-			events: mainHost.pi.events,
-		});
-		getRuntimeState().runContexts.set("sess-child-steps", {
-			runId: "run-steps-1",
-			rootRunId: "run-steps-1",
-			sessionId: "sess-child-steps",
-			parentSessionId: "sess-main-steps",
-			botId: "analysis",
-			bot: parseBotMarkdown("---\nname: Analysis\nid: analysis\n---\nAnalyze data.\n", {
-				sourcePath: join(agentDir, "agents", "analysis.md"),
-				sourceKind: "bundled",
-			}),
-			callChain: ["main", "analysis"],
-			depth: 1,
-			round: 1,
-			effectivePermission: "ask",
-			parentHasUser: true,
-			cwd,
-			budget: {
-				maxDepth: 3,
-				maxTotalRuns: 12,
-				maxParallelPerParent: 3,
-				maxPairRounds: 2,
-				maxTokens: 500_000,
-			},
-		});
-		piBotsReadOnly(childHost.pi);
-		return { mainHost, childHost };
-	}
-
-	it("validates steps, detects missing/blocked steps, deduplicates/sorts, and chains handoff.completed to armed waits", async () => {
+	it("detects missing/blocked steps, deduplicates/sorts, and chains handoff.completed to armed waits", async () => {
 		const { mainHost, childHost } = setupSharedHostAndChild();
 		await mainHost.emitHook("session_start", {});
 		await childHost.emitHook("session_start", {});
 
-		const artifactFile = join(cwd, "de.tsv");
+		const artifactFile = join(envState.cwd, "de.tsv");
 		writeFileSync(artifactFile, "gene\tlog2fc\nTP53\t2.1\n");
 
-		// Arm a wait for handoff.completed from analysis with itemId item-42
 		const triggered: Array<{ wait: WaitRecord; payload: Record<string, unknown> }> = [];
 		mainHost.pi.events.on(BOT_EVENTS.waitTriggered, (ev) => {
 			triggered.push(ev as { wait: WaitRecord; payload: Record<string, unknown> });
@@ -104,43 +145,9 @@ describe("T769g handoff_report.steps and handoff.completed wait integration", ()
 			undefined,
 			mainHost.ctx,
 		);
-		expect(listArmedWaits(agentDir)).toHaveLength(1);
+		expect(listArmedWaits(envState.agentDir)).toHaveLength(1);
 
 		const handoffReport = must(childHost.tools.get("handoff_report"), "handoff_report");
-
-		// Invalid step number rejected
-		await expect(
-			handoffReport.execute(
-				"ho-bad-1",
-				{
-					verdict: "pass",
-					summary: "Bad step number",
-					evidence: [{ path: artifactFile }],
-					steps: [{ n: 0, status: "done" }],
-				},
-				undefined,
-				undefined,
-				childHost.ctx,
-			),
-		).rejects.toThrow(/positive integer/u);
-
-		// Invalid step status rejected
-		await expect(
-			handoffReport.execute(
-				"ho-bad-2",
-				{
-					verdict: "pass",
-					summary: "Bad step status",
-					evidence: [{ path: artifactFile }],
-					steps: [{ n: 1, status: "unknown" }],
-				},
-				undefined,
-				undefined,
-				childHost.ctx,
-			),
-		).rejects.toThrow(/done.*skipped.*blocked/u);
-
-		// Out-of-order + duplicate step + missing step 2 + blocked step 4 => incomplete=true + triggers wait
 		const reportRes = await handoffReport.execute(
 			"ho-ok-1",
 			{
@@ -161,26 +168,27 @@ describe("T769g handoff_report.steps and handoff.completed wait integration", ()
 			childHost.ctx,
 		);
 		const details = reportRes.details as { handoffId: string; stepsSummary: HandoffStepsSummary };
-		expect(details.stepsSummary.reported).toBe(3);
-		expect(details.stepsSummary.done).toBe(1);
-		expect(details.stepsSummary.skipped).toBe(1);
-		expect(details.stepsSummary.blocked).toBe(1);
-		expect(details.stepsSummary.expected).toBe(4);
-		expect(details.stepsSummary.missingSteps).toEqual([2]);
-		expect(details.stepsSummary.incomplete).toBe(true);
+		expect(details.stepsSummary).toMatchObject({
+			reported: 3,
+			done: 1,
+			skipped: 1,
+			blocked: 1,
+			expected: 4,
+			missingSteps: [2],
+			incomplete: true,
+		});
 		expect(details.stepsSummary.incompleteReason).toContain("missing step(s): 2");
 		expect(details.stepsSummary.incompleteReason).toContain("blocked step(s): 4");
 
-		const stored = must(readHandoff(details.handoffId, agentDir), "stored handoff");
+		const stored = must(readHandoff(details.handoffId, envState.agentDir), "stored handoff");
 		expect(stored.steps?.map((s) => s.n)).toEqual([1, 3, 4]);
 		expect(stored.steps?.[0].status).toBe("done");
 		expect(stored.stepsSummary?.incomplete).toBe(true);
 		expect(stored.itemId).toBe("item-42");
 
-		// Verify handoff.completed fired the armed wait exactly once
 		expect(triggered).toHaveLength(1);
 		expect(triggered[0].payload.handoffId).toBe(details.handoffId);
 		expect(triggered[0].payload.itemId).toBe("item-42");
-		expect(listArmedWaits(agentDir)).toHaveLength(0);
+		expect(listArmedWaits(envState.agentDir)).toHaveLength(0);
 	});
 });

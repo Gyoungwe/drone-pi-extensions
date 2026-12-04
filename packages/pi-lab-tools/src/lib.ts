@@ -1,7 +1,7 @@
 /**
  * Pure Node library export (`dist/lib.mjs`, zero `@earendil-works/*` imports, no default export).
  */
-export type { BioDbAction, BioDbDetails, BioDbFetch, BioDbSource } from "./bio/databases-data.ts";
+export type { BioDbAction, BioDbDetails, BioDbFetch, BioDbSource } from "./bio/databases-data.js";
 export {
 	BIO_DB_ENDPOINTS,
 	enaFileReportUrl,
@@ -19,7 +19,7 @@ export {
 	tsvToLines,
 	uniprotEntryUrl,
 	uniprotSearchUrl,
-} from "./bio/databases-data.ts";
+} from "./bio/databases-data.js";
 export type {
 	ComputeTaskBinding,
 	ComputeWorkflowSpec,
@@ -28,7 +28,7 @@ export type {
 	RnaseqJobSpec,
 	RnaseqPreflight,
 	RnaseqRunConfig,
-} from "./compute/catalog.ts";
+} from "./compute/catalog.js";
 export {
 	createRnaseqWorkflowSpec,
 	hashWorkflowSpec,
@@ -39,7 +39,7 @@ export {
 	RNASEQ_REVISION,
 	RNASEQ_TEST_PROFILE,
 	validateRnaseqConfig,
-} from "./compute/catalog.ts";
+} from "./compute/catalog.js";
 export type {
 	ComputeRouteToolDetails,
 	EnvManager,
@@ -52,7 +52,7 @@ export type {
 	ShowImageDetails,
 	SshHostEntry,
 	SshHostsRequest,
-} from "./contracts.ts";
+} from "./contracts.js";
 export {
 	BIO_DATABASES_NAMESPACE,
 	DATA_COMPUTE_NAMESPACE,
@@ -61,6 +61,6 @@ export {
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
 	RUN_ON_CUSTOM_TYPE,
-} from "./contracts.ts";
-export { detectDangerousRemoteCommand } from "./remote-policy.ts";
-export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.ts";
+} from "./contracts.js";
+export { detectDangerousRemoteCommand } from "./remote-policy.js";
+export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.js";

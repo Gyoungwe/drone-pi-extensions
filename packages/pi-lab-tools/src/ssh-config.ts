@@ -1,4 +1,4 @@
-import type { SshHostEntry } from "./contracts.ts";
+import type { SshHostEntry } from "./contracts.js";
 
 /** Parse concrete `Host` aliases from an OpenSSH config string (ignores wildcards and negations). */
 export function readSshConfigAliases(configText: string): SshHostEntry[] {

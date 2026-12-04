@@ -1,6 +1,6 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { BIO_DATABASES_NAMESPACE } from "../contracts.ts";
+import { BIO_DATABASES_NAMESPACE } from "../contracts.js";
 import {
 	type BioDbAction,
 	type BioDbDetails,
@@ -20,7 +20,7 @@ import {
 	tsvToLines,
 	uniprotEntryUrl,
 	uniprotSearchUrl,
-} from "./databases-data.ts";
+} from "./databases-data.js";
 
 const MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 20_000;
@@ -108,6 +108,111 @@ export interface BioDbToolOptions {
 	ncbiIntervalMs?: number;
 }
 
+type BioDbCaller = (url: string, ncbi?: boolean) => Promise<string>;
+type BioDbInput = Parameters<ToolDefinition<typeof bioDbParams, BioDbDetails>["execute"]>[1];
+
+async function queryNcbiOrGeo(
+	input: BioDbInput,
+	action: BioDbAction,
+	limit: number,
+	call: BioDbCaller,
+	needQuery: () => string,
+	needId: () => string,
+): Promise<{ lines: string[]; count: number }> {
+	const db = input.source === "geo" ? "gds" : (input.db ?? "pubmed");
+	if (!(NCBI_DATABASES as readonly string[]).includes(db))
+		throw new Error(`Unsupported NCBI database "${db}"; use one of ${NCBI_DATABASES.join(", ")}`);
+	const lines: string[] = [];
+	let ids: string[];
+	let count: number;
+	if (action === "search") {
+		const json = JSON.parse(await call(ncbiSearchUrl(db, needQuery(), limit), true)) as {
+			esearchresult?: { count?: string; idlist?: string[] };
+		};
+		ids = json.esearchresult?.idlist ?? [];
+		count = Number(json.esearchresult?.count ?? ids.length);
+		lines.push(`NCBI ${db}: ${count} match(es); showing ${ids.length}.`);
+	} else {
+		const raw = needId();
+		if (/^\d+$/u.test(raw)) ids = [raw];
+		else {
+			const json = JSON.parse(await call(ncbiSearchUrl(db, raw, 1), true)) as {
+				esearchresult?: { idlist?: string[] };
+			};
+			ids = json.esearchresult?.idlist ?? [];
+		}
+		count = ids.length;
+		if (!ids.length) lines.push(`NCBI ${db}: no record for ${raw}.`);
+	}
+	if (ids.length) lines.push(...formatNcbiSummary(db, JSON.parse(await call(ncbiSummaryUrl(db, ids), true))));
+	if (action === "fetch" && input.sequence && ids[0] && (db === "nuccore" || db === "protein"))
+		lines.push("", (await call(ncbiFastaUrl(db, ids[0]), true)).trim());
+	return { lines, count };
+}
+
+async function queryBioSource(
+	input: BioDbInput,
+	action: BioDbAction,
+	limit: number,
+	call: BioDbCaller,
+): Promise<{ lines: string[]; count?: number }> {
+	const needQuery = () => {
+		if (!input.query?.trim()) throw new Error(`${input.source} search needs a query`);
+		return input.query.trim();
+	};
+	const needId = () => {
+		const value = (input.id ?? input.query ?? "").trim();
+		if (!value) throw new Error(`${input.source} fetch needs an id`);
+		return value;
+	};
+	if (input.source === "ncbi" || input.source === "geo")
+		return queryNcbiOrGeo(input, action, limit, call, needQuery, needId);
+	if (input.source === "uniprot") {
+		if (action === "search") {
+			const table = tsvToLines(await call(uniprotSearchUrl(needQuery(), limit)), limit);
+			return {
+				count: table.count,
+				lines: [`UniProtKB: showing ${table.lines.length} record(s).`, ...table.lines],
+			};
+		}
+		const accession = needId();
+		const table = tsvToLines(await call(uniprotEntryUrl(accession, "tsv")), 1);
+		const lines = table.lines.length ? [...table.lines] : [`UniProtKB: no entry ${accession}.`];
+		if (input.sequence && table.lines.length)
+			lines.push("", (await call(uniprotEntryUrl(accession, "fasta"))).trim());
+		return { count: table.count, lines };
+	}
+	if (input.source === "ensembl") {
+		const text =
+			action === "search"
+				? await call(ensemblSymbolUrl(input.species?.trim() || "homo_sapiens", needQuery()))
+				: await call(ensemblIdUrl(needId()));
+		const record = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+		const lines = [record ? ensemblLine(record) : "Ensembl: no matching record."];
+		try {
+			const info = JSON.parse(await call(ensemblReleaseUrl())) as { releases?: number[] };
+			if (info.releases?.length) lines.push(`Ensembl release: ${info.releases.join(", ")}`);
+		} catch {
+			// Release metadata is optional.
+		}
+		if (record && input.sequence && typeof record.id === "string")
+			lines.push("", (await call(ensemblSequenceUrl(record.id))).trim());
+		return { count: record ? 1 : 0, lines };
+	}
+	let raw: string;
+	try {
+		raw = await call(action === "search" ? enaSearchUrl(needQuery(), limit) : enaFileReportUrl(needId()));
+	} catch (error) {
+		if (action === "search" && error instanceof Error && /HTTP 400/u.test(error.message))
+			throw new Error(
+				`${error.message}\nENA search needs ENA portal query syntax over read runs, e.g. tax_tree(9606) AND library_strategy="RNA-Seq", or fetch a study/run accession (PRJNA…/SRR…).`,
+			);
+		throw error;
+	}
+	const table = tsvToLines(raw, limit);
+	return { count: table.count, lines: [`ENA read runs: ${table.count} row(s).`, ...table.lines] };
+}
+
 export function makeBioDatabaseTool(
 	options: BioDbToolOptions = {},
 ): ToolDefinition<typeof bioDbParams, BioDbDetails> {
@@ -127,9 +232,8 @@ export function makeBioDatabaseTool(
 		parameters: bioDbParams,
 		execute: async (_id, input, signal): Promise<AgentToolResult<BioDbDetails>> => {
 			const action: BioDbAction = input.action ?? (input.id && !input.query ? "fetch" : "search");
-			const limit = input.limit ?? 10;
 			const urls: string[] = [];
-			const call = async (url: string, ncbi = false): Promise<string> => {
+			const call: BioDbCaller = async (url, ncbi = false) => {
 				urls.push(url);
 				const run = async () => {
 					const response = await get(url, signal);
@@ -151,104 +255,7 @@ export function makeBioDatabaseTool(
 				ncbiChain = next.catch(() => undefined);
 				return next;
 			};
-
-			const lines: string[] = [];
-			let count: number | undefined;
-			const needQuery = () => {
-				if (!input.query?.trim()) throw new Error(`${input.source} search needs a query`);
-				return input.query.trim();
-			};
-			const needId = () => {
-				const value = (input.id ?? input.query ?? "").trim();
-				if (!value) throw new Error(`${input.source} fetch needs an id`);
-				return value;
-			};
-
-			switch (input.source) {
-				case "ncbi":
-				case "geo": {
-					const db = input.source === "geo" ? "gds" : (input.db ?? "pubmed");
-					if (!(NCBI_DATABASES as readonly string[]).includes(db))
-						throw new Error(`Unsupported NCBI database "${db}"; use one of ${NCBI_DATABASES.join(", ")}`);
-					let ids: string[];
-					if (action === "search") {
-						const json = JSON.parse(await call(ncbiSearchUrl(db, needQuery(), limit), true)) as {
-							esearchresult?: { count?: string; idlist?: string[] };
-						};
-						ids = json.esearchresult?.idlist ?? [];
-						count = Number(json.esearchresult?.count ?? ids.length);
-						lines.push(`NCBI ${db}: ${count} match(es); showing ${ids.length}.`);
-					} else {
-						const raw = needId();
-						if (/^\d+$/u.test(raw)) ids = [raw];
-						else {
-							const json = JSON.parse(await call(ncbiSearchUrl(db, raw, 1), true)) as {
-								esearchresult?: { idlist?: string[] };
-							};
-							ids = json.esearchresult?.idlist ?? [];
-						}
-						count = ids.length;
-						if (!ids.length) lines.push(`NCBI ${db}: no record for ${raw}.`);
-					}
-					if (ids.length)
-						lines.push(...formatNcbiSummary(db, JSON.parse(await call(ncbiSummaryUrl(db, ids), true))));
-					if (action === "fetch" && input.sequence && ids[0] && (db === "nuccore" || db === "protein"))
-						lines.push("", (await call(ncbiFastaUrl(db, ids[0]), true)).trim());
-					break;
-				}
-				case "uniprot": {
-					if (action === "search") {
-						const table = tsvToLines(await call(uniprotSearchUrl(needQuery(), limit)), limit);
-						count = table.count;
-						lines.push(`UniProtKB: showing ${table.lines.length} record(s).`, ...table.lines);
-					} else {
-						const accession = needId();
-						const table = tsvToLines(await call(uniprotEntryUrl(accession, "tsv")), 1);
-						count = table.count;
-						lines.push(...(table.lines.length ? table.lines : [`UniProtKB: no entry ${accession}.`]));
-						if (input.sequence && table.lines.length)
-							lines.push("", (await call(uniprotEntryUrl(accession, "fasta"))).trim());
-					}
-					break;
-				}
-				case "ensembl": {
-					const text =
-						action === "search"
-							? await call(ensemblSymbolUrl(input.species?.trim() || "homo_sapiens", needQuery()))
-							: await call(ensemblIdUrl(needId()));
-					const record = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-					count = record ? 1 : 0;
-					lines.push(record ? ensemblLine(record) : "Ensembl: no matching record.");
-					try {
-						const info = JSON.parse(await call(ensemblReleaseUrl())) as { releases?: number[] };
-						if (info.releases?.length) lines.push(`Ensembl release: ${info.releases.join(", ")}`);
-					} catch {
-						// Release metadata is optional.
-					}
-					if (record && input.sequence && typeof record.id === "string")
-						lines.push("", (await call(ensemblSequenceUrl(record.id))).trim());
-					break;
-				}
-				case "ena": {
-					let raw: string;
-					try {
-						raw = await call(
-							action === "search" ? enaSearchUrl(needQuery(), limit) : enaFileReportUrl(needId()),
-						);
-					} catch (error) {
-						if (action === "search" && error instanceof Error && /HTTP 400/u.test(error.message))
-							throw new Error(
-								`${error.message}\nENA search needs ENA portal query syntax over read runs, e.g. tax_tree(9606) AND library_strategy="RNA-Seq", or fetch a study/run accession (PRJNA…/SRR…).`,
-							);
-						throw error;
-					}
-					const table = tsvToLines(raw, limit);
-					count = table.count;
-					lines.push(`ENA read runs: ${table.count} row(s).`, ...table.lines);
-					break;
-				}
-			}
-
+			const { lines, count } = await queryBioSource(input, action, input.limit ?? 10, call);
 			let text = [...lines, "", `Source URL(s): ${urls.join(" ")}`].join("\n");
 			const truncated = text.length > MAX_CHARS;
 			if (truncated) text = `${text.slice(0, MAX_CHARS)}\n… (truncated; narrow the query or lower limit)`;

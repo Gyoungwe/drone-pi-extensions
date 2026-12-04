@@ -21,7 +21,7 @@ fullExtension.default({
 	registerTool(tool) {
 		fullTools.set(tool.name, tool);
 	},
-	events: { on: () => () => {} },
+	events: { on: () => () => undefined },
 });
 assert.deepEqual([...fullTools.keys()], fullExtension.EVIDENCE_CAPTURE_TOOLS);
 assert.equal(fullTools.get("evidence_capture").annotations.readOnlyHint, false);

@@ -1,12 +1,12 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeBioDatabaseTool } from "../src/bio/databases.ts";
-import { registerBioExtension } from "../src/bio/extension.ts";
-import { makeEnvRegistryTool } from "../src/bio/registry-tool.ts";
-import { makeComputeRouteTool } from "../src/compute/tool.ts";
-import { RUN_ON_CUSTOM_TYPE } from "../src/contracts.ts";
-import { makeShowImageTool } from "../src/show-image.ts";
+import { makeBioDatabaseTool } from "../src/bio/databases.js";
+import { registerBioExtension } from "../src/bio/extension.js";
+import { makeEnvRegistryTool } from "../src/bio/registry-tool.js";
+import { makeComputeRouteTool } from "../src/compute/tool.js";
+import { RUN_ON_CUSTOM_TYPE } from "../src/contracts.js";
+import { makeShowImageTool } from "../src/show-image.js";
 
 const tempDirs: string[] = [];
 
@@ -24,7 +24,7 @@ afterEach(async () => {
 	}
 });
 
-describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () => {
+describe("bio_db", () => {
 	it("queries bio_db with mocked fetch for NCBI and UniProt", async () => {
 		const fetchMock = vi.fn(async (url: string) => {
 			if (url.includes("esearch.fcgi")) {
@@ -67,7 +67,9 @@ describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () =>
 		);
 		expect((uniprot.content[0] as { text: string }).text).toContain("P04637");
 	});
+});
 
+describe("bio_env_registry", () => {
 	it("persists and reloads uv and venv entries in bio_env_registry", async () => {
 		const agentDir = await makeTempDir("env-reg-");
 		const verifyLocal = vi.fn(async (argv: string[]) => ({
@@ -111,7 +113,9 @@ describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () =>
 			"rnaseq-uv:uv",
 		]);
 	});
+});
 
+describe("bio hooks", () => {
 	it("blocks whole-file reads of >4 MB FASTQ while allowing bounded slice reads and persists /run-on", async () => {
 		const workDir = await makeTempDir("bio-hook-");
 		const bigFastq = join(workDir, "sample.fastq");
@@ -134,7 +138,8 @@ describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () =>
 		};
 		registerBioExtension(fakePi as never);
 
-		const toolCall = hooks.get("tool_call")!;
+		const toolCall = hooks.get("tool_call");
+		if (!toolCall) throw new Error("expected tool_call hook");
 		const blocked = (await toolCall({ toolName: "read", input: { path: bigFastq } }, { cwd: workDir })) as
 			| { block?: boolean; reason?: string }
 			| undefined;
@@ -147,7 +152,8 @@ describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () =>
 		);
 		expect(allowedBounded).toBeUndefined();
 
-		const runOnCmd = commands.get("run-on")!;
+		const runOnCmd = commands.get("run-on");
+		if (!runOnCmd) throw new Error("expected run-on command");
 		const notify = vi.fn();
 		await runOnCmd.handler("cluster-gpu", { hasUI: true, ui: { notify } });
 		expect(entries).toEqual([
@@ -155,11 +161,14 @@ describe("bio_db, bio_env_registry, bio hooks, show_image, compute_route", () =>
 		]);
 		expect(notify).toHaveBeenCalledWith("Execution target: cluster-gpu", "info");
 
-		const beforeStart = hooks.get("before_agent_start")!;
+		const beforeStart = hooks.get("before_agent_start");
+		if (!beforeStart) throw new Error("expected before_agent_start hook");
 		const promptResult = beforeStart({ systemPrompt: "BASE" }) as { systemPrompt: string };
 		expect(promptResult.systemPrompt).toContain('remote host "cluster-gpu"');
 	});
+});
 
+describe("show_image and compute_route", () => {
 	it("loads valid images in show_image and rejects unsupported extensions", async () => {
 		const dir = await makeTempDir("show-img-");
 		const pngPath = join(dir, "plot.png");

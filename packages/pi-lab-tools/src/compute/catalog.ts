@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ExecutionRoute, ResourceRequest } from "../contracts.ts";
+import type { ExecutionRoute, ResourceRequest } from "../contracts.js";
 
 export const RNASEQ_PIPELINE = "nf-core/rnaseq";
 export const RNASEQ_TEST_PROFILE = "test";

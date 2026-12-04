@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { arch, cpus, release, totalmem } from "node:os";
-import { onPath, run } from "./exec.ts";
+import { onPath, run } from "./exec.js";
 
 export interface GpuInfo {
 	name: string;

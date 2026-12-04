@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { makeBioEnvironmentTool } from "./bio/environment-tool.ts";
-import { registerBioExtension } from "./bio/extension.ts";
-import { makeEnvRegistryTool } from "./bio/registry-tool.ts";
-import { makeSshTool } from "./ssh.ts";
+import { makeBioEnvironmentTool } from "./bio/environment-tool.js";
+import { registerBioExtension } from "./bio/extension.js";
+import { makeEnvRegistryTool } from "./bio/registry-tool.js";
+import { makeSshTool } from "./ssh.js";
 
 /**
  * Full entry (`dist/index.mjs`): registers execution/write tools (`ssh`, `bio_environment`,

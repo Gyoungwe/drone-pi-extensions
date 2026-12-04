@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contracts.ts";
+import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contracts.js";
 
 /** Per-image size limit: base64 in details is persisted in session logs and sent to the UI. */
 const MAX_BYTES = 10 * 1024 * 1024;

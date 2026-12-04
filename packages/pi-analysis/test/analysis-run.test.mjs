@@ -35,7 +35,7 @@ function registerRunTool(availableTools = [], eventHandlers = new Map()) {
 				const list = eventHandlers.get(topic) ?? [];
 				list.push(handler);
 				eventHandlers.set(topic, list);
-				return () => {};
+				return () => undefined;
 			},
 			emit(topic, payload) {
 				for (const handler of eventHandlers.get(topic) ?? []) handler(payload);

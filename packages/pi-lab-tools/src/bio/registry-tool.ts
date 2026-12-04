@@ -1,14 +1,14 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { DATA_COMPUTE_NAMESPACE, type EnvRecord, type EnvRegistry, type SshHostEntry } from "../contracts.ts";
+import { DATA_COMPUTE_NAMESPACE, type EnvRecord, type EnvRegistry, type SshHostEntry } from "../contracts.js";
 import {
 	approveRemoteCommand,
 	type RemoteConfirmFn,
 	type RemoteContextLike,
 	type RemotePolicyFn,
-} from "../remote-policy.ts";
-import { buildSshArgs, runLocalSsh, type SshRunner } from "../ssh.ts";
-import { type EventBusLike, resolveAgentDir, resolveRegisteredHost, resolveSshHosts } from "../ssh-hosts.ts";
+} from "../remote-policy.js";
+import { buildSshArgs, runLocalSsh, type SshRunner } from "../ssh.js";
+import { type EventBusLike, resolveAgentDir, resolveRegisteredHost, resolveSshHosts } from "../ssh-hosts.js";
 import {
 	applyVerification,
 	envsOnHost,
@@ -21,10 +21,10 @@ import {
 	saveRegistry,
 	upsertEnv,
 	verifyArgv,
-} from "./env-registry.ts";
-import { parseVersion } from "./environment.ts";
-import { onPath, runWithCode } from "./exec.ts";
-import { osName } from "./platform.ts";
+} from "./env-registry.js";
+import { parseVersion } from "./environment.js";
+import { onPath, runWithCode } from "./exec.js";
+import { osName } from "./platform.js";
 
 export interface EnvRegistryToolOptions {
 	agentDir?: string;
@@ -86,14 +86,17 @@ export interface EnvRegistryDetails {
 	envs: EnvRecord[];
 }
 
-export function makeEnvRegistryTool(
-	options: EnvRegistryToolOptions = {},
-): ToolDefinition<typeof envRegistryParams, EnvRegistryDetails> {
-	const now = options.now ?? (() => new Date().toISOString());
-	const platformLabel = () => {
-		const raw = options.platform?.() ?? process.platform;
-		return `${osName(raw)} ${process.arch}`;
-	};
+type EnvRegistryInput = Parameters<
+	ToolDefinition<typeof envRegistryParams, EnvRegistryDetails>["execute"]
+>[1];
+
+async function verifyEnvTools(
+	options: EnvRegistryToolOptions,
+	record: EnvRecord,
+	tools: string[],
+	ctx: RemoteContextLike | undefined,
+	signal?: AbortSignal,
+): Promise<Record<string, string | null>> {
 	const verifyLocal =
 		options.verifyLocal ??
 		(async (argv: string[]) => {
@@ -101,40 +104,94 @@ export function makeEnvRegistryTool(
 			const full = command ? await onPath(command) : null;
 			return full ? runWithCode(full, args, 60_000) : { code: null, output: `${command} not found` };
 		});
-
-	const verify = async (
-		record: EnvRecord,
-		tools: string[],
-		ctx: RemoteContextLike | undefined,
-		signal?: AbortSignal,
-	) => {
-		if (record.host === "local") {
-			const observed: Record<string, string | null> = {};
-			for (const tool of tools) {
-				const { code, output } = await verifyLocal(verifyArgv(record, tool));
-				observed[tool] = code === 0 ? parseVersion(output) : null;
-			}
-			return observed;
+	if (record.host === "local") {
+		const observed: Record<string, string | null> = {};
+		for (const tool of tools) {
+			const { code, output } = await verifyLocal(verifyArgv(record, tool));
+			observed[tool] = code === 0 ? parseVersion(output) : null;
 		}
-		const command = remoteVerifyScript(record, tools);
-		await approveRemoteCommand({
-			tool: "bio_env_registry",
-			host: record.host,
-			command,
-			ctx,
-			events: options.events,
-			policy: options.policy,
-			confirm: options.confirm,
-			details: [
-				"The agent wants to verify tools inside a registered analysis environment on a remote host.",
-				`Host: ${record.host}`,
-			],
-		});
-		const { args } = buildSshArgs({ host: record.host, command }, options.home);
-		const result = await (options.run ?? runLocalSsh)(args, { signal, timeoutMs: 120_000 });
-		return parseVerifyOutput(result.stdout);
-	};
+		return observed;
+	}
+	const command = remoteVerifyScript(record, tools);
+	await approveRemoteCommand({
+		tool: "bio_env_registry",
+		host: record.host,
+		command,
+		ctx,
+		events: options.events,
+		policy: options.policy,
+		confirm: options.confirm,
+		details: [
+			"The agent wants to verify tools inside a registered analysis environment on a remote host.",
+			`Host: ${record.host}`,
+		],
+	});
+	const { args } = buildSshArgs({ host: record.host, command }, options.home);
+	const result = await (options.run ?? runLocalSsh)(args, { signal, timeoutMs: 120_000 });
+	return parseVerifyOutput(result.stdout);
+}
 
+function registryReply(text: string, envs: EnvRecord[]): AgentToolResult<EnvRegistryDetails> {
+	return { content: [{ type: "text", text }], details: { v: 1, envs } };
+}
+
+async function mutateRegistry(
+	options: EnvRegistryToolOptions,
+	input: EnvRegistryInput,
+	agentDir: string,
+	host: string,
+	registry: EnvRegistry,
+	ctx: RemoteContextLike | undefined,
+	signal?: AbortSignal,
+): Promise<AgentToolResult<EnvRegistryDetails>> {
+	const now = options.now ?? (() => new Date().toISOString());
+	const platformLabel = `${osName(options.platform?.() ?? process.platform)} ${process.arch}`;
+	const name = input.name;
+	if (!name) throw new Error(`bio_env_registry ${input.action}: name is required`);
+	const existing = registry.envs.find((e) => e.host === host && e.name === name);
+	if (input.action === "forget") {
+		await saveRegistry(agentDir, removeEnv(registry, host, name));
+		return registryReply(`Forgot ${name} @ ${host} (the environment itself was not deleted).`, []);
+	}
+	if (input.action === "record") {
+		let record: EnvRecord = {
+			...(existing ?? {}),
+			name,
+			host,
+			manager: input.manager ?? existing?.manager ?? "mamba",
+			...(input.prefix ? { prefix: input.prefix } : {}),
+			tools: existing?.tools ?? {},
+			...(input.packages ? { packages: input.packages } : {}),
+			...(input.purpose ? { purpose: input.purpose } : {}),
+			platform: host === "local" ? platformLabel : (existing?.platform ?? "remote"),
+			createdAt: existing?.createdAt ?? now(),
+			status: existing?.status ?? "unverified",
+		};
+		const tools = input.tools ?? [];
+		if (tools.length)
+			record = applyVerification(record, await verifyEnvTools(options, record, tools, ctx, signal), now());
+		await saveRegistry(agentDir, upsertEnv(registry, record));
+		return registryReply(`Recorded:\n${formatRecord(record)}`, [record]);
+	}
+	if (!existing) throw new Error(`bio_env_registry verify: ${name} is not registered on ${host}`);
+	const tools = input.tools?.length ? input.tools : Object.keys(existing.tools);
+	if (!tools.length) throw new Error("bio_env_registry verify: pass tools to check");
+	const updated = applyVerification(
+		existing,
+		await verifyEnvTools(options, existing, tools, ctx, signal),
+		now(),
+	);
+	await saveRegistry(agentDir, upsertEnv(registry, updated));
+	const missing = tools.filter((t) => !updated.tools[t]);
+	return registryReply(
+		`${formatRecord(updated)}${missing.length ? `\nMissing now: ${missing.join(", ")}` : ""}`,
+		[updated],
+	);
+}
+
+export function makeEnvRegistryTool(
+	options: EnvRegistryToolOptions = {},
+): ToolDefinition<typeof envRegistryParams, EnvRegistryDetails> {
 	return {
 		name: "bio_env_registry",
 		label: "Analysis environment registry",
@@ -155,14 +212,10 @@ export function makeEnvRegistryTool(
 					: await resolveSshHosts(options.events, { agentDir, home: options.home });
 				host = resolveRegisteredHost(input.host, hostList);
 			}
-			let registry: EnvRegistry = await loadRegistry(agentDir);
-			const reply = (text: string, envs: EnvRecord[]): AgentToolResult<EnvRegistryDetails> => ({
-				content: [{ type: "text", text }],
-				details: { v: 1, envs },
-			});
+			const registry = await loadRegistry(agentDir);
 			if (input.action === "list") {
 				const envs = input.host ? envsOnHost(registry, host) : registry.envs;
-				return reply(
+				return registryReply(
 					envs.length ? envs.map(formatRecord).join("\n") : "No analysis environments are registered yet.",
 					envs,
 				);
@@ -170,60 +223,21 @@ export function makeEnvRegistryTool(
 			if (input.action === "find") {
 				const tools = input.tools ?? [];
 				const envs = findReusable(registry, host, tools);
-				return reply(
+				return registryReply(
 					envs.length
 						? `Reusable on ${host} (verify before use):\n${envs.map(formatRecord).join("\n")}`
 						: `No registered env on ${host} has ${tools.join(", ") || "those tools"}.`,
 					envs,
 				);
 			}
-			const name = input.name;
-			if (!name) throw new Error(`bio_env_registry ${input.action}: name is required`);
-			const existing = registry.envs.find((e) => e.host === host && e.name === name);
-			if (input.action === "forget") {
-				registry = removeEnv(registry, host, name);
-				await saveRegistry(agentDir, registry);
-				return reply(`Forgot ${name} @ ${host} (the environment itself was not deleted).`, []);
-			}
-			if (input.action === "record") {
-				let record: EnvRecord = {
-					...(existing ?? {}),
-					name,
-					host,
-					manager: input.manager ?? existing?.manager ?? "mamba",
-					...(input.prefix ? { prefix: input.prefix } : {}),
-					tools: existing?.tools ?? {},
-					...(input.packages ? { packages: input.packages } : {}),
-					...(input.purpose ? { purpose: input.purpose } : {}),
-					platform: host === "local" ? platformLabel() : (existing?.platform ?? "remote"),
-					createdAt: existing?.createdAt ?? now(),
-					status: existing?.status ?? "unverified",
-				};
-				const tools = input.tools ?? [];
-				if (tools.length)
-					record = applyVerification(
-						record,
-						await verify(record, tools, ctx as RemoteContextLike | undefined, signal),
-						now(),
-					);
-				registry = upsertEnv(registry, record);
-				await saveRegistry(agentDir, registry);
-				return reply(`Recorded:\n${formatRecord(record)}`, [record]);
-			}
-			if (!existing) throw new Error(`bio_env_registry verify: ${name} is not registered on ${host}`);
-			const tools = input.tools?.length ? input.tools : Object.keys(existing.tools);
-			if (!tools.length) throw new Error("bio_env_registry verify: pass tools to check");
-			const updated = applyVerification(
-				existing,
-				await verify(existing, tools, ctx as RemoteContextLike | undefined, signal),
-				now(),
-			);
-			registry = upsertEnv(registry, updated);
-			await saveRegistry(agentDir, registry);
-			const missing = tools.filter((t) => !updated.tools[t]);
-			return reply(
-				`${formatRecord(updated)}${missing.length ? `\nMissing now: ${missing.join(", ")}` : ""}`,
-				[updated],
+			return mutateRegistry(
+				options,
+				input,
+				agentDir,
+				host,
+				registry,
+				ctx as RemoteContextLike | undefined,
+				signal,
 			);
 		},
 	};

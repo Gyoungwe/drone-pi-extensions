@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { RUN_ON_CUSTOM_TYPE } from "../contracts.ts";
-import { resolveSshHosts } from "../ssh-hosts.ts";
-import { platformLine } from "./platform.ts";
+import { RUN_ON_CUSTOM_TYPE } from "../contracts.js";
+import { resolveSshHosts } from "../ssh-hosts.js";
+import { platformLine } from "./platform.js";
 
 /** Bio data files larger than 4 MiB are blocked from whole-file `read` calls. */
 export const LARGE_BIO_FILE_BYTES = 4 * 1024 * 1024;

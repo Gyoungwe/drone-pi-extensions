@@ -15,6 +15,7 @@ on:
           - pi-evidence
           - pi-inquiry
           - pi-knowledge
+          - pi-lab-tools
           - pi-research
           - research-suite
       expected_version:

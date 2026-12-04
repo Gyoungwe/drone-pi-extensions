@@ -1,22 +1,22 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "../contracts.ts";
+import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "../contracts.js";
 import {
 	approveRemoteCommand,
 	type RemoteConfirmFn,
 	type RemoteContextLike,
 	type RemotePolicyFn,
-} from "../remote-policy.ts";
-import { buildSshArgs, runLocalSsh, type SshRunner } from "../ssh.ts";
-import { type EventBusLike, resolveAgentDir, resolveRegisteredHost, resolveSshHosts } from "../ssh-hosts.ts";
-import { envsOnHost, loadRegistry } from "./env-registry.ts";
+} from "../remote-policy.js";
+import { buildSshArgs, runLocalSsh, type SshRunner } from "../ssh.js";
+import { type EventBusLike, resolveAgentDir, resolveRegisteredHost, resolveSshHosts } from "../ssh-hosts.js";
+import { envsOnHost, loadRegistry } from "./env-registry.js";
 import {
 	type BioEnvironment,
 	formatEnvironment,
 	parseRemoteProbe,
 	probeLocal,
 	remoteProbeScript,
-} from "./environment.ts";
+} from "./environment.js";
 
 export interface BioEnvironmentToolOptions {
 	events?: EventBusLike;

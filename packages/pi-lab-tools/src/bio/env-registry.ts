@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { EnvRecord, EnvRegistry } from "../contracts.ts";
-import { BIO_TOOLS, parseVersion } from "./environment.ts";
+import type { EnvRecord, EnvRegistry } from "../contracts.js";
+import { BIO_TOOLS, parseVersion } from "./environment.js";
 
 export const ENV_REGISTRY_DIR = "pi-lab-tools";
 export const ENV_REGISTRY_FILE = "bio-envs.json";

@@ -20,6 +20,60 @@ function formatWaitLine(wait: WaitRecord): string {
 	return `${wait.id} (${wait.status}) bot=${wait.botId} [${conds.join(", ")}] — ${wait.prompt}`;
 }
 
+function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown) {
+	const params = (rawParams ?? {}) as Record<string, unknown>;
+	const action = params.action;
+	if (action === "create") {
+		const rawTopic = params.eventTopic;
+		const eventTopic: WaitEventTopic | undefined =
+			rawTopic === undefined
+				? undefined
+				: isWaitEventTopic(rawTopic)
+					? rawTopic
+					: (() => {
+							throw new Error(`Invalid eventTopic: ${String(rawTopic)}`);
+						})();
+		const wait = createWait({
+			botId: typeof params.botId === "string" ? params.botId : "",
+			prompt: typeof params.prompt === "string" ? params.prompt : "",
+			itemId: typeof params.itemId === "string" ? params.itemId : undefined,
+			projectId: typeof params.projectId === "string" ? params.projectId : undefined,
+			eventTopic,
+			matchFilter: parseMatchFilter(params.matchFilter),
+			deadlineAt: typeof params.deadlineAt === "string" ? params.deadlineAt : undefined,
+		});
+		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "create", wait }));
+		return {
+			content: [{ type: "text" as const, text: `Armed wait ${formatWaitLine(wait)}` }],
+			details: { v: 1, action: "create", wait },
+		};
+	}
+	if (action === "cancel") {
+		const id = typeof params.id === "string" ? params.id.trim() : "";
+		if (!id) throw new Error("bot_wait cancel requires id.");
+		const wait = cancelWait(id);
+		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "cancel", wait }));
+		return {
+			content: [{ type: "text" as const, text: `Cancelled wait ${formatWaitLine(wait)}` }],
+			details: { v: 1, action: "cancel", wait },
+		};
+	}
+	if (action === "list") {
+		const waits = readWaits({
+			status: typeof params.status === "string" ? (params.status as WaitStatus) : undefined,
+			botId: typeof params.botId === "string" ? params.botId : undefined,
+			itemId: typeof params.itemId === "string" ? params.itemId : undefined,
+			eventTopic: isWaitEventTopic(params.eventTopic) ? params.eventTopic : undefined,
+		});
+		const text = waits.length > 0 ? waits.map(formatWaitLine).join("\n") : "No matching waits.";
+		return {
+			content: [{ type: "text" as const, text }],
+			details: { v: 1, action: "list", count: waits.length, waits },
+		};
+	}
+	throw new Error(`Unsupported bot_wait action: ${String(action)}`);
+}
+
 export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "bot_wait",
@@ -46,58 +100,6 @@ export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 			required: ["action"],
 			additionalProperties: false,
 		},
-		execute: async (_id, rawParams) => {
-			const params = (rawParams ?? {}) as Record<string, unknown>;
-			const action = params.action;
-			if (action === "create") {
-				const rawTopic = params.eventTopic;
-				const eventTopic: WaitEventTopic | undefined =
-					rawTopic === undefined
-						? undefined
-						: isWaitEventTopic(rawTopic)
-							? rawTopic
-							: (() => {
-									throw new Error(`Invalid eventTopic: ${String(rawTopic)}`);
-								})();
-				const wait = createWait({
-					botId: typeof params.botId === "string" ? params.botId : "",
-					prompt: typeof params.prompt === "string" ? params.prompt : "",
-					itemId: typeof params.itemId === "string" ? params.itemId : undefined,
-					projectId: typeof params.projectId === "string" ? params.projectId : undefined,
-					eventTopic,
-					matchFilter: parseMatchFilter(params.matchFilter),
-					deadlineAt: typeof params.deadlineAt === "string" ? params.deadlineAt : undefined,
-				});
-				pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "create", wait }));
-				return {
-					content: [{ type: "text", text: `Armed wait ${formatWaitLine(wait)}` }],
-					details: { v: 1, action: "create", wait },
-				};
-			}
-			if (action === "cancel") {
-				const id = typeof params.id === "string" ? params.id.trim() : "";
-				if (!id) throw new Error("bot_wait cancel requires id.");
-				const wait = cancelWait(id);
-				pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "cancel", wait }));
-				return {
-					content: [{ type: "text", text: `Cancelled wait ${formatWaitLine(wait)}` }],
-					details: { v: 1, action: "cancel", wait },
-				};
-			}
-			if (action === "list") {
-				const waits = readWaits({
-					status: typeof params.status === "string" ? (params.status as WaitStatus) : undefined,
-					botId: typeof params.botId === "string" ? params.botId : undefined,
-					itemId: typeof params.itemId === "string" ? params.itemId : undefined,
-					eventTopic: isWaitEventTopic(params.eventTopic) ? params.eventTopic : undefined,
-				});
-				const text = waits.length > 0 ? waits.map(formatWaitLine).join("\n") : "No matching waits.";
-				return {
-					content: [{ type: "text", text }],
-					details: { v: 1, action: "list", count: waits.length, waits },
-				};
-			}
-			throw new Error(`Unsupported bot_wait action: ${String(action)}`);
-		},
+		execute: async (_id, rawParams) => executeBotWaitAction(pi, rawParams),
 	};
 }

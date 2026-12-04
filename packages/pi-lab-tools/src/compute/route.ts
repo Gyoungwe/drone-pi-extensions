@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ExecutionRoute, ResourceRequest } from "../contracts.ts";
+import type { ExecutionRoute, ResourceRequest } from "../contracts.js";
 import {
 	type ComputeTaskBinding,
 	createRnaseqWorkflowSpec,
@@ -11,7 +11,7 @@ import {
 	type RnaseqIntentInput,
 	type RnaseqJobSpec,
 	type RnaseqPreflight,
-} from "./catalog.ts";
+} from "./catalog.js";
 
 const MAX_INTENT_LENGTH = 400;
 const FIXTURE_HOST = "fixture-local";
@@ -146,18 +146,11 @@ export function routeRnaseqIntent(
 	};
 }
 
-/** Build and validate the declarative bulk RNA-seq plan without executing any SSH or compute job. */
-export function planRnaseqExecution(input: string | RnaseqIntentInput): RnaseqExecutionPlan {
-	const normalized: RnaseqIntentInput = typeof input === "string" ? { intent: input } : input;
-	const route = routeRnaseqIntent(normalized);
-	if (!route) throw new Error("Intent is not a supported bulk RNA-seq execution request");
-	const executionMode = normalized.executionMode ?? "production";
-	if (executionMode !== "fixture" && executionMode !== "production")
-		throw new Error("Invalid RNA-seq execution mode");
-	if (executionMode === "production" && !normalized.hostAlias)
-		throw new Error("Production RNA-seq execution requires a registered host alias");
-	const hostAlias = safeIdentifier(normalized.hostAlias ?? FIXTURE_HOST, "compute host alias");
-	const resources = safeResources(normalized.resources);
+function resolveRnaseqPaths(
+	normalized: RnaseqIntentInput,
+	route: ReturnType<typeof routeRnaseqIntent> & object,
+	executionMode: "fixture" | "production",
+) {
 	const remoteWorkDir = normalized.remoteWorkDir
 		? executionMode === "production"
 			? safeAbsolutePath(normalized.remoteWorkDir, "RNA-seq remote work directory")
@@ -174,6 +167,22 @@ export function planRnaseqExecution(input: string | RnaseqIntentInput): RnaseqEx
 		throw new Error(
 			"Production RNA-seq execution requires an output directory relative to the runner output root",
 		);
+	return { remoteWorkDir, outdir };
+}
+
+/** Build and validate the declarative bulk RNA-seq plan without executing any SSH or compute job. */
+export function planRnaseqExecution(input: string | RnaseqIntentInput): RnaseqExecutionPlan {
+	const normalized: RnaseqIntentInput = typeof input === "string" ? { intent: input } : input;
+	const route = routeRnaseqIntent(normalized);
+	if (!route) throw new Error("Intent is not a supported bulk RNA-seq execution request");
+	const executionMode = normalized.executionMode ?? "production";
+	if (executionMode !== "fixture" && executionMode !== "production")
+		throw new Error("Invalid RNA-seq execution mode");
+	if (executionMode === "production" && !normalized.hostAlias)
+		throw new Error("Production RNA-seq execution requires a registered host alias");
+	const hostAlias = safeIdentifier(normalized.hostAlias ?? FIXTURE_HOST, "compute host alias");
+	const resources = safeResources(normalized.resources);
+	const { remoteWorkDir, outdir } = resolveRnaseqPaths(normalized, route, executionMode);
 	const workflowSpec = createRnaseqWorkflowSpec({
 		samplesheet: route.samplesheet,
 		profile: route.profile,

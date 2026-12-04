@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { makeBioDatabaseTool } from "./bio/databases.ts";
-import { makeComputeRouteTool } from "./compute/tool.ts";
-import { makeShowImageTool } from "./show-image.ts";
-import { makeSshHostsTool } from "./ssh-hosts.ts";
+import { makeBioDatabaseTool } from "./bio/databases.js";
+import { makeComputeRouteTool } from "./compute/tool.js";
+import { makeShowImageTool } from "./show-image.js";
+import { makeSshHostsTool } from "./ssh-hosts.js";
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`): registers only read-only tools with zero file-write

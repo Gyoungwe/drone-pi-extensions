@@ -4,8 +4,8 @@ import {
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
 	type RemotePolicyRequest,
 	type SshHostsRequest,
-} from "../src/contracts.ts";
-import { MAX_SSH_OUTPUT_BYTES, makeSshTool, type SshRunner } from "../src/ssh.ts";
+} from "../src/contracts.js";
+import { MAX_SSH_OUTPUT_BYTES, makeSshTool, type SshRunner } from "../src/ssh.js";
 
 function makeEventBus() {
 	const handlers = new Map<string, ((payload: unknown) => void)[]>();
@@ -21,7 +21,7 @@ function makeEventBus() {
 	};
 }
 
-describe("ssh tool fail-closed policy, host resolution, timeout and truncation", () => {
+describe("ssh tool host policy and resolution", () => {
 	it("allows execution when host claims remote-policy/v1 and replies allow", async () => {
 		const events = makeEventBus();
 		events.on(LAB_TOOLS_SSH_HOSTS_TOPIC, (raw) => {
@@ -84,7 +84,9 @@ describe("ssh tool fail-closed policy, host resolution, timeout and truncation",
 		).rejects.toThrow(/blocked by host rule/u);
 		expect(run).not.toHaveBeenCalled();
 	});
+});
 
+describe("ssh tool confirmation fallback, timeout and truncation", () => {
 	it("falls back to ctx.ui.confirm when unclaimed and warns on dangerous command patterns", async () => {
 		const events = makeEventBus();
 		const confirm = vi.fn(async (_title: string, _msg: string) => true);
@@ -131,7 +133,9 @@ describe("ssh tool fail-closed policy, host resolution, timeout and truncation",
 
 		expect(run).not.toHaveBeenCalled();
 	});
+});
 
+describe("ssh tool confirmation fallback, timeout and truncation", () => {
 	it("reports timeout and truncates output beyond 128 KiB", async () => {
 		const big = "x".repeat(MAX_SSH_OUTPUT_BYTES + 2048);
 		const run = vi.fn<SshRunner>(async () => ({

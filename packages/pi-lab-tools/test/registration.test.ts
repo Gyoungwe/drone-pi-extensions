@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import piLabToolsReadOnly from "../src/index.readonly.ts";
-import piLabTools from "../src/index.ts";
-import * as lib from "../src/lib.ts";
+import piLabTools from "../src/index.js";
+import piLabToolsReadOnly from "../src/index.readonly.js";
+import * as lib from "../src/lib.js";
 
 interface RegisteredTool {
 	name: string;

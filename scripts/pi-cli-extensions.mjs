@@ -62,6 +62,7 @@ const probes = [
 	},
 	{ pkg: "pi-core", name: "workbench_status", arguments: {}, expect: /"v": 1, "todos": \[\]/ },
 	{ pkg: "pi-bots", name: "bot_roster", arguments: {}, expect: /"v":1,"activeBotId":"main"/ },
+	{ pkg: "pi-lab-tools", name: "ssh_hosts", arguments: {}, expect: /No SSH hosts are configured\./ },
 	{
 		pkg: "pi-research",
 		name: "connector_get",
@@ -69,6 +70,16 @@ const probes = [
 		expect: /"v": 1, "contractVersion": 1/,
 	},
 ];
+
+const platformPackages = new Set(["pi-core", "pi-bots"]);
+const domainPackages = new Set([
+	"pi-analysis",
+	"pi-evidence",
+	"pi-inquiry",
+	"pi-discovery",
+	"pi-knowledge",
+	"pi-research",
+]);
 
 /** Read-only tools the unpacked packages register, split into direct vs deferred via Pi's loader. */
 async function readOnlyToolNames(work, packages) {
@@ -79,8 +90,20 @@ async function readOnlyToolNames(work, packages) {
 		await mkdir(loadDir);
 		const { tools } = await loadPiPackage(join(work, pkg), loadDir);
 		for (const { definition } of tools) {
-			if (pkg !== "pi-core") {
+			if (domainPackages.has(pkg)) {
 				assert.equal(definition.exposure, "deferred", `${pkg}:${definition.name} must be deferred`);
+				assert.match(
+					definition.namespace?.name ?? "",
+					/^domain\./u,
+					`${pkg}:${definition.name} must use domain.<id> namespace`,
+				);
+			} else if (pkg === "pi-lab-tools") {
+				const expectedExposure = definition.name === "show_image" ? "direct" : "deferred";
+				assert.equal(
+					definition.exposure,
+					expectedExposure,
+					`${pkg}:${definition.name} must be ${expectedExposure}`,
+				);
 				assert.match(
 					definition.namespace?.name ?? "",
 					/^domain\./u,
@@ -103,8 +126,16 @@ const readOnlySessions = [
 	{ pkg: "pi-inquiry", read: "inquiry_read", args: { action: "status" }, write: "inquiry_bind" },
 	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
 	{ pkg: "pi-knowledge", read: "knowledge_status", args: {}, write: "research_update_topic" },
+	{ pkg: "pi-analysis", read: "analysis_list_adapters", args: {}, write: "analysis_run" },
+	{
+		pkg: "pi-evidence",
+		read: "evidence_validate_manifest",
+		args: { manifest: { version: 1, entries: [manifestEntry] } },
+		write: "evidence_capture",
+	},
 	{ pkg: "pi-core", read: "workbench_status", args: {}, write: "todo" },
 	{ pkg: "pi-bots", read: "bot_roster", args: {}, write: "handoff_candidates" },
+	{ pkg: "pi-lab-tools", read: "ssh_hosts", args: {}, write: "ssh" },
 	{ pkg: "pi-research", read: "research_status", args: {}, write: "research_loop" },
 ];
 /**
@@ -202,7 +233,7 @@ try {
 	for (const { pkg, name, expect } of probes) {
 		const line = unactivated.stdout.split("\n").find((item) => item.startsWith(`PROBE ${name} `));
 		assert(line, `${name} was not probed in unactivated Pi:\n${unactivated.stdout}\n${unactivated.stderr}`);
-		if (pkg === "pi-core") {
+		if (platformPackages.has(pkg)) {
 			assert.match(line, / error=false /, line);
 			assert.match(line, expect, line);
 		} else {

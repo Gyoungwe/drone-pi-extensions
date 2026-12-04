@@ -3,14 +3,14 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
-import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.ts";
+import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
 import {
 	approveRemoteCommand,
 	type RemoteConfirmFn,
 	type RemoteContextLike,
 	type RemotePolicyFn,
-} from "./remote-policy.ts";
-import { type EventBusLike, resolveRegisteredHost, resolveSshHosts } from "./ssh-hosts.ts";
+} from "./remote-policy.js";
+import { type EventBusLike, resolveRegisteredHost, resolveSshHosts } from "./ssh-hosts.js";
 
 export interface SshRunnerOptions {
 	signal?: AbortSignal;
@@ -245,6 +245,56 @@ function formatOutput(result: SshRunnerResult): { text: string; truncated: boole
 	return { text: chunks.join("\n"), truncated };
 }
 
+async function executeSshTool(
+	options: SshToolOptions,
+	rawParams: SshToolParams,
+	signal: AbortSignal | undefined,
+	ctx: unknown,
+): Promise<AgentToolResult<SshToolDetails>> {
+	if (signal?.aborted) throw new Error("ssh: operation aborted");
+	const hostList = options.hosts
+		? await options.hosts()
+		: await resolveSshHosts(options.events, { agentDir: options.agentDir, home: options.home });
+	const params: SshToolParams = { ...rawParams, host: resolveRegisteredHost(rawParams.host, hostList) };
+	const { args, remoteCommand, keyPath } = buildSshArgs(params, options.home);
+	const destination = params.username ? `${params.username}@${params.host}` : params.host;
+	await approveRemoteCommand({
+		tool: "ssh",
+		host: destination,
+		command: remoteCommand,
+		ctx: ctx as RemoteContextLike | undefined,
+		events: options.events,
+		policy: options.policy,
+		confirm: options.confirm,
+		details: [
+			"The agent wants to run one command on a remote host using OpenSSH.",
+			`Host: ${destination}:${params.port ?? 22}`,
+			`Command: ${remoteCommand}`,
+			`Identity: ${keyPath ?? "OpenSSH default identity / agent"}`,
+		],
+	});
+	const timeoutMs =
+		params.timeoutSeconds !== undefined
+			? Math.min(params.timeoutSeconds * 1000, MAX_TIMEOUT_MS)
+			: (params.timeout ?? DEFAULT_TIMEOUT_MS);
+	const runner = options.run ?? runLocalSsh;
+	const result = await runner(args, { signal, timeoutMs });
+	const formatted = formatOutput(result);
+	return {
+		content: [{ type: "text", text: formatted.text }],
+		details: {
+			v: 1,
+			destination,
+			command: remoteCommand,
+			...(params.workdir ? { workdir: params.workdir } : {}),
+			...(keyPath ? { keyPath } : {}),
+			exitCode: result.exitCode,
+			timedOut: result.timedOut,
+			truncated: formatted.truncated,
+		},
+	};
+}
+
 export function makeSshTool(options: SshToolOptions = {}): ToolDefinition<typeof sshParams, SshToolDetails> {
 	return {
 		name: "ssh",
@@ -261,55 +311,7 @@ export function makeSshTool(options: SshToolOptions = {}): ToolDefinition<typeof
 			"Call ssh_hosts to list configured host aliases or display names.",
 		],
 		parameters: sshParams,
-		execute: async (
-			_toolCallId,
-			rawParams,
-			signal,
-			_onUpdate,
-			ctx,
-		): Promise<AgentToolResult<SshToolDetails>> => {
-			if (signal?.aborted) throw new Error("ssh: operation aborted");
-			const hostList = options.hosts
-				? await options.hosts()
-				: await resolveSshHosts(options.events, { agentDir: options.agentDir, home: options.home });
-			const params: SshToolParams = { ...rawParams, host: resolveRegisteredHost(rawParams.host, hostList) };
-			const { args, remoteCommand, keyPath } = buildSshArgs(params, options.home);
-			const destination = params.username ? `${params.username}@${params.host}` : params.host;
-			await approveRemoteCommand({
-				tool: "ssh",
-				host: destination,
-				command: remoteCommand,
-				ctx: ctx as RemoteContextLike | undefined,
-				events: options.events,
-				policy: options.policy,
-				confirm: options.confirm,
-				details: [
-					"The agent wants to run one command on a remote host using OpenSSH.",
-					`Host: ${destination}:${params.port ?? 22}`,
-					`Command: ${remoteCommand}`,
-					`Identity: ${keyPath ?? "OpenSSH default identity / agent"}`,
-				],
-			});
-			const timeoutMs =
-				params.timeoutSeconds !== undefined
-					? Math.min(params.timeoutSeconds * 1000, MAX_TIMEOUT_MS)
-					: (params.timeout ?? DEFAULT_TIMEOUT_MS);
-			const runner = options.run ?? runLocalSsh;
-			const result = await runner(args, { signal, timeoutMs });
-			const formatted = formatOutput(result);
-			return {
-				content: [{ type: "text", text: formatted.text }],
-				details: {
-					v: 1,
-					destination,
-					command: remoteCommand,
-					...(params.workdir ? { workdir: params.workdir } : {}),
-					...(keyPath ? { keyPath } : {}),
-					exitCode: result.exitCode,
-					timedOut: result.timedOut,
-					truncated: formatted.truncated,
-				},
-			};
-		},
+		execute: (_toolCallId, rawParams, signal, _onUpdate, ctx) =>
+			executeSshTool(options, rawParams, signal, ctx),
 	};
 }
