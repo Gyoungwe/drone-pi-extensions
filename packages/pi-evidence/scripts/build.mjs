@@ -13,24 +13,33 @@ const packageRoot = join(root, "packages/pi-evidence");
 const distRoot = join(packageRoot, "dist");
 const check = process.argv.includes("--check");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const OUTPUTS = ["index.mjs", "index.readonly.mjs"];
+const OUTPUTS = ["index.mjs", "index.readonly.mjs", "extension.mjs"];
 
 async function checkOutput() {
 	for (const file of OUTPUTS)
 		if (!existsSync(join(distRoot, file))) throw new Error(`pi-evidence dist/${file} is required`);
-	const [output, readonlyOutput] = await Promise.all(
+	const [output, readonlyOutput, extensionOutput] = await Promise.all(
 		OUTPUTS.map((file) => readFile(join(distRoot, file), "utf8")),
 	);
-	for (const pattern of [
+	const commonForbidden = [
 		/(?:from|import\s*\(|require\s*\()["']electron["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@drone\/(?:backend|desktop)["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@earendil-works\/pi-[^"']+["']/u,
 		/(?:from|import\s*\(|require\s*\()["']@gyoungwe\//u,
-		/(?:from|import\s*\(|require\s*\()["']node:fs(?:\/promises)?["']/u,
+		/(?:from|import\s*\(|require\s*\()["'](?:node:)?child_process["']/u,
 		/(?:from|import\s*\(|require\s*\()["']\.\.\/\.\./u,
-	]) {
+	];
+	const readonlyForbidden = [
+		...commonForbidden,
+		/(?:from|import\s*\(|require\s*\()["'](?:node:)?fs(?:\/promises)?["']/u,
+	];
+	for (const pattern of readonlyForbidden) {
 		if (pattern.test(output) || pattern.test(readonlyOutput))
-			throw new Error(`pi-evidence bundle contains forbidden import: ${pattern}`);
+			throw new Error(`pi-evidence read-only/library bundle contains forbidden import: ${pattern}`);
+	}
+	for (const pattern of commonForbidden) {
+		if (pattern.test(extensionOutput))
+			throw new Error(`pi-evidence extension bundle contains forbidden import: ${pattern}`);
 	}
 	for (const name of [
 		"evidence_validate_analysis_plan",
@@ -39,8 +48,12 @@ async function checkOutput() {
 		"evidence_verify_replay",
 	]) {
 		if (!readonlyOutput.includes(JSON.stringify(name)))
-			throw new Error(`pi-evidence extension bundle is missing ${name}`);
+			throw new Error(`pi-evidence read-only bundle is missing ${name}`);
 	}
+	if (readonlyOutput.includes(JSON.stringify("evidence_capture")))
+		throw new Error("pi-evidence read-only bundle must not register evidence_capture");
+	if (!extensionOutput.includes(JSON.stringify("evidence_capture")))
+		throw new Error("pi-evidence extension bundle is missing evidence_capture");
 	if (!output.includes(JSON.stringify("drone-evidence-capsule")))
 		throw new Error("pi-evidence library bundle is missing the capsule format");
 }
@@ -49,7 +62,9 @@ if (!check) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
 	const buildResult = await build({
-		entryPoints: ["index", "index.readonly"].map((entry) => join(packageRoot, `src/${entry}.ts`)),
+		entryPoints: ["index", "index.readonly", "extension"].map((entry) =>
+			join(packageRoot, `src/${entry}.ts`),
+		),
 		outdir: distRoot,
 		bundle: true,
 		format: "esm",

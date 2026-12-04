@@ -3,6 +3,7 @@
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `namespace: { name: "domain.writing-review" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
+- Added full extension entry `dist/extension.mjs` registering `evidence_capture` (with `realpath` traversal/symlink protection, pre-write manifest & capsule validation, atomic writes, and `pi-evidence:capture/v1` event bridge) while keeping `dist/index.readonly.mjs` strictly read-only (T769f / T780).
 
 ## 1.0.0 (unreleased)
 

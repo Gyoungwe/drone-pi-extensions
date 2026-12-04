@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const library = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
 const extension = await import(pathToFileURL(join(root, "dist/index.readonly.mjs")).href);
+const fullExtension = await import(pathToFileURL(join(root, "dist/extension.mjs")).href);
 // The library entry registers nothing: it is not a Pi extension.
 assert.equal(library.default, undefined);
 const tools = new Map();
@@ -15,6 +16,17 @@ extension.default({
 	},
 });
 assert.deepEqual([...tools.keys()], extension.EVIDENCE_TOOLS);
+const fullTools = new Map();
+fullExtension.default({
+	registerTool(tool) {
+		fullTools.set(tool.name, tool);
+	},
+	events: { on: () => () => {} },
+});
+assert.deepEqual([...fullTools.keys()], fullExtension.EVIDENCE_CAPTURE_TOOLS);
+assert.equal(fullTools.get("evidence_capture").annotations.readOnlyHint, false);
+assert.equal(fullTools.get("evidence_capture").namespace.name, "domain.writing-review");
+assert.equal(fullTools.get("evidence_capture").exposure, "deferred");
 for (const tool of tools.values()) {
 	assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
 	assert.equal(tool.namespace.name, "domain.writing-review");

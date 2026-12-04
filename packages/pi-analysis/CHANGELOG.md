@@ -3,6 +3,7 @@
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `namespace: { name: "domain.single-cell-omics" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
+- Added full extension entry `dist/extension.mjs` registering `analysis_run` (starting with `bulk-rnaseq@1.1.0`: readiness gate, project trust check, `discovery_execute_kernel` delegation, `differential-results.tsv` validation, and `evidence_capture` integration) while keeping `dist/index.readonly.mjs` strictly read-only (T769e / T780).
 
 ## 1.0.0 (unreleased)
 

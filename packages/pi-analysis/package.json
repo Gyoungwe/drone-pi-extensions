@@ -27,6 +27,7 @@
 	],
 	"pi": {
 		"extensions": [
+			"./dist/extension.mjs",
 			"./dist/index.readonly.mjs"
 		]
 	},

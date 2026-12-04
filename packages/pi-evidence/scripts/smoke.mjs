@@ -31,6 +31,7 @@ try {
 	assert.deepEqual(
 		[...tools.keys()],
 		[
+			"evidence_capture",
 			"evidence_validate_analysis_plan",
 			"evidence_validate_manifest",
 			"evidence_validate_capsule",
@@ -74,7 +75,6 @@ try {
 			package: "@gyoungwe/pi-evidence",
 			tarball: metadata.filename,
 			tools: [...tools.keys()],
-			readOnly: true,
 			installed: true,
 		}),
 	);
