@@ -2,19 +2,23 @@
 
 Portable, evidence-gated analysis adapter discovery and scientific readiness checks for Pi.
 
-**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
-pure Pi extension: no plugin manifest, host loader or Plugin API dependency. See
-[CHANGELOG](CHANGELOG.md).
+**1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-analysis-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-analysis-v1.0.1)) is a pure Pi extension: no plugin manifest, host loader or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
 
-The tools resolve a versioned adapter, evaluate an immutable plan and prepare an evidence
-handoff. They never execute a workflow, write files, authorize, persist, collect artifacts or
-deliver; those stay with the caller (in Drone, the host's analysis pipeline).
+The package splits into two `pi.extensions` entries:
+
+- **Full entry (`dist/extension.mjs`)**: registers `analysis_run`, which evaluates readiness gates, delegates execution of supported adapters (starting with `bulk-rnaseq@1.1.0` / `drone/deseq2-counts@1.0.0`) to `@gyoungwe/pi-discovery`'s `discovery_execute_kernel`, validates required outputs, and captures evidence via `@gyoungwe/pi-evidence` (never invoking analysis scripts directly via `child_process`).
+- **Read-only boundary sub-entry (`dist/index.readonly.mjs`)**: registers `analysis_list_adapters`, `analysis_assess_readiness`, and `analysis_prepare_evidence`. It imports zero filesystem write or process APIs and never executes a workflow, writes files, authorizes, persists, or delivers.
 
 ## Install and configure in plain Pi
 
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
 ```sh
-pi install npm:@gyoungwe/pi-analysis
+gh release download pi-analysis-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-analysis-1.0.1.tgz'
+pi install ./gyoungwe-pi-analysis-1.0.1.tgz
 ```
+
+Or download `gyoungwe-pi-analysis-1.0.1.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-analysis-v1.0.1) and run `pi install /path/to/gyoungwe-pi-analysis-1.0.1.tgz`. Drone `v0.35.0` bundles this release automatically.
 
 Nothing to configure: the package reads no settings or environment variables and keeps no data
 directory. It needs no Drone host.

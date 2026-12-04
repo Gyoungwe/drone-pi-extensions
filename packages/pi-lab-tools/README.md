@@ -1,22 +1,43 @@
 # @gyoungwe/pi-lab-tools
 
+**0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-lab-tools-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-lab-tools-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
+
 Pure Pi extension providing remote SSH execution, public biological database queries, bioinformatics environment inspection and registry management (`conda`, `mamba`, `micromamba`, `uv`, `venv`, `system`), chat image display, and declarative bulk RNA-seq compute route planning.
 
-Works standalone in plain Pi without any Drone host dependency. Peer baseline: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0`.
+Works standalone in plain Pi without any Drone host dependency; Drone `v0.35.0` bundles this release automatically.
+
+## Install and configure in plain Pi
+
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry).
+
+- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
+```sh
+gh release download pi-lab-tools-v0.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-lab-tools-0.1.0.tgz'
+pi install ./gyoungwe-pi-lab-tools-0.1.0.tgz
+```
+
+Or download `gyoungwe-pi-lab-tools-0.1.0.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-lab-tools-v0.1.0) and run `pi install /path/to/gyoungwe-pi-lab-tools-0.1.0.tgz`.
+
+Configuration notes:
+
+- Works without dedicated settings. `PI_CODING_AGENT_DIR` overrides `<agentDir>` (default `~/.pi/agent`).
+- **SSH hosts**: resolved via `pi-lab-tools:ssh-hosts/v1` when a host answers, otherwise read-only from `<agentDir>/drone/compute/hosts.json` and `~/.ssh/config`.
+- **Tool exposure**: `show_image` is `exposure: "direct"`; all other tools are `exposure: "deferred"` (`domain.data-compute` or `domain.bio-databases`). In plain Pi enable `tool_search` (`"defaultTools": ["+tool_search"]` or `--tools +tool_search`), or pair with `drone-harness` to activate domains automatically.
 
 ## Entries
 
-- `dist/index.readonly.mjs` (read-only, zero file-write or `child_process` APIs):
+- `dist/index.readonly.mjs` (read-only `pi.extensions` entry, zero file-write or `child_process` APIs):
   - `ssh_hosts` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `bio_db` (`domain.bio-databases`, `deferred`, `readOnlyHint: true`)
   - `show_image` (`domain.figures-presentation`, `direct`, `readOnlyHint: true`)
   - `compute_route` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
-- `dist/index.mjs` (execution, write, and session hooks):
+- `dist/index.mjs` (full `pi.extensions` entry: execution, write, and session hooks):
   - `ssh` (`domain.data-compute`, `deferred`, fail-closed remote approval)
   - `bio_environment` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `bio_env_registry` (`domain.data-compute`, `deferred`, persists to `<agentDir>/pi-lab-tools/bio-envs.json`)
   - `/run-on` command (`auto`, `local`, or `<host>`), `before_agent_start` platform/placement hints, and `tool_call` guard blocking whole-file `read` on >4 MiB FASTQ/BAM/SAM/CRAM/VCF/FASTA/GTF files.
-- `dist/lib.mjs` (pure Node library export, zero `@earendil-works/*` imports, no `default` export).
+- `dist/lib.mjs` (package `"."` pure Node library export, zero `@earendil-works/*` imports, no `default` export).
 
 ## Events (`pi.events`)
 
@@ -32,3 +53,11 @@ Works standalone in plain Pi without any Drone host dependency. Peer baseline: `
 ## Data Directory
 
 - `<agentDir>/pi-lab-tools/bio-envs.json` (with read-only fallback to legacy `<agentDir>/drone/environments.json` and `<agentDir>/environments.json`).
+
+## Verification
+
+```sh
+npm run --workspace @gyoungwe/pi-lab-tools check
+```
+
+`check` runs `tsc` (`tsconfig.json` and `tsconfig.build.json`), deterministic `build:check` (including the read-only entry write/process import guard) & `build`, `vitest run`, and `scripts/smoke.mjs` (packed tarball install and Pi resource loader verification). At the repository root, `npm run smoke:pi-cli-extensions` verifies real Pi CLI installation and tool loading.
