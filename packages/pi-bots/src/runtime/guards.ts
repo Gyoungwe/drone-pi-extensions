@@ -24,10 +24,56 @@ const REVIEW_ALLOWED_TOOLS = new Set([
 	"bot_propose",
 ]);
 
+export interface ValidateBriefOptions {
+	continueRunId?: string;
+	playbook?: string;
+	task?: string;
+	reviewFiles?: string[];
+}
+
+export function resolveEffectiveBrief(
+	brief: Partial<HandoffBrief> | undefined,
+	options?: ValidateBriefOptions,
+): HandoffBrief | undefined {
+	const playbook = options?.playbook?.trim();
+	const continueRunId = options?.continueRunId?.trim();
+	if (!playbook) {
+		if (!brief) return undefined;
+		if (!continueRunId) return brief as HandoffBrief;
+		const hasAnyField = BRIEF_FIELDS.some((f) => typeof brief[f] === "string" && brief[f].trim().length > 0);
+		if (!hasAnyField) return undefined;
+		const scope =
+			options?.reviewFiles && options.reviewFiles.length > 0
+				? options.reviewFiles.join(", ")
+				: `follow-up on ${continueRunId}`;
+		return {
+			goal: brief.goal?.trim() || options?.task?.trim() || `Continue ${continueRunId}`,
+			scope: brief.scope?.trim() || scope,
+			acceptance: brief.acceptance?.trim() || `Complete follow-up for ${continueRunId}`,
+			verify: brief.verify?.trim() || "Verify follow-up changes and prior context",
+			report: brief.report?.trim() || "Summarize follow-up findings",
+		};
+	}
+	const scope =
+		options?.reviewFiles && options.reviewFiles.length > 0
+			? options.reviewFiles.join(", ")
+			: "current workspace";
+	return {
+		goal: brief?.goal?.trim() || options?.task?.trim() || `Execute playbook ${playbook}`,
+		scope: brief?.scope?.trim() || scope,
+		acceptance: brief?.acceptance?.trim() || `Follow playbook ${playbook}`,
+		verify: brief?.verify?.trim() || "Inspect referenced files and evidence",
+		report: brief?.report?.trim() || "Submit structured findings via handoff_report",
+	};
+}
+
 export function validateBrief(
 	bot: BotDefinition,
 	brief: Partial<HandoffBrief> | undefined,
+	options?: ValidateBriefOptions,
 ): string | undefined {
+	if (options?.continueRunId?.trim()) return undefined;
+	if (options?.playbook?.trim()) return undefined;
 	if (bot.idDerived && !brief) return undefined;
 	if (!brief || typeof brief !== "object") {
 		return `Bot "${bot.id}" has an explicit id and requires a complete brief (goal, scope, acceptance, verify, report).`;

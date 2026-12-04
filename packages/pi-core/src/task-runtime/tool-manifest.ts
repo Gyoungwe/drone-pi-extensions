@@ -31,7 +31,7 @@ interface ToolMetadata {
 type RegisteredToolFamily = ToolFamily & { owner: string };
 type DeclaredTool = ToolDefinition & { drone?: ToolMetadata | null };
 type ToolHost = RuntimeHost & Pick<ExtensionAPI, "registerTool">;
-type ToolArguments = { server?: unknown; tool?: unknown };
+type ToolArguments = { server?: unknown; tool?: unknown; action?: unknown };
 
 const registry = runtimeSlot("tools", "manifest", () => ({
 	tools: /* @__PURE__ */ new Map<string, ToolMetadata>(),
@@ -154,12 +154,21 @@ function matchToolFamily(toolName: string, args?: ToolArguments | null) {
 	}
 	return null;
 }
-const CORE_READ_ONLY = /^(?:read|grep|find|ls|webfetch|websearch|todo|task_status|capability_load)$/;
+const CORE_READ_ONLY =
+	/^(?:read|grep|find|ls|webfetch|websearch|tool_search|show_image|deliver_files|set_status|todo|task_status|capability_load|bot_roster|item_list|item_show|ssh_hosts|bio_db|compute_route)$/;
+const MCP_PROXY_TOOL = /^mcp(?:[_-].*)?$/i;
+const READ_ONLY_ACTION_TOOLS = /* @__PURE__ */ new Set(["bot_wait", "bio_env_registry"]);
+const READ_ONLY_ACTIONS = /* @__PURE__ */ new Set(["list", "get", "show", "status"]);
+function isReadOnlyAction(name: string, args?: ToolArguments | null) {
+	return (
+		READ_ONLY_ACTION_TOOLS.has(name) && typeof args?.action === "string" && READ_ONLY_ACTIONS.has(args.action)
+	);
+}
 function isReadOnlyTool(name: string, args: ToolArguments | null | undefined = void 0) {
-	if (CORE_READ_ONLY.test(name)) return true;
+	if (CORE_READ_ONLY.test(name) || isReadOnlyAction(name, args)) return true;
 	const meta = registry.tools.get(name);
 	if (meta) return meta.readOnly === true;
-	return matchToolFamily(name, args)?.readOnly === true;
+	return matchToolFamily(name, MCP_PROXY_TOOL.test(name) ? args : undefined)?.readOnly === true;
 }
 function toolsWhere(predicate: (meta: ToolMetadata, name: string) => boolean) {
 	return [...registry.tools.entries()].filter(([name, meta]) => predicate(meta, name)).map(([name]) => name);
@@ -175,6 +184,7 @@ function flowCardBuilder(name: string) {
 export {
 	defineTool,
 	flowCardBuilder,
+	isReadOnlyAction,
 	isReadOnlyTool,
 	matchToolFamily,
 	registerTool,

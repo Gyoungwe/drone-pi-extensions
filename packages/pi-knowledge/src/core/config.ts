@@ -101,6 +101,7 @@ export function bindingRevision(parts: readonly string[]): number {
 }
 
 async function bindingFromSettings(settings: KnowledgeSettings): Promise<KnowledgeBinding | null> {
+	if (!settings.enabled) return null;
 	const configured =
 		settings.dir ?? (settings.legacyStateDir ? await legacyVault(settings.legacyStateDir) : null);
 	if (!configured) return null;

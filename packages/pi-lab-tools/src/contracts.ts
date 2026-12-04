@@ -4,6 +4,7 @@
  */
 
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1" as const;
+export const LAB_TOOLS_SSH_ACTIVITY_TOPIC = "pi-lab-tools:ssh-activity/v1" as const;
 export const LAB_TOOLS_REMOTE_POLICY_TOPIC = "pi-lab-tools:remote-policy/v1" as const;
 export const RUN_ON_CUSTOM_TYPE = "drone-run-on-v1" as const;
 
@@ -33,6 +34,46 @@ export interface SshHostEntry {
 	kind: string;
 	platform?: string;
 	status?: string;
+	endpoint?: string;
+	port?: number;
+	user?: string;
+	cpuCores?: number;
+	memoryTotalBytes?: number;
+	diskUsedPercent?: number;
+	lastActiveAt?: string;
+	lastCommandPreview?: string;
+}
+
+/** Hardware and OS snapshot parsed from a read-only `ssh_probe` invocation. */
+export interface SshProbeSnapshot {
+	platform: string;
+	os?: string;
+	arch?: string;
+	hostname?: string;
+	cpuCores?: number;
+	memoryTotalBytes?: number;
+	memoryAvailableBytes?: number;
+	diskTotalBytes?: number;
+	diskAvailableBytes?: number;
+	diskUsedPercent?: number;
+	probedAt: string;
+}
+
+/** Event payload emitted on `pi-lab-tools:ssh-activity/v1` after `ssh` or `ssh_probe` runs. */
+export interface SshActivityEvent {
+	v: 1;
+	alias: string;
+	host: string;
+	port: number;
+	username?: string;
+	kind: "exec" | "probe";
+	status: "healthy" | "unreachable" | "error";
+	commandPreview?: string;
+	workdir?: string;
+	exitCode: number | null;
+	timedOut: boolean;
+	observedAt: string;
+	probe?: SshProbeSnapshot;
 }
 
 /** Event payload emitted on `pi-lab-tools:ssh-hosts/v1`. */

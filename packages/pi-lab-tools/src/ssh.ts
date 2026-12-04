@@ -11,7 +11,9 @@ import {
 	type RemoteContextLike,
 	type RemotePolicyFn,
 } from "./remote-policy.js";
+import { recordSshActivity } from "./ssh-activity.js";
 import { type EventBusLike, resolveRegisteredHost, resolveSshHosts } from "./ssh-hosts.js";
+import { sanitizeCommandPreview } from "./ssh-probe-parse.js";
 
 export interface SshRunnerOptions {
 	signal?: AbortSignal;
@@ -304,6 +306,29 @@ async function executeSshTool(
 			: (params.timeout ?? DEFAULT_TIMEOUT_MS);
 	const runner = options.run ?? runLocalSsh;
 	const result = await runner(args, { signal, timeoutMs });
+	const status =
+		result.exitCode === 255 || result.timedOut
+			? "unreachable"
+			: result.exitCode === null
+				? "error"
+				: "healthy";
+	recordSshActivity(
+		{
+			v: 1,
+			alias: rawParams.host,
+			host: params.host,
+			port: params.port ?? 22,
+			...(params.username ? { username: params.username } : {}),
+			kind: "exec",
+			status,
+			commandPreview: sanitizeCommandPreview(remoteCommand),
+			...(params.workdir ? { workdir: params.workdir } : {}),
+			exitCode: result.exitCode,
+			timedOut: result.timedOut,
+			observedAt: new Date().toISOString(),
+		},
+		{ events: options.events, agentDir: options.agentDir, home: options.home },
+	);
 	const formatted = formatOutput(result);
 	return {
 		content: [{ type: "text", text: formatted.text }],

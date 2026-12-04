@@ -19,6 +19,8 @@ export interface WaitFilter {
 	status?: WaitStatus;
 	botId?: string;
 	itemId?: string;
+	projectId?: string;
+	projectDir?: string;
 	eventTopic?: WaitEventTopic;
 }
 
@@ -27,6 +29,7 @@ export interface CreateWaitInput {
 	prompt: string;
 	itemId?: string;
 	projectId?: string;
+	projectDir?: string;
 	eventTopic?: WaitEventTopic;
 	matchFilter?: Record<string, string>;
 	deadlineAt?: string;
@@ -81,6 +84,8 @@ export function readWaits(filter?: WaitFilter, agentDir?: string): WaitRecord[] 
 			if (filter?.status && wait.status !== filter.status) return false;
 			if (filter?.botId && wait.botId !== filter.botId) return false;
 			if (filter?.itemId && wait.itemId !== filter.itemId) return false;
+			if (filter?.projectId && wait.projectId !== filter.projectId) return false;
+			if (filter?.projectDir && wait.projectDir !== filter.projectDir) return false;
 			if (filter?.eventTopic && wait.eventTopic !== filter.eventTopic) return false;
 			return true;
 		})
@@ -111,6 +116,7 @@ export function createWait(input: CreateWaitInput, agentDir?: string): WaitRecor
 		...(input.itemId?.trim() ? { itemId: input.itemId.trim() } : {}),
 		botId,
 		...(input.projectId?.trim() ? { projectId: input.projectId.trim() } : {}),
+		...(input.projectDir?.trim() ? { projectDir: input.projectDir.trim() } : {}),
 		...(input.eventTopic ? { eventTopic: input.eventTopic } : {}),
 		...(matchFilter ? { matchFilter } : {}),
 		...(input.deadlineAt?.trim() ? { deadlineAt: input.deadlineAt.trim() } : {}),

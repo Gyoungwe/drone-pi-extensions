@@ -206,7 +206,7 @@ export function makeItemListTool(): ToolDefinition {
 			},
 			additionalProperties: false,
 		},
-		annotations: { readOnlyHint: true },
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		execute: async (_id, rawParams) => {
 			const params = (rawParams ?? {}) as Record<string, unknown>;
 			const items = readItems({
@@ -236,7 +236,7 @@ export function makeItemShowTool(): ToolDefinition {
 			required: ["id"],
 			additionalProperties: false,
 		},
-		annotations: { readOnlyHint: true },
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		execute: async (_id, rawParams) => {
 			const params = (rawParams ?? {}) as Record<string, unknown>;
 			const id = typeof params.id === "string" ? params.id.trim() : "";

@@ -3,14 +3,16 @@ import { makeBioEnvironmentTool } from "./bio/environment-tool.js";
 import { registerBioExtension } from "./bio/extension.js";
 import { makeEnvRegistryTool } from "./bio/registry-tool.js";
 import { makeSshTool } from "./ssh.js";
+import { makeSshProbeTool } from "./ssh-activity.js";
 
 /**
- * Full entry (`dist/index.mjs`): registers execution/write tools (`ssh`, `bio_environment`,
- * `bio_env_registry`) and the bioinformatics session hooks (`/run-on`, platform guidance,
- * large bio file read guard). Read-only tools live in `dist/index.readonly.mjs`.
+ * Full entry (`dist/index.mjs`): registers execution/write tools (`ssh`, `ssh_probe`,
+ * `bio_environment`, `bio_env_registry`) and the bioinformatics session hooks (`/run-on`,
+ * platform guidance, large bio file read guard). Read-only tools live in `dist/index.readonly.mjs`.
  */
 export default function piLabTools(pi: ExtensionAPI) {
 	pi.registerTool(makeSshTool({ events: pi.events }));
+	pi.registerTool(makeSshProbeTool({ events: pi.events }));
 	pi.registerTool(makeBioEnvironmentTool({ events: pi.events }));
 	pi.registerTool(makeEnvRegistryTool({ events: pi.events }));
 	registerBioExtension(pi);

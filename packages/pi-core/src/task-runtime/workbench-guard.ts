@@ -25,6 +25,7 @@ export const controls = /* @__PURE__ */ new Set([
 	"task_wait",
 	"task_reconcile",
 	"task_evidence_restore",
+	"bot_wait",
 ]);
 export const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 export const stable = (value: unknown) =>
@@ -34,20 +35,25 @@ export const stable = (value: unknown) =>
 			: item,
 	);
 
+type ReadOnlyCheck = (name: string, input?: Record<string, unknown> | null) => boolean;
 const block = (reason: string) => ({ block: true, reason });
-const permittedBeforePlan = (name: string, readOnly: (name: string) => boolean) =>
-	controls.has(name) || readOnly(name) || /^research_/.test(name) || name === "ask_user";
+const permittedBeforePlan = (
+	name: string,
+	input: Record<string, unknown> | null | undefined,
+	readOnly: ReadOnlyCheck,
+) => controls.has(name) || readOnly(name, input) || /^research_/.test(name) || name === "ask_user";
 
 function checkTaskGuard(
 	task: TaskRecord,
 	name: string,
-	readOnly: (name: string) => boolean,
+	input: Record<string, unknown> | null | undefined,
+	readOnly: ReadOnlyCheck,
 	save: () => void,
 ) {
 	if (
 		task.authorizationRequired &&
 		!hasTaskConsent(task, LIMITS.totalCalls) &&
-		!permittedBeforePlan(name, readOnly)
+		!permittedBeforePlan(name, input, readOnly)
 	) {
 		task.state = "waiting_user";
 		task.reason = "task-authorization-required";
@@ -131,7 +137,7 @@ function startEffect(
 }
 
 interface GuardOptions {
-	readOnly(name: string): boolean;
+	readOnly: ReadOnlyCheck;
 	advanceStage(): boolean;
 	save(): void;
 	now(): string;
@@ -147,7 +153,7 @@ export function guardTask(
 	const name = event.toolName;
 	if (name === "task_plan") return null;
 	if (!task || terminal(task.state))
-		return permittedBeforePlan(name, readOnly)
+		return permittedBeforePlan(name, event.input, readOnly)
 			? null
 			: block(
 					bilingual(
@@ -159,7 +165,7 @@ export function guardTask(
 	if (name === "task_status") return null;
 	if (terminal(task.state) || book.selectionRequired)
 		return block("Select an unfinished task before starting tools.");
-	const blocked = checkTaskGuard(task, name, readOnly, save);
+	const blocked = checkTaskGuard(task, name, event.input, readOnly, save);
 	if (blocked) return blocked;
 	const resourceKey = hash(`${book.scope}\0${name}\0${stable(event.input || {})}`);
 	if (
@@ -173,7 +179,7 @@ export function guardTask(
 		)
 	)
 		return block("Another task has this unknown effect; reconcile its outcome before repeating it.");
-	const effect = !controls.has(name) && !readOnly(name);
+	const effect = !controls.has(name) && !readOnly(name, event.input);
 	const key = hash(`${book.scope}\0${task.id}\0${name}\0${stable(event.input || {})}`);
 	const blockedEffect = effect && checkEffect(task.operations, key);
 	if (blockedEffect) return blockedEffect;

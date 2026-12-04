@@ -21,7 +21,7 @@ import {
 	type ChildSessionHandle,
 	spawnChildSession,
 } from "./child-session.js";
-import { checkDispatchGuards, effectivePermission, validateBrief } from "./guards.js";
+import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
 import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
@@ -31,7 +31,7 @@ export interface DispatchChildInput {
 	ctx: ExtensionContext;
 	targetBot: BotDefinition;
 	task: string;
-	brief?: HandoffBrief;
+	brief?: Partial<HandoffBrief>;
 	playbook?: string;
 	reviewFiles?: string[];
 	continueRunId?: string;
@@ -63,6 +63,7 @@ interface PreparedDispatch {
 	counters: RootRunCounters;
 	agentDir: string;
 	background: boolean;
+	effectiveBrief?: HandoffBrief;
 	previousSummary?: string;
 }
 
@@ -77,6 +78,7 @@ function buildRunMetadata(options: {
 	round: number;
 	parentHasUser: boolean;
 	budget: RunBudget;
+	effectiveBrief?: HandoffBrief;
 }): { runCtx: RunContext; baseDetails: SubagentUpdateDetails; runRecord: RunRecord } {
 	const {
 		input,
@@ -89,6 +91,7 @@ function buildRunMetadata(options: {
 		round,
 		parentHasUser,
 		budget,
+		effectiveBrief,
 	} = options;
 	const runId = `run-${randomUUID().slice(0, 8)}`;
 	const cwd = input.cwd ?? input.ctx.cwd;
@@ -134,12 +137,24 @@ function buildRunMetadata(options: {
 		status: "running",
 		cwd,
 		task: input.task,
-		...(input.brief ? { brief: input.brief } : {}),
+		...(effectiveBrief ? { brief: effectiveBrief } : {}),
 		...(input.source ? { source: input.source } : {}),
 		tokenUsage: 0,
 		startedAt: new Date().toISOString(),
 	};
 	return { runCtx, baseDetails, runRecord };
+}
+
+function resolveValidatedBrief(input: DispatchChildInput): HandoffBrief | undefined {
+	const briefOpts = {
+		continueRunId: input.continueRunId,
+		playbook: input.playbook,
+		task: input.task,
+		reviewFiles: input.reviewFiles,
+	};
+	const briefError = validateBrief(input.targetBot, input.brief, briefOpts);
+	if (briefError) throw new Error(briefError);
+	return resolveEffectiveBrief(input.brief, briefOpts);
 }
 
 function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
@@ -159,8 +174,7 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
 	const budget = input.budget ?? parentRun?.budget ?? DEFAULT_RUN_BUDGET;
 
-	const briefError = validateBrief(input.targetBot, input.brief);
-	if (briefError) throw new Error(briefError);
+	const effectiveBrief = resolveValidatedBrief(input);
 	const guardError = checkDispatchGuards({
 		callerBotId,
 		callerBot,
@@ -198,6 +212,7 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		round,
 		parentHasUser,
 		budget,
+		effectiveBrief,
 	});
 	return {
 		runCtx,
@@ -206,6 +221,7 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		counters,
 		agentDir,
 		background,
+		effectiveBrief,
 		previousSummary: previousRun?.summary,
 	};
 }
@@ -245,8 +261,16 @@ function finalizeOutcome(
 	const latestHandoff = listHandoffs({ runId: runCtx.runId }, agentDir)[0];
 	const tokenUsage = childHandle.getTokenUsage?.() ?? 0;
 	counters.totalTokens += tokenUsage;
-	const status: RunStatus = input.signal?.aborted ? "aborted" : "completed";
-	const text = latestHandoff?.summary ?? childHandle.getLastAssistantText?.() ?? "";
+	const stopReason = childHandle.getLastStopReason?.();
+	const errorMsg = childHandle.getLastErrorMessage?.();
+	const aborted = Boolean(input.signal?.aborted || stopReason === "aborted");
+	const hasError =
+		!aborted &&
+		!latestHandoff &&
+		(stopReason === "error" || (typeof errorMsg === "string" && errorMsg.trim().length > 0));
+	const status: RunStatus = aborted ? "aborted" : hasError ? "failed" : "completed";
+	const rawText = latestHandoff?.summary ?? childHandle.getLastAssistantText?.() ?? "";
+	const text = hasError ? (errorMsg?.trim() || rawText || "Subagent session failed").slice(0, 2000) : rawText;
 	const finalDetails: SubagentUpdateDetails = {
 		...baseDetails,
 		status,
@@ -264,7 +288,10 @@ function finalizeOutcome(
 		},
 		agentDir,
 	);
-	input.onUpdate?.(finalDetails, text || `Completed ${input.targetBot.name}`);
+	input.onUpdate?.(
+		finalDetails,
+		text || (status === "failed" ? "Subagent session failed" : `Completed ${input.targetBot.name}`),
+	);
 	return {
 		runId: runCtx.runId,
 		rootRunId: runCtx.rootRunId,
@@ -291,7 +318,8 @@ function rollbackDispatchReservation(prepared: PreparedDispatch): void {
 
 export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
 	const prepared = prepareDispatch(input);
-	const { runCtx, runRecord, baseDetails, counters, agentDir, background, previousSummary } = prepared;
+	const { runCtx, runRecord, baseDetails, counters, agentDir, background, effectiveBrief, previousSummary } =
+		prepared;
 	const slot = await acquireSlot(input.pi.events, runCtx.runId, background);
 	if (!slot.granted) {
 		rollbackDispatchReservation(prepared);
@@ -325,7 +353,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 			buildChildPrompt({
 				bot: input.targetBot,
 				task: input.task,
-				brief: input.brief,
+				brief: effectiveBrief,
 				playbook: input.playbook,
 				reviewFiles: input.reviewFiles,
 				previousSummary,

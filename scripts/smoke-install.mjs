@@ -141,6 +141,7 @@ try {
 	]);
 	const piLabTools = await discoverInstalled("pi-lab-tools", [
 		"ssh",
+		"ssh_probe",
 		"bio_environment",
 		"bio_env_registry",
 		"ssh_hosts",

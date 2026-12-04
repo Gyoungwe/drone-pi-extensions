@@ -42,10 +42,12 @@ try {
 				"show_image",
 				"ssh",
 				"ssh_hosts",
+				"ssh_probe",
 			]);
 			const lib = await import(pathToFileURL(join(packageDir, "dist/lib.mjs")).href);
 			assert.equal("default" in lib, false, "dist/lib.mjs must not export default");
 			assert.equal(lib.LAB_TOOLS_SSH_HOSTS_TOPIC, "pi-lab-tools:ssh-hosts/v1");
+			assert.equal(lib.LAB_TOOLS_SSH_ACTIVITY_TOPIC, "pi-lab-tools:ssh-activity/v1");
 			assert.equal(lib.LAB_TOOLS_REMOTE_POLICY_TOPIC, "pi-lab-tools:remote-policy/v1");
 			assert.equal(lib.RUN_ON_CUSTOM_TYPE, "drone-run-on-v1");
 			const aliases = lib.readSshConfigAliases(
@@ -62,8 +64,8 @@ try {
 				allowImportingTsExtensions: true,
 				env: isolatedEnv,
 				source: [
-					'import { LAB_TOOLS_REMOTE_POLICY_TOPIC, LAB_TOOLS_SSH_HOSTS_TOPIC, RUN_ON_CUSTOM_TYPE, readSshConfigAliases, type ComputeRouteToolDetails, type RemoteCommandVerdict, type ShowImageDetails, type SshHostEntry } from "@gyoungwe/pi-lab-tools";',
-					"export const check: [string, string, string, typeof readSshConfigAliases, ShowImageDetails | undefined, ComputeRouteToolDetails | undefined, SshHostEntry | undefined, RemoteCommandVerdict | undefined] = [LAB_TOOLS_SSH_HOSTS_TOPIC, LAB_TOOLS_REMOTE_POLICY_TOPIC, RUN_ON_CUSTOM_TYPE, readSshConfigAliases, undefined, undefined, undefined, undefined];",
+					'import { LAB_TOOLS_REMOTE_POLICY_TOPIC, LAB_TOOLS_SSH_ACTIVITY_TOPIC, LAB_TOOLS_SSH_HOSTS_TOPIC, RUN_ON_CUSTOM_TYPE, SSH_PROBE_REMOTE_COMMAND, parseSshProbeOutput, readSshConfigAliases, sanitizeCommandPreview, type ComputeRouteToolDetails, type RemoteCommandVerdict, type ShowImageDetails, type SshActivityEvent, type SshHostEntry, type SshProbeSnapshot } from "@gyoungwe/pi-lab-tools";',
+					"export const check: [string, string, string, string, string, typeof parseSshProbeOutput, typeof readSshConfigAliases, typeof sanitizeCommandPreview, ShowImageDetails | undefined, ComputeRouteToolDetails | undefined, SshHostEntry | undefined, RemoteCommandVerdict | undefined, SshProbeSnapshot | undefined, SshActivityEvent | undefined] = [LAB_TOOLS_SSH_HOSTS_TOPIC, LAB_TOOLS_SSH_ACTIVITY_TOPIC, LAB_TOOLS_REMOTE_POLICY_TOPIC, RUN_ON_CUSTOM_TYPE, SSH_PROBE_REMOTE_COMMAND, parseSshProbeOutput, readSshConfigAliases, sanitizeCommandPreview, undefined, undefined, undefined, undefined, undefined, undefined];",
 					"",
 				].join("\n"),
 			});

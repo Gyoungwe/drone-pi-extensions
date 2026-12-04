@@ -21,8 +21,6 @@ import {
 	type PublicationMessage,
 	type PublicationPi,
 	type PublicationReviewer,
-	type PublicationRuntime,
-	type PublicationSlot,
 	type PublicationState,
 	type PublicationTaskFeedback,
 	type PublicationTaskRuntime,
@@ -295,22 +293,13 @@ function createPublicationApi(
 					return report(blocked(message, "binding-changed", turnId));
 				}
 				return report(
-					seal(
-						message,
-						[
-							{
-								type: "text",
-								text: setupCompleteText(done),
-							},
-						],
-						{
-							status: "setup-complete",
-							turnId,
-							vaultId: done.vaultId,
-							bindingRevision: done.bindingRevision,
-							scientificallyVerified: false,
-						},
-					),
+					seal(message, [{ type: "text", text: setupCompleteText(done) }], {
+						status: "setup-complete",
+						turnId,
+						vaultId: done.vaultId,
+						bindingRevision: done.bindingRevision,
+						scientificallyVerified: false,
+					}),
 				);
 			}
 			if (!content.some((block) => block.text?.trim()))
@@ -326,11 +315,11 @@ function createPublicationApi(
 						{ status: "evidence-only", turnId, scientificallyVerified: false },
 					),
 				};
-			if (!started) return report(blocked(message, "not-prepared", turnId));
-			if (!required)
+			if (!ports.available() || (started && !required))
 				return report(
 					seal(message, content, { status: "unconfigured", turnId, scientificallyVerified: false }),
 				);
+			if (!started) return report(blocked(message, "not-prepared", turnId));
 			const text = content.map((b) => b.text).join("\n");
 			if (Buffer.byteLength(text, "utf8") > 128 * 1024)
 				return report(blocked(message, "answer-too-large", turnId));
@@ -602,10 +591,17 @@ function createPublicationApi(
 	return { registerAnswerPublication };
 }
 
+type PublicationConfig = Pick<KnowledgeConfigApi, "knowledgeDirectory"> &
+	Partial<Pick<KnowledgeConfigApi, "settings">>;
+
 /** 0.3 never reconstructs history authority from content hashes or timestamps. */
-function localPublicationPorts(config: Pick<KnowledgeConfigApi, "knowledgeDirectory">): PublicationPorts {
+function localPublicationPorts(config: PublicationConfig): PublicationPorts {
 	return {
-		available: () => Boolean(config.knowledgeDirectory()),
+		available: () => {
+			if (!config.knowledgeDirectory()) return false;
+			const s = config.settings?.();
+			return s ? Boolean(s.enabled && (s.dir || s.legacyStateDir)) : true;
+		},
 		registerFinalizer: (pi, handler) => pi.on("message_end", handler),
 	};
 }
@@ -614,7 +610,7 @@ function localPublicationPorts(config: Pick<KnowledgeConfigApi, "knowledgeDirect
 export function createKnowledgePublication(
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "publicationKnowledgeFlow" | "updateKnowledgeFlow">,
 	reviewPolicy: ReviewModeReader,
-	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
+	config: PublicationConfig,
 	signal: AbortSignal,
 ) {
 	return createPublicationApi(ui, reviewPolicy, localPublicationPorts(config), (create) => create(), signal);

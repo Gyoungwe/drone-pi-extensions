@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BOT_IDENTITY_ENTRY_TYPE, registerBotCommand } from "./commands/bot.js";
 import { registerItemsCommands } from "./commands/items.js";
+import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
 import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./runtime/guards.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
@@ -56,6 +57,7 @@ export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeBotProposeTool(pi));
 	registerBotCommand(pi);
 	registerItemsCommands(pi);
+	registerWaitsCommands(pi);
 
 	pi.on("session_start", async (_event, ctx) => {
 		attachMemoryResponder(pi.events);

@@ -11,7 +11,7 @@ export interface SubagentTaskItem {
 	bot?: string;
 	agent?: string;
 	task: string;
-	brief?: HandoffBrief;
+	brief?: Partial<HandoffBrief>;
 	playbook?: string;
 	review_files?: string[];
 	continue?: string;
