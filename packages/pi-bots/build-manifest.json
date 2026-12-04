@@ -14,7 +14,7 @@
     "src/runtime/approval.ts": "706aa6ca53ba3d4bac83ce917c94eaf6b67192895076be3cb2f697907ac21531",
     "src/runtime/child-runner.ts": "bc8e02c058662480ab9d7f2e980efef13525068e209f2e79ca1827920b1115b5",
     "src/runtime/child-session.ts": "53df6e17ae9cfd28ba06fd56821d8612a169d98b5d33406119eaae6ebdf2884e",
-    "src/runtime/guards.ts": "2fe82eef666ee802937ae4e6fd6a7de390ab968f0de8ae879232451758d4286e",
+    "src/runtime/guards.ts": "1f58fc7540571add167742d245c956060ac58083f680ad568a812563f9095183",
     "src/runtime/handoff-query.ts": "6817878b9cfe90cb51f0f0d33763e814f445eafeec256a55a3e60db2ecbde9c6",
     "src/runtime/memory-responder.ts": "8f4f86b6b16ef716e194f552ffef69994486d772de13d9a39b66fc9c85776d5f",
     "src/runtime/state.ts": "d526da5a5056d7fcde20f72155b99bcc2479d0ef5316dbe8d27b32d2b04d0f7f",
@@ -26,7 +26,7 @@
     "src/store/waits.ts": "d9d1fc0a4b37e1f406f82eda7966536acbc26dd21100a9c2a4a882a102debdd2",
     "src/tools/handoff-candidates.ts": "ed1d38fb8c815e8948336c860503f410d514bf96070835fb190aa9f3a89e9d7b",
     "src/tools/items.ts": "716138f61442f11ec48bbabb9d92b2b391410e16bfcd938d0b256b79fb3f60b0",
-    "src/tools/propose.ts": "1df615593b28748b36bdd9af52413efc25c04fd1f63b653a4439bd362fe54e7e",
+    "src/tools/propose.ts": "df557e455968cd63e4ee315afe09e4d61b14e623f48ec47ab734b2468dcfb05d",
     "src/tools/subagent.ts": "42c1a521266de5e18758983f8bdf0f472d9399e8f5a610cd895b7acb112c45eb",
     "src/tools/waits.ts": "657f3945587f54aacf879cd5e44bae20e178dbfb8727af7d5982a992b3ea23a1",
     "src/types.ts": "f8356017f946c6ea9b4dbec91793d1b1c649225d90e7b32da6a1adc3ae71e8f4",
@@ -38,9 +38,9 @@
     "src/store.ts": "f65ba977ef07b7b7e0e7ce478a4fd54274a48fb5e4a8146ba4403df460d06423"
   },
   "outputs": {
-    "dist/index.mjs": "037c4fbdd06879d91bfc4569d21c6773a9a522d1651e5a5d863ef2fbd06e9f27",
-    "dist/index.readonly.mjs": "382b39c181fe68569f67de744672525ffa212cdc0ead38c6a944e82b054cc5c2",
-    "dist/lib.mjs": "25ef41ab803d72cb623697fa6521d852dc65e43da3e7fd600911df0e3015ff1c",
+    "dist/index.mjs": "ea40c68f9641d09fbf02e4470840c2bc52b76f8052e44f0ebf2318ecc1efb6e7",
+    "dist/index.readonly.mjs": "1cc82d057e39049c71a0f5e9c9f0c724b964c8e4744524d2e2638195e1765d81",
+    "dist/lib.mjs": "71c12e9f0bf0a54b665eb6e667317c6b09f35b4bea98555ea07df1eb5a80645d",
     "dist/store.mjs": "2a9a08a45afaded3e5d8ea4e7701b71107bd9acbdc75a9c39736fb6ca0e75710"
   }
 }
