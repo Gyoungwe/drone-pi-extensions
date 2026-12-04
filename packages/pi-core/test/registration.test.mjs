@@ -44,7 +44,7 @@ describe("entries", () => {
 			"task_wait",
 			"todo",
 		]);
-		expect(readNames).toEqual(["ask_user", "memory_save", "workbench_status"]);
+		expect(readNames).toEqual(["ask_user", "memory_save", "set_status", "workbench_status"]);
 		const writers = readOnly.tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
 		expect(writers.map((tool) => tool.name)).toEqual(["memory_save"]);
 		for (const name of ["todo", "memory_save"])
@@ -54,13 +54,7 @@ describe("entries", () => {
 				exposure: "direct",
 			});
 		for (const tool of [...full.tools, ...readOnly.tools]) expect(tool).not.toHaveProperty("drone");
-		for (const removed of [
-			"set_status",
-			"deliver_files",
-			"workbench_plan",
-			"workbench_todo",
-			"workbench_memory_save",
-		])
+		for (const removed of ["deliver_files", "workbench_plan", "workbench_todo", "workbench_memory_save"])
 			expect([...fullNames, ...readNames]).not.toContain(removed);
 	});
 

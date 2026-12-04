@@ -39,6 +39,7 @@ try {
 	assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 		"ask_user",
 		"memory_save",
+		"set_status",
 		"task_evidence_restore",
 		"task_plan",
 		"task_reconcile",
