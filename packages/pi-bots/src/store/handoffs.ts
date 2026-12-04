@@ -1,0 +1,102 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { getPiBotsPaths } from "../paths.js";
+import type { CandidateStatus, HandoffRecord } from "../types.js";
+import { readJsonSafe, sha256File, writeFileAtomic } from "./atomic.js";
+
+export interface HandoffFilter {
+	runId?: string;
+	rootRunId?: string;
+	botId?: string;
+	isReview?: boolean;
+	filePath?: string;
+}
+
+function handoffPath(id: string, agentDir?: string): string {
+	const safeId = id.replace(/[^a-zA-Z0-9_-]/gu, "_");
+	return join(getPiBotsPaths(agentDir).handoffsDir, `${safeId}.json`);
+}
+
+export function saveHandoff(record: HandoffRecord, agentDir?: string): string {
+	const filePath = handoffPath(record.id, agentDir);
+	writeFileAtomic(filePath, `${JSON.stringify(record, null, 2)}\n`);
+	return filePath;
+}
+
+export function readHandoff(id: string, agentDir?: string): HandoffRecord | undefined {
+	return readJsonSafe<HandoffRecord>(handoffPath(id, agentDir));
+}
+
+export function listHandoffs(filter?: HandoffFilter, agentDir?: string): HandoffRecord[] {
+	const dir = getPiBotsPaths(agentDir).handoffsDir;
+	if (!existsSync(dir)) return [];
+	const files = readdirSync(dir)
+		.filter((name) => name.endsWith(".json") && !name.startsWith(".tmp-"))
+		.sort();
+	const records: HandoffRecord[] = [];
+	const targetFile = filter?.filePath ? resolve(filter.filePath) : undefined;
+	for (const file of files) {
+		const record = readJsonSafe<HandoffRecord>(join(dir, file));
+		if (record?.v !== 1) continue;
+		if (filter?.runId && record.runId !== filter.runId) continue;
+		if (filter?.rootRunId && record.rootRunId !== filter.rootRunId) continue;
+		if (filter?.botId && record.botId !== filter.botId) continue;
+		if (filter?.isReview !== undefined && record.isReview !== filter.isReview) continue;
+		if (targetFile) {
+			const matchesFile = record.reviewedFiles.some((entry) => resolve(entry.path) === targetFile);
+			if (!matchesFile) continue;
+		}
+		records.push(record);
+	}
+	return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function findLatestReviewHandoff(
+	query: { filePath?: string; runId?: string },
+	agentDir?: string,
+): HandoffRecord | undefined {
+	const matches = listHandoffs(
+		{
+			isReview: true,
+			...(query.filePath ? { filePath: query.filePath } : {}),
+			...(query.runId ? { runId: query.runId } : {}),
+		},
+		agentDir,
+	);
+	return matches[0];
+}
+
+export function verifyHandoffFiles(record: HandoffRecord): {
+	filesUnchanged: boolean;
+	changedFiles: string[];
+} {
+	const changedFiles: string[] = [];
+	for (const entry of record.reviewedFiles) {
+		const current = sha256File(entry.path);
+		if (!current || current !== entry.sha256) {
+			changedFiles.push(entry.path);
+		}
+	}
+	return { filesUnchanged: changedFiles.length === 0, changedFiles };
+}
+
+export function recordCandidateDecision(
+	handoffId: string,
+	candidateId: string,
+	status: CandidateStatus,
+	decisionNote: string | undefined,
+	agentDir?: string,
+): HandoffRecord {
+	const record = readHandoff(handoffId, agentDir);
+	if (!record) throw new Error(`Handoff not found: ${handoffId}`);
+	const updated: HandoffRecord = {
+		...record,
+		candidates: record.candidates.map((candidate) =>
+			candidate.id === candidateId
+				? { ...candidate, status, ...(decisionNote ? { decisionNote } : {}) }
+				: candidate,
+		),
+	};
+	saveHandoff(updated, agentDir);
+	return updated;
+}

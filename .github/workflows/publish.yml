@@ -9,6 +9,7 @@ on:
         type: choice
         options:
           - pi-analysis
+          - pi-bots
           - pi-core
           - pi-discovery
           - pi-evidence
