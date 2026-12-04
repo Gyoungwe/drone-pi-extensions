@@ -1,0 +1,60 @@
+{
+	"name": "@gyoungwe/pi-bots",
+	"version": "0.1.0",
+	"description": "Bot definitions, guarded subagent dispatch, handoff reports, and bot memory identity as a pure Pi extension",
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
+	"publishConfig": {
+		"access": "public"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Gyoungwe/drone-pi-extensions.git",
+		"directory": "packages/pi-bots"
+	},
+	"type": "module",
+	"main": "./dist/lib.mjs",
+	"types": "./src/lib.ts",
+	"files": [
+		"src",
+		"dist",
+		"build-manifest.json",
+		"README.md",
+		"CHANGELOG.md"
+	],
+	"pi": {
+		"extensions": [
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
+		]
+	},
+	"exports": {
+		".": {
+			"types": "./src/lib.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
+		},
+		"./store": {
+			"types": "./src/store.ts",
+			"import": "./dist/store.mjs",
+			"default": "./dist/store.mjs"
+		}
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"build:check": "node scripts/build.mjs --check",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run",
+		"smoke": "node scripts/smoke.mjs",
+		"check": "npm run typecheck && tsc -p tsconfig.build.json --noEmit && npm run build:check && npm run build && npm test && npm run smoke"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": ">=1.7.0 <2.0.0"
+	},
+	"devDependencies": {
+		"esbuild": "^0.25.12",
+		"typescript": "^5.9.0"
+	}
+}

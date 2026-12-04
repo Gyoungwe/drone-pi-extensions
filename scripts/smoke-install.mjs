@@ -17,6 +17,7 @@ const execFileAsync = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 const packageNames = [
 	"pi-core",
+	"pi-bots",
 	"pi-discovery",
 	"pi-knowledge",
 	"pi-research",
@@ -123,6 +124,7 @@ try {
 		"ask_user",
 		"workbench_status",
 	]);
+	const piBots = await discoverInstalled("pi-bots", ["subagent", "handoff_candidates", "bot_roster"]);
 	const piAnalysis = await discoverInstalled("pi-analysis", [
 		"analysis_list_adapters",
 		"analysis_assess_readiness",
@@ -228,6 +230,7 @@ try {
 				installed: true,
 				publicRegistryInstall: false,
 				piCoreTools: [...piCore.tools.keys()],
+				piBotsTools: [...piBots.tools.keys()],
 				piKnowledgeTools: tools.size,
 				piAnalysisTools: [...piAnalysis.tools.keys()],
 				piEvidenceTools: [...piEvidence.tools.keys()],

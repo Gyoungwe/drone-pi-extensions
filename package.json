@@ -8,11 +8,12 @@
 		"packages/*"
 	],
 	"scripts": {
-		"build": "npm run --workspace @gyoungwe/pi-core build && npm run --workspace @gyoungwe/pi-knowledge build && npm run --workspace @gyoungwe/pi-research build && npm run --workspace @gyoungwe/pi-analysis build && npm run --workspace @gyoungwe/pi-evidence build && npm run --workspace @gyoungwe/pi-inquiry build && npm run --workspace @gyoungwe/pi-discovery build && npm run --workspace @gyoungwe/research-suite build",
+		"build": "npm run --workspace @gyoungwe/pi-core build && npm run --workspace @gyoungwe/pi-bots build && npm run --workspace @gyoungwe/pi-knowledge build && npm run --workspace @gyoungwe/pi-research build && npm run --workspace @gyoungwe/pi-analysis build && npm run --workspace @gyoungwe/pi-evidence build && npm run --workspace @gyoungwe/pi-inquiry build && npm run --workspace @gyoungwe/pi-discovery build && npm run --workspace @gyoungwe/research-suite build",
 		"prepare": "git config core.hooksPath .githooks",
 		"lint": "biome check . && node scripts/check-lint-baseline.mjs && node scripts/check-structure.mjs",
 		"check:pure-extension": "node scripts/pure-extension.mjs",
 		"check:pi-core": "npm run --workspace @gyoungwe/pi-core check",
+		"check:pi-bots": "npm run --workspace @gyoungwe/pi-bots check",
 		"check:pi-knowledge": "npm run --workspace @gyoungwe/pi-knowledge check",
 		"check:pi-research": "npm run --workspace @gyoungwe/pi-research check",
 		"check:research-suite": "npm run --workspace @gyoungwe/research-suite build:check && npm run --workspace @gyoungwe/research-suite smoke:install",

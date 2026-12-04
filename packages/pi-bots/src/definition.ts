@@ -1,0 +1,143 @@
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
+import { parseFrontmatterYaml } from "./frontmatter.js";
+import type {
+	BotDefinition,
+	BotMemoryAccess,
+	BotPermission,
+	BotScheduleEntry,
+	BotSourceKind,
+	MemoryAccess,
+	MemoryLayer,
+} from "./types.js";
+
+const DEFAULT_READONLY_TOOLS = ["read", "grep", "find", "ls"];
+const WRITE_TOOL_NAMES = new Set(["write", "edit", "bash", "powershell", "notebook_edit"]);
+const VALID_LAYERS = new Set<MemoryLayer>(["project", "global"]);
+const VALID_ACCESS = new Set<MemoryAccess>(["off", "read", "readwrite"]);
+
+export function sha256Text(text: string): string {
+	return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function splitFrontmatter(raw: string): { meta: Record<string, unknown>; body: string } {
+	const normalized = raw.replace(/\r\n/gu, "\n");
+	if (!normalized.startsWith("---\n")) return { meta: {}, body: normalized.trim() };
+	const endIdx = normalized.indexOf("\n---", 4);
+	if (endIdx < 0) return { meta: {}, body: normalized.trim() };
+	const yamlBlock = normalized.slice(4, endIdx);
+	const afterEnd = normalized.slice(endIdx + 4);
+	const body = afterEnd.startsWith("\n") ? afterEnd.slice(1).trim() : afterEnd.trim();
+	const meta = parseFrontmatterYaml(yamlBlock);
+	return { meta, body };
+}
+
+function parseStringList(value: unknown, fallback: string[]): string[] {
+	if (Array.isArray(value)) {
+		return value.map((item) => String(item).trim()).filter((item) => item.length > 0);
+	}
+	if (typeof value === "string") {
+		return value
+			.split(",")
+			.map((item) => item.trim())
+			.filter((item) => item.length > 0);
+	}
+	return [...fallback];
+}
+
+function parseMemoryAccess(value: unknown): BotMemoryAccess {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	const record = value as Record<string, unknown>;
+	const result: BotMemoryAccess = {};
+	for (const layer of VALID_LAYERS) {
+		const mode = record[layer];
+		if (typeof mode === "string" && VALID_ACCESS.has(mode as MemoryAccess)) {
+			result[layer] = mode as MemoryAccess;
+		}
+	}
+	return result;
+}
+
+function parseCalls(value: unknown, isReview: boolean): "*" | string[] {
+	if (isReview) return [];
+	if (value === undefined || value === null || value === "*") return "*";
+	if (Array.isArray(value)) {
+		return value.map((item) => String(item).trim()).filter((item) => item.length > 0);
+	}
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (trimmed === "*" || trimmed.length === 0) return "*";
+		return trimmed
+			.split(",")
+			.map((item) => item.trim())
+			.filter((item) => item.length > 0);
+	}
+	return "*";
+}
+
+function parseSchedule(value: unknown): BotScheduleEntry[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter((item): item is BotScheduleEntry => Boolean(item) && typeof item === "object");
+}
+
+function sanitizeId(raw: string): string {
+	const cleaned = raw
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/gu, "-")
+		.replace(/^-+|-+$/gu, "");
+	return cleaned.length > 0 ? cleaned : "unnamed-bot";
+}
+
+export interface ParseBotSource {
+	sourcePath: string;
+	sourceKind: BotSourceKind;
+	bundled?: boolean;
+}
+
+export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefinition {
+	const { meta, body } = splitFrontmatter(raw);
+	const stem = basename(source.sourcePath, ".md");
+	const explicitId = typeof meta.id === "string" && meta.id.trim().length > 0 ? meta.id.trim() : undefined;
+	const id = sanitizeId(explicitId ?? stem);
+	const isReview = id === "review";
+	const name = typeof meta.name === "string" && meta.name.trim().length > 0 ? meta.name.trim() : id;
+	const description = typeof meta.description === "string" ? meta.description.trim() : "";
+	const rawTools = parseStringList(meta.tools, DEFAULT_READONLY_TOOLS);
+	const tools = isReview ? rawTools.filter((tool) => !WRITE_TOOL_NAMES.has(tool.toLowerCase())) : rawTools;
+	const model =
+		typeof meta.model === "string" && meta.model.trim().length > 0 ? meta.model.trim() : undefined;
+	const memoryRaw = typeof meta.memory === "string" ? meta.memory.trim() : undefined;
+	const memory =
+		memoryRaw && VALID_LAYERS.has(memoryRaw as MemoryLayer) ? (memoryRaw as MemoryLayer) : undefined;
+	const permission: BotPermission = meta.permission === "full" ? "full" : "ask";
+	const enabled = meta.enabled === undefined ? true : Boolean(meta.enabled);
+	const bundled = source.bundled ?? source.sourceKind === "bundled";
+	return {
+		id,
+		idDerived: explicitId === undefined,
+		name,
+		description,
+		tools,
+		...(model ? { model } : {}),
+		skills: parseStringList(meta.skills, []),
+		extensions: parseStringList(meta.extensions, []),
+		...(memory ? { memory } : {}),
+		memoryAccess: parseMemoryAccess(meta["memory-access"] ?? meta.memoryAccess),
+		permission,
+		calls: parseCalls(meta.calls, isReview),
+		...(typeof meta.avatar === "string" && meta.avatar.trim() ? { avatar: meta.avatar.trim() } : {}),
+		schedule: parseSchedule(meta.schedule),
+		enabled,
+		prompt: body,
+		sourceKind: source.sourceKind,
+		sourcePath: source.sourcePath,
+		sha256: sha256Text(raw),
+		bundled,
+		bundledVerified: bundled,
+	};
+}
+
+export function isWriteToolName(toolName: string): boolean {
+	return WRITE_TOOL_NAMES.has(toolName.toLowerCase());
+}

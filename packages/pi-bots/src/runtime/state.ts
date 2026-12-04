@@ -1,0 +1,78 @@
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { BotDefinition, RunContext } from "../types.js";
+
+export interface SessionIdentityState {
+	botId: string;
+	bot?: BotDefinition;
+	isChild: boolean;
+}
+
+export interface RootRunCounters {
+	totalRuns: number;
+	activeByParent: Map<string, number>;
+	pairRounds: Map<string, number>;
+	totalTokens: number;
+}
+
+export interface ParentBridge {
+	parentSessionId: string;
+	hasUI: boolean;
+	ui?: ExtensionUIContext;
+	sendSteer: (text: string) => void;
+}
+
+export interface PiBotsRuntimeState {
+	runContexts: Map<string, RunContext>;
+	sessionIdentities: Map<string, SessionIdentityState>;
+	approvedBots: Map<string, string>;
+	localSlots: Set<string>;
+	rootCounters: Map<string, RootRunCounters>;
+	parentBridges: Map<string, ParentBridge>;
+	memoryResponderAttached: WeakSet<object>;
+	handoffQueryAttached: WeakSet<object>;
+	pendingNotices: Map<string, string[]>;
+}
+
+const RUNTIME_SYMBOL = Symbol.for("@gyoungwe/pi-bots/runtime-state@1");
+
+function createFreshState(): PiBotsRuntimeState {
+	return {
+		runContexts: new Map(),
+		sessionIdentities: new Map(),
+		approvedBots: new Map(),
+		localSlots: new Set(),
+		rootCounters: new Map(),
+		parentBridges: new Map(),
+		memoryResponderAttached: new WeakSet(),
+		handoffQueryAttached: new WeakSet(),
+		pendingNotices: new Map(),
+	};
+}
+
+export function getRuntimeState(): PiBotsRuntimeState {
+	const host = globalThis as Record<symbol, PiBotsRuntimeState | undefined>;
+	const existing = host[RUNTIME_SYMBOL];
+	if (existing) return existing;
+	const created = createFreshState();
+	host[RUNTIME_SYMBOL] = created;
+	return created;
+}
+
+export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
+	const state = getRuntimeState();
+	const existing = state.rootCounters.get(rootRunId);
+	if (existing) return existing;
+	const created: RootRunCounters = {
+		totalRuns: 0,
+		activeByParent: new Map(),
+		pairRounds: new Map(),
+		totalTokens: 0,
+	};
+	state.rootCounters.set(rootRunId, created);
+	return created;
+}
+
+export function resetRuntimeStateForTests(): void {
+	const host = globalThis as Record<symbol, PiBotsRuntimeState | undefined>;
+	host[RUNTIME_SYMBOL] = createFreshState();
+}

@@ -61,6 +61,7 @@ const probes = [
 		expect: /"v":1,"scope":\{"kind":"session"/,
 	},
 	{ pkg: "pi-core", name: "workbench_status", arguments: {}, expect: /"v": 1, "todos": \[\]/ },
+	{ pkg: "pi-bots", name: "bot_roster", arguments: {}, expect: /"v":1,"activeBotId":"main"/ },
 	{
 		pkg: "pi-research",
 		name: "connector_get",
@@ -92,6 +93,7 @@ const readOnlySessions = [
 	{ pkg: "pi-discovery", read: "discovery_status", args: {}, write: "discovery_bind_workspace" },
 	{ pkg: "pi-knowledge", read: "knowledge_status", args: {}, write: "research_update_topic" },
 	{ pkg: "pi-core", read: "workbench_status", args: {}, write: "todo" },
+	{ pkg: "pi-bots", read: "bot_roster", args: {}, write: "handoff_candidates" },
 	{ pkg: "pi-research", read: "research_status", args: {}, write: "research_loop" },
 ];
 /**
