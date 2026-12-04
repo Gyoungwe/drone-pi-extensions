@@ -28,7 +28,7 @@ type RestoreBinding = Parameters<Evidence["restore"]>[2];
 interface SessionPorts extends Pick<WorkbenchOptions, "inspect"> {
 	evidenceFiles: EvidenceOptions["files"];
 	authorize: EvidenceOptions["authorize"];
-	readOnly(name: string): boolean;
+	readOnly(name: string, input?: Record<string, unknown> | null): boolean;
 	persist(record: TaskSessionRecord, signal: AbortSignal): Promise<TaskStorage>;
 	onChanged(state: TaskSessionStatus): unknown;
 	readFailure(): TaskStorageFailure | null | undefined;
@@ -188,7 +188,7 @@ function sessionObservations(
 				if (
 					state.storage?.mode !== "memory" &&
 					state.storage?.state !== "durable" &&
-					!readOnly(event.value.toolName)
+					!readOnly(event.value.toolName, event.value.input)
 				)
 					throw new Error(
 						"Task checkpoint is not durable; wait for actual session persistence before external effects.",

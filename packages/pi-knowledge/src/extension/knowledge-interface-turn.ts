@@ -10,7 +10,7 @@ import type { KnowledgeHookContext as Context } from "./knowledge-interface-shar
 // invokes a research tool.  This keeps ordinary chat free of hidden navigation
 // context while preserving a fail-closed boundary for real evidence reads.
 const KNOWLEDGE_REQUEST =
-	/知识(?:库|内容|有哪些|记录)?|研究|文献|论文|证据|检索|软件|工具包|方法|算法|协议|怎么用|如何使用|用法|\bknowledge\b|obsidian|vault|wiki|evidence\s+note|\bresearch\b|\bpapers?\b|\bsoftware\b|\bmethods?\b|\bprotocols?\b|\bhow\s+(?:do|to)\s+(?:i\s+)?use\b/i;
+	/知识(?:库|内容|有哪些|记录)?|文献|论文|证据|引文|\bknowledge\b|obsidian|vault|wiki|evidence\s+note|\bpapers?\b|\bcitations?\b/i;
 
 // Zotero item edits and status return host receipts and never read Vault evidence, so they
 // must not promote an ordinary turn into one that requires research_prepare_knowledge.
@@ -74,10 +74,10 @@ export async function probeNamedTopic(
 }
 
 export function promoteKnowledgeTurn(s: Session, ctx: Context) {
-	if (s.turnKnowledgeRequested) return;
+	if (s.turnKnowledgeRequested || !s.turnBinding || !s.api.knowledgeAvailable()) return;
 	s.turnKnowledgeRequested = true;
 	s.publication.begin(true, false);
-	if (s.turnBinding) s.api.beginKnowledgeFlow(ctx, s.turnBinding);
+	s.api.beginKnowledgeFlow(ctx, s.turnBinding);
 }
 
 function navigationFlow(prepared: { navigation: KnowledgeNoteReadResult[] }) {
@@ -97,9 +97,9 @@ export async function prepare(s: Session, ctx: Context, query = "") {
 	s.current = null;
 	s.topicMemory = null;
 	s.bootstrap = null;
-	s.publication.begin(true, false);
 	const binding = await api.readKnowledgeBinding();
 	if (!binding) throw new Error("Run /obsidian-setup to bind the application knowledge Vault");
+	s.publication.begin(true, false);
 	const service = await api.getKnowledgeService(binding),
 		project = await api.currentProject(ctx.cwd, ctx);
 	api.updateKnowledgeFlow(ctx, { phase: "preparing" });

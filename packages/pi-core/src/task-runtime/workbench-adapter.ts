@@ -16,7 +16,7 @@ import type {
 	TaskStorage,
 	TaskStorageRead,
 } from "./task-session-storage.js";
-import { isReadOnlyTool } from "./tool-manifest.js";
+import { isReadOnlyAction, isReadOnlyTool } from "./tool-manifest.js";
 import { registerWorkbenchCommands } from "./workbench-adapter-commands.js";
 import { registerWorkbenchHooks } from "./workbench-adapter-hooks.js";
 import { registerWorkbenchTools } from "./workbench-adapter-tools.js";
@@ -238,9 +238,16 @@ function workbenchBinding(readKnowledgeBinding: WorkbenchPorts["readKnowledgeBin
 	};
 }
 
-function isReadOnly(pi: CommandHost, ports: WorkbenchPorts, name: string) {
+function isReadOnly(
+	pi: CommandHost,
+	ports: WorkbenchPorts,
+	name: string,
+	input?: Record<string, unknown> | null,
+) {
 	const declared = ports.readOnlyHint(name);
-	return declared !== undefined ? declared : withHostRuntime(pi, () => isReadOnlyTool(name));
+	if (declared === true) return true;
+	if (declared === false) return isReadOnlyAction(name, input);
+	return withHostRuntime(pi, () => isReadOnlyTool(name, input));
 }
 
 function storageFence(application: WorkbenchApplication, attachment: Attachment) {
@@ -266,7 +273,7 @@ function createWorkbenchAdapter(pi: CommandHost, ports: WorkbenchPorts, options:
 		readFailure: fence.readFailure,
 		onPersistenceFailed: fence.recordFailure,
 		authorize,
-		readOnly: (name) => isReadOnly(pi, ports, name),
+		readOnly: (name, input) => isReadOnly(pi, ports, name, input),
 		persist: (record, signal) => ports.persist(context(), record, signal),
 		onChanged: () => status.send(),
 		inspect: (cwd, path, expected = {}) =>

@@ -45,7 +45,12 @@ describe("pi-lab-tools registration and boundaries", () => {
 			"show_image",
 			"ssh_hosts",
 		]);
-		expect(full.tools.map((t) => t.name).sort()).toEqual(["bio_env_registry", "bio_environment", "ssh"]);
+		expect(full.tools.map((t) => t.name).sort()).toEqual([
+			"bio_env_registry",
+			"bio_environment",
+			"ssh",
+			"ssh_probe",
+		]);
 		expect(full.commands).toEqual(["run-on"]);
 		expect(full.hooks).toEqual(
 			expect.arrayContaining(["session_start", "session_tree", "before_agent_start", "tool_call"]),
@@ -74,13 +79,19 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(byName.get("compute_route")?.namespace?.name).toBe("domain.data-compute");
 		expect(byName.get("ssh")?.annotations?.readOnlyHint).toBe(false);
 		expect(byName.get("ssh")?.annotations?.destructiveHint).toBe(true);
+		expect(byName.get("ssh_probe")?.annotations?.readOnlyHint).toBe(false);
+		expect(byName.get("ssh_probe")?.annotations?.destructiveHint).toBe(false);
+		expect(byName.get("ssh_probe")?.namespace?.name).toBe("domain.data-compute");
 		expect(byName.get("bio_environment")?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.get("bio_env_registry")?.annotations?.readOnlyHint).toBe(false);
 	});
+});
 
+describe("pi-lab-tools exports and readonly bundle", () => {
 	it("exports no default from lib.ts and exposes required topics and helpers", () => {
 		expect("default" in lib).toBe(false);
 		expect(lib.LAB_TOOLS_SSH_HOSTS_TOPIC).toBe("pi-lab-tools:ssh-hosts/v1");
+		expect(lib.LAB_TOOLS_SSH_ACTIVITY_TOPIC).toBe("pi-lab-tools:ssh-activity/v1");
 		expect(lib.LAB_TOOLS_REMOTE_POLICY_TOPIC).toBe("pi-lab-tools:remote-policy/v1");
 		expect(lib.RUN_ON_CUSTOM_TYPE).toBe("drone-run-on-v1");
 		expect(lib.ENV_MANAGER_VALUES).toEqual(["conda", "mamba", "micromamba", "uv", "venv", "system"]);

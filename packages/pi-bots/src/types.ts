@@ -254,6 +254,7 @@ export interface WaitRecord {
 	itemId?: string;
 	botId: string;
 	projectId?: string;
+	projectDir?: string;
 	eventTopic?: WaitEventTopic;
 	matchFilter?: Record<string, string>;
 	deadlineAt?: string;

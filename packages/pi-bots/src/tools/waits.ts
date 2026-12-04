@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS } from "../events.js";
 import { cancelWait, createWait, isWaitEventTopic, readWaits } from "../store/waits.js";
 import type { WaitEventTopic, WaitRecord, WaitStatus } from "../types.js";
@@ -20,7 +20,7 @@ function formatWaitLine(wait: WaitRecord): string {
 	return `${wait.id} (${wait.status}) bot=${wait.botId} [${conds.join(", ")}] — ${wait.prompt}`;
 }
 
-function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown) {
+function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown, ctx?: ExtensionContext) {
 	const params = (rawParams ?? {}) as Record<string, unknown>;
 	const action = params.action;
 	if (action === "create") {
@@ -33,16 +33,19 @@ function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown) {
 					: (() => {
 							throw new Error(`Invalid eventTopic: ${String(rawTopic)}`);
 						})();
+		const projectDir =
+			typeof params.projectDir === "string" && params.projectDir.trim() ? params.projectDir.trim() : ctx?.cwd;
 		const wait = createWait({
 			botId: typeof params.botId === "string" ? params.botId : "",
 			prompt: typeof params.prompt === "string" ? params.prompt : "",
 			itemId: typeof params.itemId === "string" ? params.itemId : undefined,
 			projectId: typeof params.projectId === "string" ? params.projectId : undefined,
+			projectDir,
 			eventTopic,
 			matchFilter: parseMatchFilter(params.matchFilter),
 			deadlineAt: typeof params.deadlineAt === "string" ? params.deadlineAt : undefined,
 		});
-		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "create", wait }));
+		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "create", waitId: wait.id, wait }));
 		return {
 			content: [{ type: "text" as const, text: `Armed wait ${formatWaitLine(wait)}` }],
 			details: { v: 1, action: "create", wait },
@@ -52,7 +55,7 @@ function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown) {
 		const id = typeof params.id === "string" ? params.id.trim() : "";
 		if (!id) throw new Error("bot_wait cancel requires id.");
 		const wait = cancelWait(id);
-		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "cancel", wait }));
+		pi.events.emit(BOT_EVENTS.waitChanged, Object.freeze({ v: 1, action: "cancel", waitId: wait.id, wait }));
 		return {
 			content: [{ type: "text" as const, text: `Cancelled wait ${formatWaitLine(wait)}` }],
 			details: { v: 1, action: "cancel", wait },
@@ -63,6 +66,8 @@ function executeBotWaitAction(pi: ExtensionAPI, rawParams: unknown) {
 			status: typeof params.status === "string" ? (params.status as WaitStatus) : undefined,
 			botId: typeof params.botId === "string" ? params.botId : undefined,
 			itemId: typeof params.itemId === "string" ? params.itemId : undefined,
+			projectId: typeof params.projectId === "string" ? params.projectId : undefined,
+			projectDir: typeof params.projectDir === "string" ? params.projectDir : undefined,
 			eventTopic: isWaitEventTopic(params.eventTopic) ? params.eventTopic : undefined,
 		});
 		const text = waits.length > 0 ? waits.map(formatWaitLine).join("\n") : "No matching waits.";
@@ -89,6 +94,7 @@ export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 				prompt: { type: "string" },
 				itemId: { type: "string" },
 				projectId: { type: "string" },
+				projectDir: { type: "string" },
 				eventTopic: {
 					type: "string",
 					enum: ["compute.job_finished", "handoff.completed", "zotero.item_added", "knowledge.changed"],
@@ -100,6 +106,6 @@ export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 			required: ["action"],
 			additionalProperties: false,
 		},
-		execute: async (_id, rawParams) => executeBotWaitAction(pi, rawParams),
+		execute: async (_id, rawParams, _signal, _onUpdate, ctx) => executeBotWaitAction(pi, rawParams, ctx),
 	};
 }

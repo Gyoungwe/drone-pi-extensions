@@ -44,7 +44,7 @@ interface WorkbenchOptions {
 	verifiers?: Parameters<typeof workbenchVerifiers>[0];
 	onCheckpoint?(): void;
 	requireAuthorization?: boolean;
-	readOnly?(name: string): boolean;
+	readOnly?(name: string, input?: Record<string, unknown> | null): boolean;
 }
 
 const emptyBook = (scope: string | null): TaskBook => ({

@@ -13,13 +13,32 @@ export interface WaitEmitPayload {
 export function processWaitEvent(pi: ExtensionAPI, rawEvent: unknown, agentDir?: string): WaitRecord[] {
 	if (!rawEvent || typeof rawEvent !== "object") return [];
 	const event = rawEvent as WaitEmitPayload;
-	if (!isWaitEventTopic(event.topic)) return [];
-	const topic = event.topic;
 	const payload =
 		event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
 			? (event.payload as Record<string, unknown>)
 			: {};
 	const sessionId = typeof event.sessionId === "string" ? event.sessionId : undefined;
+
+	if (event.topic === "wait.deadline_expired") {
+		const waitId = typeof payload.waitId === "string" ? payload.waitId.trim() : "";
+		if (!waitId) return [];
+		const res = markWaitFired(waitId, "deadline-expired", agentDir);
+		if (!res.fired || !res.wait) return [];
+		pi.events.emit(
+			BOT_EVENTS.waitTriggered,
+			Object.freeze({
+				v: 1,
+				wait: res.wait,
+				topic: "wait.deadline_expired",
+				payload,
+				...(sessionId ? { sessionId } : {}),
+			}),
+		);
+		return [res.wait];
+	}
+
+	if (!isWaitEventTopic(event.topic)) return [];
+	const topic = event.topic;
 
 	const armed = listArmedWaits(agentDir);
 	const triggered: WaitRecord[] = [];

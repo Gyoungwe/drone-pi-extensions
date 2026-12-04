@@ -50,8 +50,10 @@ export type {
 	RemotePolicyRequest,
 	ResourceRequest,
 	ShowImageDetails,
+	SshActivityEvent,
 	SshHostEntry,
 	SshHostsRequest,
+	SshProbeSnapshot,
 } from "./contracts.js";
 export {
 	BIO_DATABASES_NAMESPACE,
@@ -59,8 +61,14 @@ export {
 	ENV_MANAGER_VALUES,
 	FIGURES_PRESENTATION_NAMESPACE,
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
+	LAB_TOOLS_SSH_ACTIVITY_TOPIC,
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
 	RUN_ON_CUSTOM_TYPE,
 } from "./contracts.js";
 export { detectDangerousRemoteCommand } from "./remote-policy.js";
 export { parseHostsJson, readSshConfigAliases, resolveRegisteredHost } from "./ssh-config.js";
+export {
+	parseSshProbeOutput,
+	SSH_PROBE_REMOTE_COMMAND,
+	sanitizeCommandPreview,
+} from "./ssh-probe-parse.js";

@@ -7,7 +7,7 @@ export function makeBotRosterTool(pi: ExtensionAPI): ToolDefinition {
 		name: "bot_roster",
 		label: "Bots · roster",
 		description: "List discovered bots, their sources, enabled state, and the current session bot identity.",
-		annotations: { readOnlyHint: true },
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {},

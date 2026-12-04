@@ -32,6 +32,7 @@ describe("pi-knowledge settings", () => {
 	it("reads pi-knowledge.* with defaults and reports unconfigured without guessing a Vault", async () => {
 		const settings = resolveKnowledgeSettings(source({}));
 		expect(settings).toMatchObject({
+			enabled: true,
 			dir: null,
 			reviewMode: "automatic",
 			profile: "hybrid",
@@ -75,7 +76,9 @@ describe("pi-knowledge settings", () => {
 			"pi-knowledge.reviewMode must be one of",
 		);
 	});
+});
 
+describe("pi-knowledge settings precedence and enabled flag", () => {
 	it("keeps explicit settings values ahead of legacy env vars and reads settings once", () => {
 		let calls = 0;
 		const emptyOverride = resolveKnowledgeSettings({
@@ -91,6 +94,39 @@ describe("pi-knowledge settings", () => {
 		expect(() =>
 			resolveKnowledgeSettings(source({ reviewMode: 42 }, { DRONE_REVIEW_MODE: "strict" })),
 		).toThrow("pi-knowledge.reviewMode must be one of");
+	});
+
+	it("supports pi-knowledge.enabled and PI_KNOWLEDGE_ENABLED precedence to disable Vault availability", async () => {
+		const disabled = resolveKnowledgeSettings(source({ enabled: false, dir: vault }));
+		expect(disabled.enabled).toBe(false);
+		expect(disabled.dir).toBeNull();
+
+		for (const off of ["0", "false", "off", "FALSE"]) {
+			const envOff = resolveKnowledgeSettings(
+				source({ enabled: true, dir: vault }, { PI_KNOWLEDGE_ENABLED: off }),
+			);
+			expect(envOff.enabled).toBe(false);
+			expect(envOff.dir).toBeNull();
+		}
+		for (const on of ["1", "true", "on", "TRUE"]) {
+			const envOn = resolveKnowledgeSettings(
+				source({ enabled: false, dir: vault }, { PI_KNOWLEDGE_ENABLED: on }),
+			);
+			expect(envOn.enabled).toBe(true);
+			expect(envOn.dir).toBe(vault);
+		}
+
+		const legacy = join(root, "legacy-disabled");
+		await mkdir(legacy);
+		await writeFile(join(legacy, "binding.json"), JSON.stringify({ version: 1, vault }));
+		const config = createKnowledgeConfigApi(
+			undefined,
+			join(root, "data"),
+			source({ enabled: false, dir: vault }, { DRONE_KNOWLEDGE_DIR: legacy }),
+		);
+		expect(config.settings().enabled).toBe(false);
+		expect(config.settings().dir).toBeNull();
+		expect(await config.readKnowledgeBinding()).toBeNull();
 	});
 });
 

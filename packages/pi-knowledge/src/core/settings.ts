@@ -10,7 +10,9 @@ export type KnowledgeReviewMode = "automatic" | "strict";
 
 /** The resolved `pi-knowledge` settings after environment overrides. */
 export interface KnowledgeSettings {
-	/** Absolute Vault directory, or null when the user has not configured one. */
+	/** Whether Knowledge Vault integration is enabled; false disables Vault access everywhere. */
+	readonly enabled: boolean;
+	/** Absolute Vault directory, or null when the user has not configured one or disabled it. */
 	readonly dir: string | null;
 	readonly reviewMode: KnowledgeReviewMode;
 	readonly researchRoot: string | null;
@@ -58,6 +60,13 @@ export function expandPath(value: string): string {
 const text = (value: unknown): string | null =>
 	typeof value === "string" && value.trim() ? value.trim() : null;
 
+function parseEnabled(envValue: unknown, ownValue: unknown): boolean {
+	const raw = text(envValue)?.toLowerCase();
+	if (raw === "0" || raw === "false" || raw === "off") return false;
+	if (raw === "1" || raw === "true" || raw === "on") return true;
+	return typeof ownValue === "boolean" ? ownValue : true;
+}
+
 function choice<T extends string>(name: string, value: unknown, allowed: readonly T[], fallback: T): T {
 	if (value === undefined || value === null || value === "") return fallback;
 	if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T;
@@ -77,6 +86,7 @@ export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): Knowl
 		if (own[key] !== undefined) return own[key];
 		return pickSettingWithLegacy({ env, settings: {}, key, envName, legacyName, legacy });
 	};
+	const enabled = parseEnabled(env.PI_KNOWLEDGE_ENABLED, own.enabled);
 	const dir = text(pick("dir", "PI_KNOWLEDGE_DIR"));
 	const researchRoot = text(pick("researchRoot", "PI_KNOWLEDGE_RESEARCH_ROOT", LEGACY.researchRoot));
 	// Kept even when `dir` is set: a host that moved the Vault into settings still owes the one-time
@@ -84,7 +94,8 @@ export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): Knowl
 	const legacyStateDir = text(env[LEGACY.stateDir]) ? expandPath(String(env[LEGACY.stateDir])) : null;
 	if (legacyStateDir) legacy.push(LEGACY.stateDir);
 	return {
-		dir: dir ? expandPath(dir) : null,
+		enabled,
+		dir: enabled && dir ? expandPath(dir) : null,
 		reviewMode: choice(
 			"reviewMode",
 			pick("reviewMode", "PI_KNOWLEDGE_REVIEW_MODE", LEGACY.reviewMode),

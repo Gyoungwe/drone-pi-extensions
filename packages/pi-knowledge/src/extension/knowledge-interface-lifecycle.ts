@@ -111,8 +111,13 @@ async function onMessageStart(s: Session, event: MessageStartEvent, ctx: Context
 	if (!turn) return;
 	const { automatic, query } = turn;
 	resetMessageTurn(s, query, automatic || continuesTopic(query, s.activeTopic));
+	if (!s.api.knowledgeAvailable()) {
+		s.publication.begin(false);
+		return;
+	}
+	let binding: KnowledgeBinding | null = null;
 	try {
-		const binding = await bindTurn(s, ctx, query);
+		binding = await bindTurn(s, ctx, query);
 		if (binding && s.turnKnowledgeRequested) {
 			s.api.beginKnowledgeFlow(ctx, binding);
 			s.specialists.begin(query);
@@ -120,7 +125,8 @@ async function onMessageStart(s: Session, event: MessageStartEvent, ctx: Context
 			await prepare(s, ctx, query);
 		}
 	} catch {
-		s.publication.invalidate();
+		if (!binding || !s.api.knowledgeAvailable()) s.publication.begin(false);
+		else s.publication.begin(s.turnKnowledgeRequested);
 	}
 }
 
@@ -289,7 +295,11 @@ async function knowledgeStart(
 
 async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	// Custom-message runs keep the current turn; message_start handles task auto-continuations.
-	if (event.messageType === "custom") return {};
+	if (event.messageType === "custom") {
+		if (!s.api.knowledgeAvailable() || (s.current == null && s.sessionScopeId == null))
+			s.publication.begin(false, false);
+		return {};
+	}
 	resetStartTurn(s, event, ctx);
 	if (!s.api.knowledgeAvailable()) {
 		s.publication.begin(false);
@@ -304,6 +314,7 @@ async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context)
 			};
 		return await knowledgeStart(s, event, ctx, binding);
 	} catch (error) {
+		if (!s.turnBinding || !s.api.knowledgeAvailable()) s.publication.begin(false);
 		return {
 			guidance: `Knowledge preparation failed: ${(error as Error).message}. Do not claim the Vault was read or searched. Repair setup or explicitly explain the limitation.`,
 		};

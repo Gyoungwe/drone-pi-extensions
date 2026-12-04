@@ -149,7 +149,9 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 		},
 	]);
 	try {
-		await sdk.session.prompt("Research the bounded evidence in input.txt and explain the scientific result.");
+		await sdk.session.prompt(
+			"Research the bounded knowledge evidence in input.txt and explain the scientific result.",
+		);
 		const toolMessage: any = sdk.session.messages.find(
 			(message) => message.role === "assistant" && message.stopReason === "toolUse",
 		);

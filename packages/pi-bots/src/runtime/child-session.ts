@@ -20,6 +20,8 @@ export interface ChildSessionHandle {
 	abort?: () => Promise<void>;
 	dispose?: () => void;
 	getLastAssistantText?: () => string | undefined;
+	getLastStopReason?: () => string | undefined;
+	getLastErrorMessage?: () => string | undefined;
 	getTokenUsage?: () => number;
 }
 
@@ -113,6 +115,38 @@ export async function acquireSlot(
 	};
 }
 
+function trackAssistantMessages(session: { subscribe: (listener: (event: unknown) => void) => () => void }) {
+	let lastText = "";
+	let lastStopReason: string | undefined;
+	let lastErrorMessage: string | undefined;
+	const unsub = session.subscribe((event) => {
+		const rec = event as {
+			type?: string;
+			message?: { role?: string; content?: unknown; stopReason?: unknown; errorMessage?: unknown };
+		};
+		if (rec.type === "message_end" && rec.message?.role === "assistant") {
+			lastStopReason = typeof rec.message.stopReason === "string" ? rec.message.stopReason : undefined;
+			lastErrorMessage = typeof rec.message.errorMessage === "string" ? rec.message.errorMessage : undefined;
+			if (Array.isArray(rec.message.content)) {
+				const text = rec.message.content
+					.filter(
+						(part): part is { type: "text"; text: string } =>
+							part?.type === "text" && typeof part.text === "string",
+					)
+					.map((part) => part.text)
+					.join("\n");
+				if (text) lastText = text;
+			}
+		}
+	});
+	return {
+		unsub,
+		getLastAssistantText: () => lastText,
+		getLastStopReason: () => lastStopReason,
+		getLastErrorMessage: () => lastErrorMessage,
+	};
+}
+
 async function createNativeChildSession(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -155,34 +189,19 @@ async function createNativeChildSession(options: {
 	if (uiProxy) {
 		await session.bindExtensions({ uiContext: uiProxy as ExtensionUIContext });
 	}
-	let lastText = "";
-	const unsub = session.subscribe((event) => {
-		const rec = event as { type?: string; message?: { role?: string; content?: unknown } };
-		if (
-			rec.type === "message_end" &&
-			rec.message?.role === "assistant" &&
-			Array.isArray(rec.message.content)
-		) {
-			const text = rec.message.content
-				.filter(
-					(part): part is { type: "text"; text: string } =>
-						part?.type === "text" && typeof part.text === "string",
-				)
-				.map((part) => part.text)
-				.join("\n");
-			if (text) lastText = text;
-		}
-	});
+	const tracker = trackAssistantMessages(session);
 	return {
 		sessionId: session.sessionId,
 		prompt: (text) => session.prompt(text),
 		subscribe: (listener) => session.subscribe(listener),
 		abort: () => session.abort(),
 		dispose: () => {
-			unsub();
+			tracker.unsub();
 			session.dispose();
 		},
-		getLastAssistantText: () => lastText,
+		getLastAssistantText: tracker.getLastAssistantText,
+		getLastStopReason: tracker.getLastStopReason,
+		getLastErrorMessage: tracker.getLastErrorMessage,
 		getTokenUsage: () => session.getSessionStats().tokens.total,
 	};
 }
