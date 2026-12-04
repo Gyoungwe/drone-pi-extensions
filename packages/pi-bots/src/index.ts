@@ -1,12 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BOT_IDENTITY_ENTRY_TYPE, registerBotCommand } from "./commands/bot.js";
+import { registerItemsCommands } from "./commands/items.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
 import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./runtime/guards.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
+import { attachWaitEventListener } from "./runtime/waits.js";
 import { makeHandoffCandidatesTool } from "./tools/handoff-candidates.js";
+import { makeItemCloseTool, makeItemNoteTool, makeItemOpenTool, makeItemUpdateTool } from "./tools/items.js";
+import { makeBotProposeTool } from "./tools/propose.js";
 import { detectSubagentConflict, makeSubagentTool } from "./tools/subagent.js";
+import { makeBotWaitTool } from "./tools/waits.js";
 import type { BotIdentityEntry } from "./types.js";
 
 async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
@@ -43,11 +48,19 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
 export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeSubagentTool(pi));
 	pi.registerTool(makeHandoffCandidatesTool(pi));
+	pi.registerTool(makeItemOpenTool());
+	pi.registerTool(makeItemUpdateTool());
+	pi.registerTool(makeItemNoteTool());
+	pi.registerTool(makeItemCloseTool());
+	pi.registerTool(makeBotWaitTool(pi));
+	pi.registerTool(makeBotProposeTool(pi));
 	registerBotCommand(pi);
+	registerItemsCommands(pi);
 
 	pi.on("session_start", async (_event, ctx) => {
 		attachMemoryResponder(pi.events);
 		attachHandoffQueryResponder(pi.events);
+		attachWaitEventListener(pi);
 		await restoreBotIdentity(pi, ctx);
 		const conflict = detectSubagentConflict(pi);
 		if (conflict) {

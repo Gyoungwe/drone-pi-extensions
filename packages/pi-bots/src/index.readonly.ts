@@ -4,6 +4,7 @@ import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { makeContactSupervisorTool, makeHandoffReportTool } from "./tools/child-tools.js";
+import { makeItemListTool, makeItemShowTool } from "./tools/items.js";
 import { makeBotRosterTool } from "./tools/roster.js";
 import { makeSubagentTool, SUBAGENT_TOOL_NAME } from "./tools/subagent.js";
 
@@ -17,6 +18,8 @@ import { makeSubagentTool, SUBAGENT_TOOL_NAME } from "./tools/subagent.js";
  */
 export default function piBotsReadOnly(pi: ExtensionAPI) {
 	pi.registerTool(makeBotRosterTool(pi));
+	pi.registerTool(makeItemListTool());
+	pi.registerTool(makeItemShowTool());
 
 	pi.on("session_start", (_event, ctx) => {
 		attachMemoryResponder(pi.events);

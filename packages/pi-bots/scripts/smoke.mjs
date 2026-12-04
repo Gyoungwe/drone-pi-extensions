@@ -35,8 +35,16 @@ try {
 	const { packageJson, tools } = await loadPiPackage(packageDir, installRoot);
 	assert.equal(packageJson.dependencies, undefined);
 	assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
+		"bot_propose",
 		"bot_roster",
+		"bot_wait",
 		"handoff_candidates",
+		"item_close",
+		"item_list",
+		"item_note",
+		"item_open",
+		"item_show",
+		"item_update",
 		"subagent",
 	]);
 
@@ -45,6 +53,11 @@ try {
 	const paths = store.getPiBotsPaths(join(temp, "agent"));
 	assert(paths.handoffsDir.endsWith("pi-bots/handoffs"));
 	assert(paths.itemsFile.endsWith("pi-bots/items.json"));
+	assert(paths.waitsFile.endsWith("pi-bots/waits.json"));
+	assert.deepEqual(store.readItems(undefined, paths.agentDir), []);
+	assert.deepEqual(store.readWaits(undefined, paths.agentDir), []);
+	assert.deepEqual(store.listArmedWaits(paths.agentDir), []);
+	assert.equal(typeof store.BOT_PROPOSAL_CUSTOM_TYPE, "string");
 	const parsed = store.parseBotMarkdown(
 		"---\nname: Scout\nid: scout\ntools: read, grep\n---\nExplore code.\n",
 		{
@@ -60,8 +73,8 @@ try {
 		join(installRoot, "consumer.ts"),
 		[
 			'import { BOT_EVENTS, validateBrief, type BotDefinition } from "@gyoungwe/pi-bots";',
-			'import { readBotRoster, listHandoffs, listRunRecords, type HandoffRecord } from "@gyoungwe/pi-bots/store";',
-			"export const check: [typeof BOT_EVENTS, typeof validateBrief, typeof readBotRoster, typeof listHandoffs, typeof listRunRecords, BotDefinition | undefined, HandoffRecord | undefined] = [BOT_EVENTS, validateBrief, readBotRoster, listHandoffs, listRunRecords, undefined, undefined];",
+			'import { BOT_PROPOSAL_CUSTOM_TYPE, readBotRoster, listHandoffs, listRunRecords, readItems, readItem, readWaits, listArmedWaits, type HandoffRecord, type ItemRecord, type WaitRecord, type HandoffStep, type HandoffStepsSummary, type BotProposalDetails } from "@gyoungwe/pi-bots/store";',
+			"export const check: [typeof BOT_EVENTS, typeof validateBrief, typeof BOT_PROPOSAL_CUSTOM_TYPE, typeof readBotRoster, typeof listHandoffs, typeof listRunRecords, typeof readItems, typeof readItem, typeof readWaits, typeof listArmedWaits, BotDefinition | undefined, HandoffRecord | undefined, ItemRecord | undefined, WaitRecord | undefined, HandoffStep | undefined, HandoffStepsSummary | undefined, BotProposalDetails | undefined] = [BOT_EVENTS, validateBrief, BOT_PROPOSAL_CUSTOM_TYPE, readBotRoster, listHandoffs, listRunRecords, readItems, readItem, readWaits, listArmedWaits, undefined, undefined, undefined, undefined, undefined, undefined, undefined];",
 			"",
 		].join("\n"),
 	);

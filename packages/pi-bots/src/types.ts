@@ -77,6 +77,25 @@ export interface ReviewedFileDigest {
 	sha256: string;
 }
 
+export type HandoffStepStatus = "done" | "skipped" | "blocked";
+
+export interface HandoffStep {
+	n: number;
+	status: HandoffStepStatus;
+	note?: string;
+}
+
+export interface HandoffStepsSummary {
+	reported: number;
+	done: number;
+	skipped: number;
+	blocked: number;
+	expected?: number;
+	missingSteps?: number[];
+	incomplete: boolean;
+	incompleteReason?: string;
+}
+
 export interface HandoffRecord {
 	v: 1;
 	id: string;
@@ -84,6 +103,7 @@ export interface HandoffRecord {
 	rootRunId: string;
 	parentRunId?: string;
 	botId: string;
+	itemId?: string;
 	isReview: boolean;
 	bundledReview: boolean;
 	verdict: HandoffVerdict;
@@ -93,6 +113,8 @@ export interface HandoffRecord {
 	droppedWithoutEvidence: number;
 	candidates: HandoffCandidate[];
 	reviewedFiles: ReviewedFileDigest[];
+	steps?: HandoffStep[];
+	stepsSummary?: HandoffStepsSummary;
 	signed: boolean;
 	signature?: string;
 	signatureKeyId?: string;
@@ -182,13 +204,100 @@ export interface BotIdentityEntry {
 	avatar?: string;
 }
 
+export type ItemStatus = "in_progress" | "waiting" | "needs_you" | "done" | "cancelled";
+
+export interface ItemAsk {
+	id: string;
+	question: string;
+	options?: string[];
+	recommended?: number;
+	answer?: string;
+	answeredAt?: string;
+}
+
+export interface ItemComment {
+	id: string;
+	author: string;
+	text: string;
+	createdAt: string;
+}
+
+export interface ItemRecord {
+	id: string;
+	projectId: string;
+	title: string;
+	doneMeans: string;
+	description?: string;
+	status: ItemStatus;
+	waitingOn?: string;
+	asks: ItemAsk[];
+	comments: ItemComment[];
+	linkedSessions: string[];
+	linkedRuns: string[];
+	linkedHandoffs: string[];
+	linkedArtifacts: string[];
+	version: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export type WaitEventTopic =
+	| "compute.job_finished"
+	| "handoff.completed"
+	| "zotero.item_added"
+	| "knowledge.changed";
+
+export type WaitStatus = "armed" | "fired" | "expired" | "cancelled";
+
+export interface WaitRecord {
+	id: string;
+	itemId?: string;
+	botId: string;
+	projectId?: string;
+	eventTopic?: WaitEventTopic;
+	matchFilter?: Record<string, string>;
+	deadlineAt?: string;
+	prompt: string;
+	once: true;
+	status: WaitStatus;
+	createdAt: string;
+	firedAt?: string;
+	firedReason?: string;
+}
+
+export interface BotProposalDraft {
+	id: string;
+	name: string;
+	description: string;
+	tools: string[];
+	skills: string[];
+	extensions: string[];
+	memory?: MemoryLayer;
+	memoryAccess: BotMemoryAccess;
+	permission: BotPermission;
+	calls: "*" | string[];
+	avatar?: string;
+	body: string;
+}
+
+export interface BotProposalDetails {
+	v: 1;
+	kind: "bot-proposal";
+	draft: BotProposalDraft;
+	markdown: string;
+	targetPath: string;
+	conflicts: string[];
+}
+
+export const BOT_PROPOSAL_CUSTOM_TYPE = "pi-bots:proposal";
+
 export interface PiBotsStorePaths {
 	agentDir: string;
 	dataDir: string;
 	handoffsDir: string;
 	runsFile: string;
-	/** Reserved for B3 Items store (`~/.pi/agent/pi-bots/items.json`). */
 	itemsFile: string;
+	waitsFile: string;
 	userAgentsDir: string;
 }
 

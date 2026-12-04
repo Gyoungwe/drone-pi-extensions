@@ -6,14 +6,18 @@ import { getPiBotsPaths } from "../paths.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { sha256File } from "../store/atomic.js";
 import { saveHandoff } from "../store/handoffs.js";
+import { recordSupervisorAskToItem } from "../store/items.js";
 import type {
 	EvidencePointer,
 	HandoffCandidate,
 	HandoffFinding,
 	HandoffRecord,
+	HandoffStep,
+	HandoffStepsSummary,
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
+import { parseHandoffSteps } from "./handoff-steps.js";
 
 const VALID_VERDICTS = new Set<HandoffVerdict>(["pass", "issue", "blocked"]);
 
@@ -93,7 +97,12 @@ function collectReviewedFiles(raw: unknown, cwd: string): ReviewedFileDigest[] {
 }
 
 async function executeContactSupervisor(rawParams: unknown, ctx: ExtensionContext) {
-	const params = (rawParams ?? {}) as { kind?: string; message?: string; options?: string[] };
+	const params = (rawParams ?? {}) as {
+		kind?: string;
+		message?: string;
+		options?: string[];
+		itemId?: string;
+	};
 	const sessionId = ctx.sessionManager.getSessionId();
 	const bridge = getRuntimeState().parentBridges.get(sessionId);
 	const message = typeof params.message === "string" ? params.message.trim() : "";
@@ -106,19 +115,28 @@ async function executeContactSupervisor(rawParams: unknown, ctx: ExtensionContex
 			details: { v: 1, kind: "progress_update", delivered: Boolean(bridge) },
 		};
 	}
+	const options = Array.isArray(params.options) ? params.options.filter(Boolean) : [];
 	if (!bridge?.hasUI || !bridge.ui) {
+		const runCtx = getRuntimeState().runContexts.get(sessionId);
+		const item = recordSupervisorAskToItem({
+			itemId: typeof params.itemId === "string" ? params.itemId : undefined,
+			sessionId,
+			runId: runCtx?.runId,
+			botId: runCtx?.botId,
+			question: message,
+			options,
+		});
 		return {
 			content: [
 				{
 					type: "text" as const,
-					text: `Blocked: no interactive UI available to answer ${params.kind ?? "request"}: ${message}`,
+					text: `Blocked: no interactive UI available to answer ${params.kind ?? "request"}; recorded as needs_you on item ${item.id} (v${item.version}): ${message}`,
 				},
 			],
-			details: { v: 1, kind: params.kind, blocked: true },
+			details: { v: 1, kind: params.kind, blocked: true, itemId: item.id, itemVersion: item.version },
 		};
 	}
 	if (params.kind === "need_decision") {
-		const options = Array.isArray(params.options) ? params.options.filter(Boolean) : [];
 		const answer =
 			options.length > 0 ? await bridge.ui.select(message, options) : await bridge.ui.input(message);
 		return {
@@ -149,6 +167,7 @@ export function makeContactSupervisorTool(): ToolDefinition {
 				kind: { type: "string", enum: ["progress_update", "need_decision", "interview_request"] },
 				message: { type: "string" },
 				options: { type: "array", items: { type: "string" } },
+				itemId: { type: "string" },
 			},
 			required: ["kind", "message"],
 			additionalProperties: false,
@@ -167,8 +186,24 @@ async function buildHandoffRecord(options: {
 	dropped: number;
 	candidates: HandoffCandidate[];
 	reviewedFiles: ReviewedFileDigest[];
+	itemId?: string;
+	steps?: HandoffStep[];
+	stepsSummary?: HandoffStepsSummary;
 }): Promise<HandoffRecord> {
-	const { pi, ctx, verdict, summary, evidence, findings, dropped, candidates, reviewedFiles } = options;
+	const {
+		pi,
+		ctx,
+		verdict,
+		summary,
+		evidence,
+		findings,
+		dropped,
+		candidates,
+		reviewedFiles,
+		itemId,
+		steps,
+		stepsSummary,
+	} = options;
 	const sessionId = ctx.sessionManager.getSessionId();
 	const runCtx = getRuntimeState().runContexts.get(sessionId);
 	const isReview = runCtx?.botId === "review";
@@ -194,6 +229,7 @@ async function buildHandoffRecord(options: {
 		rootRunId: runCtx?.rootRunId ?? sessionId,
 		...(runCtx?.parentRunId ? { parentRunId: runCtx.parentRunId } : {}),
 		botId: runCtx?.botId ?? "unknown",
+		...(itemId ? { itemId } : {}),
 		isReview,
 		bundledReview,
 		verdict,
@@ -203,6 +239,8 @@ async function buildHandoffRecord(options: {
 		droppedWithoutEvidence: dropped,
 		candidates,
 		reviewedFiles,
+		...(steps ? { steps } : {}),
+		...(stepsSummary ? { stepsSummary } : {}),
 		signed,
 		...(signed && signReply.value?.signature ? { signature: signReply.value.signature } : {}),
 		...(signed && signReply.value?.keyId ? { signatureKeyId: signReply.value.keyId } : {}),
@@ -225,6 +263,8 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 	const { findings, dropped } = parseFindings(params.findings);
 	const candidates = parseCandidates(params.candidates);
 	const reviewedFiles = collectReviewedFiles(params.reviewed_files, ctx.cwd);
+	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
+	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
 	const record = await buildHandoffRecord({
 		pi,
 		ctx,
@@ -235,13 +275,32 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 		dropped,
 		candidates,
 		reviewedFiles,
+		itemId,
+		steps,
+		stepsSummary,
 	});
 	const savedPath = saveHandoff(record, getPiBotsPaths().agentDir);
+	pi.events.emit(
+		BOT_EVENTS.eventEmit,
+		Object.freeze({
+			v: 1,
+			topic: "handoff.completed",
+			payload: {
+				handoffId: record.id,
+				runId: record.runId,
+				toBotId: record.botId,
+				verdict: record.verdict,
+				...(itemId ? { itemId } : {}),
+			},
+			sessionId: ctx.sessionManager.getSessionId(),
+		}),
+	);
+	const stepNote = stepsSummary?.incomplete ? ` [steps incomplete: ${stepsSummary.incompleteReason}]` : "";
 	return {
 		content: [
 			{
 				type: "text" as const,
-				text: `Handoff ${record.id} saved (${verdict}, signed=${record.signed}, droppedWithoutEvidence=${dropped}) at ${savedPath}.`,
+				text: `Handoff ${record.id} saved (${verdict}, signed=${record.signed}, droppedWithoutEvidence=${dropped})${stepNote} at ${savedPath}.`,
 			},
 		],
 		details: {
@@ -252,6 +311,7 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 			signed: record.signed,
 			droppedWithoutEvidence: dropped,
 			candidateCount: candidates.length,
+			...(stepsSummary ? { stepsSummary } : {}),
 		},
 	};
 }
@@ -261,7 +321,7 @@ export function makeHandoffReportTool(pi: ExtensionAPI): ToolDefinition {
 		name: "handoff_report",
 		label: "Bots · handoff report",
 		description:
-			"Submit a structured handoff report (pass, issue, or blocked) with evidence pointers and optional candidates.",
+			"Submit a structured handoff report (pass, issue, or blocked) with evidence pointers, optional steps, and optional candidates.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -271,6 +331,9 @@ export function makeHandoffReportTool(pi: ExtensionAPI): ToolDefinition {
 				findings: { type: "array", items: { type: "object" } },
 				candidates: { type: "array", items: { type: "object" } },
 				reviewed_files: { type: "array", items: { type: "string" } },
+				itemId: { type: "string" },
+				steps: { type: "array", items: { type: "object" } },
+				expectedSteps: { type: "integer", minimum: 1 },
 			},
 			required: ["verdict", "summary", "evidence"],
 			additionalProperties: false,

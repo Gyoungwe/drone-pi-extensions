@@ -8,6 +8,7 @@ import { ensureBotApproved } from "../runtime/approval.js";
 import { dispatchChildBot } from "../runtime/child-runner.js";
 import { getRuntimeState } from "../runtime/state.js";
 import type { BotDefinition, BotIdentityEntry, HandoffBrief } from "../types.js";
+import { handleBotCreate } from "./bot-create.js";
 
 export const BOT_IDENTITY_ENTRY_TYPE = "pi-bots:identity";
 
@@ -188,9 +189,10 @@ async function handleBotDispatch(
 export function registerBotCommand(pi: ExtensionAPI): void {
 	pi.registerCommand("bot", {
 		description:
-			"Manage and dispatch bots: /bot list | use <id> | ask <id> <prompt> | run <id> [--source channel|schedule] <prompt>",
+			"Manage and dispatch bots: /bot list | use <id> | ask <id> <prompt> | run <id> [--source channel|schedule] <prompt> | create [--overwrite] <json>",
 		handler: async (args, ctx) => {
-			const tokens = args.trim().split(/\s+/u).filter(Boolean);
+			const trimmed = args.trim();
+			const tokens = trimmed.split(/\s+/u).filter(Boolean);
 			const sub = tokens[0] ?? "list";
 			const rest = tokens.slice(1);
 			if (sub === "list") {
@@ -209,7 +211,12 @@ export function registerBotCommand(pi: ExtensionAPI): void {
 				await handleBotDispatch(pi, ctx, rest, true);
 				return;
 			}
-			notifyOrLog(ctx, `Unknown /bot subcommand "${sub}". Use list, use, ask, or run.`, "warning");
+			if (sub === "create") {
+				const rawCreateArgs = trimmed.slice(sub.length).trim();
+				await handleBotCreate(pi, ctx, rawCreateArgs);
+				return;
+			}
+			notifyOrLog(ctx, `Unknown /bot subcommand "${sub}". Use list, use, ask, run, or create.`, "warning");
 		},
 	});
 }

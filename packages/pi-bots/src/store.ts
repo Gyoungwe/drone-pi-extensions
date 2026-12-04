@@ -13,12 +13,27 @@ export {
 	readHandoff,
 	verifyHandoffFiles,
 } from "./store/handoffs.js";
+export {
+	type ItemFilter,
+	readItem,
+	readItems,
+	VersionConflictError,
+} from "./store/items.js";
 export { listRunRecords, type RunFilter, readRunRecord } from "./store/runs.js";
+export {
+	listArmedWaits,
+	matchWaitFilter,
+	readWait,
+	readWaits,
+	type WaitFilter,
+} from "./store/waits.js";
 export type {
 	BotDefinition,
 	BotIdentityEntry,
 	BotMemoryAccess,
 	BotPermission,
+	BotProposalDetails,
+	BotProposalDraft,
 	BotScheduleEntry,
 	BotSourceKind,
 	CandidateStatus,
@@ -28,7 +43,14 @@ export type {
 	HandoffFinding,
 	HandoffQueryResult,
 	HandoffRecord,
+	HandoffStep,
+	HandoffStepStatus,
+	HandoffStepsSummary,
 	HandoffVerdict,
+	ItemAsk,
+	ItemComment,
+	ItemRecord,
+	ItemStatus,
 	MemoryAccess,
 	MemoryLayer,
 	PiBotsStorePaths,
@@ -38,5 +60,8 @@ export type {
 	RunRecord,
 	RunStatus,
 	SubagentUpdateDetails,
+	WaitEventTopic,
+	WaitRecord,
+	WaitStatus,
 } from "./types.js";
-export { DEFAULT_RUN_BUDGET } from "./types.js";
+export { BOT_PROPOSAL_CUSTOM_TYPE, DEFAULT_RUN_BUDGET } from "./types.js";

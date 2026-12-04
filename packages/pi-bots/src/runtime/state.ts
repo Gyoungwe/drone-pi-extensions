@@ -30,6 +30,7 @@ export interface PiBotsRuntimeState {
 	parentBridges: Map<string, ParentBridge>;
 	memoryResponderAttached: WeakSet<object>;
 	handoffQueryAttached: WeakSet<object>;
+	waitListenerAttached: WeakSet<object>;
 	pendingNotices: Map<string, string[]>;
 }
 
@@ -45,6 +46,7 @@ function createFreshState(): PiBotsRuntimeState {
 		parentBridges: new Map(),
 		memoryResponderAttached: new WeakSet(),
 		handoffQueryAttached: new WeakSet(),
+		waitListenerAttached: new WeakSet(),
 		pendingNotices: new Map(),
 	};
 }

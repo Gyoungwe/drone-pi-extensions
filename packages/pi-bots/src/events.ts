@@ -8,6 +8,10 @@ export const BOT_EVENTS = Object.freeze({
 	handoffVerify: "pi-bots:handoff.verify/v1",
 	handoffQuery: "pi-bots:handoff.query/v1",
 	candidateAdopt: "pi-bots:candidate.adopt/v1",
+	itemAnswered: "pi-bots:item.answered/v1",
+	waitChanged: "pi-bots:wait.changed/v1",
+	waitTriggered: "pi-bots:wait.triggered/v1",
+	eventEmit: "pi-bots:event.emit/v1",
 });
 
 export const MEMORY_CONTEXT_TOPIC = "pi-core:memory.context";
