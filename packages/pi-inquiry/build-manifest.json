@@ -685,7 +685,7 @@
     "src/service.ts": "c18e3c76bb37339e1eec8816bca091f04e901a321496c1d3908945660fc9ca8c",
     "src/sqlite-fact-projection.ts": "8a49205073ab56bcd0d1b36050e20ef7a562dcc1d6616fa80a7cf9e9e3f4ec3a",
     "src/sqlite-storage.ts": "41af9170256c60960c3b348cd61ee90a688217844c4c89ab3bd77e3f2ddc64bb",
-    "src/tools.ts": "53cecf545d238ca08eedcfd87bb5d84f4ed5e463c64f2ee0cdfb88b2a2f6a00b",
+    "src/tools.ts": "f713121cd1638260538d39d61fd956c14751ee8710c4493aafb2350bc4507e5a",
     "src/wasm-storage.ts": "8084beb3f96f44de9f91bc0bd9442f387db9bd5de30165979d2571e2b34ff192",
     "src/workspace.ts": "5ed0f0b5292ba5f0529e22ef47d3428c864cd7554253472ad9c1bef1e03e27ec",
     "src/index.readonly.ts": "7216617183105bfa1cb373e687c9e6d53d9e833e93058de86acd8fef411a9ce0",
@@ -698,8 +698,8 @@
     "sql.js/LICENSE": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be"
   },
   "outputs": {
-    "dist/index.mjs": "9e652dc2b0a4ebe1a3e2a443b781cd1f2814498bc544f024ea7d334899db1dd0",
-    "dist/index.readonly.mjs": "3dbbebf800f5dadfe7844dd51f247ec3f59d981cc110684e21f34d06c9cc2811",
+    "dist/index.mjs": "60cb654ff69dda5c2fa7097862a48090f44faf3ca28537157451dd634be1c784",
+    "dist/index.readonly.mjs": "ca060ff7d93c6a1a90b0b13e280c200588d6d70dbaef6014ca4e2b5efe49d960",
     "dist/lib.mjs": "ad0162ab768beed699846f9f1dc38ab5961c4d3b042df4e1ba50b6a92f690b83",
     "dist/sql-wasm.cjs": "b46d4bddfdde8a787fc4764bd0a405cdfdf96fbd77e6a4e95446106826ecfa47",
     "dist/sql-wasm.wasm": "0dfeecda2070b36da0cd4f6afa250af9453de528a983770f85b13d5d6b667572",
