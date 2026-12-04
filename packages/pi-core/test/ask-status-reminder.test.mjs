@@ -134,8 +134,47 @@ describe("ask_user: pi-core:ask/v1 abort & validation", () => {
 		await expect(
 			runWithReply(baseQ, { kind: "answer", answers: { q1: { values: ["a", "b"] } } }),
 		).rejects.toThrow("accepts one option");
+		await expect(
+			runWithReply(
+				{
+					id: "p1",
+					prompt: "Pick preview",
+					type: "preview",
+					options: [
+						{ value: "a", preview: "A" },
+						{ value: "b", preview: "B" },
+					],
+				},
+				{ kind: "answer", answers: { p1: { values: ["a", "b"] } } },
+			),
+		).rejects.toThrow("accepts one option");
 	});
+});
 
+describe("ask_user: pre-aborted signal", () => {
+	it("returns aborted immediately on pre-aborted signal without emitting ask/v1 or opening UI", async () => {
+		const h = await readOnlyHost();
+		const hostSeen = vi.fn();
+		const select = vi.fn();
+		h.events.on(ASK_TOPIC, hostSeen);
+		const controller = new AbortController();
+		controller.abort();
+		const res = await h.tools
+			.get("ask_user")
+			.execute(
+				"call-pre-abort",
+				{ questions: [{ id: "q", prompt: "Continue?", options: [{ value: "yes" }] }] },
+				controller.signal,
+				undefined,
+				{ ...h.ctx, hasUI: true, ui: { select } },
+			);
+		expect(res.details).toMatchObject({ v: 1, cancelled: true, reason: "aborted", answers: {} });
+		expect(hostSeen).not.toHaveBeenCalled();
+		expect(select).not.toHaveBeenCalled();
+	});
+});
+
+describe("ask_user: preview & recommendation validation", () => {
 	it("validates preview options and recommendation target", async () => {
 		const h = await readOnlyHost();
 		await expect(

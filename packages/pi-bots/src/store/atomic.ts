@@ -1,13 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export function writeFileAtomic(filePath: string, content: string): void {
 	const dir = dirname(filePath);
 	mkdirSync(dir, { recursive: true });
 	const tmpPath = join(dir, `.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
-	writeFileSync(tmpPath, content, "utf8");
-	renameSync(tmpPath, filePath);
+	try {
+		writeFileSync(tmpPath, content, "utf8");
+		renameSync(tmpPath, filePath);
+	} catch (error) {
+		try {
+			rmSync(tmpPath, { force: true });
+		} catch {
+			// Best-effort cleanup of temp file.
+		}
+		throw error;
+	}
 	const readback = readFileSync(filePath, "utf8");
 	if (readback !== content) {
 		throw new Error(`Atomic write verification failed for ${filePath}`);

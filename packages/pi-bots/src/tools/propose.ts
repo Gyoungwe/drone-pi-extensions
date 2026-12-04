@@ -32,17 +32,26 @@ export function sanitizeBotId(raw: string): string {
 		.replace(/^-+|-+$/gu, "");
 }
 
-function parseStringArray(raw: unknown, fallback: string[]): string[] {
-	if (Array.isArray(raw)) {
-		return raw.map((v) => String(v).trim()).filter((v) => v.length > 0);
+function assertSingleLineScalar(value: string, label: string): string {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) {
+			throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
+		}
 	}
-	if (typeof raw === "string") {
-		return raw
-			.split(",")
-			.map((v) => v.trim())
-			.filter((v) => v.length > 0);
-	}
-	return [...fallback];
+	return value;
+}
+
+function parseStringArray(raw: unknown, fallback: string[], label: string): string[] {
+	const items = Array.isArray(raw)
+		? raw.map((v) => String(v).trim()).filter((v) => v.length > 0)
+		: typeof raw === "string"
+			? raw
+					.split(",")
+					.map((v) => v.trim())
+					.filter((v) => v.length > 0)
+			: [...fallback];
+	return items.map((item) => assertSingleLineScalar(item, label));
 }
 
 function parseMemoryAccess(raw: unknown): BotMemoryAccess {
@@ -62,7 +71,10 @@ function parseCalls(raw: unknown, isReview: boolean): "*" | string[] {
 	if (isReview) return [];
 	if (raw === undefined || raw === null || raw === "*") return "*";
 	if (Array.isArray(raw)) {
-		return raw.map((v) => String(v).trim()).filter((v) => v.length > 0);
+		return raw
+			.map((v) => String(v).trim())
+			.filter((v) => v.length > 0)
+			.map((v) => assertSingleLineScalar(v, "calls"));
 	}
 	if (typeof raw === "string") {
 		const trimmed = raw.trim();
@@ -70,13 +82,20 @@ function parseCalls(raw: unknown, isReview: boolean): "*" | string[] {
 		return trimmed
 			.split(",")
 			.map((v) => v.trim())
-			.filter((v) => v.length > 0);
+			.filter((v) => v.length > 0)
+			.map((v) => assertSingleLineScalar(v, "calls"));
 	}
 	return "*";
 }
 
 function quoteYaml(value: string): string {
-	return /[:#[\]{}&*!|>'"%@`\n]/u.test(value) ? JSON.stringify(value) : value;
+	return /[:#[\]{}&*!|>'"%@`\n\r]/u.test(value) ||
+		/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/iu.test(value) ||
+		value.startsWith("-") ||
+		value.startsWith(" ") ||
+		value.endsWith(" ")
+		? JSON.stringify(value)
+		: value;
 }
 
 export function renderBotProposalMarkdown(draft: BotProposalDraft): string {
@@ -85,7 +104,7 @@ export function renderBotProposalMarkdown(draft: BotProposalDraft): string {
 		`name: ${quoteYaml(draft.name)}`,
 		`description: ${quoteYaml(draft.description)}`,
 		`id: ${draft.id}`,
-		`tools: ${draft.tools.join(", ")}`,
+		`tools: [${draft.tools.map(quoteYaml).join(", ")}]`,
 	];
 	if (draft.skills.length > 0) lines.push(`skills: [${draft.skills.map(quoteYaml).join(", ")}]`);
 	if (draft.extensions.length > 0) lines.push(`extensions: [${draft.extensions.map(quoteYaml).join(", ")}]`);
@@ -122,6 +141,8 @@ export function buildBotProposalDraft(
 	if (!name) throw new Error("Bot proposal requires a non-empty name.");
 	if (!description) throw new Error("Bot proposal requires a non-empty description.");
 	if (!body) throw new Error("Bot proposal requires a non-empty body.");
+	assertSingleLineScalar(name, "name");
+	assertSingleLineScalar(description, "description");
 
 	const rawId = typeof raw.id === "string" && raw.id.trim().length > 0 ? raw.id.trim() : undefined;
 	const explicitId = rawId !== undefined;
@@ -149,18 +170,22 @@ export function buildBotProposalDraft(
 		throw new Error('memory must be "project" or "global".');
 	}
 	const memory = memoryRaw as MemoryLayer | undefined;
+	const avatar =
+		typeof raw.avatar === "string" && raw.avatar.trim()
+			? assertSingleLineScalar(raw.avatar.trim(), "avatar")
+			: undefined;
 	const draft: BotProposalDraft = {
 		id,
 		name,
 		description,
-		tools: parseStringArray(raw.tools, DEFAULT_PROPOSAL_TOOLS),
-		skills: parseStringArray(raw.skills, []),
-		extensions: parseStringArray(raw.extensions, []),
+		tools: parseStringArray(raw.tools, DEFAULT_PROPOSAL_TOOLS, "tools"),
+		skills: parseStringArray(raw.skills, [], "skills"),
+		extensions: parseStringArray(raw.extensions, [], "extensions"),
 		...(memory ? { memory } : {}),
 		memoryAccess: parseMemoryAccess(raw.memoryAccess ?? raw["memory-access"]),
 		permission,
 		calls: parseCalls(raw.calls, id === "review"),
-		...(typeof raw.avatar === "string" && raw.avatar.trim() ? { avatar: raw.avatar.trim() } : {}),
+		...(avatar ? { avatar } : {}),
 		body,
 	};
 	return { draft, conflicts, explicitId };

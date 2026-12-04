@@ -105,7 +105,8 @@ function normalizeAsk(draft: AskDraft): ItemAsk {
 }
 
 export function readItem(id: string, agentDir?: string): ItemRecord | undefined {
-	return readItemsIndex(agentDir).items[id];
+	const items = readItemsIndex(agentDir).items;
+	return Object.hasOwn(items, id) ? items[id] : undefined;
 }
 
 export function readItems(filter?: ItemFilter, agentDir?: string): ItemRecord[] {
@@ -157,7 +158,7 @@ function makeComment(text: string, author: string | undefined, createdAt: string
 
 export function updateItem(input: UpdateItemInput, agentDir?: string): ItemRecord {
 	const index = readItemsIndex(agentDir);
-	const current = index.items[input.id];
+	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
 	if (!current) throw new Error(`Item not found: ${input.id}`);
 	if (current.version !== input.expectedVersion) {
 		throw new VersionConflictError(input.id, input.expectedVersion, current.version);
@@ -203,7 +204,7 @@ export function noteItem(
 	const text = input.text.trim();
 	if (!text) throw new Error("item_note requires non-empty text.");
 	const index = readItemsIndex(agentDir);
-	const current = index.items[input.id];
+	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
 	if (!current) throw new Error(`Item not found: ${input.id}`);
 	const now = new Date().toISOString();
 	const updated: ItemRecord = {
@@ -242,7 +243,7 @@ export function answerItemAsk(
 	const rawAnswer = input.answerInput.trim();
 	if (!rawAnswer) throw new Error("Answer text or option index is required.");
 	const index = readItemsIndex(agentDir);
-	const current = index.items[input.id];
+	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
 	if (!current) throw new Error(`Item not found: ${input.id}`);
 	const targetAsk = input.askId
 		? current.asks.find((a) => a.id === input.askId)

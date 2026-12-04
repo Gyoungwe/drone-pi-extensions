@@ -48,7 +48,7 @@ export default function piBotsReadOnly(pi: ExtensionAPI) {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const runCtx = getRuntimeState().runContexts.get(sessionId);
 		if (runCtx?.botId === "review") {
-			const reviewBlock = isReviewWriteBlocked(event.toolName);
+			const reviewBlock = isReviewWriteBlocked(event.toolName, pi.getAllTools());
 			if (reviewBlock) return { block: true, reason: reviewBlock };
 		}
 		return undefined;

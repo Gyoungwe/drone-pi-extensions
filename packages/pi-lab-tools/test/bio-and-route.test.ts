@@ -2,8 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeBioDatabaseTool } from "../src/bio/databases.js";
+import { verifyArgv } from "../src/bio/env-registry.js";
 import { registerBioExtension } from "../src/bio/extension.js";
 import { makeEnvRegistryTool } from "../src/bio/registry-tool.js";
+import { routeRnaseqIntent } from "../src/compute/route.js";
 import { makeComputeRouteTool } from "../src/compute/tool.js";
 import { RUN_ON_CUSTOM_TYPE } from "../src/contracts.js";
 import { makeShowImageTool } from "../src/show-image.js";
@@ -218,5 +220,26 @@ describe("show_image and compute_route", () => {
 		);
 		expect(bad.details.preflight.ok).toBe(false);
 		expect(bad.details.preflight.errors.length).toBeGreaterThan(0);
+	});
+});
+
+describe("bio_env_registry and compute_route input hardening", () => {
+	it("rejects untrusted manager, flag-like tool/name, traversal prefix, and control chars in route paths", () => {
+		expect(() => verifyArgv({ manager: "sh", name: "env1" }, "python3")).toThrow(
+			/invalid environment manager/u,
+		);
+		expect(() => verifyArgv({ manager: "conda", name: "-bad" }, "python3")).toThrow(
+			/invalid environment name/u,
+		);
+		expect(() => verifyArgv({ manager: "conda", name: "env1" }, "-c")).toThrow(/invalid tool name/u);
+		expect(() => verifyArgv({ manager: "venv", name: "env1", prefix: "/opt/../etc" }, "python3")).toThrow(
+			/invalid environment prefix/u,
+		);
+		expect(() => verifyArgv({ manager: "venv", name: "env1", prefix: "/opt/env\nid" }, "python3")).toThrow(
+			/invalid environment prefix/u,
+		);
+		expect(() =>
+			routeRnaseqIntent({ intent: "Run bulk RNA-seq", samplesheet: "/data/s.csv\n--extra" }),
+		).toThrow(/bounded path/u);
 	});
 });

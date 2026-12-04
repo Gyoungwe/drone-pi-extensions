@@ -216,7 +216,7 @@ function normalizeAnswer(question: AskQuestion, input: AskAnswerInput): AskAnswe
 	if (customText && question.allowCustomText === false) {
 		throw new Error(`Question "${question.id}" does not accept custom text`);
 	}
-	if (question.type === "single" && selected.length > 1) {
+	if ((question.type === "single" || question.type === "preview") && selected.length > 1) {
 		throw new Error(`Question "${question.id}" accepts one option`);
 	}
 	const note = input.note?.trim() || undefined;

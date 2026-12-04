@@ -29,7 +29,8 @@ export function upsertRunRecord(record: RunRecord, agentDir?: string): void {
 }
 
 export function readRunRecord(runId: string, agentDir?: string): RunRecord | undefined {
-	return readRunsIndex(agentDir).runs[runId];
+	const runs = readRunsIndex(agentDir).runs;
+	return Object.hasOwn(runs, runId) ? runs[runId] : undefined;
 }
 
 export function listRunRecords(filter?: RunFilter, agentDir?: string): RunRecord[] {

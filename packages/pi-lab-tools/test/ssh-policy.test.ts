@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
@@ -5,7 +7,13 @@ import {
 	type RemotePolicyRequest,
 	type SshHostsRequest,
 } from "../src/contracts.js";
-import { MAX_SSH_OUTPUT_BYTES, makeSshTool, type SshRunner } from "../src/ssh.js";
+import {
+	buildSshArgs,
+	MAX_SSH_OUTPUT_BYTES,
+	makeSshTool,
+	resolveSshKeyPath,
+	type SshRunner,
+} from "../src/ssh.js";
 
 function makeEventBus() {
 	const handlers = new Map<string, ((payload: unknown) => void)[]>();
@@ -163,5 +171,32 @@ describe("ssh tool confirmation fallback, timeout and truncation", () => {
 		const text = (result.content[0] as { text: string }).text;
 		expect(text).toContain("ssh timed out");
 		expect(text).toContain("[ssh output truncated at 128 KiB]");
+	});
+});
+
+describe("ssh option and keyPath symlink hardening", () => {
+	it("rejects leading-hyphen username, separates destination with --, and blocks ~/.ssh symlink escape", async () => {
+		expect(() => buildSshArgs({ host: "cluster", username: "-Fevil.conf", command: "ls" })).toThrow(
+			/invalid username/u,
+		);
+		const built = buildSshArgs({ host: "cluster", username: "alice", command: "uname -a" });
+		const sepIdx = built.args.indexOf("--");
+		expect(sepIdx).toBeGreaterThan(-1);
+		expect(built.args[sepIdx + 1]).toBe("alice@cluster");
+		expect(built.args[sepIdx + 2]).toBe("uname -a");
+
+		await mkdir("/tmp/T777", { recursive: true });
+		const root = await mkdtemp(join("/tmp/T777", "ssh-sym-"));
+		try {
+			const fakeHome = join(root, "home");
+			const sshDir = join(fakeHome, ".ssh");
+			const outsideSecret = join(root, "outside-key");
+			await mkdir(sshDir, { recursive: true });
+			await writeFile(outsideSecret, "dummy", "utf8");
+			await symlink(outsideSecret, join(sshDir, "escape_key"));
+			expect(() => resolveSshKeyPath("~/.ssh/escape_key", fakeHome)).toThrow(/under ~\/\.ssh/u);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 });

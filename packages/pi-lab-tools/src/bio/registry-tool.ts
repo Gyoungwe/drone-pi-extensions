@@ -1,3 +1,5 @@
+import { access, constants } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { DATA_COMPUTE_NAMESPACE, type EnvRecord, type EnvRegistry, type SshHostEntry } from "../contracts.js";
@@ -90,6 +92,16 @@ type EnvRegistryInput = Parameters<
 	ToolDefinition<typeof envRegistryParams, EnvRegistryDetails>["execute"]
 >[1];
 
+async function resolveLocalExecutable(command: string): Promise<string | null> {
+	if (!isAbsolute(command)) return onPath(command);
+	try {
+		await access(command, process.platform === "win32" ? constants.F_OK : constants.X_OK);
+		return command;
+	} catch {
+		return null;
+	}
+}
+
 async function verifyEnvTools(
 	options: EnvRegistryToolOptions,
 	record: EnvRecord,
@@ -101,7 +113,7 @@ async function verifyEnvTools(
 		options.verifyLocal ??
 		(async (argv: string[]) => {
 			const [command, ...args] = argv;
-			const full = command ? await onPath(command) : null;
+			const full = command ? await resolveLocalExecutable(command) : null;
 			return full ? runWithCode(full, args, 60_000) : { code: null, output: `${command} not found` };
 		});
 	if (record.host === "local") {

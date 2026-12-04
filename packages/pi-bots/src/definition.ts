@@ -12,7 +12,24 @@ import type {
 } from "./types.js";
 
 const DEFAULT_READONLY_TOOLS = ["read", "grep", "find", "ls"];
-const WRITE_TOOL_NAMES = new Set(["write", "edit", "bash", "powershell", "notebook_edit"]);
+const WRITE_TOOL_NAMES = new Set([
+	"write",
+	"edit",
+	"bash",
+	"powershell",
+	"notebook_edit",
+	"item_open",
+	"item_update",
+	"item_note",
+	"item_close",
+	"bot_wait",
+	"handoff_candidates",
+	"memory_save",
+	"ssh",
+	"bio_env_registry",
+	"evidence_capture",
+	"analysis_run",
+]);
 const VALID_LAYERS = new Set<MemoryLayer>(["project", "global"]);
 const VALID_ACCESS = new Set<MemoryAccess>(["off", "read", "readwrite"]);
 
@@ -104,7 +121,13 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 	const name = typeof meta.name === "string" && meta.name.trim().length > 0 ? meta.name.trim() : id;
 	const description = typeof meta.description === "string" ? meta.description.trim() : "";
 	const rawTools = parseStringList(meta.tools, DEFAULT_READONLY_TOOLS);
-	const tools = isReview ? rawTools.filter((tool) => !WRITE_TOOL_NAMES.has(tool.toLowerCase())) : rawTools;
+	const tools = isReview
+		? rawTools.filter((tool) => {
+				const lower = tool.toLowerCase();
+				return lower !== "*" && lower !== "subagent" && !WRITE_TOOL_NAMES.has(lower);
+			})
+		: rawTools;
+	const effectiveTools = isReview && tools.length === 0 ? [...DEFAULT_READONLY_TOOLS] : tools;
 	const model =
 		typeof meta.model === "string" && meta.model.trim().length > 0 ? meta.model.trim() : undefined;
 	const memoryRaw = typeof meta.memory === "string" ? meta.memory.trim() : undefined;
@@ -118,7 +141,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 		idDerived: explicitId === undefined,
 		name,
 		description,
-		tools,
+		tools: effectiveTools,
 		...(model ? { model } : {}),
 		skills: parseStringList(meta.skills, []),
 		extensions: parseStringList(meta.extensions, []),

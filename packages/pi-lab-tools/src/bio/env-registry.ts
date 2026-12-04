@@ -1,13 +1,34 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { EnvRecord, EnvRegistry } from "../contracts.js";
+import { ENV_MANAGER_VALUES, type EnvRecord, type EnvRegistry } from "../contracts.js";
 import { BIO_TOOLS, parseVersion } from "./environment.js";
 
 export const ENV_REGISTRY_DIR = "pi-lab-tools";
 export const ENV_REGISTRY_FILE = "bio-envs.json";
 export const ENV_REGISTRY_LIMIT = 100;
-const NAME = /^[A-Za-z0-9._-]{1,64}$/u;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/u;
+const VALID_MANAGERS = new Set<string>(ENV_MANAGER_VALUES);
+
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+export function isValidEnvPrefix(prefix: string): boolean {
+	if (!prefix || prefix.length > 500 || prefix.startsWith("-") || hasControlChars(prefix)) return false;
+	return !prefix.split(/[\\/]/u).includes("..");
+}
+
+function assertValidToolName(tool: string): void {
+	if (!TOOL_NAME.test(tool) || tool.includes("..")) {
+		throw new Error(`invalid tool name: ${tool}`);
+	}
+}
 
 const TOOL_ALIASES: string[][] = [
 	["iqtree", "iqtree2", "iqtree3"],
@@ -49,6 +70,8 @@ export function normalizeRegistry(value: unknown): EnvRegistry {
 			NAME.test(e.name) &&
 			typeof e.host === "string" &&
 			typeof e.manager === "string" &&
+			VALID_MANAGERS.has(e.manager) &&
+			(e.prefix === undefined || (typeof e.prefix === "string" && isValidEnvPrefix(e.prefix))) &&
 			typeof e.tools === "object" &&
 			e.tools !== null,
 	);
@@ -74,12 +97,21 @@ export async function saveRegistry(agentDir: string, registry: EnvRegistry): Pro
 	await mkdir(dirname(file), { recursive: true });
 	const tmp = `${file}.${randomUUID()}.tmp`;
 	const normalized = normalizeRegistry(registry);
-	await writeFile(tmp, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
-	await rename(tmp, file);
+	try {
+		await writeFile(tmp, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
+		await rename(tmp, file);
+	} catch (error) {
+		await unlink(tmp).catch(() => undefined);
+		throw error;
+	}
 }
 
 export function upsertEnv(registry: EnvRegistry, record: EnvRecord): EnvRegistry {
 	if (!NAME.test(record.name)) throw new Error(`invalid environment name: ${record.name}`);
+	if (!VALID_MANAGERS.has(record.manager)) throw new Error(`invalid environment manager: ${record.manager}`);
+	if (record.prefix !== undefined && !isValidEnvPrefix(record.prefix)) {
+		throw new Error(`invalid environment prefix: ${record.prefix}`);
+	}
 	const envs = registry.envs.filter((e) => !(e.host === record.host && e.name === record.name));
 	const previous = registry.envs.find((e) => e.host === record.host && e.name === record.name);
 	envs.push({ ...previous, ...record, createdAt: previous?.createdAt ?? record.createdAt });
@@ -113,6 +145,12 @@ export function versionArgs(tool: string): string[] {
 
 /** Build command argv to verify a tool inside conda/mamba/micromamba/uv/venv/system environments. */
 export function verifyArgv(record: Pick<EnvRecord, "manager" | "name" | "prefix">, tool: string): string[] {
+	if (!VALID_MANAGERS.has(record.manager)) throw new Error(`invalid environment manager: ${record.manager}`);
+	if (!NAME.test(record.name)) throw new Error(`invalid environment name: ${record.name}`);
+	if (record.prefix !== undefined && !isValidEnvPrefix(record.prefix)) {
+		throw new Error(`invalid environment prefix: ${record.prefix}`);
+	}
+	assertValidToolName(tool);
 	const args = versionArgs(tool);
 	if (record.manager === "system") return [tool, ...args];
 	if (record.manager === "venv") {

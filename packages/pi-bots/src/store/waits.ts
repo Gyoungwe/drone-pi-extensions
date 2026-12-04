@@ -70,7 +70,8 @@ export function matchWaitFilter(wait: WaitRecord, payload: Record<string, unknow
 }
 
 export function readWait(id: string, agentDir?: string): WaitRecord | undefined {
-	return readWaitsIndex(agentDir).waits[id];
+	const waits = readWaitsIndex(agentDir).waits;
+	return Object.hasOwn(waits, id) ? waits[id] : undefined;
 }
 
 export function readWaits(filter?: WaitFilter, agentDir?: string): WaitRecord[] {
@@ -126,7 +127,7 @@ export function createWait(input: CreateWaitInput, agentDir?: string): WaitRecor
 
 export function cancelWait(id: string, agentDir?: string): WaitRecord {
 	const index = readWaitsIndex(agentDir);
-	const current = index.waits[id];
+	const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
 	if (!current) throw new Error(`Wait not found: ${id}`);
 	if (current.status !== "armed") {
 		throw new Error(`Wait "${id}" cannot be cancelled (status is "${current.status}").`);
@@ -148,7 +149,7 @@ export function markWaitFired(
 	agentDir?: string,
 ): { fired: boolean; wait?: WaitRecord } {
 	const index = readWaitsIndex(agentDir);
-	const current = index.waits[id];
+	const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
 	if (current?.status !== "armed") {
 		return { fired: false, wait: current };
 	}

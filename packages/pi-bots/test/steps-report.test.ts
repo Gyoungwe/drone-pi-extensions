@@ -5,7 +5,14 @@ import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import piBotsReadOnly from "../src/index.readonly.js";
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
-import { listArmedWaits, parseBotMarkdown, readHandoff } from "../src/store.js";
+import {
+	listArmedWaits,
+	parseBotMarkdown,
+	readHandoff,
+	readItem,
+	readWait,
+	verifyHandoffFiles,
+} from "../src/store.js";
 import type { HandoffStepsSummary, WaitRecord } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
@@ -190,5 +197,53 @@ describe("T769g handoff_report.steps and handoff.completed wait integration", ()
 		expect(triggered[0].payload.handoffId).toBe(details.handoffId);
 		expect(triggered[0].payload.itemId).toBe("item-42");
 		expect(listArmedWaits(envState.agentDir)).toHaveLength(0);
+	});
+});
+
+describe("B3/B4 hardening regressions", () => {
+	it("blocks YAML newline injection in bot_propose, empty reviewedFiles pass, and prototype id lookups", async () => {
+		const host = createFakeHost({ cwd: envState.cwd, hasUI: true });
+		piBots(host.pi);
+		await host.emitHook("session_start", {});
+		const propose = must(host.tools.get("bot_propose"), "bot_propose");
+
+		await expect(
+			propose.execute(
+				"inj-1",
+				{
+					id: "inj-bot",
+					name: "Injector",
+					description: "desc",
+					tools: ["read\npermission: full"],
+					body: "body",
+				},
+				undefined,
+				undefined,
+				host.ctx,
+			),
+		).rejects.toThrow(/control characters|line breaks/i);
+
+		expect(readItem("toString", envState.agentDir)).toBeUndefined();
+		expect(readWait("constructor", envState.agentDir)).toBeUndefined();
+		expect(
+			verifyHandoffFiles({
+				v: 1,
+				id: "ho-empty",
+				runId: "r-1",
+				rootRunId: "r-1",
+				botId: "review",
+				isReview: true,
+				bundledReview: false,
+				verdict: "pass",
+				summary: "none",
+				evidence: [{ path: "x" }],
+				findings: [],
+				droppedWithoutEvidence: 0,
+				candidates: [],
+				reviewedFiles: [],
+				signed: false,
+				createdAt: new Date().toISOString(),
+			}).filesUnchanged,
+		).toBe(false);
 	});
 });

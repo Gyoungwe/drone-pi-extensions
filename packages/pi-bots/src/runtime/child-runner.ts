@@ -34,6 +34,7 @@ export interface DispatchChildInput {
 	playbook?: string;
 	reviewFiles?: string[];
 	continueRunId?: string;
+	rootRunId?: string;
 	cwd?: string;
 	requiredTools?: string[];
 	source?: "interactive" | "channel" | "schedule";
@@ -147,14 +148,14 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const parentIdentity = state.sessionIdentities.get(parentSessionId);
 	const callerBotId = parentRun?.botId ?? parentIdentity?.botId ?? "main";
 	const callerBot = parentRun?.bot ?? parentIdentity?.bot;
-	const rootRunId = parentRun?.rootRunId ?? `root-${randomUUID().slice(0, 8)}`;
+	const rootRunId = parentRun?.rootRunId ?? input.rootRunId ?? `root-${randomUUID().slice(0, 8)}`;
 	const parentRunId = parentRun?.runId;
 	const depth = (parentRun?.depth ?? 0) + 1;
 	const callChain = parentRun ? [...parentRun.callChain] : [callerBotId];
 	const counters = getOrCreateRootCounters(rootRunId);
 	const pairKey = `${callerBotId}->${input.targetBot.id}`;
 	const pairRoundCount = counters.pairRounds.get(pairKey) ?? 0;
-	const activeInParent = counters.activeByParent.get(parentSessionId) ?? 0;
+	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
 	const budget = input.budget ?? parentRun?.budget ?? DEFAULT_RUN_BUDGET;
 
 	const briefError = validateBrief(input.targetBot, input.brief);
@@ -183,6 +184,7 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	counters.totalRuns += 1;
 	counters.pairRounds.set(pairKey, round);
 	counters.activeByParent.set(parentSessionId, activeInParent + 1);
+	state.activeByParent.set(parentSessionId, activeInParent + 1);
 
 	const { runCtx, baseDetails, runRecord } = buildRunMetadata({
 		input,
@@ -274,13 +276,24 @@ function finalizeOutcome(
 	};
 }
 
+function rollbackDispatchReservation(prepared: PreparedDispatch): void {
+	const { runCtx, baseDetails, counters } = prepared;
+	const state = getRuntimeState();
+	const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
+	state.activeByParent.set(runCtx.parentSessionId, remaining);
+	counters.activeByParent.set(runCtx.parentSessionId, remaining);
+	counters.totalRuns = Math.max(0, counters.totalRuns - 1);
+	const pairKey = `${baseDetails.from}->${runCtx.botId}`;
+	const prevRounds = Math.max(0, (counters.pairRounds.get(pairKey) ?? 1) - 1);
+	counters.pairRounds.set(pairKey, prevRounds);
+}
+
 export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
 	const prepared = prepareDispatch(input);
 	const { runCtx, runRecord, baseDetails, counters, agentDir, background, previousSummary } = prepared;
 	const slot = await acquireSlot(input.pi.events, runCtx.runId, background);
 	if (!slot.granted) {
-		const remaining = Math.max(0, (counters.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
-		counters.activeByParent.set(runCtx.parentSessionId, remaining);
+		rollbackDispatchReservation(prepared);
 		throw new Error(slot.reason ?? "No slot available.");
 	}
 
@@ -342,7 +355,8 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		state.runContexts.delete(actualSessionId);
 		state.parentBridges.delete(runCtx.sessionId);
 		state.parentBridges.delete(actualSessionId);
-		const remaining = Math.max(0, (counters.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
+		const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
+		state.activeByParent.set(runCtx.parentSessionId, remaining);
 		counters.activeByParent.set(runCtx.parentSessionId, remaining);
 		await slot.release();
 	}

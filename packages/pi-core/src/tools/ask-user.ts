@@ -204,6 +204,9 @@ export function makeAskUserTool(events?: AskEventBus): ToolDefinition<typeof par
 			const input = raw as RawAskParams;
 			const title = input.title?.trim() || undefined;
 			const questions = normalizeAskQuestions(input);
+			if (signal?.aborted) {
+				return toToolResult(buildAskDetails(title, questions, { kind: "cancel", reason: "aborted" }));
+			}
 			const hostResponse = await askViaHostEvent(events, {
 				sessionId: ctx.sessionManager.getSessionId(),
 				toolCallId,

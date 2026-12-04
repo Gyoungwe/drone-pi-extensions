@@ -271,3 +271,63 @@ it("reports conflict on duplicate subagent and cleans up RunContext on failure",
 	).rejects.toThrow("boom");
 	expect(getRuntimeState().runContexts.size).toBe(0);
 });
+
+it("enforces maxParallelPerParent and maxPairRounds across root parallel/chain batches", async () => {
+	writeFileSync(
+		join(envState.bundledDir, "alpha.md"),
+		"---\nid: alpha\nname: Alpha\ntools: read\n---\nAlpha",
+	);
+	const host = createFakeHost({ cwd: envState.projectDir });
+	piBots(host.pi);
+	host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+		(p as { reply: (v: unknown) => void }).reply({ dirs: [envState.bundledDir] });
+	});
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (p) => {
+		const req = p as { runContext: { sessionId: string }; reply: (v: unknown) => void };
+		req.reply({
+			session: {
+				sessionId: req.runContext.sessionId,
+				prompt: async () => {
+					await new Promise((r) => setTimeout(r, 25));
+				},
+				getLastAssistantText: () => "ok",
+			},
+		});
+	});
+
+	const subagent = must(host.tools.get("subagent"));
+	await expect(
+		subagent.execute(
+			"par-over",
+			{
+				mode: "parallel",
+				tasks: [
+					{ bot: "alpha", task: "1", brief: VALID_BRIEF },
+					{ bot: "alpha", task: "2", brief: VALID_BRIEF },
+					{ bot: "alpha", task: "3", brief: VALID_BRIEF },
+					{ bot: "alpha", task: "4", brief: VALID_BRIEF },
+				],
+			},
+			new AbortController().signal,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/Rework round limit|Parallel child limit/i);
+
+	await expect(
+		subagent.execute(
+			"chain-over",
+			{
+				mode: "chain",
+				tasks: [
+					{ bot: "alpha", task: "r1", brief: VALID_BRIEF },
+					{ bot: "alpha", task: "r2", brief: VALID_BRIEF },
+					{ bot: "alpha", task: "r3", brief: VALID_BRIEF },
+				],
+			},
+			new AbortController().signal,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/Rework round limit/i);
+});

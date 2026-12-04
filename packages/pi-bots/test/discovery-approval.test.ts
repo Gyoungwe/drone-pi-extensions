@@ -1,5 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { discoverBots, verifyBundledBot } from "../src/discovery.js";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import { ensureBotApproved } from "../src/runtime/approval.js";
-import { isAgentDirWriteBlocked } from "../src/runtime/guards.js";
+import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "../src/runtime/guards.js";
 import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { createFakeHost } from "./fake-host.js";
 
@@ -143,4 +143,42 @@ it("blocks model writes, edits, and mutating shell commands targeting agents/ di
 		input: { path: ".pi/agents/sneaky.md" },
 	});
 	expect(hookRes[0]).toMatchObject({ block: true });
+});
+
+it("blocks symlink and tilde writes to agents/ and hardens review bot write/tool guards", () => {
+	const { projectDir, agentDir } = envState;
+	const symlinkTarget = join(projectDir, "agents-link");
+	symlinkSync(join(projectDir, ".pi", "agents"), symlinkTarget);
+	expect(
+		isAgentDirWriteBlocked("write", { path: "agents-link/escape.md" }, projectDir, agentDir),
+	).toBeDefined();
+
+	const homeAgentDir = join(homedir(), ".pi", "agent");
+	expect(
+		isAgentDirWriteBlocked("write", { path: "~/.pi/agent/agents/escape.md" }, projectDir, homeAgentDir),
+	).toBeDefined();
+
+	const wildcardReview = parseBotMarkdown(
+		"---\nname: Mantis\nid: review\ntools: '*, item_open, memory_save, ssh, subagent'\n---\nReview.",
+		{ sourcePath: "/tmp/review.md", sourceKind: "bundled" },
+	);
+	expect(wildcardReview.tools).toEqual(["read", "grep", "find", "ls"]);
+
+	for (const tool of [
+		"item_open",
+		"item_update",
+		"bot_wait",
+		"memory_save",
+		"ssh",
+		"subagent",
+		"analysis_run",
+	]) {
+		expect(isReviewWriteBlocked(tool)).toBeDefined();
+	}
+	expect(
+		isReviewWriteBlocked("custom_mutator", [
+			{ name: "custom_mutator", annotations: { readOnlyHint: false } },
+		]),
+	).toBeDefined();
+	expect(isReviewWriteBlocked("handoff_report")).toBeUndefined();
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
 import { ensureBotApproved } from "../runtime/approval.js";
@@ -104,6 +105,7 @@ async function runSingleTask(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	item: SubagentTaskItem;
+	rootRunId?: string;
 	signal?: AbortSignal;
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 }): Promise<DispatchChildOutcome> {
@@ -122,6 +124,7 @@ async function runSingleTask(options: {
 		playbook: options.item.playbook,
 		reviewFiles: options.item.review_files,
 		continueRunId: options.item.continue,
+		rootRunId: options.rootRunId,
 		cwd: options.item.cwd,
 		requiredTools: options.item.required_tools,
 		signal: options.signal,
@@ -163,6 +166,7 @@ async function executeSubagent(options: {
 	}
 	const tasks = Array.isArray(params.tasks) ? params.tasks : [];
 	if (tasks.length === 0) throw new Error(`subagent mode "${mode}" requires a non-empty "tasks" array.`);
+	const batchRootRunId = `root-${randomUUID().slice(0, 8)}`;
 	if (mode === "parallel") {
 		const outcomes = await Promise.all(
 			tasks.map((item) =>
@@ -170,6 +174,7 @@ async function executeSubagent(options: {
 					pi: options.pi,
 					ctx: options.ctx,
 					item,
+					rootRunId: batchRootRunId,
 					signal: options.signal,
 					onUpdate: emitProgress,
 				}),
@@ -195,6 +200,7 @@ async function executeSubagent(options: {
 			pi: options.pi,
 			ctx: options.ctx,
 			item: { ...item, task: taskWithPrev },
+			rootRunId: batchRootRunId,
 			signal: options.signal,
 			onUpdate: emitProgress,
 		});

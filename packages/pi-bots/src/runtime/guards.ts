@@ -1,4 +1,6 @@
-import { relative, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, relative, resolve, sep } from "node:path";
 import { isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
 import type { BotDefinition, BotPermission, HandoffBrief, RunBudget } from "../types.js";
@@ -7,7 +9,20 @@ import { DEFAULT_RUN_BUDGET } from "../types.js";
 const BRIEF_FIELDS: ReadonlyArray<keyof HandoffBrief> = ["goal", "scope", "acceptance", "verify", "report"];
 
 const AGENT_SHELL_MUTATION_RE =
-	/(?:>|>>|\b(?:tee|rm|mv|cp|touch|mkdir|chmod|chown|sed\s+-i|perl\s+-i|python\d?|node)\b)/iu;
+	/(?:>|>>|\b(?:tee|rm|mv|cp|ln|install|dd|truncate|touch|mkdir|chmod|chown|sed\s+-i|perl\s+-i|python\d?|node|sh|bash|zsh)\b)/iu;
+
+const REVIEW_ALLOWED_TOOLS = new Set([
+	"handoff_report",
+	"contact_supervisor",
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"bot_roster",
+	"item_list",
+	"item_show",
+	"bot_propose",
+]);
 
 export function validateBrief(
 	bot: BotDefinition,
@@ -95,8 +110,33 @@ function checkRequiredTools(targetBot: BotDefinition, requiredTools?: string[]):
 	return undefined;
 }
 
+function expandHomePath(rawPath: string): string {
+	if (rawPath === "~") return homedir();
+	if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
+		return resolve(homedir(), rawPath.slice(2));
+	}
+	return rawPath;
+}
+
+function canonicalizePath(targetPath: string): string {
+	const resolved = resolve(targetPath);
+	const suffix: string[] = [];
+	let current = resolved;
+	for (;;) {
+		try {
+			const real = realpathSync(current);
+			return suffix.length > 0 ? resolve(real, ...suffix.reverse()) : real;
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return resolved;
+			suffix.push(relative(parent, current));
+			current = parent;
+		}
+	}
+}
+
 function isInsideDir(targetPath: string, rootDir: string): boolean {
-	const rel = relative(resolve(rootDir), resolve(targetPath));
+	const rel = relative(canonicalizePath(rootDir), canonicalizePath(targetPath));
 	return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
 }
 
@@ -134,7 +174,7 @@ export function isAgentDirWriteBlocked(
 	if (lowerTool === "write" || lowerTool === "edit" || lowerTool === "notebook_edit") {
 		const rawPath = extractTargetPath(input);
 		if (!rawPath) return undefined;
-		const resolved = resolve(cwd, rawPath);
+		const resolved = resolve(cwd, expandHomePath(rawPath));
 		if (isInsideDir(resolved, userDir) || isInsideDir(resolved, projDir)) {
 			return "Blocked: models cannot create or modify bot definitions under agents/. Only the user may manage bot definitions.";
 		}
@@ -148,7 +188,8 @@ export function isAgentDirWriteBlocked(
 			cmd.includes(userDir) ||
 			cmd.includes(projDir) ||
 			/\.pi\/agents(?:\/|\b)/u.test(cmd) ||
-			/\.pi\/agent\/agents(?:\/|\b)/u.test(cmd);
+			/\.pi\/agent\/agents(?:\/|\b)/u.test(cmd) ||
+			(/PI_CODING_AGENT_DIR/u.test(cmd) && /\bagents(?:\/|\b)/u.test(cmd));
 		if (touchesAgents && AGENT_SHELL_MUTATION_RE.test(cmd)) {
 			return "Blocked: shell commands cannot modify bot definitions under agents/. Only the user may manage bot definitions.";
 		}
@@ -156,11 +197,26 @@ export function isAgentDirWriteBlocked(
 	return undefined;
 }
 
-export function isReviewWriteBlocked(toolName: string): string | undefined {
+export interface ReviewToolDescriptor {
+	name: string;
+	annotations?: { readOnlyHint?: boolean };
+}
+
+export function isReviewWriteBlocked(
+	toolName: string,
+	registeredTools?: readonly ReviewToolDescriptor[],
+): string | undefined {
 	const lower = toolName.toLowerCase();
-	if (lower === "handoff_report" || lower === "contact_supervisor") return undefined;
+	if (REVIEW_ALLOWED_TOOLS.has(lower)) return undefined;
+	if (lower === "subagent") {
+		return 'Blocked: review bot cannot invoke "subagent".';
+	}
 	if (isWriteToolName(lower)) {
 		return `Blocked: review bot cannot invoke write/exec tool "${toolName}".`;
+	}
+	const descriptor = registeredTools?.find((t) => t.name.toLowerCase() === lower);
+	if (descriptor?.annotations && descriptor.annotations.readOnlyHint !== true) {
+		return `Blocked: review bot cannot invoke non-read-only tool "${toolName}".`;
 	}
 	return undefined;
 }

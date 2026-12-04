@@ -26,6 +26,7 @@ export interface PiBotsRuntimeState {
 	sessionIdentities: Map<string, SessionIdentityState>;
 	approvedBots: Map<string, string>;
 	localSlots: Set<string>;
+	activeByParent: Map<string, number>;
 	rootCounters: Map<string, RootRunCounters>;
 	parentBridges: Map<string, ParentBridge>;
 	memoryResponderAttached: WeakSet<object>;
@@ -42,6 +43,7 @@ function createFreshState(): PiBotsRuntimeState {
 		sessionIdentities: new Map(),
 		approvedBots: new Map(),
 		localSlots: new Set(),
+		activeByParent: new Map(),
 		rootCounters: new Map(),
 		parentBridges: new Map(),
 		memoryResponderAttached: new WeakSet(),

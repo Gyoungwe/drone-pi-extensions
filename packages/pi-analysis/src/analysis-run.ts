@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { type AnalysisAdapter, createAnalysisContext } from "./analysis-contract.js";
 import {
+	assertTrustedInputPath,
 	buildBulkRnaseqScript,
 	CORE_DE_COLUMNS,
 	parseAnalysisRunParams,
@@ -278,7 +279,9 @@ export async function executeAnalysisRun(
 		};
 	}
 	const cwd = typeof ctx.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
-	const { trustedRunDir, relativeRunDir } = await resolveTrustedRunDir(cwd, params.runDir);
+	const { trustedCwd, trustedRunDir, relativeRunDir } = await resolveTrustedRunDir(cwd, params.runDir);
+	await assertTrustedInputPath(trustedCwd, params.inputs.countMatrix, "inputs.countMatrix");
+	await assertTrustedInputPath(trustedCwd, params.inputs.sampleDesign, "inputs.sampleDesign");
 	const delegated = await delegateKernelExecution(pi, ctx, params, relativeRunDir, adapter, signal);
 	if (!delegated.ok) return delegated.response;
 	const validation = await validateDifferentialResults(trustedRunDir);

@@ -70,6 +70,9 @@ export function verifyHandoffFiles(record: HandoffRecord): {
 	filesUnchanged: boolean;
 	changedFiles: string[];
 } {
+	if (record.reviewedFiles.length === 0) {
+		return { filesUnchanged: false, changedFiles: [] };
+	}
 	const changedFiles: string[] = [];
 	for (const entry of record.reviewedFiles) {
 		const current = sha256File(entry.path);

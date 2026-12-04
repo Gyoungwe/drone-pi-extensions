@@ -103,6 +103,9 @@ function parseContrast(raw: unknown): AnalysisRunContrast {
 		obj.conditionColumn === undefined
 			? "condition"
 			: readText(obj.conditionColumn, "contrast.conditionColumn", 128);
+	if (!/^[A-Za-z._][A-Za-z0-9._-]{0,127}$/u.test(conditionColumn)) {
+		throw new Error("contrast.conditionColumn must be a simple column identifier");
+	}
 	return {
 		conditionColumn,
 		numerator: readText(obj.numerator, "contrast.numerator", 128),
@@ -166,6 +169,32 @@ export async function resolveTrustedRunDir(
 	return { trustedCwd, trustedRunDir, relativeRunDir };
 }
 
+export async function assertTrustedInputPath(
+	trustedCwd: string,
+	rawPath: string,
+	label: string,
+): Promise<void> {
+	const candidate = resolve(trustedCwd, rawPath);
+	if (!isWithin(candidate, trustedCwd)) {
+		throw new Error(`${label} must stay within the trusted project directory`);
+	}
+	let probe = candidate;
+	while (true) {
+		try {
+			const realProbe = await realpath(probe);
+			if (!isWithin(realProbe, trustedCwd)) {
+				throw new Error(`${label} traverses a symlink outside the trusted project directory`);
+			}
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			const parent = dirname(probe);
+			if (parent === probe) return;
+			probe = parent;
+		}
+	}
+}
+
 export function buildBulkRnaseqScript(params: ParsedAnalysisRunParams, relativeRunDir: string): string {
 	const outputPath = `${relativeRunDir}/differential-results.tsv`;
 	return [
@@ -180,7 +209,7 @@ export function buildBulkRnaseqScript(params: ParsedAnalysisRunParams, relativeR
 		"counts <- as.matrix(read.delim(count_path, row.names = 1, check.names = FALSE))",
 		"coldata <- read.delim(design_path, check.names = FALSE)",
 		"coldata[[cond_col]] <- factor(coldata[[cond_col]])",
-		'dds <- DESeqDataSetFromMatrix(countData = round(counts), colData = coldata, design = as.formula(paste("~", cond_col)))',
+		'dds <- DESeqDataSetFromMatrix(countData = round(counts), colData = coldata, design = as.formula(paste0("~ `", cond_col, "`")))',
 		"dds <- DESeq(dds)",
 		"res <- results(dds, contrast = c(cond_col, num_level, den_level))",
 		"out_df <- data.frame(feature_id = rownames(res), as.data.frame(res), check.names = FALSE)",

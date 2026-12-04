@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
@@ -100,15 +101,39 @@ function expandHome(rawPath: string, home = homedir()): string {
 	return rawPath;
 }
 
-/** Resolve and constrain an identity path to the user's .ssh directory. */
+function canonicalizePath(targetPath: string): string {
+	const resolved = resolve(targetPath);
+	const suffix: string[] = [];
+	let current = resolved;
+	for (;;) {
+		try {
+			const real = realpathSync(current);
+			return suffix.length > 0 ? resolve(real, ...suffix.reverse()) : real;
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return resolved;
+			suffix.push(relative(parent, current));
+			current = parent;
+		}
+	}
+}
+
+/** Resolve and constrain an identity path to the user's .ssh directory (including symlinks). */
 export function resolveSshKeyPath(rawPath: string, home = homedir()): string {
+	if (rawPath.includes("\0")) throw new Error("ssh: keyPath contains an invalid null byte");
 	const absolute = resolve(expandHome(rawPath, home));
 	const sshRoot = resolve(home, ".ssh");
 	const rel = relative(sshRoot, absolute);
 	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
-	return absolute;
+	const realRoot = canonicalizePath(sshRoot);
+	const realTarget = canonicalizePath(absolute);
+	const realRel = relative(realRoot, realTarget);
+	if (realRel === "" || realRel.startsWith("..") || isAbsolute(realRel)) {
+		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
+	}
+	return realTarget;
 }
 
 function validateHost(host: string): void {
@@ -118,7 +143,7 @@ function validateHost(host: string): void {
 }
 
 function validateUsername(username: string | undefined): void {
-	if (username !== undefined && !/^[A-Za-z0-9._-]+$/u.test(username)) {
+	if (username !== undefined && (username.startsWith("-") || !/^[A-Za-z0-9._-]+$/u.test(username))) {
 		throw new Error("ssh: invalid username");
 	}
 }
@@ -165,7 +190,7 @@ export function buildSshArgs(
 		String(params.port ?? 22),
 	];
 	if (keyPath) args.push("-i", keyPath, "-o", "IdentitiesOnly=yes");
-	args.push(destination, remoteCommand);
+	args.push("--", destination, remoteCommand);
 	return { args, remoteCommand, ...(keyPath ? { keyPath } : {}) };
 }
 

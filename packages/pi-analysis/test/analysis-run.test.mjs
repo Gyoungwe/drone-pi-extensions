@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -264,5 +264,68 @@ test("analysis_run skips evidence cleanly when pi-evidence is not installed and 
 		assert.equal(emptyRes.details.validation.passed, false);
 	} finally {
 		await rm(workDir, { recursive: true, force: true });
+	}
+});
+
+test("analysis_run rejects R formula injection in conditionColumn and workspace-escaping input paths", async () => {
+	const workDir = await makeTempWorkspace("pi-analysis-sec-");
+	const outsideDir = await makeTempWorkspace("pi-analysis-out-");
+	try {
+		const outsideFile = join(outsideDir, "secret.tsv");
+		await writeFile(outsideFile, "gene\ts1\nTP53\t10\n", "utf8");
+		await symlink(outsideFile, join(workDir, "counts-link.tsv"));
+
+		const tool = registerRunTool(["discovery_execute_kernel"]);
+		const ctx = {
+			cwd: workDir,
+			isProjectTrusted: () => true,
+			tools: [{ name: "discovery_execute_kernel" }],
+			executeTool: async () => {
+				throw new Error("should not reach kernel");
+			},
+		};
+
+		await assert.rejects(
+			() =>
+				tool.execute(
+					"inj-formula",
+					baseParams({
+						contrast: {
+							conditionColumn: "condition + system('echo test')",
+							numerator: "treated",
+							denominator: "control",
+						},
+					}),
+					undefined,
+					undefined,
+					ctx,
+				),
+			/simple column identifier/i,
+		);
+		await assert.rejects(
+			() =>
+				tool.execute(
+					"trav-input",
+					baseParams({ inputs: { countMatrix: "../../outside.tsv", sampleDesign: "design.tsv" } }),
+					undefined,
+					undefined,
+					ctx,
+				),
+			/stay within the trusted project directory/i,
+		);
+		await assert.rejects(
+			() =>
+				tool.execute(
+					"sym-input",
+					baseParams({ inputs: { countMatrix: "counts-link.tsv", sampleDesign: "design.tsv" } }),
+					undefined,
+					undefined,
+					ctx,
+				),
+			/symlink outside the trusted project directory/i,
+		);
+	} finally {
+		await rm(workDir, { recursive: true, force: true });
+		await rm(outsideDir, { recursive: true, force: true });
 	}
 });

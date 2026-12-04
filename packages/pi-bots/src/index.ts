@@ -101,7 +101,7 @@ export default function piBots(pi: ExtensionAPI) {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
 		if (identity?.botId === "review") {
-			const reviewBlock = isReviewWriteBlocked(event.toolName);
+			const reviewBlock = isReviewWriteBlocked(event.toolName, pi.getAllTools());
 			if (reviewBlock) return { block: true, reason: reviewBlock };
 		}
 		return undefined;
