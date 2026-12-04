@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "generator": "packages/pi-bots/scripts/build.mjs",
+  "inputs": {
+    "src/commands/bot.ts": "bdc863433502c796eb993f0cd40f7a263308c47dc8d47e3b097577863275f857",
+    "src/definition.ts": "73b86d18da555a4ae4b0586dbeb40fae4a78135bba6057dc932dabe3a5d62d11",
+    "src/discovery.ts": "9b155defd2c0e5ac1c057ec698f5358636101a51181914a6cac9d3b05e90bedd",
+    "src/events.ts": "cdb814928e09b60548767b1c052536b466e4365af98e795620750b563baaa6b4",
+    "src/frontmatter.ts": "788acb855f8eeafedf8c33af1d844ca3d8c0b443b795210a6c0803e3d06ac4fb",
+    "src/index.ts": "57e74b809fcc90bf75526006549a8db978cc0e14251411d0c0d1c68f170fb008",
+    "src/paths.ts": "e2a623be20f4adfa68612933dc7a8a029719b9dc421b93f1c32aff947201d7c6",
+    "src/runtime/approval.ts": "706aa6ca53ba3d4bac83ce917c94eaf6b67192895076be3cb2f697907ac21531",
+    "src/runtime/child-runner.ts": "9602b43147b53ed52743f6c8ffdeaee075fc20badc8e333282d499872b2b10d1",
+    "src/runtime/child-session.ts": "53df6e17ae9cfd28ba06fd56821d8612a169d98b5d33406119eaae6ebdf2884e",
+    "src/runtime/guards.ts": "c5531cf0b9494d1455bbacd498a54d43bc977a8319d81f7ef3e5edc646b8f023",
+    "src/runtime/handoff-query.ts": "6817878b9cfe90cb51f0f0d33763e814f445eafeec256a55a3e60db2ecbde9c6",
+    "src/runtime/memory-responder.ts": "8f4f86b6b16ef716e194f552ffef69994486d772de13d9a39b66fc9c85776d5f",
+    "src/runtime/state.ts": "af8a5e9d4de06e902c052c01fd0afbbbf9f28b875f7259c8f2e6b9533039cc13",
+    "src/store/atomic.ts": "6841b6318d3aff793e4ddff0c093cc31266863915d53669e7ff602fd4002fcc6",
+    "src/store/handoffs.ts": "6f6378e9ff59d8d48f06d46d62ebad702b0d1d391a6a7b065a36860028453592",
+    "src/store/runs.ts": "34cdb6e3a5991f7e6b4cf307b85f032232b5bba679a335486fa5abb70bad415d",
+    "src/tools/handoff-candidates.ts": "ed1d38fb8c815e8948336c860503f410d514bf96070835fb190aa9f3a89e9d7b",
+    "src/tools/subagent.ts": "2a5ed96b53912995674bc39bc0e62ebd5aee9829b26571309ddb5433c43de5c3",
+    "src/types.ts": "8dad7c3d99958ee1eb56fe5f11a28994b3d4bc4ad5fced91674ba8a5a18220bf",
+    "src/index.readonly.ts": "4f18616543180320468b88e8e14b68c94bd285b00b22d2a8baf69f3a46813310",
+    "src/tools/child-tools.ts": "33c06ff1e7f48ef0fc15e6ee8da7ad84742c123002b67697e2e94211496c7069",
+    "src/tools/roster.ts": "94e52bdb329096046cbbb9a12fed1587aee77594ffa64454c7a71ff14cad0c76",
+    "src/lib.ts": "199699989abef183c61ed4a4304eacdb339fac709227351f9bf2ac0cda251eb7",
+    "src/store.ts": "4c74df2f5da710aab540b6b8830151d539e6b54dd956465c2017be20dc914ff6"
+  },
+  "outputs": {
+    "dist/index.mjs": "e03ac45d29a3cce3084ccb5665efbc2955f609b8c69acf70c4d1f98733a10dae",
+    "dist/index.readonly.mjs": "12535733d7c67685b3c1085ca4856282f503221227139bd8ab786b441ad8a288",
+    "dist/lib.mjs": "ca0a81d2ad265fe14793af871102745b0ca01228290f7ec33514a0dd58d5756f",
+    "dist/store.mjs": "85a756c4faa84456ab4004824f37369e1f6e89ff0f3d9619cbc0839d4ba5ac14"
+  }
+}
