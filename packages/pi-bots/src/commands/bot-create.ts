@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
 import { writeFileAtomic } from "../store/atomic.js";
@@ -60,7 +61,7 @@ export async function handleBotCreate(
 	try {
 		parsed = parseCreateArgs(rawArgs);
 	} catch (error) {
-		notify(ctx, error instanceof Error ? error.message : String(error), "warning");
+		notify(ctx, errorMessage(error), "warning");
 		return false;
 	}
 
@@ -79,7 +80,7 @@ export async function handleBotCreate(
 	try {
 		draftResult = buildBotProposalDraft(parsed.payload, existingIds, protectedIds);
 	} catch (error) {
-		notify(ctx, error instanceof Error ? error.message : String(error), "error");
+		notify(ctx, errorMessage(error), "error");
 		return false;
 	}
 

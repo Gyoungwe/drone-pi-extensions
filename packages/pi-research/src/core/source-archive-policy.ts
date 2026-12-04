@@ -1,4 +1,5 @@
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, relative, resolve, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { researchEnv } from "../config.js";
 
 export const SOURCE_CATEGORIES = ["papers", "supplementary", "software", "manuals"] as const;
@@ -28,11 +29,7 @@ export interface SourceMetadata {
 }
 
 export function isWithin(root: string, child: string): boolean {
-	const rel = relative(resolve(root), resolve(child));
-	return (
-		rel === "" ||
-		(!isAbsolute(rel) && !rel.startsWith(`..${sep}`) && rel !== ".." && !rel.includes(`..${sep}`))
-	);
+	return isPathWithin(resolve(child), resolve(root));
 }
 
 export function validateRunDir(resultsRoot: string, candidate: string): string {

@@ -1,10 +1,27 @@
 # `@gyoungwe/pi-bots`
 
-Pure Pi extension for bot definitions (`agents/*.md`), guarded `subagent` dispatch, structured handoff reports, `/bot` commands, and `pi-core:memory.context` identity responses. Works standalone in plain Pi without any Drone host dependency.
+**0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-bots-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-bots-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
-## Peer Dependency
+Pure Pi extension for bot definitions (`agents/*.md`), guarded `subagent` dispatch, structured handoff reports, `/bot` commands, persistent research items/waits, and `pi-core:memory.context` identity responses. Works standalone in plain Pi without any Drone host dependency; Drone `v0.35.0` bundles this release automatically.
 
-- `@earendil-works/pi-coding-agent`: `>=1.7.0 <2.0.0` (uses Pi 1.7 `before_agent_start` union events, `agent_settled`, `DefaultResourceLoader` `extensionsOverride`, and `createAgentSession`).
+## Install and configure in plain Pi
+
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry).
+
+- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.7.0 <2.0.0` (uses Pi 1.7 `before_agent_start` union events, `agent_settled`, `DefaultResourceLoader` `extensionsOverride`, and `createAgentSession`).
+
+```sh
+gh release download pi-bots-v0.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-bots-0.1.0.tgz'
+pi install ./gyoungwe-pi-bots-0.1.0.tgz
+```
+
+Or download `gyoungwe-pi-bots-0.1.0.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-bots-v0.1.0) and run `pi install /path/to/gyoungwe-pi-bots-0.1.0.tgz`.
+
+Everything works without configuration:
+
+- **Agent directory**: defaults to `~/.pi/agent` (override with `PI_CODING_AGENT_DIR`).
+- **Bot definitions**: discovered from `agents/*.md` in user/project directories (project directories require a trusted project) plus package-contributed directories collected via `pi-bots:agents.dirs/v1`.
+- **Tool exposure**: all tools are registered directly (none set `exposure: "deferred"`), so plain Pi does not need `tool_search` enabled to use them.
 
 ## Data Directory
 
@@ -15,19 +32,18 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 - `items.json` — persistent research items & "needs you" ledger with optimistic locking (`version`)
 - `waits.json` — one-shot event/deadline waits (`once: true`)
 
-## Tools & Commands
+## Entries, Tools & Commands
 
-- **Main entry (`dist/index.mjs`)**: `subagent`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all|needs_you|waiting]`, `/item answer <id> <text-or-option-index>`.
-- **Read-only entry (`dist/index.readonly.mjs`)**: `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`), plus child-session tools (`contact_supervisor`, `handoff_report`, guarded `subagent` for non-`review` bots) registered at `session_start` when a child `RunContext` is active.
-
-## Subpath Exports (Pi-free)
-
-- `@gyoungwe/pi-bots`: library types, event topic constants, guard helpers, and store exports.
-- `@gyoungwe/pi-bots/store`: read-only access to bot roster (`readBotRoster`), handoffs (`readHandoff`, `listHandoffs`, `findLatestReviewHandoff`, `verifyHandoffFiles`), run records (`readRunRecord`, `listRunRecords`), research items (`readItems`, `readItem`, `VersionConflictError`), waits (`readWaits`, `readWait`, `listArmedWaits`, `matchWaitFilter`), `BOT_PROPOSAL_CUSTOM_TYPE`, and paths (`getPiBotsPaths`).
+| Entry | What it is |
+|---|---|
+| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
+| `dist/lib.mjs` (package `"."`) | Pi-free library: types, event topic constants, guard helpers, and store exports. |
+| `dist/store.mjs` (package `"./store"`) | Pi-free read-only store subpath: bot roster (`readBotRoster`), handoffs (`readHandoff`, `listHandoffs`, `findLatestReviewHandoff`, `verifyHandoffFiles`), run records (`readRunRecord`, `listRunRecords`), research items (`readItems`, `readItem`, `VersionConflictError`), waits (`readWaits`, `readWait`, `listArmedWaits`, `matchWaitFilter`), `BOT_PROPOSAL_CUSTOM_TYPE`, and paths (`getPiBotsPaths`). |
 
 ## Events (`pi.events`)
 
-All requests follow `docs/PI-EXTENSION-CONVENTIONS.md` §3 (`v: 1` payload with synchronous `reply` callback; graceful fallback when unclaimed):
+All requests follow [PI-EXTENSION-CONVENTIONS.md](../../docs/PI-EXTENSION-CONVENTIONS.md) §3 (`v: 1` payload with synchronous `reply` callback; graceful fallback when unclaimed):
 
 - `pi-bots:agents.dirs/v1` — collect package-contributed `agents/` directories and protected IDs.
 - `pi-bots:bundled.verify/v1` — ask host to verify bundled bot digest (unclaimed: trust bundled dir).
@@ -41,3 +57,11 @@ All requests follow `docs/PI-EXTENSION-CONVENTIONS.md` §3 (`v: 1` payload with 
 - `pi-bots:wait.changed/v1` — emitted when `bot_wait` creates or cancels a one-shot wait.
 - `pi-bots:event.emit/v1` & `pi-bots:wait.triggered/v1` — internal event bus for firing one-shot waits (including `handoff.completed` emitted after `handoff_report`).
 - `pi-core:memory.context` — answered by `pi-bots` with branded `bot:<id>` identity.
+
+## Verification
+
+```sh
+npm run --workspace @gyoungwe/pi-bots check
+```
+
+`check` runs `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.build.json --noEmit`, deterministic `build:check` & `build`, `vitest run`, and `scripts/smoke.mjs` (packed tarball install and Pi resource loader verification). At the repository root, `npm run smoke:pi-cli-extensions` verifies real Pi CLI installation and tool loading.

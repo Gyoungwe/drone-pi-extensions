@@ -1,3 +1,4 @@
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import {
 	type GetJson,
@@ -100,7 +101,7 @@ export async function literatureSearch(
 			} catch (error) {
 				// One provider failing leaves the others usable; its receipt records the failure.
 				if (signal?.aborted) throw error;
-				const message = error instanceof Error ? error.message : String(error);
+				const message = errorMessage(error);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "error",

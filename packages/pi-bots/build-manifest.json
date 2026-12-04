@@ -2,9 +2,10 @@
   "version": 1,
   "generator": "packages/pi-bots/scripts/build.mjs",
   "inputs": {
-    "src/commands/bot-create.ts": "4c5106f479ae8c66b2a84a4d3fd42f449a52f962c74f6ba3bc6f393ef9014f5a",
+    "../node-runtime/src/error-message.ts": "9857fe1f71d7a7c5d18dc38471a932d008b6f3627d2a01287cd03e99b809f6ff",
+    "src/commands/bot-create.ts": "b2c3c0978aaa45c5352c897ea0ded5e5a27030f4362ac51aecba84485952dc43",
     "src/commands/bot.ts": "109d033ec0ce1a66bad14d53e75d2effe2634a8d8afe4f4b48eab09c87998116",
-    "src/commands/items.ts": "451333d1295b84f9bc917eafdf1e6ae463f24a7d416982fd1f9df3954ca8055f",
+    "src/commands/items.ts": "f6aa7c65ed9431d9657947e6aec4eaee060f1c8fe9bb412b0a19d85a7ca70bd0",
     "src/definition.ts": "25cae18691f5bac3735d33d22572984dfb2454d0a589b163d09f6773adc6901d",
     "src/discovery.ts": "9b155defd2c0e5ac1c057ec698f5358636101a51181914a6cac9d3b05e90bedd",
     "src/events.ts": "35848745d95665d220513b1bbbbb827b3f02578342b201ed696ce5b7e4282915",
@@ -12,7 +13,7 @@
     "src/index.ts": "3d80c42582f2a729e3565cecbf1fc3d9665b011d7e89aa468f1b63f65b896722",
     "src/paths.ts": "44c5f0022ceb18a78fce05d70d3a7a1b9f63331a4242e4d04e06aa488ce430e8",
     "src/runtime/approval.ts": "706aa6ca53ba3d4bac83ce917c94eaf6b67192895076be3cb2f697907ac21531",
-    "src/runtime/child-runner.ts": "bc8e02c058662480ab9d7f2e980efef13525068e209f2e79ca1827920b1115b5",
+    "src/runtime/child-runner.ts": "460d61046cce14dda20abc536905c3273cab93232bc4a4f6c7197707b23bc9c2",
     "src/runtime/child-session.ts": "53df6e17ae9cfd28ba06fd56821d8612a169d98b5d33406119eaae6ebdf2884e",
     "src/runtime/guards.ts": "1f58fc7540571add167742d245c956060ac58083f680ad568a812563f9095183",
     "src/runtime/handoff-query.ts": "6817878b9cfe90cb51f0f0d33763e814f445eafeec256a55a3e60db2ecbde9c6",
@@ -38,8 +39,8 @@
     "src/store.ts": "f65ba977ef07b7b7e0e7ce478a4fd54274a48fb5e4a8146ba4403df460d06423"
   },
   "outputs": {
-    "dist/index.mjs": "ea40c68f9641d09fbf02e4470840c2bc52b76f8052e44f0ebf2318ecc1efb6e7",
-    "dist/index.readonly.mjs": "1cc82d057e39049c71a0f5e9c9f0c724b964c8e4744524d2e2638195e1765d81",
+    "dist/index.mjs": "22881d1c2291247698261017c91906c16e0a90c5698e44fa86abec57f471aacb",
+    "dist/index.readonly.mjs": "11ef036770a9652db1307553339b2fbc18516446b750e6cb594ebe86b011aa37",
     "dist/lib.mjs": "71c12e9f0bf0a54b665eb6e667317c6b09f35b4bea98555ea07df1eb5a80645d",
     "dist/store.mjs": "2a9a08a45afaded3e5d8ea4e7701b71107bd9acbdc75a9c39736fb6ca0e75710"
   }

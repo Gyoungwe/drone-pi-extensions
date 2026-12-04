@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic, writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { externalEffectKey } from "./external-effect-key.js";
 import { normalizeDoi } from "./literature-receipt.js";
 import { normalizePmcid, normalizePmid, OA_MAX_CANDIDATES, resolveOpenAccess } from "./open-access.js";
@@ -58,10 +59,7 @@ function filenameFromResponse(response: any, url: string, category: string) {
 }
 
 async function atomicJson(file: string, value: any) {
-	await mkdir(dirname(file), { recursive: true });
-	const temp = `${file}.${randomUUID()}.tmp`;
-	await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-	await rename(temp, file);
+	await writeJsonAtomic(file, value, { mkdir: true });
 }
 
 async function withRunLock(ports: SourceArchivePorts, key: string, fn: () => Promise<any>) {
@@ -148,10 +146,7 @@ async function appendFailure(file: string, failure: any) {
 			lines.push(`  - tried ${attempt.url} (${attempt.source}): ${attempt.reason}`);
 		if (failure.manual_import) lines.push(`- Manual import: ${failure.manual_import.how}`);
 	}
-	const temp = `${file}.${randomUUID()}.tmp`;
-	await mkdir(dirname(file), { recursive: true });
-	await writeFile(temp, `${original.trimEnd()}\n\n${lines.join("\n")}\n`, "utf8");
-	await rename(temp, file);
+	await writeFileAtomic(file, `${original.trimEnd()}\n\n${lines.join("\n")}\n`, { mkdir: true });
 }
 
 async function recordFailure(

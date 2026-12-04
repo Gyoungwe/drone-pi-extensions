@@ -13,7 +13,7 @@ Drone 的设计理念是「除了前端，其他都是扩展包」，本仓是�
 
 本仓（[Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)，原 drone-plugins）只发布适用于所有 Pi 的 extension（扩展）：装进普通 Pi 就能用，不依赖 Drone 宿主，不带界面。界面、科研 harness 和宿主由 Drone 主仓库发布；Drone 把本仓的扩展随 App 内置、同进程运行。用词统一为 extension（扩展），不再有“插件”概念。`plugin-api` 不再发版：Node 工具代码挪进本仓后停止维护，新代码不得新增对它的依赖。
 
-新改动先读 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)；[插件规范](docs/PLUGIN-SPEC.md) 描述的是正在退役的托管模式，与约定冲突时以约定为准。跨仓切流按 Drone 的 `drone-maintenance`；删旧轨、合包和拆大文件按 Drone 仓 `.agents/skills/drone-slimming/SKILL.md`，不复制 Skill。
+新改动先读 [纯 Pi extension 约定](docs/PI-EXTENSION-CONVENTIONS.md)。跨仓切流按 Drone 的 `drone-maintenance`；删旧轨、合包和拆大文件按 Drone 仓 `.agents/skills/drone-slimming/SKILL.md`，不复制 Skill。
 
 ## 反膨胀红线（必须遵守）
 
@@ -25,8 +25,6 @@ Drone 的设计理念是「除了前端，其他都是扩展包」，本仓是�
 
 ## 架构与安全
 
-- （托管模式，退役中）依赖公开 `@gyoungwe/plugin-api`、公开结果/证据合同和声明的 Pi peer；禁止跨仓相对导入 Drone 源码或依赖 Electron、backend/renderer 私有模块及 Pi runtime 副本。基线：Pi `1.7.0`、Plugin API `1`、`drone-result/v3`。
-- （托管模式，退役中）`plugin.manifest.json` 声明 API、结果合同、宿主、能力、权限和入口；声明不等于授权。插件加载要区分 `compatible` / `degraded` / `incompatible` 并保留文本/JSON 路径；UI 优先 `panel.tab`、`rail.view`、`context.action` 或 `command`。只有完整持久工作区才申请 `nav.item`。
 - 外部写入、远程执行、删除或发布须获准；保留路径限制、原子写入及可验证回读。不提交凭据、Vault/会话正文、`results/` 或本地私有状态。不发布 npm、不打 tag。
 
 ## 实施与验收

@@ -1,7 +1,6 @@
 # 纯 Pi extension 约定
 
 > 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.7.0`（开发依赖、锁文件与 CI 均用它，peer 下限见第 7 节）。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
-> 与 [PLUGIN-SPEC.md](PLUGIN-SPEC.md) 冲突时以本文为准；PLUGIN-SPEC 描述的托管模式（manifest、托管后台、宿主能力、UI 包）按 Drone 方案第 8 节逐单退役。
 
 ## 1. 配置：放进 Pi settings
 

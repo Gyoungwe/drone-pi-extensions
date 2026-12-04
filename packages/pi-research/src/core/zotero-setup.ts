@@ -6,6 +6,7 @@
  * these functions only to validate and shape configuration values.
  */
 
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
 import { zoteroLibraryEnvValue, zoteroLibraryPath } from "./zotero-library.js";
 
 export const ZOTERO_SETUP_BINDING = Object.freeze({
@@ -26,10 +27,6 @@ export interface ZoteroMcpServerEntry {
 }
 
 type JsonRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is JsonRecord {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Tools hidden by default in the registered MCP server (Pi `toolExposure: "hidden"`, translated by

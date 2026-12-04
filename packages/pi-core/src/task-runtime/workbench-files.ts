@@ -1,5 +1,6 @@
 import { lstat, open, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { inspectTaskBytes } from "./file-inspection.js";
 import { type FileExpectation, LIMITS, taskError } from "./workbench-state.js";
 
@@ -11,9 +12,7 @@ export async function inspectTaskFile(cwd: string, input: string, expected: File
 	const rel = relative(base, path);
 	if (
 		!rel ||
-		isAbsolute(rel) ||
-		rel === ".." ||
-		rel.startsWith(`..${sep}`) ||
+		!isPathWithin(path, base) ||
 		rel
 			.split(sep)
 			.some(

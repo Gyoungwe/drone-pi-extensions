@@ -1,8 +1,6 @@
 # @gyoungwe/pi-knowledge
 
-**1.0.0 is an unpublished major candidate** (latest release 0.5.0). It turns the package into a
-pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API
-dependency. See [CHANGELOG](CHANGELOG.md).
+**1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-knowledge-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-knowledge-v1.0.1)) is a pure Pi extension: no plugin manifest, Desktop runtime, host loader, UI package or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
 
 A local knowledge Vault for Pi: search, read and cite Markdown notes with read receipts, keep
 topic memory, propose and review Wiki updates, tidy the Vault, delegate bounded work to
@@ -11,9 +9,14 @@ worker (`lib/knowledge/runtime/worker.mjs`).
 
 ## Install and configure in plain Pi
 
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
 ```sh
-pi install npm:@gyoungwe/pi-knowledge
+gh release download pi-knowledge-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-knowledge-1.0.1.tgz'
+pi install ./gyoungwe-pi-knowledge-1.0.1.tgz
 ```
+
+Or download `gyoungwe-pi-knowledge-1.0.1.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-knowledge-v1.0.1) and run `pi install /path/to/gyoungwe-pi-knowledge-1.0.1.tgz`. Drone `v0.35.0` bundles this release automatically.
 
 Point it at a Vault in `~/.pi/agent/settings.json` (or the project's `.pi/settings.json`):
 
@@ -63,7 +66,7 @@ that directory. Everything else is written by the full entry.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.readonly.mjs` | Owns the runtime and the session: read tools, hooks (publication gate, read receipts, topic hints), `/pi-knowledge-init` and the `pi-knowledge:read` topic. Never writes user data. Bot sessions select only this file: `{ "packages": [{ "source": "npm:@gyoungwe/pi-knowledge", "extensions": ["dist/index.readonly.mjs"] }] }` (no leading `./`). |
+| `dist/index.readonly.mjs` | Owns the runtime and the session: read tools, hooks (publication gate, read receipts, topic hints), `/pi-knowledge-init` and the `pi-knowledge:read` topic. Never writes user data. Bot sessions select only this file: `{ "packages": [{ "source": "/path/to/gyoungwe-pi-knowledge-1.0.1.tgz", "extensions": ["dist/index.readonly.mjs"] }] }` (no leading `./`). |
 | `dist/index.mjs` | Only the writing tools, `/obsidian-review` and the write topics. It owns every Vault/state write and lends them to the read-only entry's session through the package-private `pi-knowledge:session.attach` topic, so it needs the read-only entry loaded too (it says so if not). |
 | `dist/lib.mjs` (package `"."` export) | Library: the read-topic contract types and constants. Registers nothing. |
 

@@ -1,3 +1,4 @@
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
 import { Parse } from "typebox/value";
 import {
 	type InquiryComputeEvent,
@@ -49,10 +50,6 @@ type BufferedPayload =
 	| { topic: "pi-inquiry:host.local-execution"; projectId: string; payload: InquiryLocalExecutionEvent }
 	| { topic: "pi-inquiry:host.decision"; projectId: string; payload: InquiryDecisionEvent };
 export type BufferedEvent = BufferedPayload & { readonly sequence: number; readonly bytes: number };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function pick(value: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
 	const selected: Record<string, unknown> = {};

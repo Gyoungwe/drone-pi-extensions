@@ -1,6 +1,6 @@
 # @gyoungwe/pi-core
 
-**1.1.0** adds the structured `pi-core:ask/v1` host-claim contract and TUI questionnaire fallback for
+**1.1.0** (released alongside `Drone v0.35.0`, tag [`pi-core-v1.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-core-v1.1.0)) adds the structured `pi-core:ask/v1` host-claim contract and TUI questionnaire fallback for
 `ask_user`, restores `set_status` and `todo` compaction reminders (`todo-reminder`), and adds
 bidirectional memory provenance (`sources`, `by_source`, `findMemoriesBySource`). See
 [CHANGELOG](CHANGELOG.md).
@@ -11,9 +11,14 @@ loads the same package and adds its harness through the topics below.
 
 ## Install and configure in plain Pi
 
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
 ```sh
-pi install npm:@gyoungwe/pi-core
+gh release download pi-core-v1.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-core-1.1.0.tgz'
+pi install ./gyoungwe-pi-core-1.1.0.tgz
 ```
+
+Or download `gyoungwe-pi-core-1.1.0.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-core-v1.1.0) and run `pi install /path/to/gyoungwe-pi-core-1.1.0.tgz`. Drone `v0.35.0` bundles this release automatically.
 
 Everything works without configuration. Optional settings (`~/.pi/agent/settings.json` or
 `.pi/settings.json`); environment variables win over settings:

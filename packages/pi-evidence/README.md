@@ -1,22 +1,24 @@
 # @gyoungwe/pi-evidence
 
-**1.0.0 is an unpublished major candidate** (latest release 0.3.0). It turns the package into a
-pure Pi extension: no plugin manifest, Desktop runtime, host loader or Plugin API
-dependency. See [CHANGELOG](CHANGELOG.md).
+**1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-evidence-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-evidence-v1.0.1)) is a pure Pi extension: no plugin manifest, Desktop runtime, host loader or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
 
-Portable evidence contracts for Pi. The package is a read-only boundary: it validates
-content-addressed artifact manifests, provenance and digest declarations, immutable checkpoint
-and branch metadata, evidence capsules, and replay/import proofs. It does not read files, write
-a ledger, create workspaces, execute a workflow, or inherit execution authorization. The caller
-supplies bytes and persists validated records. Capsule blobs are passed as base64 strings or
-`Uint8Array` values. Absolute paths, traversal, credential names, `.pi`/`.drone` state and
-other private state labels are rejected at the contract boundary.
+Portable evidence contracts and capture for Pi. The package splits into two `pi.extensions` entries:
+
+- **Full entry (`dist/extension.mjs`)**: registers `evidence_capture` and subscribes to `pi-evidence:capture/v1`, hashing verified analysis outputs inside a trusted workspace `runDir`, self-validating the resulting manifest and capsule, and atomically writing `evidence-manifest.json` and `evidence-capsule.json`.
+- **Read-only boundary sub-entry (`dist/index.readonly.mjs`)**: validates content-addressed artifact manifests, provenance and digest declarations, immutable checkpoint and branch metadata, evidence capsules, and replay/import proofs with zero filesystem write or process imports. In this boundary, the caller supplies bytes (capsule blobs as base64 strings or `Uint8Array` values) and persists validated records.
+
+Across both entries and the library, absolute paths, traversal, credential names, `.pi`/`.drone` state and other private state labels are rejected at the contract boundary.
 
 ## Install and configure in plain Pi
 
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
 ```sh
-pi install npm:@gyoungwe/pi-evidence
+gh release download pi-evidence-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-evidence-1.0.1.tgz'
+pi install ./gyoungwe-pi-evidence-1.0.1.tgz
 ```
+
+Or download `gyoungwe-pi-evidence-1.0.1.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-evidence-v1.0.1) and run `pi install /path/to/gyoungwe-pi-evidence-1.0.1.tgz`. Drone `v0.35.0` bundles this release automatically.
 
 Nothing to configure: the package reads no settings or environment variables and keeps no data
 directory. It needs no Drone host.
@@ -111,8 +113,10 @@ reject attestations. Use `canonicalJson` to serialize a verified attestation;
 `serializeCapsule`, `capsuleDigest` and `capsuleBytes` remain private-capsule APIs.
 The obsolete `EvidenceCapsulePublication` export has been removed.
 
-Freeze, import and fork writes each require fresh host approval. This package
-performs no writes and grants no authorization. Checkpoint JSON is rejected
+Freeze, import and fork writes each require fresh host approval. The portable contract library and
+read-only entry (`dist/index.readonly.mjs`) perform no writes and grant no authorization; the full
+entry (`dist/extension.mjs`) only writes `evidence-manifest.json` and `evidence-capsule.json`
+inside a trusted workspace `runDir` via `evidence_capture`. Checkpoint JSON is rejected
 recursively when keys contain approval, grant, authoriz, consent or approved
 (case-insensitive), including nested lineage/artifact/provenance metadata.
 The sole exception is host v1 `analysis.review.approved`, which records

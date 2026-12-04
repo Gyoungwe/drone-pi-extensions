@@ -75,6 +75,23 @@ describe("pi-knowledge settings", () => {
 			"pi-knowledge.reviewMode must be one of",
 		);
 	});
+
+	it("keeps explicit settings values ahead of legacy env vars and reads settings once", () => {
+		let calls = 0;
+		const emptyOverride = resolveKnowledgeSettings({
+			settings: () => {
+				calls += 1;
+				return { "pi-knowledge": { reviewMode: "" } };
+			},
+			env: { DRONE_REVIEW_MODE: "strict" },
+		});
+		expect(calls).toBe(1);
+		expect(emptyOverride.reviewMode).toBe("automatic");
+		expect(emptyOverride.legacy).toEqual([]);
+		expect(() =>
+			resolveKnowledgeSettings(source({ reviewMode: 42 }, { DRONE_REVIEW_MODE: "strict" })),
+		).toThrow("pi-knowledge.reviewMode must be one of");
+	});
 });
 
 describe("knowledge binding", () => {

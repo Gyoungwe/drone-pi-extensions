@@ -4,15 +4,18 @@ The workspace Inquiry ledger for Pi: questions, attempts, artifacts, findings, d
 artifact reruns in one SQLite file (sql.js/WASM), with byte-level CAS, readback and an original
 backup.
 
-**1.0.0 is an unpublished major candidate** (latest release 0.1.0). It turns the package into a
-pure Pi extension: no plugin manifest, Desktop runtime, UI or Plugin API dependency. See
-[CHANGELOG](CHANGELOG.md).
+**1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-inquiry-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-inquiry-v1.0.1)) is a pure Pi extension: no plugin manifest, Desktop runtime, UI or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
 
 ## Install and configure in plain Pi
 
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+
 ```sh
-pi install npm:@gyoungwe/pi-inquiry
+gh release download pi-inquiry-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-inquiry-1.0.1.tgz'
+pi install ./gyoungwe-pi-inquiry-1.0.1.tgz
 ```
+
+Or download `gyoungwe-pi-inquiry-1.0.1.tgz` from the [GitHub Release](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-inquiry-v1.0.1) and run `pi install /path/to/gyoungwe-pi-inquiry-1.0.1.tgz`. Drone `v0.35.0` bundles this release automatically.
 
 | Setting (`pi-inquiry.*`) | Environment | Default |
 |---|---|---|

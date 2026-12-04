@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import type { ExecutionRoute, ResourceRequest } from "../contracts.js";
 import {
 	type ComputeTaskBinding,
@@ -263,7 +264,7 @@ export function preflightRnaseqExecution(input: string | RnaseqIntentInput): Rna
 	} catch (error) {
 		return {
 			ok: false,
-			errors: [error instanceof Error ? error.message : String(error)],
+			errors: [errorMessage(error)],
 			warnings: [],
 		};
 	}

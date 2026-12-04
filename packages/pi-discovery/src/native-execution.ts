@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -14,6 +13,7 @@ import {
 	prepareSandboxRunDirectory,
 	type SandboxRunResult,
 } from "@gyoungwe/node-runtime/execution";
+import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import type { NativeCaller } from "./native-host.js";
 import { hash } from "./native-state.js";
 import type { ExecutionDescription, ExecutionInput } from "./runtime-ports.js";
@@ -22,7 +22,7 @@ import type { ExecutionDescription, ExecutionInput } from "./runtime-ports.js";
 export const SANDBOX_TOOL = "compute_sandbox_run";
 type Container = Pick<ContainerSandboxOptions, "runtime" | "pythonImage" | "rImage">;
 
-const agentDirectory = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+const agentDirectory = () => resolvePiAgentDir();
 const hasTool = (context: ExtensionToolContext) => context.tools.some((tool) => tool.name === SANDBOX_TOOL);
 
 /** Runs through `ctx.executeTool()`, so Pi's permission checks and hooks apply as to a model call. */

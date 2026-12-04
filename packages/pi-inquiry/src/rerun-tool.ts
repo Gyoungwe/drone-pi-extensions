@@ -1,4 +1,5 @@
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
 import type { ArtifactRecord } from "./models.js";
 import { RERUN_TOOL, type RerunExecutorPort } from "./runtime-rerun.js";
 
@@ -6,10 +7,6 @@ import { RERUN_TOOL, type RerunExecutorPort } from "./runtime-rerun.js";
  * Rerun executor over the harness compute tool (README "Rerun"). The call goes through
  * `ctx.executeTool()`, so Pi's validation, hooks and permission checks apply to it as to a model call.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 async function call(context: ExtensionToolContext, args: Record<string, unknown>, signal: AbortSignal) {
 	const outcome = await context.executeTool(RERUN_TOOL, { v: 1, ...args }, { signal });
 	const text = outcome.result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");

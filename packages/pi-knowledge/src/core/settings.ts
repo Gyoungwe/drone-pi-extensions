@@ -1,5 +1,6 @@
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
+import { isRecord } from "@gyoungwe/node-runtime/json-guard";
+import { expandHomePath, pickSettingWithLegacy, resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import type { KnowledgeDepositMode, KnowledgeProfile, KnowledgeSubagentPolicy } from "./config.js";
 
 /** Top-level Pi settings key owned by this package (convention §1). */
@@ -51,21 +52,11 @@ const REVIEW_MODES: readonly KnowledgeReviewMode[] = ["automatic", "strict"];
 
 /** `~` expansion and absolute resolution; relative settings are relative to the home directory. */
 export function expandPath(value: string): string {
-	const trimmed = value.trim();
-	if (trimmed === "~") return homedir();
-	if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2));
-	return isAbsolute(trimmed) ? resolve(trimmed) : resolve(homedir(), trimmed);
+	return expandHomePath(value);
 }
 
-function record(value: unknown): Record<string, unknown> {
-	return value && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {};
-}
-
-function text(value: unknown): string | null {
-	return typeof value === "string" && value.trim() ? value.trim() : null;
-}
+const text = (value: unknown): string | null =>
+	typeof value === "string" && value.trim() ? value.trim() : null;
 
 function choice<T extends string>(name: string, value: unknown, allowed: readonly T[], fallback: T): T {
 	if (value === undefined || value === null || value === "") return fallback;
@@ -76,16 +67,15 @@ function choice<T extends string>(name: string, value: unknown, allowed: readonl
 /** Resolve settings with precedence environment > project settings > global settings > default. */
 export function resolveKnowledgeSettings(source: KnowledgeSettingsSource): KnowledgeSettings {
 	const env = source.env ?? process.env;
-	const own = record(record(source.settings())[SETTINGS_KEY]);
+	const raw = source.settings();
+	const root = isRecord(raw) ? raw : {};
+	const own = isRecord(root[SETTINGS_KEY]) ? root[SETTINGS_KEY] : {};
 	const legacy: string[] = [];
 	const pick = (key: string, envName: string, legacyName?: string): unknown => {
-		if (text(env[envName])) return text(env[envName]);
+		const fromEnv = text(env[envName]);
+		if (fromEnv) return fromEnv;
 		if (own[key] !== undefined) return own[key];
-		if (legacyName && text(env[legacyName])) {
-			legacy.push(legacyName);
-			return text(env[legacyName]);
-		}
-		return undefined;
+		return pickSettingWithLegacy({ env, settings: {}, key, envName, legacyName, legacy });
 	};
 	const dir = text(pick("dir", "PI_KNOWLEDGE_DIR"));
 	const researchRoot = text(pick("researchRoot", "PI_KNOWLEDGE_RESEARCH_ROOT", LEGACY.researchRoot));
@@ -133,6 +123,5 @@ export function knowledgeDataDirectory(agentDir: string): string {
  * The bundles never import the Pi runtime, so they work when a host imports them directly.
  */
 export function defaultAgentDirectory(env: NodeJS.ProcessEnv = process.env): string {
-	const configured = text(env.PI_CODING_AGENT_DIR);
-	return configured ? expandPath(configured) : join(homedir(), ".pi", "agent");
+	return resolvePiAgentDir(env);
 }
