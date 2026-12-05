@@ -97,7 +97,7 @@ try {
 	assert.equal(loaded.extensions.length, installed.pi.extensions.length);
 	const names = loaded.extensions.flatMap((extension) => [...extension.tools.keys()]);
 	for (const name of [
-		"task_plan",
+		"ask_user",
 		"todo",
 		"workbench_status",
 		"knowledge_status",

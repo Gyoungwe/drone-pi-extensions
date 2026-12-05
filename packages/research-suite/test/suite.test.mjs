@@ -68,7 +68,10 @@ test("every bundled entry registers its tools once, with pi-research's full and 
 		}
 		const research = [...owners].filter(([, entry]) => entry.includes("/pi-research/")).map(([name]) => name);
 		assert.deepEqual(research.sort(), RESEARCH_TOOLS);
-		assert(owners.has("task_plan") && owners.has("knowledge_status"), "core and knowledge tools are missing");
+		assert(
+			owners.has("todo") && owners.has("ask_user") && owners.has("knowledge_status"),
+			"core and knowledge tools are missing",
+		);
 	} finally {
 		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previous;
