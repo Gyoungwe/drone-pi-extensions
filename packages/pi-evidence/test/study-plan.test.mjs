@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const library = await import(pathToFileURL(join(root, "dist/index.mjs")).href);
+const readonlyExt = await import(pathToFileURL(join(root, "dist/index.readonly.mjs")).href);
+const fullExt = await import(pathToFileURL(join(root, "dist/extension.mjs")).href);
+
+function collectTools(register) {
+	const tools = new Map();
+	register({
+		registerTool(tool) {
+			tools.set(tool.name, tool);
+		},
+		events: { on: () => () => undefined },
+	});
+	return tools;
+}
+
+const samplePlan = {
+	studyId: "study-rnaseq-2026",
+	hypothesisId: "hyp-tp53-activation",
+	groups: ["control", "treated"],
+	sampleSizePerGroup: { control: 6, treated: 6 },
+	powerEstimate: 0.85,
+	batchCovariates: ["sequencing_lane", "donor_sex"],
+	controls: ["vehicle_dmso", "spike_in_ercc"],
+	statisticalTests: ["DESeq2 Wald test", "Wilcoxon sensitivity check"],
+	multipleTestingCorrection: "Benjamini-Hochberg",
+	acceptanceCriteria: ["padj < 0.05", "abs(log2FoldChange) >= 1.0"],
+};
+
+test("freezeBioStudyPlan produces deterministic SHA-256 and detects tampering", () => {
+	const fixedNow = "2026-12-06T00:00:00.000Z";
+	const frozenA = library.freezeBioStudyPlan(samplePlan, fixedNow);
+	const frozenB = library.freezeBioStudyPlan(
+		{ ...samplePlan, sampleSizePerGroup: { treated: 6, control: 6 } },
+		fixedNow,
+	);
+	assert.equal(frozenA.planSha256, frozenB.planSha256);
+	assert.match(frozenA.planSha256, /^[a-f0-9]{64}$/);
+	const validated = library.validateFrozenAnalysisPlan(frozenA, frozenA.planSha256);
+	assert.equal(validated.planSha256, frozenA.planSha256);
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan({ ...frozenA, multipleTestingCorrection: "none" }),
+		/SHA-256 mismatch/,
+	);
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan(frozenA, "b".repeat(64)),
+		/does not match expectedPlanSha256/,
+	);
+});
+
+test("evidence_freeze_plan writes analysis-plan.json and readonly validate catches tampering", async () => {
+	const workdir = await mkdtemp(join(tmpdir(), "pi-evidence-freeze-plan-"));
+	try {
+		const freezeTool = collectTools(fullExt.default).get("evidence_freeze_plan");
+		const validateTool = collectTools(readonlyExt.default).get("evidence_validate_analysis_plan");
+		assert.equal(freezeTool.exposure, "deferred");
+		assert.equal(freezeTool.namespace.name, "domain.writing-review");
+
+		const frozenRes = await freezeTool.execute(
+			"freeze-1",
+			{ runDir: "runs/exp-1", plan: samplePlan },
+			new AbortController().signal,
+			() => undefined,
+			{ cwd: workdir },
+		);
+		const { planPath, planSha256 } = frozenRes.details;
+		assert.equal(planPath.endsWith("runs/exp-1/analysis-plan.json"), true);
+		const onDisk = JSON.parse(await readFile(planPath, "utf8"));
+		assert.equal(onDisk.planSha256, planSha256);
+
+		const checkRes = await validateTool.execute("validate-frozen", {
+			plan: onDisk,
+			expectedPlanSha256: planSha256,
+		});
+		assert.equal(checkRes.details.valid, true);
+		assert.equal(checkRes.details.kind, "frozen-study-plan");
+		await assert.rejects(
+			() =>
+				validateTool.execute("tampered", { plan: { ...onDisk, groups: ["control", "treated", "extra"] } }),
+			/SHA-256 mismatch/,
+		);
+	} finally {
+		await rm(workdir, { recursive: true, force: true });
+	}
+});
+
+test("evidence_capture binds planSha256, hypothesisId, and literatureRefs and blocks mismatch", async () => {
+	const workdir = await mkdtemp(join(tmpdir(), "pi-evidence-capture-plan-"));
+	try {
+		const fullTools = collectTools(fullExt.default);
+		const frozenRes = await fullTools
+			.get("evidence_freeze_plan")
+			.execute(
+				"freeze-2",
+				{ runDir: "runs/exp-1", plan: samplePlan },
+				new AbortController().signal,
+				() => undefined,
+				{
+					cwd: workdir,
+				},
+			);
+		const { planSha256, plan } = frozenRes.details;
+		await writeFile(
+			join(workdir, "runs/exp-1/de_results.csv"),
+			"gene,log2FC,padj\nTP53,2.41,1.2e-6\n",
+			"utf8",
+		);
+		const excerptHash = library.sha256Hex("TP53 upregulation drives apoptosis in treated cohort.");
+		const captureRes = await fullTools.get("evidence_capture").execute(
+			"capture-1",
+			{
+				analysisId: "exp-1",
+				runDir: "runs/exp-1",
+				outputs: [{ path: "de_results.csv", role: "output" }],
+				planSha256,
+				hypothesisId: plan.hypothesisId,
+				literatureRefs: [
+					{ doi: "10.1038/s41586-024-00001-x", excerptSha256: excerptHash, section: "Results" },
+				],
+			},
+			new AbortController().signal,
+			() => undefined,
+			{ cwd: workdir },
+		);
+		assert.equal(captureRes.details.capsuleSummary.planSha256, planSha256);
+		assert.equal(captureRes.details.capsuleSummary.hypothesisId, "hyp-tp53-activation");
+		assert.equal(captureRes.details.capsuleSummary.literatureRefCount, 1);
+		const capsule = JSON.parse(await readFile(captureRes.details.capsulePath, "utf8"));
+		assert.equal(capsule.checkpoint.analysis.provenance.planSha256, planSha256);
+		await assert.rejects(
+			() =>
+				fullTools.get("evidence_capture").execute(
+					"capture-mismatch",
+					{
+						analysisId: "exp-1-bad",
+						runDir: "runs/exp-1",
+						outputs: [{ path: "de_results.csv", role: "output" }],
+						planSha256: "f".repeat(64),
+					},
+					new AbortController().signal,
+					() => undefined,
+					{ cwd: workdir },
+				),
+			/does not match expectedPlanSha256/,
+		);
+	} finally {
+		await rm(workdir, { recursive: true, force: true });
+	}
+});

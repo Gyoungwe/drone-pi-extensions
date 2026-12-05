@@ -8,3 +8,4 @@ export * from "./digest.js";
 export * from "./failure-diagnostic.js";
 export * from "./provenance.js";
 export * from "./replay.js";
+export * from "./study-plan.js";

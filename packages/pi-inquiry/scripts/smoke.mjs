@@ -14,6 +14,8 @@ await withPackedInstall(
 		assert((await stat(join(packageDir, "dist/sql-wasm.wasm"))).isFile());
 		assert.deepEqual(Object.keys(packageJson.dependencies).sort(), ["sql.js", "typebox"]);
 		assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
+			"experiment_ledger_read",
+			"experiment_ledger_record",
 			"inquiry_bind",
 			"inquiry_decision",
 			"inquiry_promote_run",
@@ -21,6 +23,8 @@ await withPackedInstall(
 			"inquiry_record",
 			"inquiry_recover",
 			"inquiry_rerun",
+			"provenance_graph_query",
+			"provenance_graph_record",
 		]);
 		await checkTypeScriptConsumer({
 			installRoot,

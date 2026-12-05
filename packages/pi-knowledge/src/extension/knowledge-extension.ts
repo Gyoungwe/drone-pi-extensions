@@ -6,6 +6,10 @@ import { createKnowledgePublication } from "../core/publication.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
 import { UNCONFIGURED_HINT } from "../core/settings.js";
 import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
+import {
+	getWorkspaceFallbackStatus,
+	searchWorkspaceFallbackKnowledge,
+} from "../core/workspace-fallback-vault.js";
 import { healthRequest, registerHealthTool } from "./health-tool.js";
 import { createKnowledgeInterface } from "./internal-knowledge-extension.js";
 import { tidyPlanTool } from "./tidy-tool.js";
@@ -35,11 +39,19 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 		description: "Report whether the application knowledge Vault is configured.",
 		parameters: { type: "object", properties: {} },
 		async execute(_id: string, _params: unknown, _signal: AbortSignal, _update: unknown, ctx: any) {
+			const cwd = String(ctx?.cwd || process.cwd());
 			const binding = await readKnowledgeBinding();
-			if (!binding) return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: 0 });
+			if (!binding) {
+				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
+				if (fallback) return result(fallback);
+				return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: 0 });
+			}
 			const local = await localService(owner, ctx, "", projectFor);
-			if (!local)
+			if (!local) {
+				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
+				if (fallback) return result(fallback);
 				return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: binding.revision });
+			}
 			const index = await local.service.request("status");
 			return result({
 				status: "configured",
@@ -68,15 +80,19 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 				.trim()
 				.slice(0, 2_000);
 			if (!query) throw new Error("query is required");
+			const limit = Math.max(1, Math.min(12, Number(params?.limit) || 6));
 			const local = await localService(owner, ctx, query, projectFor);
-			if (!local)
+			if (!local) {
+				const cwd = String(ctx?.cwd || process.cwd());
+				const fallback = await searchWorkspaceFallbackKnowledge(cwd, ctx, query, limit);
+				if (fallback) return result(fallback);
 				return result({
 					query,
 					hits: [],
 					local: { status: "unconfigured", hitCount: 0 },
 					remoteFallback: { status: "blocked" },
 				});
-			const limit = Math.max(1, Math.min(12, Number(params?.limit) || 6));
+			}
 			const found = await local.service.request("search", { query, project: local.project, limit });
 			return result({
 				query,

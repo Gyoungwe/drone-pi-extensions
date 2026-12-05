@@ -4,6 +4,7 @@ import {
 	type EvidenceArtifactManifest,
 } from "./artifacts.js";
 import { digestJson, isSha256 } from "./digest.js";
+import { type LiteratureEvidenceRef, validateLiteratureRefs } from "./study-plan.js";
 
 export interface AnalysisIdentity {
 	readonly id: string;
@@ -35,6 +36,9 @@ export interface EvidenceProvenance {
 	readonly containerDigest?: string;
 	readonly environmentFingerprint?: string;
 	readonly specSha256?: string;
+	readonly planSha256?: string;
+	readonly hypothesisId?: string;
+	readonly literatureRefs?: readonly LiteratureEvidenceRef[];
 	readonly artifacts: readonly EvidenceArtifact[];
 	readonly sourceRefs?: readonly string[];
 	readonly observedAt?: string;
@@ -51,11 +55,18 @@ export function validateProvenance(value: EvidenceProvenance): void {
 		["toolContractDigest", value.toolContractDigest],
 		["containerDigest", value.containerDigest],
 		["specSha256", value.specSha256],
+		["planSha256", value.planSha256],
 		["adapterSnapshotSha256", value.adapterSnapshotSha256],
 		["toolContractSha256", value.toolContractSha256],
 	] as const) {
 		if (digest !== undefined && !isSha256(digest)) throw new Error(`Invalid ${label}`);
 	}
+	if (
+		value.hypothesisId !== undefined &&
+		(typeof value.hypothesisId !== "string" || !value.hypothesisId.trim())
+	)
+		throw new Error("Invalid hypothesisId");
+	if (value.literatureRefs !== undefined) validateLiteratureRefs(value.literatureRefs);
 	if (
 		value.sourceRefs?.some(
 			(ref) =>

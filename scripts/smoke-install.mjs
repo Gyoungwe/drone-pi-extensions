@@ -153,6 +153,7 @@ try {
 	]);
 	const piEvidence = await discoverInstalled("pi-evidence", [
 		"evidence_capture",
+		"evidence_freeze_plan",
 		"evidence_validate_analysis_plan",
 		"evidence_validate_manifest",
 		"evidence_validate_capsule",

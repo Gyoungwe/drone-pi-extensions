@@ -1,9 +1,10 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { captureEvidence, type EvidenceCaptureResult } from "./capture.js";
+import { type FreezeAnalysisPlanResult, freezeAnalysisPlanToWorkspace } from "./freeze-plan.js";
 import { EVIDENCE_DETAILS_VERSION } from "./index.readonly.js";
 
 /** Tools registered by the full (write-capable) Pi extension entry. */
-export const EVIDENCE_CAPTURE_TOOLS = ["evidence_capture"] as const;
+export const EVIDENCE_CAPTURE_TOOLS = ["evidence_capture", "evidence_freeze_plan"] as const;
 
 /** Versioned `pi.events` topic for cross-extension evidence capture bridging. */
 export const EVIDENCE_CAPTURE_TOPIC = "pi-evidence:capture/v1";
@@ -38,12 +39,62 @@ const captureParameters = {
 		executionReceipt: { type: "object" },
 		environmentFingerprint: { type: "string", minLength: 1, maxLength: 512 },
 		analysisPlan: { type: "object" },
+		planSha256: { type: "string", minLength: 64, maxLength: 64 },
+		frozenPlanPath: { type: "string", minLength: 1, maxLength: 1024 },
+		hypothesisId: { type: "string", minLength: 1, maxLength: 128 },
+		literatureRefs: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					doi: { type: "string" },
+					pmid: { type: "string" },
+					excerptSha256: { type: "string" },
+					passageQuote: { type: "string" },
+					section: { type: "string" },
+				},
+			},
+		},
 		disclosure: { type: "string", enum: ["public", "restricted", "private"] },
 	},
 	required: ["analysisId", "runDir", "outputs"],
 };
 
-function result(details: EvidenceCaptureResult) {
+const freezePlanParameters = {
+	type: "object",
+	properties: {
+		runDir: { type: "string", minLength: 1, maxLength: 1024 },
+		outputPath: { type: "string", minLength: 1, maxLength: 1024 },
+		plan: {
+			type: "object",
+			properties: {
+				studyId: { type: "string", minLength: 1, maxLength: 128 },
+				hypothesisId: { type: "string", minLength: 1, maxLength: 128 },
+				groups: { type: "array", minItems: 1, items: { type: "string" } },
+				sampleSizePerGroup: { oneOf: [{ type: "integer", minimum: 1 }, { type: "object" }] },
+				powerEstimate: { type: "number" },
+				batchCovariates: { type: "array", items: { type: "string" } },
+				controls: { type: "array", items: { type: "string" } },
+				statisticalTests: { type: "array", minItems: 1, items: { type: "string" } },
+				multipleTestingCorrection: { type: "string", minLength: 1, maxLength: 128 },
+				acceptanceCriteria: { type: "array", minItems: 1, items: { type: "string" } },
+				frozenAt: { type: "string" },
+			},
+			required: [
+				"studyId",
+				"hypothesisId",
+				"groups",
+				"sampleSizePerGroup",
+				"statisticalTests",
+				"multipleTestingCorrection",
+				"acceptanceCriteria",
+			],
+		},
+	},
+	required: ["plan"],
+};
+
+function result(details: EvidenceCaptureResult | FreezeAnalysisPlanResult) {
 	const versioned = { v: EVIDENCE_DETAILS_VERSION, ...details };
 	return {
 		content: [{ type: "text" as const, text: JSON.stringify(versioned, null, 2) }],
@@ -70,6 +121,24 @@ const captureTool: ToolDefinition = {
 	},
 };
 
+const freezePlanTool: ToolDefinition = {
+	name: "evidence_freeze_plan",
+	label: "Evidence · freeze analysis plan",
+	description:
+		"Validate a bio study & statistical analysis plan, compute its deterministic SHA-256 freeze digest, and atomically write and verify analysis-plan.json inside the trusted workspace.",
+	annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+	namespace: {
+		name: "domain.writing-review",
+		description: "Writing and review evidence capture: freezes analysis plans before heavy compute runs.",
+	},
+	exposure: "deferred",
+	parameters: freezePlanParameters,
+	async execute(_id, params, _signal, _update, ctx) {
+		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
+		return result(await freezeAnalysisPlanToWorkspace(params, cwd));
+	},
+};
+
 function handleCaptureEvent(raw: unknown): void {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
 	const payload = raw as EvidenceCaptureEventPayload;
@@ -81,6 +150,7 @@ function handleCaptureEvent(raw: unknown): void {
 
 export function registerPiEvidenceCapture(pi: ExtensionAPI): void {
 	pi.registerTool(captureTool);
+	pi.registerTool(freezePlanTool);
 	pi.events?.on?.(EVIDENCE_CAPTURE_TOPIC, handleCaptureEvent);
 }
 

@@ -40,7 +40,11 @@ const ids = (details: Record<string, unknown>) =>
 
 it("splits read and write tools across the two entries with Pi annotations", async ({ dirs }) => {
 	const pi = await loadEntries(dirs.leases);
-	expect(pi.loaded["index.readonly"]).toEqual(["inquiry_read"]);
+	expect(pi.loaded["index.readonly"]).toEqual([
+		"inquiry_read",
+		"experiment_ledger_read",
+		"provenance_graph_query",
+	]);
 	expect(pi.loaded.index).toEqual([
 		"inquiry_bind",
 		"inquiry_record",
@@ -48,11 +52,14 @@ it("splits read and write tools across the two entries with Pi annotations", asy
 		"inquiry_rerun",
 		"inquiry_promote_run",
 		"inquiry_recover",
+		"experiment_ledger_record",
+		"provenance_graph_record",
 	]);
+	const readOnlyNames = new Set(["inquiry_read", "experiment_ledger_read", "provenance_graph_query"]);
 	for (const tool of pi.tools.values()) {
 		expect(tool.exposure).toBe("deferred");
 		expect(tool.namespace?.name).toBe("domain.research-planning");
-		expect(tool.annotations?.readOnlyHint).toBe(tool.name === "inquiry_read");
+		expect(tool.annotations?.readOnlyHint).toBe(readOnlyNames.has(tool.name));
 		expect("drone" in tool).toBe(false);
 	}
 	expect(pi.tools.get("inquiry_recover")?.annotations?.destructiveHint).toBe(true);

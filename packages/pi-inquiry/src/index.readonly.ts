@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { configuredDirectory, createNativeHost, type NativeInquiryOptions } from "./native-root.js";
+import { phase4ReadTools } from "./phase4-tools.js";
 import { computeRerunExecutor } from "./rerun-tool.js";
 import { createInquiryRuntime } from "./runtime.js";
 import { readTool } from "./tools.js";
@@ -20,6 +21,7 @@ export default async function inquiryReadOnlyExtension(
 		},
 	});
 	pi.registerTool(readTool(runtime, host.run));
+	for (const tool of phase4ReadTools()) pi.registerTool(tool);
 	pi.on("session_shutdown", async () => {
 		await host.close("Inquiry read-only session closed");
 		await runtime.dispose();
