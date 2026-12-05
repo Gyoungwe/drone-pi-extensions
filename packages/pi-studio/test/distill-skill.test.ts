@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -171,4 +171,75 @@ it("keeps studio_distill_skill out of the read-only entry", () => {
 	} as never);
 	expect(names).not.toContain("studio_distill_skill");
 	expect(names.sort()).toEqual(["studio_check", "studio_verify"]);
+});
+
+it("T814c security: blocks symlinks, rolls back failed static verification with zero residue, and enforces trust", async () => {
+	const cwd = await makeTempDir("sec-cwd-");
+	const outside = await makeTempDir("sec-out-");
+	const exists = (p: string) =>
+		lstat(p).then(
+			() => true,
+			() => false,
+		);
+
+	// Symlink escape under .agents/skills
+	await mkdir(join(cwd, ".agents"), { recursive: true });
+	await symlink(outside, join(cwd, ".agents", "skills"));
+	await expect(
+		runStudioDistillSkill(
+			{
+				slug: "escaped-sop",
+				description: "Clean description",
+				capsuleSha256: VALID_SHA,
+				replayVerified: true,
+				reviewVerdict: "pass",
+				steps: ["Step 1"],
+				cwd,
+			},
+			{ hasUI: true, confirm: async () => true },
+		),
+	).rejects.toThrow(/symlink/iu);
+	expect(await exists(join(outside, "escaped-sop"))).toBe(false);
+
+	// Static verification failure must leave zero files behind
+	const cleanCwd = await makeTempDir("sec-clean-");
+	await expect(
+		runStudioDistillSkill(
+			{
+				slug: "broken-ref-sop",
+				description: "Line1\nname: injected",
+				capsuleSha256: VALID_SHA,
+				replayVerified: true,
+				reviewVerdict: "pass",
+				steps: ["Run `scripts/does-not-exist.py` on counts."],
+				cwd: cleanCwd,
+			},
+			{ hasUI: true, confirm: async () => true },
+		),
+	).rejects.toThrow(/failed static verification/iu);
+	expect(await exists(join(cleanCwd, ".agents", "skills", "broken-ref-sop"))).toBe(false);
+
+	// Untrusted workspace blocked by tool
+	const tool = makeStudioDistillSkillTool({ confirm: async () => true });
+	await expect(
+		tool.execute(
+			"untrusted-distill",
+			{
+				slug: "untrusted-sop",
+				description: "Valid description",
+				capsuleSha256: VALID_SHA,
+				replayVerified: true,
+				reviewVerdict: "pass",
+				steps: ["Step 1"],
+			},
+			undefined,
+			undefined,
+			{
+				cwd: cleanCwd,
+				hasUI: false,
+				ui: { confirm: async () => true },
+				isProjectTrusted: () => false,
+			} as never,
+		),
+	).rejects.toThrow(/trust this project/iu);
 });

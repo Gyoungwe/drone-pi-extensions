@@ -49,7 +49,12 @@ async function resolvePlanTargetPath(
 				);
 	await mkdir(runDir, { recursive: true });
 	const trustedRunDir = await resolveTrustedDir(trustedCwd, runDir, "runDir", "trusted working directory");
-	return join(trustedRunDir, DEFAULT_ANALYSIS_PLAN_FILENAME);
+	return resolveTrustedPath(
+		trustedRunDir,
+		DEFAULT_ANALYSIS_PLAN_FILENAME,
+		DEFAULT_ANALYSIS_PLAN_FILENAME,
+		"trusted working directory",
+	);
 }
 
 /** Freeze a bio study plan, atomically write analysis-plan.json, and read back to verify integrity. */

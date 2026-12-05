@@ -1,11 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import type { KernelExecution, KernelLanguage } from "./domain/kernel-types.js";
-import { resolveLockedRunDirectory } from "./stateful-repl-runner.js";
+import { assertLockedRunDirectorySafe } from "./stateful-repl-runner.js";
+
+async function assertNotSymlinkFile(filePath: string): Promise<void> {
+	try {
+		if ((await lstat(filePath)).isSymbolicLink()) {
+			throw new Error(`Refusing to overwrite symlink target: ${filePath}`);
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+}
 
 async function atomicWriteText(filePath: string, content: string): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
+	await assertNotSymlinkFile(filePath);
 	const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 	try {
 		await writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
@@ -115,8 +126,9 @@ export function renderDeterministicScript(input: {
  * with SHA-256 digests so downstream `analysis_run` and `evidence_capture` can replay deterministically.
  */
 export async function exportDeterministicScript(input: ScriptExportInput): Promise<ScriptExportResult> {
-	const lockedDir = resolveLockedRunDirectory(input.projectRoot, input.runDirectory);
+	const lockedDir = await assertLockedRunDirectorySafe(input.projectRoot, input.runDirectory);
 	await mkdir(lockedDir, { recursive: true });
+	await assertLockedRunDirectorySafe(input.projectRoot, input.runDirectory);
 	const exportedAt = input.exportedAt ?? new Date().toISOString();
 	const scriptFilename = input.language === "python" ? "pipeline.py" : "pipeline.R";
 	const scriptPath = join(lockedDir, scriptFilename);

@@ -1,14 +1,18 @@
-import { mkdir, realpath } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import {
 	EXPERIMENT_LEDGER_REL_PATH,
 	type ExperimentLedgerEntry,
+	MAX_LEDGER_BYTES,
+	MAX_LEDGER_ENTRIES,
 	normalizeExperimentLedgerEntry,
 	readExperimentLedger,
 } from "./experiment-ledger.js";
 import {
+	MAX_PROVENANCE_GRAPH_BYTES,
+	MAX_PROVENANCE_GRAPH_RECORDS,
 	normalizeProvenanceEdge,
 	normalizeProvenanceNode,
 	PROVENANCE_GRAPH_REL_PATH,
@@ -20,6 +24,18 @@ import {
 
 async function resolveTrustedTarget(cwd: string, relPath: string): Promise<string> {
 	const trustedCwd = await realpath(cwd);
+	let cursor = trustedCwd;
+	for (const seg of relPath.split("/").filter(Boolean)) {
+		cursor = join(cursor, seg);
+		try {
+			if ((await lstat(cursor)).isSymbolicLink()) {
+				throw new Error(`Refusing to write through symlink in inquiry storage path: ${cursor}`);
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			break;
+		}
+	}
 	const target = await resolveTrustedPath(trustedCwd, relPath, "storagePath", "trusted workspace");
 	await mkdir(dirname(target), { recursive: true });
 	await resolveTrustedDir(trustedCwd, dirname(target), "storagePath", "trusted workspace");
@@ -35,7 +51,13 @@ export async function recordExperimentAttempt(
 	const target = await resolveTrustedTarget(cwd, EXPERIMENT_LEDGER_REL_PATH);
 	const existing = await readExperimentLedger(cwd);
 	const next = [...existing, entry];
+	if (next.length > MAX_LEDGER_ENTRIES) {
+		throw new Error(`Experiment ledger exceeds maximum record limit (${MAX_LEDGER_ENTRIES})`);
+	}
 	const serialized = `${next.map((item) => JSON.stringify(item)).join("\n")}\n`;
+	if (Buffer.byteLength(serialized, "utf8") > MAX_LEDGER_BYTES) {
+		throw new Error(`Experiment ledger exceeds maximum size (${MAX_LEDGER_BYTES} bytes)`);
+	}
 	await writeFileAtomic(target, serialized);
 	const verified = await readExperimentLedger(cwd);
 	const matched = verified.find((item) => item.attemptId === entry.attemptId);
@@ -67,7 +89,14 @@ export async function recordProvenanceGraphItems(
 		...[...nodeMap.values()].map((value) => JSON.stringify({ recordType: "node", value })),
 		...[...edgeMap.values()].map((value) => JSON.stringify({ recordType: "edge", value })),
 	];
-	await writeFileAtomic(target, `${lines.join("\n")}\n`);
+	if (lines.length > MAX_PROVENANCE_GRAPH_RECORDS) {
+		throw new Error(`Provenance graph exceeds maximum record limit (${MAX_PROVENANCE_GRAPH_RECORDS})`);
+	}
+	const serialized = `${lines.join("\n")}\n`;
+	if (Buffer.byteLength(serialized, "utf8") > MAX_PROVENANCE_GRAPH_BYTES) {
+		throw new Error(`Provenance graph exceeds maximum size (${MAX_PROVENANCE_GRAPH_BYTES} bytes)`);
+	}
+	await writeFileAtomic(target, serialized);
 	const verified = await readProvenanceGraph(cwd);
 	if (verified.nodes.length !== nodeMap.size || verified.edges.length !== edgeMap.size)
 		throw new Error("Provenance graph read-back verification count mismatch");

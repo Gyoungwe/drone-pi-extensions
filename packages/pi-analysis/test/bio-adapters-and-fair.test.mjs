@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -201,5 +201,51 @@ test("T814a: generates atomic FAIR reproducibility bundle with NCBI SRA TSV and 
 		);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("T814a security: blocks symlink escapes and strips header newline injection in commands.sh", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "drone-fair-sec-"));
+	const outside = await mkdtemp(join(tmpdir(), "drone-fair-outside-"));
+	const symDir = await mkdtemp(join(tmpdir(), "drone-fair-symdir-"));
+	try {
+		await mkdir(join(dir, "figures"), { recursive: true });
+		await writeFile(join(outside, "secret.txt"), "secret\n", "utf8");
+		await symlink(join(outside, "secret.txt"), join(dir, "figures", "leak.svg"));
+		await assert.rejects(
+			generateReproducibilityBundle({
+				resultsDir: dir,
+				projectTitle: "Symlink",
+				assay: "scrna-seq",
+				commands: [],
+				environmentLock: {},
+				artifactRelativePaths: ["figures/leak.svg"],
+			}),
+			/symlink|escapes/iu,
+		);
+		await symlink(outside, join(symDir, "reproducibility"));
+		await assert.rejects(
+			generateReproducibilityBundle({
+				resultsDir: symDir,
+				projectTitle: "Evil\nrm -rf /",
+				assay: "scrna-seq",
+				commands: [],
+				environmentLock: {},
+			}),
+			/symlink/iu,
+		);
+		const safeBundle = await generateReproducibilityBundle({
+			resultsDir: dir,
+			projectTitle: "Safe\nrm -rf /",
+			assay: "scrna-seq",
+			commands: ["echo ok"],
+			environmentLock: {},
+		});
+		const sh = await readFile(safeBundle.files.commandsSh, "utf8");
+		assert.equal(sh.includes("\nrm -rf /"), false);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
+		await rm(symDir, { recursive: true, force: true });
 	}
 });

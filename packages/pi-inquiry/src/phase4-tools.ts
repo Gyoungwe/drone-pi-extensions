@@ -8,7 +8,11 @@ const result = (value: unknown) => {
 	return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
 };
 
-function resolveCwd(context: ExtensionToolContext | undefined): string {
+function resolveTrustedReadCwd(context: ExtensionToolContext | undefined): string {
+	const trustChecker = (context as { isProjectTrusted?: () => boolean } | undefined)?.isProjectTrusted;
+	if (typeof trustChecker === "function" && !trustChecker()) {
+		throw new Error("Please trust this project before reading workspace inquiry records");
+	}
 	return typeof context?.cwd === "string" && context.cwd.trim() ? context.cwd : process.cwd();
 }
 
@@ -30,7 +34,7 @@ function createExperimentLedgerReadTool(): ToolDefinition {
 		namespace,
 		exposure: "deferred",
 		async execute(_id, params: { action: string; hypothesisId?: string }, _signal, _update, context) {
-			const entries = await readExperimentLedger(resolveCwd(context));
+			const entries = await readExperimentLedger(resolveTrustedReadCwd(context));
 			const summary = summarizeExperimentLedger(
 				entries,
 				params.hypothesisId ? { hypothesisId: params.hypothesisId } : {},
@@ -88,7 +92,7 @@ function createProvenanceGraphQueryTool(): ToolDefinition {
 		namespace,
 		exposure: "deferred",
 		async execute(_id, params: ProvenanceQueryParams, _signal, _update, context) {
-			const graph = await readProvenanceGraph(resolveCwd(context));
+			const graph = await readProvenanceGraph(resolveTrustedReadCwd(context));
 			if (params.direction === "snapshot") return result({ direction: "snapshot", ...graph });
 			if (params.direction === "backward") {
 				return result(

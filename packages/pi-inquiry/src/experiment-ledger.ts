@@ -1,7 +1,9 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 
 export const EXPERIMENT_LEDGER_REL_PATH = ".pi/drone/inquiry/experiment-ledger.jsonl";
+export const MAX_LEDGER_BYTES = 8 * 1024 * 1024;
+export const MAX_LEDGER_ENTRIES = 10_000;
 export const EXPERIMENT_OUTCOMES = ["positive", "negative", "inconclusive", "failed"] as const;
 export type ExperimentOutcome = (typeof EXPERIMENT_OUTCOMES)[number];
 
@@ -105,19 +107,52 @@ export function resolveExperimentLedgerPath(cwd: string): string {
 	return join(cwd, EXPERIMENT_LEDGER_REL_PATH);
 }
 
+async function resolveSafeReadPath(cwd: string, relPath: string): Promise<string | null> {
+	const trustedCwd = await realpath(cwd);
+	const segments = relPath.split("/").filter(Boolean);
+	let cursor = trustedCwd;
+	for (let i = 0; i < segments.length; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		let info: Awaited<ReturnType<typeof lstat>>;
+		try {
+			info = await lstat(cursor);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw error;
+		}
+		if (info.isSymbolicLink()) throw new Error(`Refusing to read symlink in inquiry ledger path: ${cursor}`);
+		const isLeaf = i === segments.length - 1;
+		if (isLeaf) {
+			if (!info.isFile()) throw new Error(`Experiment ledger path must be a regular file: ${cursor}`);
+			if (info.size > MAX_LEDGER_BYTES)
+				throw new Error(`Experiment ledger exceeds maximum size (${MAX_LEDGER_BYTES} bytes)`);
+		} else if (!info.isDirectory()) {
+			throw new Error(`Experiment ledger parent must be a directory: ${cursor}`);
+		}
+	}
+	const realTarget = await realpath(cursor);
+	const rel = relative(trustedCwd, realTarget);
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+		throw new Error("Experiment ledger path escapes trusted workspace");
+	}
+	return realTarget;
+}
+
 /** Read-only loader for the workspace experiment ledger JSONL. Never creates directories or files. */
 export async function readExperimentLedger(cwd: string): Promise<readonly ExperimentLedgerEntry[]> {
-	let raw: string;
-	try {
-		raw = await readFile(resolveExperimentLedgerPath(cwd), "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-		throw error;
+	const safePath = await resolveSafeReadPath(cwd, EXPERIMENT_LEDGER_REL_PATH);
+	if (!safePath) return [];
+	const raw = await readFile(safePath, "utf8");
+	if (Buffer.byteLength(raw, "utf8") > MAX_LEDGER_BYTES) {
+		throw new Error(`Experiment ledger exceeds maximum size (${MAX_LEDGER_BYTES} bytes)`);
 	}
 	const entries: ExperimentLedgerEntry[] = [];
 	for (const line of raw.split(/\r?\n/u)) {
 		const trimmed = line.trim();
 		if (!trimmed) continue;
+		if (entries.length >= MAX_LEDGER_ENTRIES) {
+			throw new Error(`Experiment ledger exceeds maximum record limit (${MAX_LEDGER_ENTRIES})`);
+		}
 		entries.push(normalizeExperimentLedgerEntry(JSON.parse(trimmed)));
 	}
 	return entries;

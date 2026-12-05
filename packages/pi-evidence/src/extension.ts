@@ -102,6 +102,14 @@ function result(details: EvidenceCaptureResult | FreezeAnalysisPlanResult) {
 	};
 }
 
+function assertTrustedWorkspace(ctx: unknown): string {
+	const record = ctx as { cwd?: unknown; isProjectTrusted?: unknown } | undefined;
+	if (typeof record?.isProjectTrusted === "function" && !record.isProjectTrusted()) {
+		throw new Error("Please trust this project before writing evidence artifacts to the workspace");
+	}
+	return typeof record?.cwd === "string" && record.cwd.trim() ? record.cwd : process.cwd();
+}
+
 const captureTool: ToolDefinition = {
 	name: "evidence_capture",
 	label: "Evidence · capture",
@@ -116,8 +124,7 @@ const captureTool: ToolDefinition = {
 	exposure: "deferred",
 	parameters: captureParameters,
 	async execute(_id, params, _signal, _update, ctx) {
-		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
-		return result(await captureEvidence(params, cwd));
+		return result(await captureEvidence(params, assertTrustedWorkspace(ctx)));
 	},
 };
 
@@ -134,8 +141,7 @@ const freezePlanTool: ToolDefinition = {
 	exposure: "deferred",
 	parameters: freezePlanParameters,
 	async execute(_id, params, _signal, _update, ctx) {
-		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
-		return result(await freezeAnalysisPlanToWorkspace(params, cwd));
+		return result(await freezeAnalysisPlanToWorkspace(params, assertTrustedWorkspace(ctx)));
 	},
 };
 

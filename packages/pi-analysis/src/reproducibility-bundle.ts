@@ -188,6 +188,15 @@ function renderAvailabilityStatement(input: ReproducibilityBundleInput): string 
 	].join("\n");
 }
 
+function sanitizeCommentLine(value: string): string {
+	let out = "";
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		out += code <= 0x1f || code === 0x7f ? " " : value[i];
+	}
+	return out.replaceAll(/\s+/gu, " ").trim();
+}
+
 function sha256Text(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -199,11 +208,11 @@ function sha256Text(text: string): string {
 export function buildReproducibilityBundleFiles(
 	input: ReproducibilityBundleInput,
 ): ReproducibilityBundleFiles {
-	const generatedAt = input.generatedAt ?? new Date().toISOString();
+	const generatedAt = sanitizeCommentLine(input.generatedAt ?? new Date().toISOString());
 	const commandsText = [
 		"#!/usr/bin/env bash",
 		"set -euo pipefail",
-		`# Reproducible command log for ${input.projectTitle} (${input.assay})`,
+		`# Reproducible command log for ${sanitizeCommentLine(input.projectTitle)} (${sanitizeCommentLine(input.assay)})`,
 		`# Generated: ${generatedAt}`,
 		"",
 		...input.commands.map((cmd) => cmd.trim()).filter(Boolean),

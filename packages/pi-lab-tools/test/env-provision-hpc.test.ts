@@ -1,7 +1,12 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { buildProvisionPlan, resolveIsolatedEnvDir, sanitizeEnvName } from "../src/bio/env-provision.js";
+import {
+	buildProvisionPlan,
+	provisionIsolatedEnv,
+	resolveIsolatedEnvDir,
+	sanitizeEnvName,
+} from "../src/bio/env-provision.js";
 import { formatEnvironment, parseRemoteProbe } from "../src/bio/environment.js";
 import { makeEnvRegistryTool } from "../src/bio/registry-tool.js";
 import { buildHpcJobTemplates, detectHpcCapabilities } from "../src/compute/hpc-scheduler.js";
@@ -227,4 +232,61 @@ it("routes phylogenomics, assembly, and compute_route tool with Slurm/Apptainer 
 	});
 	expect(tpl.scriptTemplate).toContain("#SBATCH --job-name=iqtree-run");
 	expect(tpl.dryRunCommand).toContain("apptainer exec");
+});
+
+it("T812a security: blocks CLI flag injection, symlink escapes under ~/.drone/envs, and HPC template injection", async () => {
+	const home = await makeTempDir("sym-home-");
+	const outside = await makeTempDir("sym-out-");
+	const agentDir = await makeTempDir("sym-agent-");
+
+	// Flag & shell metacharacter injection in packages / channels
+	expect(() =>
+		buildProvisionPlan(
+			{ envName: "ok-env", manager: "uv", packages: ["--index-url=https://evil.example"] },
+			join(home, ".drone", "envs", "ok-env"),
+			"linux",
+		),
+	).toThrow(/invalid package specification/iu);
+	expect(() =>
+		buildProvisionPlan(
+			{ envName: "ok-env", manager: "micromamba", packages: ["scanpy;whoami"] },
+			join(home, ".drone", "envs", "ok-env"),
+			"linux",
+		),
+	).toThrow(/invalid package specification/iu);
+	expect(() =>
+		buildProvisionPlan(
+			{ envName: "ok-env", manager: "micromamba", packages: ["scanpy"], channels: ["-c"] },
+			join(home, ".drone", "envs", "ok-env"),
+			"linux",
+		),
+	).toThrow(/invalid conda channel/iu);
+
+	// Symlink at ~/.drone/envs pointing outside home must be rejected before confirm or runner
+	await mkdir(join(home, ".drone"), { recursive: true });
+	await symlink(outside, join(home, ".drone", "envs"));
+	const runProvision = vi.fn(async () => ({ code: 0, output: "ok" }));
+	const confirm = vi.fn(async () => true);
+	await expect(
+		provisionIsolatedEnv(
+			{ envName: "escape-env", manager: "uv", packages: ["scanpy"] },
+			{ agentDir, home, confirm, runProvision },
+		),
+	).rejects.toThrow(/symlink/iu);
+	expect(confirm).not.toHaveBeenCalled();
+	expect(runProvision).not.toHaveBeenCalled();
+
+	// HPC CLI pipeline & leading-dash jobName escaping
+	const caps = detectHpcCapabilities({ tools: { sbatch: "23.11" }, containers: ["apptainer"] });
+	const tpl = buildHpcJobTemplates({
+		jobName: "--export=ALL;rm",
+		engine: "cli",
+		pipeline: "iqtree2; rm -rf /",
+		samplesheet: "/data/my sheet.fa",
+		capabilities: caps,
+	});
+	expect(tpl.dryRunCommand).toContain("'iqtree2; rm -rf /'");
+	expect(tpl.dryRunCommand).toContain("'/data/my sheet.fa'");
+	expect(tpl.submitCommand).toBe("sbatch --parsable export-ALL-rm.sbatch.sh");
+	expect(tpl.scriptTemplate).toContain("#SBATCH --job-name=export-ALL-rm");
 });

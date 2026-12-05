@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -138,4 +138,40 @@ describe("B8 workspace-local fallback knowledge vault", () => {
 		);
 		expect(untrustedStatus.status).toBe("unconfigured");
 	});
+});
+
+it("B8 security: skips symlinks and oversized files and never creates directories in untrusted or empty repos", async () => {
+	const agentDir = await makeTempDir("pi-knowledge-b8-agent-");
+	const cwd = await makeTempDir("pi-knowledge-b8-sec-");
+	const outside = await makeTempDir("pi-knowledge-b8-outside-");
+	await writeFile(join(outside, "secret.md"), "# Secret\n\nTOP_SECRET_TOKEN\n", "utf8");
+	await mkdir(join(cwd, "notes"), { recursive: true });
+	await symlink(join(outside, "secret.md"), join(cwd, "notes", "linked.md"));
+	await writeFile(join(cwd, "notes", "huge.md"), `# Huge\n${"x".repeat(300 * 1024)}\n`, "utf8");
+	await writeFile(join(cwd, "notes", "ok.md"), "# Safe Card\n\nValid TP53 marker note.\n", "utf8");
+
+	const tools = registerReadOnly(agentDir);
+	const trustedCtx = { cwd, sessionId: "b8-sec", isProjectTrusted: () => true };
+	const search = await execTool(tools, "knowledge_search", { query: "TOP_SECRET_TOKEN" }, trustedCtx);
+	expect(search.hits).toEqual([]);
+	const status = await execTool(tools, "knowledge_status", {}, trustedCtx);
+	expect(status.noteCount).toBe(1);
+
+	const untrustedSearch = await execTool(
+		tools,
+		"knowledge_search",
+		{ query: "TP53" },
+		{ cwd, sessionId: "b8-sec-untrusted", isProjectTrusted: () => false },
+	);
+	expect(untrustedSearch.local?.status).toBe("unconfigured");
+	expect(untrustedSearch.hits).toEqual([]);
+
+	const emptyDir = await makeTempDir("pi-knowledge-b8-clean-");
+	await execTool(
+		tools,
+		"knowledge_status",
+		{},
+		{ cwd: emptyDir, sessionId: "s", isProjectTrusted: () => true },
+	);
+	expect(await readdir(emptyDir)).toEqual([]);
 });

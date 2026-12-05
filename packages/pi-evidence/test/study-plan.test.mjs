@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -152,5 +152,43 @@ test("evidence_capture binds planSha256, hypothesisId, and literatureRefs and bl
 		);
 	} finally {
 		await rm(workdir, { recursive: true, force: true });
+	}
+});
+
+test("evidence_freeze_plan blocks symlink escape and untrusted workspaces", async () => {
+	const workdir = await mkdtemp(join(tmpdir(), "pi-evidence-sec-work-"));
+	const outside = await mkdtemp(join(tmpdir(), "pi-evidence-sec-out-"));
+	try {
+		const fullTools = collectTools(fullExt.default);
+		const freezeTool = fullTools.get("evidence_freeze_plan");
+
+		await assert.rejects(
+			() =>
+				freezeTool.execute(
+					"untrusted",
+					{ runDir: "runs/exp-1", plan: samplePlan },
+					new AbortController().signal,
+					() => undefined,
+					{ cwd: workdir, isProjectTrusted: () => false },
+				),
+			/trust this project/i,
+		);
+
+		await mkdir(join(workdir, "runs/exp-sym"), { recursive: true });
+		await symlink(join(outside, "stolen.json"), join(workdir, "runs/exp-sym/analysis-plan.json"));
+		await assert.rejects(
+			() =>
+				freezeTool.execute(
+					"symlink-plan",
+					{ runDir: "runs/exp-sym", plan: samplePlan },
+					new AbortController().signal,
+					() => undefined,
+					{ cwd: workdir, isProjectTrusted: () => true },
+				),
+			/symlink|outside/i,
+		);
+	} finally {
+		await rm(workdir, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
 	}
 });

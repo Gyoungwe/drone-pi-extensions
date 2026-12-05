@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it as base, expect } from "vitest";
 import { context, loadEntries, workspace } from "./helpers/fake-pi.js";
@@ -185,4 +185,67 @@ it("traces unified 4-node provenance graph backward from claim and forward from 
 	expect((forwardByDoi.hypotheses as Array<{ hypothesisId: string }>)[0]?.hypothesisId).toBe("hyp-tp53");
 	expect((forwardByDoi.capsules as Array<{ runId: string }>)[0]?.runId).toBe("run-42");
 	expect((forwardByDoi.claims as Array<{ claimId: string }>)[0]?.claimId).toBe("fig2a-tp53");
+});
+
+it("handles cyclic provenance graphs without infinite loops and blocks untrusted reads or symlinks", async ({
+	dirs,
+}) => {
+	const pi = await loadEntries(dirs.leases);
+	const ctx = context(dirs.cwd);
+	await pi.call(
+		"provenance_graph_record",
+		{
+			nodes: [
+				{ kind: "literature", id: "lit:cycle", doi: "10.1000/cycle" },
+				{ kind: "hypothesis", id: "hyp:cycle", hypothesisId: "hyp-cycle" },
+				{
+					kind: "claim",
+					id: "claim:cycle",
+					claimId: "claim-cycle",
+					manuscriptLocation: "Fig 1",
+					reportedStatistic: "p=0.01",
+				},
+			],
+			edges: [
+				{ from: "lit:cycle", to: "hyp:cycle", relation: "motivates" },
+				{ from: "hyp:cycle", to: "claim:cycle", relation: "supports" },
+				{ from: "claim:cycle", to: "lit:cycle", relation: "derived_from" },
+				{ from: "hyp:cycle", to: "hyp:cycle", relation: "derived_from" },
+			],
+		},
+		ctx,
+	);
+
+	const backward = await pi.call(
+		"provenance_graph_query",
+		{ direction: "backward", claimId: "claim-cycle" },
+		ctx,
+	);
+	expect((backward.literature as Array<{ id: string }>).map((n) => n.id)).toEqual(["lit:cycle"]);
+	expect((backward.edges as unknown[]).length).toBe(4);
+
+	const forward = await pi.call(
+		"provenance_graph_query",
+		{ direction: "forward", doi: "10.1000/cycle" },
+		ctx,
+	);
+	expect((forward.claims as Array<{ id: string }>).map((n) => n.id)).toEqual(["claim:cycle"]);
+
+	// Untrusted workspace must block read-only Phase 4 tools too
+	const untrusted = context(dirs.cwd, { isProjectTrusted: () => false });
+	await expect(pi.call("experiment_ledger_read", { action: "summary" }, untrusted)).rejects.toThrow(
+		/trust this project/i,
+	);
+	await expect(pi.call("provenance_graph_query", { direction: "snapshot" }, untrusted)).rejects.toThrow(
+		/trust this project/i,
+	);
+
+	// Symlink at ledger path must be rejected on read
+	const inquiryDir = join(dirs.cwd, ".pi", "drone", "inquiry");
+	await mkdir(inquiryDir, { recursive: true });
+	await mkdir(dirs.leases, { recursive: true });
+	const externalFile = join(dirs.leases, "external-ledger.jsonl");
+	await writeFile(externalFile, "", "utf8");
+	await symlink(externalFile, join(inquiryDir, "experiment-ledger.jsonl"));
+	await expect(pi.call("experiment_ledger_read", { action: "summary" }, ctx)).rejects.toThrow(/symlink/iu);
 });

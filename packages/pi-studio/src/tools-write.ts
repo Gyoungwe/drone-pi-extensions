@@ -138,6 +138,10 @@ export function makeStudioDistillSkillTool(
 			"studio_distill_skill({slug, description, capsuleSha256, replayVerified, reviewVerdict, steps, environmentDeps?, qcAssertions?})",
 		parameters: studioDistillParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<DistillSkillDetails>> => {
+			const trustChecker = (ctx as { isProjectTrusted?: () => boolean } | undefined)?.isProjectTrusted;
+			if (typeof trustChecker === "function" && !trustChecker()) {
+				throw new Error("Please trust this project before distilling a skill into the workspace");
+			}
 			const details = await runStudioDistillSkill(
 				{ ...input, cwd: input.cwd ?? ctx.cwd },
 				{

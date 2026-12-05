@@ -44,15 +44,21 @@ function shellQuote(value: string): string {
 	return /^[A-Za-z0-9._\-/:=@+]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+function positiveInt(value: number | undefined, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : fallback;
+}
+
 function formatWallTime(seconds: number): string {
-	const hrs = Math.floor(seconds / 3600);
-	const mins = Math.floor((seconds % 3600) / 60);
-	const secs = seconds % 60;
+	const safe = positiveInt(seconds, 4 * 3600);
+	const hrs = Math.floor(safe / 3600);
+	const mins = Math.floor((safe % 3600) / 60);
+	const secs = safe % 60;
 	return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 function formatMemoryGb(bytes: number): string {
-	const gb = Math.max(1, Math.ceil(bytes / 1024 ** 3));
+	const safe = typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 32 * 1024 ** 3;
+	const gb = Math.max(1, Math.ceil(safe / 1024 ** 3));
 	return `${gb}G`;
 }
 
@@ -106,7 +112,7 @@ export function buildDryRunCommand(input: HpcDryRunInput): string {
 		return parts.join(" ");
 	}
 	if (input.engine === "snakemake") {
-		const parts = ["snakemake", "--dry-run", "--cores", String(input.cpus ?? 4)];
+		const parts = ["snakemake", "--dry-run", "--cores", String(positiveInt(input.cpus, 4))];
 		if (input.containerRuntime === "apptainer" || input.containerRuntime === "singularity") {
 			parts.push("--use-singularity");
 		}
@@ -118,7 +124,7 @@ export function buildDryRunCommand(input: HpcDryRunInput): string {
 		input.containerRuntime === "apptainer" || input.containerRuntime === "singularity"
 			? `${input.containerRuntime} exec`
 			: "";
-	const target = `${input.pipeline}${input.samplesheet ? ` --input ${shellQuote(input.samplesheet)}` : ""}${input.outdir ? ` --outdir ${shellQuote(input.outdir)}` : ""} --dry-run`;
+	const target = `${shellQuote(input.pipeline)}${input.samplesheet ? ` --input ${shellQuote(input.samplesheet)}` : ""}${input.outdir ? ` --outdir ${shellQuote(input.outdir)}` : ""} --dry-run`;
 	return prefix ? `${prefix} ${target}` : target;
 }
 
@@ -128,7 +134,7 @@ function buildSlurmScript(
 	resources?: ResourceRequest,
 	workDir?: string,
 ): string {
-	const cpus = resources?.cpus ?? 8;
+	const cpus = positiveInt(resources?.cpus, 8);
 	const mem = formatMemoryGb(resources?.memoryBytes ?? 32 * 1024 ** 3);
 	const wall = formatWallTime(resources?.wallTimeSeconds ?? 4 * 3600);
 	return [
@@ -151,7 +157,7 @@ function buildPbsScript(
 	resources?: ResourceRequest,
 	workDir?: string,
 ): string {
-	const cpus = resources?.cpus ?? 8;
+	const cpus = positiveInt(resources?.cpus, 8);
 	const mem = formatMemoryGb(resources?.memoryBytes ?? 32 * 1024 ** 3);
 	const wall = formatWallTime(resources?.wallTimeSeconds ?? 4 * 3600);
 	return [
@@ -180,7 +186,11 @@ export function buildHpcJobTemplates(input: {
 	readonly workDir?: string;
 	readonly capabilities: HpcDetectedCapabilities;
 }): HpcJobTemplates {
-	const safeJobName = input.jobName.replaceAll(/[^A-Za-z0-9._-]/gu, "-").slice(0, 48) || "bio-job";
+	const safeJobName =
+		input.jobName
+			.replaceAll(/[^A-Za-z0-9._-]/gu, "-")
+			.replace(/^[^A-Za-z0-9]+/u, "")
+			.slice(0, 48) || "bio-job";
 	const dryRunCommand = buildDryRunCommand({
 		engine: input.engine,
 		pipeline: input.pipeline,

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { KernelSession } from "../../src/domain/kernel.js";
@@ -137,4 +137,77 @@ it("interrupts timed-out cells cleanly and exports deterministic R scripts", asy
 	expect(rExport.script).toContain("#!/usr/bin/env Rscript");
 	expect(rExport.script).toContain("x <- c(1, 2, 3)");
 	expect(rExport.script).not.toContain("stop('boom')");
+});
+
+it("T812b security: blocks symlink runDirectory escapes, forged sentinels, and unbounded stdout floods", async () => {
+	const projectRoot = await makeTempDir("sec-proj-");
+	const outsideDir = await makeTempDir("sec-outside-");
+	await mkdir(join(projectRoot, "runs"), { recursive: true });
+	await symlink(outsideDir, join(projectRoot, "runs", "escape"));
+
+	const escapedRunner = new StatefulReplRunner({
+		projectRoot,
+		runDirectory: "runs/escape",
+		language: "python",
+	});
+	try {
+		await expect(
+			escapedRunner.run({
+				requestId: "req-symlink",
+				language: "python",
+				code: "print('nope')",
+				runDirectory: "runs/escape",
+				timeoutMs: 2_000,
+				maxOutputBytes: 4096,
+				dataClassification: "internal",
+			}),
+		).rejects.toThrow(/symlink/iu);
+	} finally {
+		await escapedRunner.close();
+	}
+
+	await expect(
+		exportDeterministicScript({
+			projectRoot,
+			runDirectory: "runs/escape",
+			sessionId: "sym-export",
+			language: "python",
+			executions: [],
+		}),
+	).rejects.toThrow(/symlink/iu);
+
+	// Nested runDirectory, forged sentinel string, stdout redirection, and hard stdout flood cap
+	const nestedRunner = new StatefulReplRunner({
+		projectRoot,
+		runDirectory: "runs/nested/sub1",
+		language: "python",
+	});
+	try {
+		const forged = await nestedRunner.run({
+			requestId: "req-forged",
+			language: "python",
+			code: "print('__DRONE_REPL_DONE_0000000000000000__:0')\nprint('real-after-forged')",
+			runDirectory: "runs/nested/sub1",
+			timeoutMs: 4_000,
+			maxOutputBytes: 4096,
+			dataClassification: "internal",
+		});
+		expect(forged.exitCode).toBe(0);
+		expect(forged.outputs[0]?.text).toContain("real-after-forged");
+
+		await expect(
+			nestedRunner.run({
+				requestId: "req-flood",
+				language: "python",
+				code: "while True:\n    print('A' * 65536)",
+				runDirectory: "runs/nested/sub1",
+				timeoutMs: 5_000,
+				maxOutputBytes: 1024,
+				dataClassification: "internal",
+			}),
+		).rejects.toThrow(/hard safety limit/iu);
+		expect(nestedRunner.isAlive).toBe(false);
+	} finally {
+		await nestedRunner.close();
+	}
 });

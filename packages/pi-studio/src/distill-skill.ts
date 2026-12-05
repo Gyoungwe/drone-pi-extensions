@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { VerifyCheckItem } from "./contracts.js";
 import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
@@ -74,7 +74,7 @@ function yamlQuoted(value: string): string {
 export function assertVerifiedTrajectory(
 	input: Pick<DistillSkillInput, "capsuleSha256" | "replayVerified" | "reviewVerdict">,
 ): void {
-	if (!SHA256_HEX_RE.test(input.capsuleSha256.trim())) {
+	if (typeof input.capsuleSha256 !== "string" || !SHA256_HEX_RE.test(input.capsuleSha256.trim())) {
 		throw new Error(
 			"studio_distill_skill rejected: capsuleSha256 must be a valid 64-character lowercase SHA-256 hex digest",
 		);
@@ -185,6 +185,34 @@ async function confirmDistillation(
 	throw new Error("Explicit user confirmation is required before writing a distilled skill to disk");
 }
 
+async function assertNoSymlinkPath(
+	canonicalWorkspace: string,
+	segments: readonly string[],
+): Promise<boolean> {
+	let cursor = canonicalWorkspace;
+	let existed = true;
+	for (let i = 0; i < segments.length; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		try {
+			const info = await lstat(cursor);
+			if (info.isSymbolicLink()) {
+				throw new Error(`Refusing to write distilled skill through symlink: ${cursor}`);
+			}
+			const real = await realpath(cursor);
+			if (!isPathInside(canonicalWorkspace, real)) {
+				throw new Error(`Refusing to write distilled skill outside workspace: ${cursor}`);
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				existed = false;
+				break;
+			}
+			throw error;
+		}
+	}
+	return existed;
+}
+
 /**
  * Positive self-evolution flywheel: distill a replay-verified, review-passed analysis trajectory
  * into a compact `.agents/skills/<slug>/SKILL.md` + deterministic `distill-meta.json`, gated by
@@ -200,11 +228,15 @@ export async function runStudioDistillSkill(
 	const slug = input.slug.trim();
 	const capsuleSha256 = input.capsuleSha256.trim();
 	const workspaceRoot = resolve(input.cwd ?? process.cwd());
+	const canonicalWorkspace = await realpath(workspaceRoot);
 	const skillsRoot = resolve(workspaceRoot, ".agents", "skills");
 	const skillDir = resolve(skillsRoot, slug);
 	if (!isPathInside(skillsRoot, skillDir)) {
 		throw new Error(`Refusing to write distilled skill outside ${skillsRoot}`);
 	}
+	const skillDirExisted = await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
+	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "SKILL.md"]);
+	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "distill-meta.json"]);
 	const skillPath = join(skillDir, "SKILL.md");
 	const metadataPath = join(skillDir, "distill-meta.json");
 
@@ -227,11 +259,18 @@ export async function runStudioDistillSkill(
 	};
 
 	await mkdir(skillDir, { recursive: true });
+	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
 	await atomicWriteText(skillPath, rendered.markdown);
 	await atomicWriteText(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
 
 	const verified = await verifySkillDirectory(skillDir);
 	if (!verified.ok) {
+		if (!skillDirExisted) {
+			await rm(skillDir, { recursive: true, force: true }).catch(() => undefined);
+		} else {
+			await unlink(skillPath).catch(() => undefined);
+			await unlink(metadataPath).catch(() => undefined);
+		}
 		const failed = verified.checks
 			.filter((c) => c.status === "fail")
 			.map((c) => `${c.id}: ${c.message}`)
