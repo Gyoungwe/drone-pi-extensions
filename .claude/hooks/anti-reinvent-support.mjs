@@ -241,6 +241,12 @@ export function runOxlintCheck(root, files, env) {
 		encoding: "utf8",
 		timeout: 20000,
 	});
+	if (res.error?.code === "ENOENT") {
+		process.stderr.write(
+			"[anti-reinvent] 未检测到全局 oxlint，跳过本次检查（安装：npm install -g oxlint）。\n",
+		);
+		return [];
+	}
 	if (res.status === 0) return [];
 	const errLine = res.error ? `${res.error.message}\n` : "";
 	return [
@@ -285,6 +291,12 @@ export function runJscpdCheck(root, files, env) {
 			["--config", cfg, "--output", outDir, "--reporters", "json", "--silent", ...absFiles],
 			{ cwd: root, env, encoding: "utf8", timeout: 30000 },
 		);
+		if (res.error?.code === "ENOENT") {
+			process.stderr.write(
+				"[anti-reinvent] 未检测到全局 jscpd，跳过本次检查（安装：npm install -g jscpd）。\n",
+			);
+			return [];
+		}
 		if (res.error) return [`$ jscpd 执行失败：${res.error.message}`];
 		const report = readJsonSafe(join(outDir, "jscpd-report.json"));
 		const cloneCount = Number(report?.statistics?.total?.clones ?? 0);

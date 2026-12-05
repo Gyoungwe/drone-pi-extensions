@@ -73,7 +73,7 @@ function handlePreToolUse(engine, ctx, payload) {
 	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
 	const rawPath = extractToolPath(payload);
 	if (!rawPath) return emitDecision(engine, "PreToolUse", { block: false });
-	const absPath = resolve(baseDir, rawPath);
+	const absPath = canonicalizeNearest(resolve(baseDir, rawPath));
 	const relPath = relative(ctx.root, absPath).replaceAll("\\", "/");
 	if (basename(absPath) !== "package.json") {
 		return emitDecision(engine, "PreToolUse", { block: false });
