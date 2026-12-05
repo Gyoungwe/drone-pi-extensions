@@ -95,6 +95,8 @@ const TOOLS = {
 		"web_search",
 		"fetch_content",
 		"literature_search",
+		"literature_fulltext",
+		"citation_verify",
 	],
 };
 for (const [file, names] of Object.entries(TOOLS))

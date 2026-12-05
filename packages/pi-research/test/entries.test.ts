@@ -17,8 +17,16 @@ const READ_ONLY = [
 	"web_search",
 	"fetch_content",
 	"literature_search",
+	"literature_fulltext",
+	"citation_verify",
 ];
-const WEB = new Set(["web_search", "fetch_content", "literature_search"]);
+const WEB = new Set([
+	"web_search",
+	"fetch_content",
+	"literature_search",
+	"literature_fulltext",
+	"citation_verify",
+]);
 const ZOTERO = new Set(["research_zotero_status", "research_zotero_save", "research_zotero_update"]);
 const FULL = [
 	"research_deposit_research_note",

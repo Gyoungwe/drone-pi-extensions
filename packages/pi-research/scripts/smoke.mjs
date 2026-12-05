@@ -99,6 +99,8 @@ const readOnlyTools = [
 	"web_search",
 	"fetch_content",
 	"literature_search",
+	"literature_fulltext",
+	"citation_verify",
 ];
 const writeTools = [
 	"research_deposit_research_note",

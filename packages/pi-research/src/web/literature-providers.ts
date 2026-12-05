@@ -1,11 +1,47 @@
+import {
+	createPreprintSearcher,
+	searchArxiv,
+	searchEuropePmc,
+	searchSemanticScholar,
+} from "./literature-extra-providers.js";
+import { searchIcite } from "./literature-icite.js";
+
 /**
- * Key-free public literature APIs behind `literature_search` (T769c, merged into T768f). Each
+ * Key-free public literature APIs behind `literature_search` (T769c, T811c). Each
  * provider turns the query into its own request and maps the answer to `LiteratureHit`; only the
  * query, the year range and the limit are sent.
  */
 
-export const LITERATURE_PROVIDERS = ["openalex", "crossref", "pubmed"] as const;
+export const DEFAULT_LITERATURE_PROVIDERS = ["openalex", "crossref", "pubmed"] as const;
+export const LITERATURE_PROVIDERS = [
+	"openalex",
+	"crossref",
+	"pubmed",
+	"europepmc",
+	"biorxiv",
+	"medrxiv",
+	"preprint",
+	"arxiv",
+	"semanticscholar",
+	"icite",
+] as const;
 export type LiteratureProvider = (typeof LITERATURE_PROVIDERS)[number];
+
+export interface IciteMetrics {
+	relativeCitationRatio?: number;
+	nihPercentile?: number;
+	apt?: number;
+	citationCount?: number;
+	citationsPerYear?: number;
+	expectedCitationsPerYear?: number;
+	fieldCitationRate?: number;
+	isResearchArticle?: boolean;
+	isClinical?: boolean;
+	provisional?: boolean;
+	human?: number;
+	animal?: number;
+	molecularCellular?: number;
+}
 
 export interface LiteratureHit {
 	provider: LiteratureProvider;
@@ -16,6 +52,17 @@ export interface LiteratureHit {
 	doi?: string;
 	url?: string;
 	pmid?: string;
+	pmcid?: string;
+	isOpenAccess?: boolean;
+	citedByCount?: number;
+	influentialCitationCount?: number;
+	pubTypes?: string[];
+	openAccessPdf?: string;
+	abstract?: string;
+	publishedDoi?: string;
+	preprintVersion?: string;
+	preprintVersions?: number;
+	icite?: IciteMetrics;
 }
 
 export interface LiteratureQuery {
@@ -32,7 +79,20 @@ export interface ProviderAnswer {
 }
 
 /** GET a JSON document; the caller owns timeouts and cancellation. */
-export type GetJson = (url: URL) => Promise<unknown>;
+export type GetJson = (url: URL, headers?: Record<string, string>) => Promise<unknown>;
+
+export interface ProviderClient {
+	getJson: GetJson;
+	getText: (
+		url: URL,
+		headers?: Record<string, string>,
+	) => Promise<{ text: string; status: number; contentType: string }>;
+}
+
+export interface SearcherContext {
+	biorxivApiBase: string;
+	s2ApiKey?: string;
+}
 
 type Json = Record<string, unknown>;
 const record = (value: unknown): Json =>
@@ -148,13 +208,42 @@ async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<P
 	return { total: Number(found.count ?? hits.length), hits };
 }
 
-/** Public endpoints; tests point them at a loopback stand-in. */
+/** Public endpoints; tests point them at a loopback stand-in or mock fetch. */
+export const BIORXIV_API_ENDPOINT = "https://api.biorxiv.org";
+
 export const LITERATURE_ENDPOINTS: Readonly<Record<LiteratureProvider, string>> = Object.freeze({
 	openalex: "https://api.openalex.org",
 	crossref: "https://api.crossref.org",
 	pubmed: "https://eutils.ncbi.nlm.nih.gov",
+	europepmc: "https://www.ebi.ac.uk",
+	biorxiv: "https://www.ebi.ac.uk",
+	medrxiv: "https://www.ebi.ac.uk",
+	preprint: "https://www.ebi.ac.uk",
+	arxiv: "https://export.arxiv.org",
+	semanticscholar: "https://api.semanticscholar.org",
+	icite: "https://icite.od.nih.gov",
 });
 
-export const SEARCHERS: Readonly<
-	Record<LiteratureProvider, (get: GetJson, base: string, q: LiteratureQuery) => Promise<ProviderAnswer>>
-> = Object.freeze({ openalex, crossref, pubmed });
+type ProviderSearcher = (
+	client: ProviderClient,
+	base: string,
+	q: LiteratureQuery,
+	ctx: SearcherContext,
+) => Promise<ProviderAnswer>;
+
+const biorxiv = createPreprintSearcher("biorxiv");
+const medrxiv = createPreprintSearcher("medrxiv");
+const preprint = createPreprintSearcher("preprint");
+
+export const SEARCHERS: Readonly<Record<LiteratureProvider, ProviderSearcher>> = Object.freeze({
+	openalex: (client, base, q) => openalex(client.getJson, base, q),
+	crossref: (client, base, q) => crossref(client.getJson, base, q),
+	pubmed: (client, base, q) => pubmed(client.getJson, base, q),
+	europepmc: (client, base, q) => searchEuropePmc(client, base, q),
+	biorxiv: (client, base, q, ctx) => biorxiv(client, base, q, ctx.biorxivApiBase),
+	medrxiv: (client, base, q, ctx) => medrxiv(client, base, q, ctx.biorxivApiBase),
+	preprint: (client, base, q, ctx) => preprint(client, base, q, ctx.biorxivApiBase),
+	arxiv: (client, base, q) => searchArxiv(client, base, q),
+	semanticscholar: (client, base, q, ctx) => searchSemanticScholar(client, base, q, ctx.s2ApiKey),
+	icite: (client, base, q) => searchIcite(client, base, q),
+});

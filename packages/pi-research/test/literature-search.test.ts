@@ -140,6 +140,7 @@ describe("literature_search against a loopback stand-in of OpenAlex, Crossref an
 	const ports = () => ({
 		fetch,
 		endpoints: { openalex: server.url, crossref: server.url, pubmed: server.url },
+		assertUrl: async (rawUrl: string) => new URL(rawUrl),
 		now: () => new Date("2026-12-03T00:00:00Z"),
 	});
 
@@ -157,7 +158,7 @@ describe("literature_search against a loopback stand-in of OpenAlex, Crossref an
 		);
 		const sent = requests.map((url) => `${url.pathname}?${url.searchParams}`);
 		expect(sent.sort()).toEqual([...SENT].sort());
-		const { receipts, hits } = { receipts: [], hits: [], ...result.details };
+		const { receipts, hits } = result.details;
 		expect(receipts).toEqual(RECEIPTS);
 		expect(hits).toEqual(HITS);
 	});

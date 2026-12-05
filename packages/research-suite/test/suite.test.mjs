@@ -9,9 +9,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const suite = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const RESEARCH_TOOLS = [
+	"citation_verify",
 	"connector_get",
 	"connector_list",
 	"fetch_content",
+	"literature_fulltext",
 	"literature_search",
 	"research_answer_sources",
 	"research_deposit_research_note",
@@ -90,7 +92,7 @@ test("bundled versions and the public research library match the suite pins", as
 	}
 	const researchRoot = join(root, "node_modules/@gyoungwe/pi-research");
 	const research = JSON.parse(await readFile(join(researchRoot, "package.json"), "utf8"));
-	assert.equal(research.version, "1.0.1");
+	assert.equal(research.version, "1.1.0");
 	const library = await import(pathToFileURL(join(researchRoot, research.exports["."].import)).href);
 	assert.equal(typeof library.createResearchLoop, "function");
 	assert.equal(typeof library.registerResearchExtension, "function");
