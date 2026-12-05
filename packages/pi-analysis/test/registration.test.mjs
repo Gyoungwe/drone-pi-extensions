@@ -14,7 +14,7 @@ assert.deepEqual(
 		.createAnalysisAdapterRegistry()
 		.list()
 		.map((adapter) => adapter.identity.id),
-	["assembly", "bulk-rnaseq"],
+	["assembly", "bulk-rnaseq", "microbiome", "phylogenomics", "scrna-seq", "variant-calling"],
 );
 // The library entry registers nothing: it is not a Pi extension.
 assert.equal(host.default, undefined);
@@ -46,10 +46,10 @@ for (const tool of tools.values()) {
 
 const listed = await tools.get("analysis_list_adapters").execute("list", {});
 assert.equal(listed.details.v, 1);
-assert.equal(listed.details.adapters.length, 2);
+assert.equal(listed.details.adapters.length, 6);
 assert.deepEqual(
 	listed.details.adapters.map((item) => item.identity.id),
-	["assembly", "bulk-rnaseq"],
+	["assembly", "bulk-rnaseq", "microbiome", "phylogenomics", "scrna-seq", "variant-calling"],
 );
 
 const ready = await tools.get("analysis_assess_readiness").execute("ready", {

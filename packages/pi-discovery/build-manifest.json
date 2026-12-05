@@ -28,21 +28,23 @@
 		"src/native-records.ts": "035e6a666596cf905c0b4bee3b39029464bcf7745f948c6519c940b6f2118e53",
 		"src/native-state.ts": "18433a248f4d9f785fe1a931e1e031b0b009296d124ed04b430ba9f50323cf9c",
 		"src/native-writes.ts": "b432b76230fcb46370b9d23923ca559fd299eccc48a9e6f823d1e8efee6752c8",
-		"src/runtime-kernels.ts": "6db243141b1b0e1c0fb5a77c1f22371e301390ccb458fc2fe23edaa4d642e20e",
+		"src/runtime-kernels.ts": "f3d9a19faa45c66aee11afd959ab1ba5b9b9e5545220705c574ecafc24271b27",
 		"src/runtime-owner.ts": "7d988cb57cf12a46822c3783975aeecb1f8ce20a3f2874c029aea8e4ff99f315",
 		"src/runtime-schemas.ts": "6c9b921c1d333c4b9d7ef298360ee59e89cdf030cb2f134b0372c5db67afd72b",
 		"src/runtime-state.ts": "13c029a19880f60be5c79ee472ef9631aafe82e151650fe75c73b65c8fcea79d",
 		"src/runtime-workspace.ts": "660297a4bac1b2f7daf91ed294043f04303a6fe5041ca536b8dcdab973c17f0c",
 		"src/runtime.ts": "d566be10e05c86fc0e4e23483bb5addb6c4beda42836dcb22d4007548dceb92a",
+		"src/script-exporter.ts": "9820086410fe52d024d9eefedd5d5f07f229617d1d7d84202935bd521a82de20",
 		"src/service-kernels.ts": "304b221779679ea1c621590cb3f9cefd7bb3187b6b84b36b0819d73b0833f3fb",
 		"src/service.ts": "d3a6e7e06c1d1a9fe2844a31d202776e9c66c96aef80d61ca01bd1a3c81c0e56",
-		"src/tools.ts": "a216091004f3deebe2eb7a209b4e4dcb5a95d5c5dd23fdf4ec4b33f2f0bbccb9",
+		"src/stateful-repl-runner.ts": "676f6a836067c14d679787106c235251dfc3bd78ccf5a8de48fc7f755bed4317",
+		"src/tools.ts": "962fd31b3e7262f02db93f17d7251842378e4d7e2e865a97834b3db8fbe569a9",
 		"src/index.readonly.ts": "59e936326db97384454584e94ea2f53398cc7475560b30018383ae1e9dbad771",
-		"src/lib.ts": "1de8b9193bbebb7a92f200dc99b66217817dccafc3c3fe450b21a63fad9d015c"
+		"src/lib.ts": "80da0e8e564d10472be564cf5966cec70c48a3ef04491bbf41e7589acfef91ee"
 	},
 	"outputs": {
-		"dist/index.mjs": "91db5a0b0828a3b865d2bc1f0a145ca8a373bf3e7caccf7a76838a73f94814b8",
+		"dist/index.mjs": "e0fcfa73d24770dfa87cf0374232d45f4ab688e795cecaa34ff3ff8e291f6980",
 		"dist/index.readonly.mjs": "a9d3322e5210122d94fcb4774a229c09d89ee20f3d1191e1e7148759abc20a9e",
-		"dist/lib.mjs": "de2b8969503e17c8127035d7ebe99df2e3d5de68eb39787492c27b7219a705d2"
+		"dist/lib.mjs": "8257e37d490357c51d01acd73120b919f13c8d008f2aa034819c5f13274d4c9e"
 	}
 }

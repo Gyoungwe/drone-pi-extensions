@@ -128,13 +128,14 @@
 		"src/core/wiki-review.ts": "606ce6c8b20624fdb4e903132ea804630cf38a33552bea9dfa5944edeb45c3bf",
 		"src/core/worker-transport.ts": "6fbefaaff84474a0ab5aa46e27fb96b75bd7f290c5d5ed3dc9bf03374d966d95",
 		"src/core/worker.ts": "d1d1a8ca8a60aae29e93c324df4c4fdd60f3690d4dc618463287349e695e51d7",
+		"src/core/workspace-fallback-vault.ts": "fdf80c81b548b66bc8c0def7824d8eccfd093bd52268ea6adc0c5610ed42e573",
 		"src/core/write-batch.ts": "bec99c2cfb849094a8bef278075a79b71312b4b6d727829c9a1b683956b728f7",
 		"src/core/writer-lease-group.ts": "fcdc8b778198830217435c57d1e1ff2326669f10f2654c1c8d79f9c7f43a21e4",
 		"src/core/writer-lease.ts": "5137eafddd8b02c3ca8fd0121299281a00e03c82803b85c250a826c090a1062a",
 		"src/extension/full-write-ports.ts": "ccd40d3bcea61576761b43841bd1c262c1dd597064e0b7628f4ce50242e3f6d4",
 		"src/extension/health-tool.ts": "633e8d532035ed7210f88610bf29b6e0ed0004e0691f56eb846d5e19ed25adfc",
 		"src/extension/internal-knowledge-extension.ts": "195ece7cfcd357bf88470dbfe5457cec151461165d47eeda004adbbd6e66000b",
-		"src/extension/knowledge-extension.ts": "da920457457ff420b3ae43d87e2d3fbbb5b24970b06228f5b9950c4cb1042dd3",
+		"src/extension/knowledge-extension.ts": "d04bf4a3d5bb9adb0435354423ed4a2e76e0123674fb1626ee77a3121ff80d0f",
 		"src/extension/knowledge-interface-delivery.ts": "4195c0ba55bb247a3186ac31ce182260981255941413d6b8534f653cdc96dd2c",
 		"src/extension/knowledge-interface-lifecycle.ts": "e465219d9b09eb4da351556fe65e2a681b559b595b0139b83b0ca021c6873fe0",
 		"src/extension/knowledge-interface-read-tools.ts": "8c4825b7fbb22005215420452399ed3f8f3bec87f5c26f5d40d16dc891123edb",
@@ -166,10 +167,10 @@
 	},
 	"outputs": {
 		"dist/index.mjs": "a577a9e9c54e1a5c388fbfde94dc423e94747d5427390e9e4b2d51b0d01ddae1",
-		"dist/index.readonly.mjs": "bbc064f39a8e918fe972293ff3edd801494162b296fa9a109f67d33bd26e5412",
+		"dist/index.readonly.mjs": "6399d07866f3e4f030f7b63efd65c636ec8e35e7f9a9f5380cedf307d81c45ce",
 		"dist/lib.mjs": "b2dd46b1e59a58099770ed5f18c9129633de87f2007913f366a961955dc98444",
 		"lib/knowledge/runtime/worker.mjs": "0f352d8b1e50f7593b7c5cba14315edbf493390997b8ca694abcab28bf5c1022",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "ace214569240269d6432ff983804bd42bedc481ae1837ec18aaab924f5ea049c"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "0572c293c0369566512278ed4e16ccabd7ae0d9c485df1d048428198fe95ac84"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",

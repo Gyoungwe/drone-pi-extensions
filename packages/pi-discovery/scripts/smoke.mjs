@@ -20,6 +20,7 @@ await withPackedInstall(
 			"discovery_execute_kernel",
 			"discovery_execution_environment",
 			"discovery_execution_receipt",
+			"discovery_export_script",
 			"discovery_list_kernels",
 			"discovery_list_records",
 			"discovery_reconcile_executions",

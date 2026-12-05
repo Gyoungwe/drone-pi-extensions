@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { InquiryHostEventBuffer } from "./host-topics.js";
 import { configuredDirectory, createNativeHost, type NativeInquiryOptions } from "./native-root.js";
 import { createNativeWrites } from "./native-writes.js";
+import { phase4WriteTools } from "./phase4-write-tools.js";
 import { answerRecordRequests } from "./record-topic.js";
 import { computeRerunExecutor } from "./rerun-tool.js";
 import { createInquiryRuntime } from "./runtime.js";
@@ -37,6 +38,7 @@ export default async function inquiryExtension(
 		},
 	});
 	for (const tool of writeTools(runtime, host.run)) pi.registerTool(tool);
+	for (const tool of phase4WriteTools()) pi.registerTool(tool);
 	const subscriptions: Array<() => void> = [];
 	// `/reload` drops bus listeners; subscribe again on every session start.
 	pi.on("session_start", (_event, ctx) => {

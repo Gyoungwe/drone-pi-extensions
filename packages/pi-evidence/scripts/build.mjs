@@ -84,8 +84,12 @@ for (const name of [
 }
 if (readonlyOutput.includes(JSON.stringify("evidence_capture")))
 	throw new Error("pi-evidence read-only bundle must not register evidence_capture");
+if (readonlyOutput.includes(JSON.stringify("evidence_freeze_plan")))
+	throw new Error("pi-evidence read-only bundle must not register evidence_freeze_plan");
 if (!extensionOutput.includes(JSON.stringify("evidence_capture")))
 	throw new Error("pi-evidence extension bundle is missing evidence_capture");
+if (!extensionOutput.includes(JSON.stringify("evidence_freeze_plan")))
+	throw new Error("pi-evidence extension bundle is missing evidence_freeze_plan");
 if (!output.includes(JSON.stringify("drone-evidence-capsule")))
 	throw new Error("pi-evidence library bundle is missing the capsule format");
 console.log(`pi-evidence package artifacts ${check ? "are up to date" : "built"}`);

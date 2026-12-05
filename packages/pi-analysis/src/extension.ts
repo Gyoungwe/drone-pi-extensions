@@ -1,6 +1,15 @@
+import { createHash } from "node:crypto";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import { executeAnalysisRun } from "./analysis-run.js";
-import { createAnalysisAdapterRegistry } from "./index.js";
+import {
+	createAnalysisAdapterRegistry,
+	type ReproducibilityBundleInput,
+	writeReproducibilityBundle,
+} from "./index.js";
 import { ANALYSIS_DETAILS_VERSION, type PiAnalysisRegistrationOptions } from "./index.readonly.js";
 
 /** Tools registered by the full (write/execution-delegating) Pi extension entry. */
@@ -78,6 +87,81 @@ export function registerPiAnalysisRun(pi: ExtensionAPI, options: PiAnalysisRegis
 		},
 	};
 	pi.registerTool(tool);
+}
+
+async function assertNoSymlinkSegments(trustedRoot: string, relPath: string): Promise<void> {
+	let cursor = trustedRoot;
+	for (const segment of relPath.replaceAll("\\", "/").split("/").filter(Boolean)) {
+		cursor = join(cursor, segment);
+		try {
+			if ((await lstat(cursor)).isSymbolicLink()) {
+				throw new Error(`Artifact path traverses symlink inside results directory: ${relPath}`);
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			break;
+		}
+	}
+}
+
+/** Atomically write `<resultsDir>/reproducibility/*` with symlink isolation and read-back SHA-256 verification. */
+export async function generateReproducibilityBundle(
+	input: ReproducibilityBundleInput & {
+		readonly resultsDir: string;
+		readonly artifactRelativePaths?: readonly string[];
+	},
+) {
+	const root = await realpath(resolve(input.resultsDir));
+	const extraArtifactDigests: Record<string, string> = { ...(input.extraArtifactDigests ?? {}) };
+	for (const relPath of input.artifactRelativePaths ?? []) {
+		const candidate = resolve(root, relPath);
+		const rel = relative(root, candidate);
+		if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+			throw new Error(`Artifact path escapes results directory: ${relPath}`);
+		}
+		await assertNoSymlinkSegments(root, rel);
+		const trustedPath = await resolveTrustedPath(root, relPath, "artifact", "results directory");
+		const realArtifact = await realpath(trustedPath);
+		const realRel = relative(root, realArtifact);
+		if (!realRel || realRel.startsWith("..") || isAbsolute(realRel)) {
+			throw new Error(`Artifact path escapes results directory: ${relPath}`);
+		}
+		const digest = createHash("sha256")
+			.update(await readFile(realArtifact))
+			.digest("hex");
+		extraArtifactDigests[realRel.replaceAll("\\", "/")] = digest;
+	}
+	const bundle = await writeReproducibilityBundle(
+		{ ...input, extraArtifactDigests },
+		{
+			write: async (relPath, content) => {
+				await assertNoSymlinkSegments(root, relPath);
+				const target = await resolveTrustedPath(root, relPath, "bundleFile", "results directory");
+				await writeFileAtomic(target, content, { mkdir: true });
+				await resolveTrustedDir(root, dirname(target), "bundleDir", "results directory");
+			},
+		},
+	);
+	for (const [relPath, expectedContent] of Object.entries(bundle.files)) {
+		const target = await resolveTrustedPath(root, relPath, "bundleFile", "results directory");
+		const persisted = await readFile(target, "utf8");
+		const actualHash = createHash("sha256").update(persisted, "utf8").digest("hex");
+		const expectedHash = createHash("sha256").update(expectedContent, "utf8").digest("hex");
+		if (actualHash !== expectedHash) {
+			throw new Error(`Reproducibility bundle read-back verification failed for ${relPath}`);
+		}
+	}
+	return {
+		bundleDir: resolve(root, "reproducibility"),
+		files: {
+			commandsSh: resolve(root, "reproducibility/commands.sh"),
+			environmentLockJson: resolve(root, "reproducibility/environment.lock.json"),
+			ncbiSraMetadataTsv: resolve(root, "reproducibility/ncbi_sra_metadata.tsv"),
+			availabilityStatementMd: resolve(root, "reproducibility/data_code_availability.md"),
+			checksumsSha256: resolve(root, "reproducibility/checksums.sha256"),
+		},
+		checksums: bundle.checksums,
+	};
 }
 
 export default registerPiAnalysisRun;

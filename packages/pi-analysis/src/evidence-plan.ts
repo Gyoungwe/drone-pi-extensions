@@ -4,6 +4,7 @@ import type {
 	AnalysisIdentity,
 	AnalysisReadiness,
 } from "./analysis-contract.js";
+import { assessFigureSourceDataPairing, type FigureSourceDataAssessment } from "./reproducibility-bundle.js";
 
 /** Versioned, host-neutral handoff from analysis planning to evidence capture. */
 export const ANALYSIS_EVIDENCE_PLAN_VERSION = 1 as const;
@@ -16,6 +17,7 @@ export interface AnalysisEvidencePlan {
 	readonly adapterSnapshotSha256: string;
 	readonly method: AnalysisIdentity;
 	readonly requiredOutputs: readonly string[];
+	readonly figureSourceData: FigureSourceDataAssessment;
 	readonly readiness: AnalysisReadiness;
 	/** Execution and evidence bytes remain host-owned. */
 	readonly execution: "host-required";
@@ -28,6 +30,8 @@ export function createAnalysisEvidencePlan(
 ): AnalysisEvidencePlan {
 	if (context.version !== 1) throw new Error("Unsupported analysis contract version");
 	if (!context.adapter) throw new Error("An analysis adapter is required for evidence preparation");
+	const figureSourceData = assessFigureSourceDataPairing(plan.requiredOutputs);
+	const warnings = [...plan.assessment.warnings, ...figureSourceData.issues];
 	return {
 		format: "drone-analysis-evidence-plan",
 		version: ANALYSIS_EVIDENCE_PLAN_VERSION,
@@ -36,11 +40,12 @@ export function createAnalysisEvidencePlan(
 		adapterSnapshotSha256: plan.adapterSnapshotSha256,
 		method: { ...plan.method },
 		requiredOutputs: [...plan.requiredOutputs],
+		figureSourceData,
 		readiness: {
 			ok: plan.assessment.ok,
 			inferentialClaimsAllowed: plan.assessment.inferentialClaimsAllowed,
 			gates: [...plan.assessment.gates],
-			warnings: [...plan.assessment.warnings],
+			warnings,
 		},
 		execution: "host-required",
 		evidence: "host-supplied",

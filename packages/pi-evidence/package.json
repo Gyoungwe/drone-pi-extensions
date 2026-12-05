@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-evidence",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"description": "Portable evidence manifests, provenance, checkpoints and replay proofs as a read-only Pi extension",
 	"keywords": [
 		"pi-package",
@@ -44,7 +44,7 @@
 		"build": "node scripts/build.mjs",
 		"build:check": "node scripts/build.mjs --check",
 		"typecheck": "tsc --noEmit",
-		"test": "npm run build && node --import ../../scripts/test-isolated-home.mjs --test test/registration.test.mjs test/contracts.test.mjs test/portable-parity.test.mjs test/portable-disclosure.test.mjs test/portable-import-replay.test.mjs test/portable-limits.test.mjs test/capture.test.mjs && vitest run test/failure-diagnostic.test.ts",
+		"test": "npm run build && node --import ../../scripts/test-isolated-home.mjs --test test/registration.test.mjs test/contracts.test.mjs test/portable-parity.test.mjs test/portable-disclosure.test.mjs test/portable-import-replay.test.mjs test/portable-limits.test.mjs test/capture.test.mjs test/study-plan.test.mjs && vitest run test/failure-diagnostic.test.ts",
 		"smoke": "node scripts/smoke.mjs",
 		"check": "npm run typecheck && npm run build:check && npm test && npm run smoke"
 	},

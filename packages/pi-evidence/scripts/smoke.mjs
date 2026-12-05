@@ -16,6 +16,7 @@ await withPackedInstall(
 			[...tools.keys()],
 			[
 				"evidence_capture",
+				"evidence_freeze_plan",
 				"evidence_validate_analysis_plan",
 				"evidence_validate_manifest",
 				"evidence_validate_capsule",

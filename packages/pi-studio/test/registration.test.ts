@@ -15,7 +15,7 @@ describe("pi-studio package registration", () => {
 		try {
 			const { tools } = await loadPiPackage(pkgRoot, workDir);
 			const names = tools.map((tool) => tool.definition.name).sort();
-			expect(names).toEqual(["studio_check", "studio_import", "studio_verify"]);
+			expect(names).toEqual(["studio_check", "studio_distill_skill", "studio_import", "studio_verify"]);
 			for (const tool of tools) {
 				expect(tool.definition.exposure).toBe("deferred");
 			}

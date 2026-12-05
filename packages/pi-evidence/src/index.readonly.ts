@@ -3,6 +3,7 @@ import { validateAnalysisEvidencePlan } from "./analysis-plan.js";
 import { validateArtifactManifest } from "./artifacts.js";
 import { validateCapsuleImport } from "./capsule.js";
 import { verifyReplay } from "./replay.js";
+import { isFrozenAnalysisPlanInput, validateFrozenAnalysisPlan } from "./study-plan.js";
 
 /**
  * Pi extension entry (`pi.extensions`). Every tool only validates its call parameters, so
@@ -49,10 +50,28 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_validate_analysis_plan",
 		label: "Evidence · validate analysis plan",
 		description:
-			"Validate a read-only analysis handoff before the caller records outputs or provenance; no execution or persistence occurs.",
-		parameters: { type: "object", properties: { plan: { type: "object" } }, required: ["plan"] },
+			"Validate a read-only analysis handoff or verify a frozen bio study analysis-plan.json SHA-256 integrity without execution or persistence.",
+		parameters: {
+			type: "object",
+			properties: {
+				plan: { type: "object" },
+				expectedPlanSha256: { type: "string" },
+			},
+			required: ["plan"],
+		},
 		async execute(_id, params) {
 			const input = readObject(params, "params");
+			if (isFrozenAnalysisPlanInput(input.plan)) {
+				const expected =
+					input.expectedPlanSha256 === undefined ? undefined : String(input.expectedPlanSha256);
+				const frozen = validateFrozenAnalysisPlan(input.plan, expected);
+				return result({
+					valid: true,
+					kind: "frozen-study-plan",
+					planSha256: frozen.planSha256,
+					plan: frozen,
+				});
+			}
 			return result({ valid: true, plan: validateAnalysisEvidencePlan(input.plan) });
 		},
 	},

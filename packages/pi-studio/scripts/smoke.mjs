@@ -36,13 +36,17 @@ try {
 			assert.equal(packageJson.dependencies, undefined);
 			assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 				"studio_check",
+				"studio_distill_skill",
 				"studio_import",
 				"studio_verify",
 			]);
 			const lib = await import(pathToFileURL(join(packageDir, "dist/lib.mjs")).href);
 			assert.equal("default" in lib, false, "dist/lib.mjs must not export default");
 			assert.equal(lib.STUDIO_VERIFY_EXEC_TOPIC, "pi-studio:verify.exec/v1");
-			assert.deepEqual([...lib.STUDIO_TOOL_NAMES], ["studio_check", "studio_import", "studio_verify"]);
+			assert.deepEqual(
+				[...lib.STUDIO_TOOL_NAMES],
+				["studio_check", "studio_distill_skill", "studio_import", "studio_verify"],
+			);
 
 			const checkResult = await lib.runStudioCheck({
 				query: "use node-fetch to wrap a local script tool",

@@ -1,6 +1,7 @@
 import type { ExecutionReceiptResult } from "./runtime-ports.js";
 import type { KernelOwner, WorkspaceOwner } from "./runtime-state.js";
 import type { WorkspaceContext } from "./runtime-workspace.js";
+import { type ExportableExecutionCell, exportDeterministicScript } from "./script-exporter.js";
 import type { DiscoveryService } from "./service.js";
 
 type CreatorOwner = () => ReturnType<typeof creatorOwner>;
@@ -14,12 +15,19 @@ export function createKernelOperations(context: WorkspaceContext) {
 	const list = () => listKernels(creator);
 	const recover = (signal?: AbortSignal) =>
 		reconcile({ ...context, creatorOwner: creator, listKernels: list }, signal);
+	const sessionCells = new Map<string, ExportableExecutionCell[]>();
 	return {
 		listKernels: list,
 		createKernel: (input: CreateKernelInput) => createKernel({ ...context, creatorOwner: creator }, input),
 		reconcile: recover,
 		executeKernel: (input: { sessionId: string; code: string }, signal?: AbortSignal) =>
-			executeKernel({ creatorOwner: creator, reconcile: recover, listKernels: list }, input, signal),
+			executeKernel(
+				{ creatorOwner: creator, reconcile: recover, listKernels: list, sessionCells },
+				input,
+				signal,
+			),
+		exportScript: (input: { sessionId: string }, signal?: AbortSignal) =>
+			exportScript({ creatorOwner: creator, sessionCells }, input, signal),
 		closeKernel: (input: { sessionId: string }, signal?: AbortSignal) =>
 			closeKernel({ creatorOwner: creator, reconcile: recover, listKernels: list }, input, signal),
 	};
@@ -178,7 +186,13 @@ async function executeKernel(
 		creatorOwner,
 		reconcile,
 		listKernels,
-	}: { creatorOwner: CreatorOwner; reconcile: Reconcile; listKernels: KernelListing },
+		sessionCells,
+	}: {
+		creatorOwner: CreatorOwner;
+		reconcile: Reconcile;
+		listKernels: KernelListing;
+		sessionCells: Map<string, ExportableExecutionCell[]>;
+	},
 	input: { sessionId: string; code: string },
 	signal?: AbortSignal,
 ) {
@@ -187,9 +201,47 @@ async function executeKernel(
 	if (kernel.status !== "active")
 		throw new Error("Kernel ownership is not active; reconcile it before execution");
 	const execution = await owned.service.executeKernel(input.sessionId, input.code, signal);
+	const cells = sessionCells.get(input.sessionId) ?? [];
+	cells.push(execution);
+	sessionCells.set(input.sessionId, cells);
 	signal?.throwIfAborted();
 	await reconcile(signal);
 	return { execution, ...(await listKernels()) };
+}
+
+async function exportScript(
+	{
+		creatorOwner,
+		sessionCells,
+	}: {
+		creatorOwner: CreatorOwner;
+		sessionCells: Map<string, ExportableExecutionCell[]>;
+	},
+	input: { sessionId: string },
+	signal?: AbortSignal,
+) {
+	const { scope, owned } = await creatorOwner();
+	const kernel = ownedKernel(owned, scope.sessionId, input.sessionId);
+	const session = await owned.service.getKernelSession(input.sessionId);
+	if (!session) throw new Error(`Discovery kernel session not found: ${input.sessionId}`);
+	signal?.throwIfAborted();
+	const exported = await exportDeterministicScript({
+		projectRoot: scope.workspaceDirectory,
+		runDirectory: kernel.runDirectory,
+		sessionId: input.sessionId,
+		language: session.language,
+		executions: sessionCells.get(input.sessionId) ?? [],
+	});
+	return {
+		sessionId: input.sessionId,
+		language: session.language,
+		scriptPath: exported.relativeScriptPath,
+		historyPath: exported.relativeHistoryPath,
+		scriptSha256: exported.scriptSha256,
+		historySha256: exported.historySha256,
+		includedCellCount: exported.includedCellCount,
+		droppedCellCount: exported.droppedCellCount,
+	};
 }
 
 async function closeKernel(

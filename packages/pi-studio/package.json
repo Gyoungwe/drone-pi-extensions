@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-studio",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"description": "Search-before-build capability studio, fail-closed skill/script importer, and deterministic verifier as a pure Pi extension",
 	"keywords": [
 		"pi-package"

@@ -375,9 +375,10 @@
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
     "src/bio/databases-data.ts": "c053230cce17c3c86082b78af70535663ee853923e080ce731c669d3233c051b",
     "src/bio/databases-evo.ts": "8bdd8dae261dcd9ab7c1cbba2dc014ef6d61f1885d8696235d6b2a9d8a8287c3",
+    "src/bio/env-provision.ts": "39b0fdbfe41d82877ac808da7510cfbcfeffe86858b6c7a8b226a77282d57706",
     "src/bio/env-registry.ts": "2014dc44eb2075a4b288c864f88bbed35eb09bacd6ea40ac88b24b0ca86d611d",
     "src/bio/environment-tool.ts": "a82b8372f3caa71c7a9ab3520db7898b0bb35c08610a75fe178f815b0a69cb92",
-    "src/bio/environment.ts": "2848eb4c3cab571d1be0c9e6b3bbc8308686994c5aa9bdfa9c77b380f3d99666",
+    "src/bio/environment.ts": "769e138115276fe19a21be7d2252c4823a9b55552d3deed6895388e1622d7c50",
     "src/bio/exec.ts": "1f3da1ee25c1e350751e6f7ca71d8592a53fc751e431be8e4e236d40a3087f72",
     "src/bio/extension.ts": "96f7da2654a558a13c3863d2b60b690230ad786e576fd825a2599217b396dcc9",
     "src/bio/omics-fetch-io.ts": "a5331792e1a20a871d6bf55c2306fe90de1cd1933413478e4dd52aee60ccb028",
@@ -386,7 +387,7 @@
     "src/bio/omics-url-guard.ts": "7df64d3b3a249435aff6f211bcb7c58180cb1b4ef4116e150d7f0860c1a8712a",
     "src/bio/omics-workspace-io.ts": "5883a2c651dd773824b454ed9a101ef414edda9efb06afbf34886468d8c70e11",
     "src/bio/platform.ts": "a0c421a0851018711a0311cbc21b719a82154fa61754ccec73604da33a5cd48c",
-    "src/bio/registry-tool.ts": "619b2447f7dde937282b07e020ac5fd7bb73b652ef24da6db1a5ace6a41364cb",
+    "src/bio/registry-tool.ts": "1b15836ae9e5c7dd4f8025d9199d02cc7f788949f2a8d1cedd14368c0172ff1c",
     "src/contracts.ts": "67c2a389592a00054a40d41938ab1265cc327fb5b8abadc787ce0bf51c8f9e31",
     "src/index.ts": "be57ececd60e401a354e8db7c88998d8bb7946ab96006955131ab6f6d429d799",
     "src/remote-policy.ts": "e7a2150162472b3dbd9046a910ca8c4be1e6305f0bb68ee7cafdf0b8e89fc733",
@@ -397,16 +398,17 @@
     "src/ssh.ts": "18fdf9dcd621479fb85a92537137241183c253501087023f11205163d6fdb872",
     "../node-runtime/src/error-message.ts": "9857fe1f71d7a7c5d18dc38471a932d008b6f3627d2a01287cd03e99b809f6ff",
     "src/bio/databases.ts": "93073e8ad98e46eacc649811cbcc301432dd6d2bce33967866bb42e099401d3d",
-    "src/compute/catalog.ts": "94b79e84799aab605a216f0d4cd5204e0304c8159f6d2a65bcb8f839744ae17f",
-    "src/compute/route.ts": "b3e51e6104bd172302d98edf0bf8748db16b7733227ce70c0bccedbc17e5592d",
+    "src/compute/catalog.ts": "590a3ddfe6d95ef50c38de717c830acf1e31824f27bf7a3375cdd5fc8eb6cb50",
+    "src/compute/hpc-scheduler.ts": "b665d0efdbf2b228d6ee3e867ca146c2289b35ba31b78f130db013cfa239bc78",
+    "src/compute/route.ts": "dcfcc073f8db4af998f65633a1231fd861a747c2e9dc3216f13bdfb9e4234fb4",
     "src/compute/tool.ts": "8701fa6ac50bd5c1dc797ded452b5199e03a03c959b0ff169203e1a25215a830",
     "src/index.readonly.ts": "0e2f4e8657a28d096a9ccbb9c70fc16794a3e484ab67bbaee3001d7281546de9",
     "src/show-image.ts": "2b4a3141567b29a864e27f76eeeb5d35c56f790d85aeef8d2ccd934bbe20cae8",
     "src/lib.ts": "591845831626bae8cf1a864bd22ef3af69dffbeb0db188a45db87cd05f3e8cba"
   },
   "outputs": {
-    "dist/index.mjs": "183bc2c293a0bd71257e96cac7c9afcd7392b4f3606cb1878c43dd07acf451fe",
-    "dist/index.readonly.mjs": "b899d4f59fc0160bd8b67170d8c669a7926b6b93fe07adc01be38b8407120723",
-    "dist/lib.mjs": "14e7b6ff77cf69892aa27b4ca0a4631149a9d6dd3a31bda782a45c10093f9a6f"
+    "dist/index.mjs": "d20679182d0e7ebec046788bbf6ad0cf821054ce2ef51f1828038b0863138573",
+    "dist/index.readonly.mjs": "21fb66b32e5f307d18a7b33659347af3f18ef871e1dcc3f188611d9d1e4586cd",
+    "dist/lib.mjs": "fc08200ca82070a031e1baa30a9af0a65cbb052b25c3100e05ee823f4b269542"
   }
 }

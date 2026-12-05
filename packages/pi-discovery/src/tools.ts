@@ -154,6 +154,15 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 			invoke: (input, signal) => runtime.executeKernel(input as { sessionId: string; code: string }, signal),
 		},
 		{
+			name: "discovery_export_script",
+			label: "Discovery · export script",
+			description:
+				"Export succeeded cells of your own logical kernel into a clean deterministic runs/<runDir>/pipeline.{py,R} and execution-history.json with SHA-256 digests (automatically omits failed/blocked cells).",
+			parameters: kernelIdSchema,
+			annotations: write,
+			invoke: (input, signal) => runtime.exportScript(input as { sessionId: string }, signal),
+		},
+		{
 			name: "discovery_close_kernel",
 			label: "Discovery · logical kernel",
 			description: "Close your own logical kernel after its owned cleanup.",

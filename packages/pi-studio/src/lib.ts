@@ -24,6 +24,19 @@ export {
 	type VerifyCheckItem,
 } from "./contracts.js";
 export {
+	assertVerifiedTrajectory,
+	type DistillReviewVerdict,
+	type DistillSkillApprovalContext,
+	type DistillSkillDetails,
+	type DistillSkillInput,
+	type DistillSkillOptions,
+	MAX_DISTILLED_BODY_BYTES,
+	MAX_DISTILLED_DESCRIPTION_CHARS,
+	renderDistilledSkillMarkdown,
+	runStudioDistillSkill,
+	verifySkillDirectory,
+} from "./distill-skill.js";
+export {
 	extractSkillRelativeRefs,
 	isPathInside,
 	isValidSlug,
@@ -53,5 +66,10 @@ export async function runStudioVerify(input: StudioVerifyInput, approval?: Studi
 	return runStudioVerifyCore(input, createFullVerifyExecRunner(), approval);
 }
 
-export const STUDIO_TOOL_NAMES = ["studio_check", "studio_import", "studio_verify"] as const;
+export const STUDIO_TOOL_NAMES = [
+	"studio_check",
+	"studio_distill_skill",
+	"studio_import",
+	"studio_verify",
+] as const;
 export const checkCapabilities = runStudioCheck;
