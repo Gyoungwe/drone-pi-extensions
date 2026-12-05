@@ -3,8 +3,19 @@
  * NCBI E-utilities / GEO, UniProtKB, Ensembl, and ENA/SRA.
  */
 
-export type BioDbSource = "ncbi" | "geo" | "uniprot" | "ensembl" | "ena";
-export type BioDbAction = "search" | "fetch";
+import type { EnaRunRecord } from "./omics-manifest.js";
+
+export type BioDbSource =
+	| "ncbi"
+	| "geo"
+	| "uniprot"
+	| "ensembl"
+	| "ena"
+	| "datasets"
+	| "taxonomy"
+	| "gbif"
+	| "bold";
+export type BioDbAction = "search" | "fetch" | "samplesheet";
 
 export const NCBI_DATABASES = [
 	"pubmed",
@@ -37,6 +48,9 @@ export interface BioDbDetails {
 	urls: string[];
 	count?: number;
 	truncated: boolean;
+	resolvedAccession?: string;
+	runs?: EnaRunRecord[];
+	samplesheetCsv?: string;
 }
 
 export type BioDbFetch = (url: string, signal?: AbortSignal) => Promise<{ status: number; text: string }>;

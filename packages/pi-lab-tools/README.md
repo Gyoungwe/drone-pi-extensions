@@ -29,13 +29,14 @@ Configuration notes:
 
 - `dist/index.readonly.mjs` (read-only `pi.extensions` entry, zero file-write or `child_process` APIs):
   - `ssh_hosts` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
-  - `bio_db` (`domain.bio-databases`, `deferred`, `readOnlyHint: true`)
+  - `bio_db` (`domain.bio-databases`, `deferred`, `readOnlyHint: true`): read-only queries against NCBI E-utilities, GEO, UniProtKB, Ensembl, ENA/SRA (including `action: "samplesheet"` for GEO/SRA -> ENA -> `nf-core/rnaseq` v3.14+ CSV preview), NCBI Datasets v2 genomes (`datasets`), NCBI Taxonomy v2 (`taxonomy`), GBIF Species v1 (`gbif`), and BOLD v5 DNA barcodes (`bold`).
   - `show_image` (`domain.figures-presentation`, `direct`, `readOnlyHint: true`)
   - `compute_route` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
 - `dist/index.mjs` (full `pi.extensions` entry: execution, write, and session hooks):
   - `ssh` (`domain.data-compute`, `deferred`, fail-closed remote approval)
   - `bio_environment` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `bio_env_registry` (`domain.data-compute`, `deferred`, persists to `<agentDir>/pi-lab-tools/bio-envs.json`)
+  - `omics_fetch` (`domain.data-compute`, `deferred`, trusted-workspace only): `manifest` (GEO/SRA -> ENA `ena-runs.json` + `samplesheet.csv`), `fastq` (HTTP `Range` resumable download + streaming MD5 check + local `samplesheet.csv`), and `genome` (NCBI Datasets v2 `GET`-only ZIP + `PK\x03\x04` check + SHA-256 `dataset-receipt.json`).
   - `/run-on` command (`auto`, `local`, or `<host>`), `before_agent_start` platform/placement hints, and `tool_call` guard blocking whole-file `read` on >4 MiB FASTQ/BAM/SAM/CRAM/VCF/FASTA/GTF files.
 - `dist/lib.mjs` (package `"."` pure Node library export, zero `@earendil-works/*` imports, no `default` export).
 

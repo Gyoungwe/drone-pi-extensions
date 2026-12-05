@@ -39,6 +39,7 @@ try {
 				"bio_env_registry",
 				"bio_environment",
 				"compute_route",
+				"omics_fetch",
 				"show_image",
 				"ssh",
 				"ssh_hosts",

@@ -48,6 +48,7 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(full.tools.map((t) => t.name).sort()).toEqual([
 			"bio_env_registry",
 			"bio_environment",
+			"omics_fetch",
 			"ssh",
 			"ssh_probe",
 		]);
@@ -84,6 +85,9 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(byName.get("ssh_probe")?.namespace?.name).toBe("domain.data-compute");
 		expect(byName.get("bio_environment")?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.get("bio_env_registry")?.annotations?.readOnlyHint).toBe(false);
+		expect(byName.get("omics_fetch")?.annotations?.readOnlyHint).toBe(false);
+		expect(byName.get("omics_fetch")?.annotations?.destructiveHint).toBe(false);
+		expect(byName.get("omics_fetch")?.namespace?.name).toBe("domain.data-compute");
 	});
 });
 

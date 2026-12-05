@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Upgraded read-only `bio_db` with evolutionary/comparative genomics and taxonomy sources (`datasets` NCBI Datasets v2 genomes, `taxonomy` NCBI Taxonomy v2, `gbif` GBIF Species v1, `bold` BOLD v5 Portal API) and GEO/SRA -> ENA `action: "samplesheet"` (`nf-core/rnaseq` v3.14+ `samplesheet.csv` preview).
+- Added trusted-workspace `omics_fetch` tool (`manifest`, `fastq` with HTTP `Range` resume + streaming MD5 verification, and `genome` with GET-only NCBI Datasets v2 ZIP + `PK\x03\x04` magic + SHA-256 receipt) in `dist/index.mjs` and exported core helpers from `dist/lib.mjs`.
+
 ## 0.1.1
 
 - Added `pi-lab-tools:ssh-activity/v1` event and atomic `ssh-hosts-state.json` writeback (with credential redaction and prototype/bounds hardening), `ssh_probe` tool, and read-only `ssh_hosts` enrichment (T790c).

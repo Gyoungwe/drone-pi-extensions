@@ -139,6 +139,7 @@ try {
 		"ssh_probe",
 		"bio_environment",
 		"bio_env_registry",
+		"omics_fetch",
 		"ssh_hosts",
 		"bio_db",
 		"show_image",

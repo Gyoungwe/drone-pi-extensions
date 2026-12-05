@@ -21,6 +21,71 @@ export {
 	uniprotSearchUrl,
 } from "./bio/databases-data.js";
 export type {
+	BoldBarcodeRecord,
+	DatasetsGenomeReport,
+	GbifSpeciesMatch,
+	TaxonomyRankEntry,
+	TaxonomyRecord,
+} from "./bio/databases-evo.js";
+export {
+	boldDownloadUrl,
+	boldQueryUrl,
+	DEFAULT_GENOME_ANNOTATION_TYPES,
+	datasetsAccessionUrl,
+	datasetsDownloadUrl,
+	datasetsTaxonUrl,
+	EVO_DB_ENDPOINTS,
+	formatBoldRecords,
+	formatDatasetsReports,
+	formatGbifMatch,
+	formatTaxonomyReports,
+	gbifSpeciesMatchUrl,
+	normalizeBoldQuery,
+	parseBoldNdjson,
+	parseDatasetsReports,
+	parseGbifMatch,
+	parseTaxonomyReports,
+	taxonomyTaxonUrl,
+} from "./bio/databases-evo.js";
+export type {
+	DownloadedFastqRecord,
+	OmicsFetchContextLike,
+	OmicsFetchDeps,
+	OmicsFetchDetails,
+	OmicsFetchMode,
+} from "./bio/omics-fetch-io.js";
+export {
+	assertTrustedWorkspace,
+	atomicWriteVerified,
+	downloadFileWithResume,
+	hashFile,
+	resolveSafeOutputDir,
+	runOmicsFastqFetch,
+	runOmicsGenomeFetch,
+	runOmicsManifestFetch,
+} from "./bio/omics-fetch-io.js";
+export type {
+	EnaFastqFile,
+	EnaRunRecord,
+	SamplesheetResolution,
+	Strandedness,
+	TextFetcher,
+} from "./bio/omics-manifest.js";
+export {
+	buildNfCoreSamplesheetCsv,
+	ENA_SAMPLESHEET_FIELDS,
+	enaSamplesheetFileReportUrl,
+	extractGdsLinkedAccession,
+	gdsAccessionSearchUrl,
+	isGeoSeriesAccession,
+	normalizeEnaFtpUrl,
+	parseEnaFileReportJson,
+	resolveOmicsSamplesheet,
+	STRANDEDNESS_VALUES,
+	sanitizeSampleName,
+	selectRunFastqPair,
+} from "./bio/omics-manifest.js";
+export type {
 	ComputeTaskBinding,
 	ComputeWorkflowSpec,
 	RnaseqExecutionPlan,
