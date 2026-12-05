@@ -20,7 +20,7 @@ test("publishing dispatches one existing workspace with its exact expected versi
 		.filter((entry) => entry.isDirectory() && !isInternalPackage(join(root, "packages", entry.name)))
 		.map((entry) => entry.name)
 		.sort();
-	assert.equal(workspaces.length, 10);
+	assert.equal(workspaces.length, 11);
 	assert.equal(workspace.required, true);
 	assert.equal(workspace.type, "choice");
 	assert.deepEqual([...workspace.options].sort(), workspaces);

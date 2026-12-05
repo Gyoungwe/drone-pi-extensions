@@ -1,0 +1,80 @@
+import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { STUDIO_NAMESPACE, type StudioImportDetails } from "./contracts.js";
+import { formatImportSummary, runStudioImport, type StudioImportOptions } from "./import.js";
+
+const studioImportParams = Type.Object(
+	{
+		mode: Type.Union([Type.Literal("preview"), Type.Literal("apply")], {
+			description: "Two-stage workflow: preview first (read-only), then apply with expectedSha256.",
+		}),
+		sourceKind: Type.Union([Type.Literal("skill"), Type.Literal("script-wrapper")], {
+			description: "Import an external/local SKILL.md or generate a thin Pi extension wrapper for a script.",
+		}),
+		source: Type.String({
+			minLength: 1,
+			maxLength: 1024,
+			description:
+				"For skill: owner/repo@skill, GitHub blob/tree URL, https://.../SKILL.md, or local dir. For script-wrapper: workspace-relative or absolute path to .py/.R/.sh.",
+		}),
+		scope: Type.Optional(
+			Type.Union([Type.Literal("project"), Type.Literal("user")], {
+				description: "Install scope for skills: project (<cwd>/.pi/skills) or user (<agentDir>/skills).",
+			}),
+		),
+		name: Type.Optional(
+			Type.String({
+				minLength: 1,
+				maxLength: 64,
+				description: "Optional override slug for script-wrapper extension file name.",
+			}),
+		),
+		cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+		expectedSha256: Type.Optional(
+			Type.String({
+				minLength: 64,
+				maxLength: 64,
+				description: "Required in apply mode; must strictly match the preview SHA-256.",
+			}),
+		),
+		approvalToken: Type.Optional(
+			Type.String({
+				minLength: 1,
+				maxLength: 128,
+				description: "Host-injected non-interactive test token when ctx.hasUI is false.",
+			}),
+		),
+	},
+	{ additionalProperties: false },
+);
+
+export function makeStudioImportTool(
+	options: StudioImportOptions = {},
+): ToolDefinition<typeof studioImportParams, StudioImportDetails> {
+	return {
+		name: "studio_import",
+		label: "Preview and safely import a Skill or script wrapper",
+		namespace: STUDIO_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+		description:
+			"Fail-closed two-stage importer for external/local Skills (owner/repo@skill, GitHub URL, HTTPS SKILL.md, local dir) and workspace script wrappers (.py/.R/.sh -> .pi/extensions/<name>.ts).",
+		promptSnippet:
+			"studio_import({mode: 'preview'|'apply', sourceKind: 'skill'|'script-wrapper', source, scope?, name?, expectedSha256?})",
+		parameters: studioImportParams,
+		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioImportDetails>> => {
+			const details = await runStudioImport(
+				{ ...input, cwd: input.cwd ?? ctx.cwd },
+				{
+					hasUI: ctx.hasUI,
+					confirm: (title, message) => ctx.ui.confirm(title, message),
+				},
+				options,
+			);
+			return {
+				content: [{ type: "text", text: formatImportSummary(details) }],
+				details,
+			};
+		},
+	};
+}
