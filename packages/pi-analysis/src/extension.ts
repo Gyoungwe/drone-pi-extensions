@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { executeAnalysisRun } from "./analysis-run.js";
-import { createAnalysisAdapterRegistry } from "./index.js";
+import {
+	createAnalysisAdapterRegistry,
+	type ReproducibilityBundleInput,
+	writeReproducibilityBundle,
+} from "./index.js";
 import { ANALYSIS_DETAILS_VERSION, type PiAnalysisRegistrationOptions } from "./index.readonly.js";
 
 /** Tools registered by the full (write/execution-delegating) Pi extension entry. */
@@ -78,6 +86,47 @@ export function registerPiAnalysisRun(pi: ExtensionAPI, options: PiAnalysisRegis
 		},
 	};
 	pi.registerTool(tool);
+}
+
+/** Atomically write `<resultsDir>/reproducibility/*` including SHA-256 digests of declared artifacts. */
+export async function generateReproducibilityBundle(
+	input: ReproducibilityBundleInput & {
+		readonly resultsDir: string;
+		readonly artifactRelativePaths?: readonly string[];
+	},
+) {
+	const root = resolve(input.resultsDir);
+	const extraArtifactDigests: Record<string, string> = { ...(input.extraArtifactDigests ?? {}) };
+	for (const relPath of input.artifactRelativePaths ?? []) {
+		const candidate = resolve(root, relPath);
+		const rel = relative(root, candidate);
+		if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+			throw new Error(`Artifact path escapes results directory: ${relPath}`);
+		}
+		const digest = createHash("sha256")
+			.update(await readFile(candidate))
+			.digest("hex");
+		extraArtifactDigests[rel.replaceAll("\\", "/")] = digest;
+	}
+	const bundle = await writeReproducibilityBundle(
+		{ ...input, extraArtifactDigests },
+		{
+			write: async (relPath, content) => {
+				await writeFileAtomic(resolve(root, relPath), content, { mkdir: true });
+			},
+		},
+	);
+	return {
+		bundleDir: resolve(root, "reproducibility"),
+		files: {
+			commandsSh: resolve(root, "reproducibility/commands.sh"),
+			environmentLockJson: resolve(root, "reproducibility/environment.lock.json"),
+			ncbiSraMetadataTsv: resolve(root, "reproducibility/ncbi_sra_metadata.tsv"),
+			availabilityStatementMd: resolve(root, "reproducibility/data_code_availability.md"),
+			checksumsSha256: resolve(root, "reproducibility/checksums.sha256"),
+		},
+		checksums: bundle.checksums,
+	};
 }
 
 export default registerPiAnalysisRun;

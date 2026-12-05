@@ -29,7 +29,7 @@ await withPackedInstall(
 				.createAnalysisAdapterRegistry()
 				.list()
 				.map((adapter) => adapter.identity.id),
-			["assembly", "bulk-rnaseq"],
+			["assembly", "bulk-rnaseq", "microbiome", "phylogenomics", "scrna-seq", "variant-calling"],
 		);
 		const listed = await tools
 			.find((tool) => tool.definition.name === "analysis_list_adapters")

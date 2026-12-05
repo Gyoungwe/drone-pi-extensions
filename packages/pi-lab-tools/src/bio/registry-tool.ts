@@ -11,6 +11,7 @@ import {
 } from "../remote-policy.js";
 import { buildSshArgs, runLocalSsh, type SshRunner } from "../ssh.js";
 import { type EventBusLike, resolveAgentDir, resolveRegisteredHost, resolveSshHosts } from "../ssh-hosts.js";
+import { type ProvisionConfirmFn, type ProvisionRunner, provisionIsolatedEnv } from "./env-provision.js";
 import {
 	applyVerification,
 	envsOnHost,
@@ -37,6 +38,7 @@ export interface EnvRegistryToolOptions {
 	hosts?: () => Promise<SshHostEntry[]>;
 	run?: SshRunner;
 	verifyLocal?: (argv: string[]) => Promise<{ code: number | null; output: string }>;
+	runProvision?: ProvisionRunner;
 	now?: () => string;
 	platform?: () => string;
 }
@@ -49,10 +51,11 @@ const envRegistryParams = Type.Object({
 			Type.Literal("record"),
 			Type.Literal("verify"),
 			Type.Literal("forget"),
+			Type.Literal("provision"),
 		],
 		{
 			description:
-				"list: registered envs; find: envs covering tools; record: register/update an env; verify: re-check tools inside an env; forget: remove a stale entry.",
+				"list: registered envs; find: envs covering tools; record: register/update an env; verify: re-check tools inside an env; forget: remove a stale entry; provision: create an isolated uv/micromamba env under ~/.drone/envs/<name>.",
 		},
 	),
 	host: Type.Optional(
@@ -79,13 +82,27 @@ const envRegistryParams = Type.Object({
 			description: "Command-line tools to find or verify (e.g. mafft, iqtree2, python3)",
 		}),
 	),
-	packages: Type.Optional(Type.Array(Type.String({ maxLength: 80 }), { maxItems: 60 })),
+	packages: Type.Optional(Type.Array(Type.String({ maxLength: 120 }), { maxItems: 60 })),
+	channels: Type.Optional(
+		Type.Array(Type.String({ maxLength: 64 }), {
+			maxItems: 10,
+			description: "Channels for micromamba provisioning (defaults to conda-forge, bioconda)",
+		}),
+	),
+	pythonVersion: Type.Optional(
+		Type.String({
+			pattern: "^\\d+\\.\\d+(?:\\.\\d+)?$",
+			description: "Python version for provision (e.g. 3.11)",
+		}),
+	),
 	purpose: Type.Optional(Type.String({ maxLength: 200 })),
 });
 
 export interface EnvRegistryDetails {
 	v: 1;
 	envs: EnvRecord[];
+	envDir?: string;
+	interpreterPath?: string;
 }
 
 type EnvRegistryInput = Parameters<
@@ -147,6 +164,61 @@ function registryReply(text: string, envs: EnvRecord[]): AgentToolResult<EnvRegi
 	return { content: [{ type: "text", text }], details: { v: 1, envs } };
 }
 
+async function provisionRegistryEnv(
+	options: EnvRegistryToolOptions,
+	input: EnvRegistryInput,
+	agentDir: string,
+	host: string,
+	name: string,
+	ctx: RemoteContextLike | undefined,
+	signal?: AbortSignal,
+): Promise<AgentToolResult<EnvRegistryDetails>> {
+	if (host !== "local") {
+		throw new Error("bio_env_registry provision: isolated provisioning is only supported on local host");
+	}
+	const manager =
+		input.manager === "micromamba" ? "micromamba" : input.manager === "uv" || !input.manager ? "uv" : null;
+	if (!manager) {
+		throw new Error(
+			`bio_env_registry provision: manager must be "uv" or "micromamba", got "${input.manager}"`,
+		);
+	}
+	const provisioned = await provisionIsolatedEnv(
+		{
+			envName: name,
+			manager,
+			pythonVersion: input.pythonVersion,
+			packages: input.packages ?? [],
+			channels: input.channels,
+			purpose: input.purpose,
+		},
+		{
+			agentDir,
+			home: options.home,
+			platform: options.platform,
+			now: options.now,
+			confirm: options.confirm as ProvisionConfirmFn | undefined,
+			ctx,
+			runProvision: options.runProvision,
+			signal,
+		},
+	);
+	return {
+		content: [
+			{
+				type: "text",
+				text: `Provisioned isolated ${provisioned.manager} env at ${provisioned.envDir}\nInterpreter: ${provisioned.interpreterPath}\n${formatRecord(provisioned.record)}`,
+			},
+		],
+		details: {
+			v: 1,
+			envs: [provisioned.record],
+			envDir: provisioned.envDir,
+			interpreterPath: provisioned.interpreterPath,
+		},
+	};
+}
+
 async function mutateRegistry(
 	options: EnvRegistryToolOptions,
 	input: EnvRegistryInput,
@@ -161,6 +233,9 @@ async function mutateRegistry(
 	const name = input.name;
 	if (!name) throw new Error(`bio_env_registry ${input.action}: name is required`);
 	const existing = registry.envs.find((e) => e.host === host && e.name === name);
+	if (input.action === "provision") {
+		return provisionRegistryEnv(options, input, agentDir, host, name, ctx, signal);
+	}
 	if (input.action === "forget") {
 		await saveRegistry(agentDir, removeEnv(registry, host, name));
 		return registryReply(`Forgot ${name} @ ${host} (the environment itself was not deleted).`, []);
@@ -213,7 +288,7 @@ export function makeEnvRegistryTool(
 		description:
 			"Manage analysis environments (conda, mamba, micromamba, uv, venv, system) across sessions, locally or on registered SSH hosts. Persists metadata in <agentDir>/pi-lab-tools/bio-envs.json.",
 		promptSnippet:
-			"bio_env_registry({action:list|find|record|verify|forget, host?, name?, manager?, tools?})",
+			"bio_env_registry({action:list|find|record|verify|forget|provision, host?, name?, manager?, tools?, packages?, pythonVersion?, channels?})",
 		parameters: envRegistryParams,
 		execute: async (_id, input, signal, _update, ctx): Promise<AgentToolResult<EnvRegistryDetails>> => {
 			const agentDir = options.agentDir ?? resolveAgentDir(options.home);

@@ -47,6 +47,10 @@ export const BIO_TOOLS: Record<string, string[]> = {
 
 export const ENV_MANAGERS = ["mamba", "micromamba", "conda", "uv"];
 export const CONTAINER_RUNTIMES = ["apptainer", "singularity", "docker"];
+export const HPC_SCHEDULER_BINS: Record<"slurm" | "pbs", string> = {
+	slurm: "sbatch",
+	pbs: "qsub",
+};
 
 export interface BioEnvironment {
 	v: 1;
@@ -56,6 +60,7 @@ export interface BioEnvironment {
 	envManager: string | null;
 	condaEnvs: string[];
 	containers: string[];
+	schedulers?: ("slurm" | "pbs")[];
 	cpus: number | null;
 	memoryGb: number | null;
 	freeMemoryGb: number | null;
@@ -109,6 +114,10 @@ export async function probeLocal(cwd: string): Promise<BioEnvironment> {
 	}
 	const containers: string[] = [];
 	for (const runtime of CONTAINER_RUNTIMES) if (await onPath(runtime)) containers.push(runtime);
+	const schedulers: ("slurm" | "pbs")[] = [];
+	for (const [kind, bin] of Object.entries(HPC_SCHEDULER_BINS) as Array<["slurm" | "pbs", string]>) {
+		if (await onPath(bin)) schedulers.push(kind);
+	}
 	let freeDiskGb: number | null = null;
 	try {
 		const disk = await statfs(cwd);
@@ -125,6 +134,7 @@ export async function probeLocal(cwd: string): Promise<BioEnvironment> {
 		envManager,
 		condaEnvs,
 		containers,
+		...(schedulers.length ? { schedulers } : {}),
 		cpus: cpus().length,
 		memoryGb: round(totalmem() / 1024 ** 3),
 		freeMemoryGb: round(freemem() / 1024 ** 3),
@@ -141,6 +151,7 @@ export function remoteProbeScript(): string {
 		...toolLines,
 		`for m in ${ENV_MANAGERS.join(" ")}; do if command -v $m >/dev/null 2>&1; then printf 'manager\\t%s\\n' "$m"; [ "$m" != "uv" ] && $m env list 2>/dev/null | while IFS= read -r l; do printf 'env\\t%s\\n' "$l"; done; break; fi; done`,
 		`for c in ${CONTAINER_RUNTIMES.join(" ")}; do command -v $c >/dev/null 2>&1 && printf 'container\\t%s\\n' "$c"; done`,
+		`command -v sbatch >/dev/null 2>&1 && printf 'scheduler\\tslurm\\n'; command -v qsub >/dev/null 2>&1 && printf 'scheduler\\tpbs\\n'`,
 		`printf 'cpus\\t%s\\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"`,
 		`awk '/MemTotal/{printf "memkb\\t%s\\n",$2} /MemAvailable/{printf "memfreekb\\t%s\\n",$2}' /proc/meminfo 2>/dev/null`,
 		`df -Pk . 2>/dev/null | awk 'NR==2{printf "diskfreekb\\t%s\\n",$4}'`,
@@ -158,6 +169,7 @@ export function parseRemoteProbe(host: string, output: string): BioEnvironment {
 	let envManager: string | null = null;
 	const envLines: string[] = [];
 	const containers: string[] = [];
+	const schedulers: ("slurm" | "pbs")[] = [];
 	let cpusValue: number | null = null;
 	let memKb: number | null = null;
 	let memFreeKb: number | null = null;
@@ -172,6 +184,8 @@ export function parseRemoteProbe(host: string, output: string): BioEnvironment {
 		else if (key === "manager") envManager = a.trim() || null;
 		else if (key === "env") envLines.push(a);
 		else if (key === "container" && a) containers.push(a.trim());
+		else if (key === "scheduler" && (a.trim() === "slurm" || a.trim() === "pbs"))
+			schedulers.push(a.trim() as "slurm" | "pbs");
 		else if (key === "cpus") cpusValue = Number(a) || null;
 		else if (key === "memkb") memKb = Number(a) || null;
 		else if (key === "memfreekb") memFreeKb = Number(a) || null;
@@ -191,6 +205,7 @@ export function parseRemoteProbe(host: string, output: string): BioEnvironment {
 		envManager,
 		condaEnvs: parseCondaEnvs(envLines.join("\n")),
 		containers,
+		...(schedulers.length ? { schedulers } : {}),
 		cpus: cpusValue,
 		memoryGb: memKb === null ? null : round(memKb / 1024 ** 2),
 		freeMemoryGb: memFreeKb === null ? null : round(memFreeKb / 1024 ** 2),
@@ -219,6 +234,7 @@ export function formatEnvironment(
 		`Resources: ${env.cpus ?? "?"} CPUs, ${env.memoryGb ?? "?"} GB RAM (${env.freeMemoryGb ?? "?"} GB free), ${env.freeDiskGb ?? "?"} GB free disk in the working directory`,
 		`Environment manager: ${env.envManager ?? "none"}${env.condaEnvs.length ? `; envs: ${env.condaEnvs.join(", ")}` : ""}`,
 		`Containers: ${env.containers.length ? env.containers.join(", ") : "none"}`,
+		...(env.schedulers?.length ? [`HPC schedulers: ${env.schedulers.join(", ")}`] : []),
 		`Installed tools: ${installed.length ? installed.map(([name, version]) => `${name} ${version}`).join(", ") : "none of the common bioinformatics tools"}`,
 		`Not found: ${missing.join(", ") || "-"}`,
 		...(registered.length

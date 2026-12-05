@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { STUDIO_VERIFY_EXEC_TOPIC, type StudioVerifyExecRequest } from "./contracts.js";
-import { makeStudioImportTool } from "./tools-write.js";
+import { makeStudioDistillSkillTool, makeStudioImportTool } from "./tools-write.js";
 import { createFullVerifyExecRunner } from "./verify-exec.js";
 
 function attachVerifyExecResponder(pi: ExtensionAPI): void {
@@ -35,5 +35,6 @@ function attachVerifyExecResponder(pi: ExtensionAPI): void {
  */
 export default function piStudio(pi: ExtensionAPI): void {
 	pi.registerTool(makeStudioImportTool());
+	pi.registerTool(makeStudioDistillSkillTool());
 	attachVerifyExecResponder(pi);
 }

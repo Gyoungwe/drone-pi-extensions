@@ -9,7 +9,8 @@ import { call, journal, tools } from "./native-fixture.mjs";
 test("the two entries split read and write tools with Pi annotations", async () => {
 	const registered = await tools();
 	const readTools = new Set(["discovery_status", "discovery_list_records", "discovery_search_records"]);
-	assert.equal(registered.size, 14);
+	assert.equal(registered.size, 15);
+	assert.equal(registered.has("discovery_export_script"), true);
 	for (const tool of registered.values()) {
 		assert.equal(tool.annotations.readOnlyHint, readTools.has(tool.name), tool.name);
 		assert.equal(tool.exposure, "deferred");
