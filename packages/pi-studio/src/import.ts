@@ -1,0 +1,166 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import type {
+	StudioImportDetails,
+	StudioImportMode,
+	StudioImportScope,
+	StudioImportSourceKind,
+} from "./contracts.js";
+import { isPathInside, isValidSlug, resolveAgentDir, sha256Text } from "./frontmatter.js";
+import { buildScriptWrapperImport, resolveSkillImport } from "./import-source.js";
+
+export interface StudioImportOptions {
+	agentDir?: string;
+	fetchImpl?: typeof fetch;
+	approveToken?: string;
+}
+
+export interface StudioImportApprovalContext {
+	hasUI: boolean;
+	confirm?: (title: string, message: string) => Promise<boolean>;
+}
+
+export interface StudioImportInput {
+	mode: StudioImportMode;
+	sourceKind: StudioImportSourceKind;
+	source: string;
+	scope?: StudioImportScope;
+	name?: string;
+	cwd?: string;
+	expectedSha256?: string;
+	approvalToken?: string;
+}
+
+function computeTargetPath(
+	sourceKind: StudioImportSourceKind,
+	name: string,
+	scope: StudioImportScope,
+	cwd: string,
+	agentDir: string,
+): { allowedRoot: string; targetPath: string } {
+	if (!isValidSlug(name)) {
+		throw new Error(`Unsafe target name "${name}" rejected.`);
+	}
+	if (sourceKind === "skill") {
+		const allowedRoot = scope === "user" ? join(agentDir, "skills") : join(cwd, ".pi", "skills");
+		const targetPath = resolve(allowedRoot, name, "SKILL.md");
+		if (!isPathInside(allowedRoot, targetPath)) {
+			throw new Error(`Target skill path escapes allowed root: ${targetPath}`);
+		}
+		return { allowedRoot, targetPath };
+	}
+	const allowedRoot = join(cwd, ".pi", "extensions");
+	const targetPath = resolve(allowedRoot, `${name}.ts`);
+	if (!isPathInside(allowedRoot, targetPath)) {
+		throw new Error(`Target extension path escapes allowed root: ${targetPath}`);
+	}
+	return { allowedRoot, targetPath };
+}
+
+async function atomicWriteAndVerify(
+	targetPath: string,
+	content: string,
+	expectedSha256: string,
+): Promise<void> {
+	const dir = dirname(targetPath);
+	await mkdir(dir, { recursive: true });
+	const tempPath = join(dir, `.pi-studio-tmp-${randomUUID()}`);
+	try {
+		await writeFile(tempPath, content, "utf8");
+		await rename(tempPath, targetPath);
+	} catch (error) {
+		await unlink(tempPath).catch(() => undefined);
+		throw error;
+	}
+	const readBack = await readFile(targetPath, "utf8");
+	const actualSha = sha256Text(readBack);
+	if (actualSha !== expectedSha256) {
+		throw new Error(`Readback SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha}`);
+	}
+}
+
+async function checkApplyGate(
+	input: StudioImportInput,
+	approval: StudioImportApprovalContext,
+	options: StudioImportOptions,
+	meta: { resolvedSource: string; name: string; targetPath: string; sha256: string },
+): Promise<string | undefined> {
+	const expected = input.expectedSha256?.trim().toLowerCase();
+	if (!expected) {
+		return "Refused (fail-closed): expectedSha256 is required in apply mode. Run preview first.";
+	}
+	if (expected !== meta.sha256) {
+		return `Refused (fail-closed): content SHA-256 changed (expected ${expected}, actual ${meta.sha256}). Re-run preview.`;
+	}
+	if (approval.hasUI && approval.confirm) {
+		const confirmed = await approval.confirm(
+			`Import ${input.sourceKind}: ${meta.name}`,
+			`Source: ${meta.resolvedSource}\nTarget: ${meta.targetPath}\nSHA-256: ${meta.sha256}\n\nWrite this file?`,
+		);
+		return confirmed ? undefined : "Refused (fail-closed): user declined confirmation dialog.";
+	}
+	const tokenAllowed =
+		typeof options.approveToken === "string" &&
+		options.approveToken.length > 0 &&
+		input.approvalToken === options.approveToken;
+	return tokenAllowed ? undefined : "Refused (fail-closed): interactive UI confirmation is unavailable.";
+}
+
+export async function runStudioImport(
+	input: StudioImportInput,
+	approval: StudioImportApprovalContext,
+	options: StudioImportOptions = {},
+): Promise<StudioImportDetails> {
+	const cwd = resolve(input.cwd ?? process.cwd());
+	const agentDir = resolveAgentDir(options.agentDir);
+	const scope: StudioImportScope = input.scope ?? "project";
+
+	const payload =
+		input.sourceKind === "skill"
+			? await resolveSkillImport(input.source, options.fetchImpl)
+			: await buildScriptWrapperImport(input.source, cwd, input.name);
+
+	const { targetPath } = computeTargetPath(input.sourceKind, payload.name, scope, cwd, agentDir);
+	const base = {
+		v: 1 as const,
+		mode: input.mode,
+		sourceKind: input.sourceKind,
+		resolvedSource: payload.resolvedSource,
+		name: payload.name,
+		targetPath,
+		sha256: payload.sha256,
+		bytes: payload.bytes,
+	};
+
+	if (input.mode === "preview") {
+		return { ...base, applied: false, preview: payload.content.slice(0, 4000) };
+	}
+
+	const refusal = await checkApplyGate(input, approval, options, {
+		resolvedSource: payload.resolvedSource,
+		name: payload.name,
+		targetPath,
+		sha256: payload.sha256,
+	});
+	if (refusal) {
+		return { ...base, applied: false, reason: refusal };
+	}
+
+	await atomicWriteAndVerify(targetPath, payload.content, payload.sha256);
+	return { ...base, applied: true };
+}
+
+export function formatImportSummary(details: StudioImportDetails): string {
+	const lines = [
+		`Mode: ${details.mode} (${details.sourceKind})`,
+		`Status: ${details.applied ? "APPLIED" : details.mode === "preview" ? "PREVIEW_ONLY" : "REFUSED"}`,
+		`Name: ${details.name}`,
+		`Source: ${details.resolvedSource}`,
+		`Target: ${details.targetPath}`,
+		`SHA-256: ${details.sha256} (${details.bytes} bytes)`,
+	];
+	if (details.reason) lines.push(`Reason: ${details.reason}`);
+	if (details.preview) lines.push("", "--- Preview ---", details.preview);
+	return lines.join("\n");
+}

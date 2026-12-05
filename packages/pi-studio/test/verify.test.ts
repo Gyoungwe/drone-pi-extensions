@@ -1,0 +1,120 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runStudioVerify } from "../src/verify.js";
+import { createFullVerifyExecRunner } from "../src/verify-exec.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(async () => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) await rm(dir, { recursive: true, force: true });
+	}
+});
+
+describe("studio_verify static targets", () => {
+	it("verifies skill frontmatter, body byte limit <= 2048, and relative references", async () => {
+		const dir = await makeTempDir("pi-studio-verify-skill-");
+		await mkdir(join(dir, "references"), { recursive: true });
+		await writeFile(join(dir, "references", "guide.md"), "# Guide\n");
+		await writeFile(
+			join(dir, "SKILL.md"),
+			"---\nname: ok-skill\ndescription: Good skill\n---\nRead `references/guide.md` when needed.\n",
+		);
+		expect((await runStudioVerify({ targetKind: "skill", path: dir })).ok).toBe(true);
+
+		await writeFile(
+			join(dir, "SKILL.md"),
+			`---\nname: big-skill\ndescription: Too big\n---\nSee \`references/missing.md\`.\n${"x".repeat(2200)}\n`,
+		);
+		const fail = await runStudioVerify({ targetKind: "skill", path: dir });
+		expect(fail.ok).toBe(false);
+		expect(fail.checks.some((c) => c.id === "skill-body-size" && c.status === "fail")).toBe(true);
+		expect(fail.checks.some((c) => c.id === "skill-refs" && c.status === "fail")).toBe(true);
+	});
+
+	it("verifies pi-extension private import bans, default export, and line count", async () => {
+		const dir = await makeTempDir("pi-studio-verify-ext-");
+		const goodPath = join(dir, "good.ts");
+		await writeFile(goodPath, "export default function register(pi: unknown) {\n\treturn pi;\n}\n");
+		expect((await runStudioVerify({ targetKind: "pi-extension", path: goodPath })).ok).toBe(true);
+
+		const badPath = join(dir, "bad.ts");
+		await writeFile(badPath, 'import { x } from "@gyoungwe/plugin-api";\nexport const y = x;\n');
+		const fail = await runStudioVerify({ targetKind: "pi-extension", path: badPath });
+		expect(fail.ok).toBe(false);
+		expect(fail.checks.some((c) => c.id === "ext-no-private-imports" && c.status === "fail")).toBe(true);
+		expect(fail.checks.some((c) => c.id === "ext-default-export" && c.status === "fail")).toBe(true);
+	});
+});
+
+describe("studio_verify runtime and web targets", () => {
+	it("verifies MCP stdio JSON-RPC initialize handshake and rejects empty command", async () => {
+		const runner = createFullVerifyExecRunner();
+		expect((await runStudioVerify({ targetKind: "mcp", mcp: { command: "   " } }, runner)).ok).toBe(false);
+
+		const mockServerCode = [
+			"process.stdin.setEncoding('utf8');",
+			"process.stdin.on('data', (chunk) => {",
+			"  const msg = JSON.parse(chunk.trim());",
+			"  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'mock', version: '1.0.0' } } }) + '\\n');",
+			"});",
+		].join("\n");
+		const okRes = await runStudioVerify(
+			{ targetKind: "mcp", mcp: { command: process.execPath, args: ["-e", mockServerCode] } },
+			runner,
+		);
+		expect(okRes.ok).toBe(true);
+	});
+
+	it("verifies Pi hook events and dual-engine .agents/.claude hook symmetry", async () => {
+		const dir = await makeTempDir("pi-studio-verify-hook-");
+		const piHook = join(dir, "guard.ts");
+		await writeFile(piHook, 'export default function(pi: any) { pi.on("tool_call", () => {}); }\n');
+		expect((await runStudioVerify({ targetKind: "hook", path: piHook })).ok).toBe(true);
+
+		const badPiHook = join(dir, "bad-guard.ts");
+		await writeFile(
+			badPiHook,
+			'export default function(pi: any) { pi.on("totally_fake_event", () => {}); }\n',
+		);
+		expect((await runStudioVerify({ targetKind: "hook", path: badPiHook })).ok).toBe(false);
+
+		await mkdir(join(dir, ".agents"), { recursive: true });
+		await mkdir(join(dir, ".claude"), { recursive: true });
+		await writeFile(join(dir, ".agents", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [] } }));
+		await writeFile(join(dir, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [] } }));
+		expect((await runStudioVerify({ targetKind: "hook", path: dir })).ok).toBe(true);
+
+		await writeFile(join(dir, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [] } }));
+		expect((await runStudioVerify({ targetKind: "hook", path: dir })).ok).toBe(false);
+	});
+
+	it("verifies web-ui against legacy host coupling, 127.0.0.1, and unguarded Enter IME handlers", async () => {
+		const dir = await makeTempDir("pi-studio-verify-webui-");
+		const goodHtml = join(dir, "good.html");
+		await writeFile(
+			goodHtml,
+			'<!doctype html><html><body><dialog closedby="any"></dialog><script>document.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") console.log("ok"); });</script></body></html>',
+		);
+		expect((await runStudioVerify({ targetKind: "web-ui", path: goodHtml })).ok).toBe(true);
+
+		const badHtml = join(dir, "bad.html");
+		await writeFile(
+			badHtml,
+			'<script>window.DroneUI.mount("http://127.0.0.1:9999"); input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });</script>',
+		);
+		const fail = await runStudioVerify({ targetKind: "web-ui", path: badHtml });
+		expect(fail.ok).toBe(false);
+		expect(fail.checks.some((c) => c.id === "webui-no-legacy-host" && c.status === "fail")).toBe(true);
+		expect(fail.checks.some((c) => c.id === "webui-ime-enter-guard" && c.status === "fail")).toBe(true);
+	});
+});

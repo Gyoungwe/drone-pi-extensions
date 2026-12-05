@@ -17,6 +17,7 @@ on:
           - pi-knowledge
           - pi-lab-tools
           - pi-research
+          - pi-studio
           - research-suite
       expected_version:
         description: Exact stable version in the workspace package.json

@@ -43,7 +43,8 @@
 				"@gyoungwe/pi-inquiry#check",
 				"@gyoungwe/pi-analysis#check",
 				"@gyoungwe/pi-evidence#check",
-				"@gyoungwe/pi-discovery#check"
+				"@gyoungwe/pi-discovery#check",
+				"@gyoungwe/pi-studio#check"
 			],
 			"cache": false
 		},

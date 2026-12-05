@@ -1,0 +1,61 @@
+{
+	"name": "@gyoungwe/pi-studio",
+	"version": "0.1.0",
+	"description": "Search-before-build capability studio, fail-closed skill/script importer, and deterministic verifier as a pure Pi extension",
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
+	"publishConfig": {
+		"access": "public"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Gyoungwe/drone-pi-extensions.git",
+		"directory": "packages/pi-studio"
+	},
+	"type": "module",
+	"main": "./dist/lib.mjs",
+	"types": "./src/lib.ts",
+	"files": [
+		"src",
+		"dist",
+		"skills",
+		"build-manifest.json",
+		"README.md",
+		"CHANGELOG.md"
+	],
+	"pi": {
+		"extensions": [
+			"./dist/index.mjs",
+			"./dist/index.readonly.mjs"
+		],
+		"skills": [
+			"./skills"
+		]
+	},
+	"exports": {
+		".": {
+			"types": "./src/lib.ts",
+			"import": "./dist/lib.mjs",
+			"default": "./dist/lib.mjs"
+		}
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"build:check": "node scripts/build.mjs --check",
+		"typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.build.json --noEmit",
+		"test": "vitest run",
+		"smoke": "node scripts/smoke.mjs",
+		"check": "npm run typecheck && npm run build:check && npm run build && npm test && npm run smoke"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"
+	},
+	"devDependencies": {
+		"@gyoungwe/node-runtime": "0.0.0",
+		"esbuild": "^0.25.12",
+		"typebox": "1.3.7",
+		"typescript": "^5.9.0"
+	}
+}
