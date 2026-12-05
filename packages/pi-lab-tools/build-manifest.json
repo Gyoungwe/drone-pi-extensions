@@ -374,16 +374,17 @@
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
     "src/bio/databases-data.ts": "c053230cce17c3c86082b78af70535663ee853923e080ce731c669d3233c051b",
-    "src/bio/databases-evo.ts": "66c4f5f7eaa0925407ad8b6d9d203c9c04d84ddb0510483431a1c7d37cc6ca05",
+    "src/bio/databases-evo.ts": "8bdd8dae261dcd9ab7c1cbba2dc014ef6d61f1885d8696235d6b2a9d8a8287c3",
     "src/bio/env-registry.ts": "2014dc44eb2075a4b288c864f88bbed35eb09bacd6ea40ac88b24b0ca86d611d",
     "src/bio/environment-tool.ts": "a82b8372f3caa71c7a9ab3520db7898b0bb35c08610a75fe178f815b0a69cb92",
     "src/bio/environment.ts": "2848eb4c3cab571d1be0c9e6b3bbc8308686994c5aa9bdfa9c77b380f3d99666",
     "src/bio/exec.ts": "1f3da1ee25c1e350751e6f7ca71d8592a53fc751e431be8e4e236d40a3087f72",
     "src/bio/extension.ts": "96f7da2654a558a13c3863d2b60b690230ad786e576fd825a2599217b396dcc9",
-    "src/bio/omics-fetch-io.ts": "4965fe4be1d60692944edbefc51e9401cb899c8f50b1b6c1bc13139ecdea90d7",
+    "src/bio/omics-fetch-io.ts": "a5331792e1a20a871d6bf55c2306fe90de1cd1933413478e4dd52aee60ccb028",
     "src/bio/omics-fetch.ts": "62bb806d75c4c5e8751a201246b021a984d0bde09b6d402911ba41e87540420d",
-    "src/bio/omics-manifest.ts": "05e0538877aa23056c8334223062bad6f89b88d9b751e5f80f0fa752ec2db753",
-    "src/bio/omics-workspace-io.ts": "ead9133f1475caa986a94aee3ddaf4dd87bdf237519edd86936aebf1ed998377",
+    "src/bio/omics-manifest.ts": "0b30bc01de6efc94019992e30bd3f4836f674f0620bbe58f6f6cc37a39c3256c",
+    "src/bio/omics-url-guard.ts": "7df64d3b3a249435aff6f211bcb7c58180cb1b4ef4116e150d7f0860c1a8712a",
+    "src/bio/omics-workspace-io.ts": "5883a2c651dd773824b454ed9a101ef414edda9efb06afbf34886468d8c70e11",
     "src/bio/platform.ts": "a0c421a0851018711a0311cbc21b719a82154fa61754ccec73604da33a5cd48c",
     "src/bio/registry-tool.ts": "619b2447f7dde937282b07e020ac5fd7bb73b652ef24da6db1a5ace6a41364cb",
     "src/contracts.ts": "67c2a389592a00054a40d41938ab1265cc327fb5b8abadc787ce0bf51c8f9e31",
@@ -404,8 +405,8 @@
     "src/lib.ts": "591845831626bae8cf1a864bd22ef3af69dffbeb0db188a45db87cd05f3e8cba"
   },
   "outputs": {
-    "dist/index.mjs": "80bc091edbb8119cf29c23ce344e4d1cf4da592ce6e742476690841f3b7eb43a",
-    "dist/index.readonly.mjs": "c59b48d4b9812aa139d8c01ccdbb19816f67d4fdb86d47c469d9578107eb30b7",
-    "dist/lib.mjs": "fe0a8cfdb08c569da61ba5e9116266e6acdb67555010e04786c0c09f5f37ec71"
+    "dist/index.mjs": "183bc2c293a0bd71257e96cac7c9afcd7392b4f3606cb1878c43dd07acf451fe",
+    "dist/index.readonly.mjs": "b899d4f59fc0160bd8b67170d8c669a7926b6b93fe07adc01be38b8407120723",
+    "dist/lib.mjs": "14e7b6ff77cf69892aa27b4ca0a4631149a9d6dd3a31bda782a45c10093f9a6f"
   }
 }
