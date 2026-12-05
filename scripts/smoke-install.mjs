@@ -115,11 +115,6 @@ try {
 		return { tools };
 	}
 	const piCore = await discoverInstalled("pi-core", [
-		"task_status",
-		"task_plan",
-		"task_wait",
-		"task_reconcile",
-		"task_evidence_restore",
 		"todo",
 		"memory_save",
 		"ask_user",

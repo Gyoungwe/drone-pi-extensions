@@ -5,7 +5,7 @@ import { BOT_EVENTS, type EventBusLike, requestMany, requestSingle } from "./eve
 import { getPiBotsPaths, projectAgentsDir } from "./paths.js";
 import type { BotDefinition, BotSourceKind } from "./types.js";
 
-const DEFAULT_PROTECTED_IDS = new Set(["main", "review"]);
+const DEFAULT_PROTECTED_IDS = new Set(["main", "review", "knowledge", "literature", "analysis"]);
 
 export interface BundledDirContribution {
 	dirs?: string[];
@@ -37,7 +37,10 @@ function readBotsFromDir(dir: string, sourceKind: BotSourceKind): BotDefinition[
 
 export function discoverBotsSync(options: Omit<DiscoverBotsOptions, "events">): BotDefinition[] {
 	const paths = getPiBotsPaths(options.agentDir);
-	const protectedSet = new Set([...DEFAULT_PROTECTED_IDS, ...(options.protectedIds ?? [])]);
+	const protectedSet = new Set([
+		...DEFAULT_PROTECTED_IDS,
+		...(options.protectedIds ?? []).map((id) => id.trim().toLowerCase()).filter((id) => id.length > 0),
+	]);
 	const projectBots = options.projectTrusted ? readBotsFromDir(projectAgentsDir(options.cwd), "project") : [];
 	const userBots = readBotsFromDir(paths.userAgentsDir, "user");
 	const bundledBots: BotDefinition[] = [];
@@ -53,16 +56,12 @@ function mergeBotPrecedence(
 	bundledBots: BotDefinition[],
 	protectedIds: Set<string>,
 ): BotDefinition[] {
-	const bundledById = new Map<string, BotDefinition>();
-	for (const bot of bundledBots) {
-		if (!bundledById.has(bot.id)) bundledById.set(bot.id, bot);
-	}
 	const chosen = new Map<string, BotDefinition>();
 	for (const bot of [...projectBots, ...userBots, ...bundledBots]) {
 		if (chosen.has(bot.id)) continue;
-		if (protectedIds.has(bot.id) && bundledById.has(bot.id)) {
-			const bundledCopy = bundledById.get(bot.id);
-			if (bundledCopy) chosen.set(bot.id, bundledCopy);
+		if (bot.sourceKind === "project" && protectedIds.has(bot.id)) {
+			// Always block project-level spoofing of protected bots (even without bundled dirs);
+			// user-level overrides (~/.pi/agent/agents/<id>.md) are explicitly allowed.
 			continue;
 		}
 		chosen.set(bot.id, bot);

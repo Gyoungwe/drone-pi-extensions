@@ -13,8 +13,6 @@ function attachVerifyExecResponder(pi: ExtensionAPI): void {
 			if (req?.v !== 1 || typeof req.reply !== "function") return;
 			if (req.kind === "cli-lint") {
 				req.reply(runner.runCliLint(req.targetPath, req.cwd));
-			} else if (req.kind === "legacy-scan") {
-				req.reply(runner.runLegacyScan(req.targetPath));
 			} else if (req.kind === "mcp-handshake") {
 				req.reply(runner.runMcpHandshake(req.mcp));
 			}

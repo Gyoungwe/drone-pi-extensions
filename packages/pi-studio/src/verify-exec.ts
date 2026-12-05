@@ -76,53 +76,6 @@ export async function runCliLintChecks(targetPath: string, cwd?: string): Promis
 	return checks;
 }
 
-export async function runLegacyScanCheck(targetPath: string): Promise<VerifyCheckItem> {
-	const resolved = resolve(targetPath);
-	const bin = resolveLocalCli("modern-web-guidance") ?? "modern-web-guidance";
-	const result = await runCommandQuiet(bin, ["legacy-scan", resolved, "--json"]);
-	if (result.missing) {
-		return {
-			id: "webui-legacy-scan",
-			status: "skipped",
-			message: "modern-web-guidance CLI not installed; skipped legacy-scan",
-		};
-	}
-	const raw = result.stdout.trim();
-	if (!raw) {
-		return {
-			id: "webui-legacy-scan",
-			status: result.ok ? "pass" : "fail",
-			message: result.ok
-				? "legacy-scan passed (0 findings)"
-				: `legacy-scan failed: ${result.stderr.slice(0, 200)}`,
-		};
-	}
-	try {
-		const parsed = JSON.parse(raw) as {
-			findings?: Array<{ ruleId?: string; message?: string; guideId?: string }>;
-		};
-		const findings = Array.isArray(parsed.findings) ? parsed.findings : [];
-		if (findings.length === 0) {
-			return { id: "webui-legacy-scan", status: "pass", message: "legacy-scan passed (0 findings)" };
-		}
-		const summary = findings
-			.slice(0, 5)
-			.map((f) => f.guideId ?? f.ruleId ?? f.message ?? "finding")
-			.join(", ");
-		return {
-			id: "webui-legacy-scan",
-			status: "fail",
-			message: `legacy-scan reported ${findings.length} finding(s): ${summary}`,
-		};
-	} catch {
-		return {
-			id: "webui-legacy-scan",
-			status: result.ok ? "pass" : "fail",
-			message: result.ok ? "legacy-scan exited 0" : `legacy-scan output parse error: ${raw.slice(0, 200)}`,
-		};
-	}
-}
-
 function parseMcpInitializeBuffer(buffer: string): VerifyCheckItem | undefined {
 	for (const line of buffer.split(/\r?\n/u)) {
 		const trimmed = line.trim();
@@ -225,7 +178,6 @@ export async function runMcpStdioHandshake(mcp: McpVerifyTarget): Promise<Verify
 export function createFullVerifyExecRunner(): StudioVerifyExecRunner {
 	return {
 		runCliLint: runCliLintChecks,
-		runLegacyScan: runLegacyScanCheck,
 		runMcpHandshake: runMcpStdioHandshake,
 	};
 }

@@ -1,6 +1,6 @@
 ---
 name: studio-create
-description: 搜索查重、导入或新建纯 Pi Skill、Pi Extension、MCP Server、Hook、多 Bot 编排剧本与现代原生 HTML 交互视图。Trigger when creating, importing, wrapping, or verifying a skill, tool, extension, MCP, hook, playbook, or interactive HTML UI.
+description: 搜索查重、导入或新建纯 Pi Skill、Pi Extension、MCP Server、Hook 与多 Bot 编排剧本等可复用能力资源。Trigger when creating, importing, wrapping, or verifying a skill, tool, extension, MCP, hook, or multi-bot playbook.
 metadata:
   domain: studio
 ---
@@ -22,7 +22,6 @@ metadata:
 - 写纯 Pi 1.8.0 扩展：`references/pi-extension-guide.md`
 - 写 MCP 或 Hook：`references/mcp-and-hook-guide.md`
 - 写编排剧本：`references/orchestration-playbook.md`
-- 写现代交互 HTML UI：**先执行** `modern-web-guidance search` + `retrieve`，再读 `references/modern-web-ui-guide.md`
 
 ## 4. 交付前确定性门禁（必须 `ok: true`）
 调用 `studio_verify({ targetKind, path, mcp })`：

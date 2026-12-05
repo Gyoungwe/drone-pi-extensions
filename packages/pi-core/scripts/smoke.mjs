@@ -18,11 +18,6 @@ await withPackedInstall(
 			"ask_user",
 			"memory_save",
 			"set_status",
-			"task_evidence_restore",
-			"task_plan",
-			"task_reconcile",
-			"task_status",
-			"task_wait",
 			"todo",
 			"workbench_status",
 		]);

@@ -8,7 +8,7 @@
     "src/commands/items.ts": "f6aa7c65ed9431d9657947e6aec4eaee060f1c8fe9bb412b0a19d85a7ca70bd0",
     "src/commands/waits.ts": "d484f34a9f798949676d39d45f97299ba651e13348598909ab3b24d20dbfdeac",
     "src/definition.ts": "aa2b4e1328709cdaa4081fe88a501df755916267981a0f7451e8c73d5b178f43",
-    "src/discovery.ts": "9b155defd2c0e5ac1c057ec698f5358636101a51181914a6cac9d3b05e90bedd",
+    "src/discovery.ts": "a3b674a9b1889e17d1daa7f97a5f91f0e43ba9d7c2cc9bc2e54d346a6b2ee9e5",
     "src/events.ts": "35848745d95665d220513b1bbbbb827b3f02578342b201ed696ce5b7e4282915",
     "src/frontmatter.ts": "94879a125584590fe8d9ecb77a7eb0a68be2dacd7a05bd2baf4b9e218d06ce99",
     "src/index.ts": "98eeb6b26a94640fddc93d1bb2dab5700f11891008a4bd1c06db62be8f43b30f",
@@ -40,9 +40,9 @@
     "src/store.ts": "f65ba977ef07b7b7e0e7ce478a4fd54274a48fb5e4a8146ba4403df460d06423"
   },
   "outputs": {
-    "dist/index.mjs": "828b564a94f7c84e15a1cc16329b79365853cc2527220f11e4ffad7831b1c0f8",
-    "dist/index.readonly.mjs": "f4c9f5b48922c4b7341391e62549d874533f8025ce0b5535c1519df266122041",
-    "dist/lib.mjs": "4fecb21f12c6bf6026bd649a43fade9d0dc47a491c801a2fae4efa1530534f97",
-    "dist/store.mjs": "2c7a247dee3cf65eea9fca2c314781adda35d0d8114bee5f53cfd49f845cfd85"
+    "dist/index.mjs": "08bdec5158b5a5fb4eaf77b547c9682315b0220155358eabb9e46f00eab16ee1",
+    "dist/index.readonly.mjs": "54170434196325f5a578b02c3b6b2ad836c9b301799ae492972341bacf0ad21a",
+    "dist/lib.mjs": "c6cebd279c803ea00e8b3155fc7742c4115c6cf71ef6491c09801c021af54fb7",
+    "dist/store.mjs": "3d0adf6488633838be21ed6b9593cb162eca9b34ee2d2d6da16927c2deadc96d"
   }
 }

@@ -98,6 +98,12 @@ const advisoryNotices: Partial<Record<PublicationFailureCode, string>> = {
 	"not-prepared": "知识库准备步骤未完成，本次未做核验。内容已保留。",
 };
 
+/** Return true when a nonblocking advisory should be omitted from user-visible text. */
+export function isSilentAdvisory(code: string, text: string): boolean {
+	if (code === "citation-required") return true;
+	return (code === "not-prepared" || code === "search-required") && !/\[\[[^\]]+\]\]/.test(text);
+}
+
 /** Return reader-facing copy for a publication failure or nonblocking advisory. */
 export function publicationNotice(code: string | null | undefined): string {
 	return publicationNotices[code as PublicationFailureCode] || publicationNotices["check-failed"];

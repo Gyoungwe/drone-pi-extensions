@@ -45,7 +45,6 @@ export type { StudioVerifyInput } from "./verify.js";
 export {
 	createFullVerifyExecRunner,
 	runCliLintChecks,
-	runLegacyScanCheck,
 	runMcpStdioHandshake,
 } from "./verify-exec.js";
 

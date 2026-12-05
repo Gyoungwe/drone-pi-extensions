@@ -233,64 +233,168 @@ describe("T790b ordinary chat routing and promotion guard", () => {
 	});
 });
 
+async function runBoundVaultPrompt(prefix: string, prompt: string, reply: string) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const { agentDir, native, modelRuntime, provider } = await createBoundVaultRuntime(root);
+	const observed: unknown[] = [];
+	const sdk = await createAgentSessionRuntime(
+		async ({ cwd, agentDir: dir, sessionManager }) => {
+			const services = await createAgentSessionServices({
+				cwd,
+				agentDir: dir,
+				modelRuntime,
+				settingsManager: SettingsManager.inMemory(),
+				resourceLoaderOptions: {
+					noExtensions: true,
+					noSkills: true,
+					noContextFiles: true,
+					extensionFactories: [
+						native.extension,
+						(pi) => {
+							pi.on("message_end", (event) => {
+								if (event.message.role !== "assistant") return;
+								const published = event.message as { knowledgePublication?: unknown };
+								observed.push(published.knowledgePublication);
+							});
+						},
+					],
+				},
+			});
+			const result = await createAgentSessionFromServices({
+				services,
+				sessionManager,
+				model: provider.getModel(),
+				tools: [],
+			});
+			return { ...result, services, diagnostics: services.diagnostics };
+		},
+		{ cwd: root, agentDir, sessionManager: SessionManager.create(root, join(root, "history")) },
+	);
+	cleanups.push(() => sdk.dispose());
+	await sdk.session.bindExtensions({
+		onError: (error) => {
+			throw error;
+		},
+	});
+	provider.setResponses([fauxAssistantMessage(reply)]);
+	await sdk.session.prompt(prompt);
+	const final = sdk.session.messages.findLast((m) => m.role === "assistant");
+	const text =
+		final && Array.isArray(final.content)
+			? final.content.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("")
+			: "";
+	return { text, observed };
+}
+
+async function runPublicationErrorCase(mode: "automatic" | "strict", code: string, reply: string) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), `knowledge-gate-${code}-`)));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const vault = join(root, "Vault");
+	await mkdir(vault, { recursive: true });
+	const config = settingsConfig(join(root, "state"));
+	await config.saveKnowledgeBinding({
+		vault,
+		profile: "hybrid",
+		depositMode: "verified",
+		subagentPolicy: "none",
+	});
+	const ui = createKnowledgeUi(createKnowledgeRuntimeHost(), config);
+	cleanups.push(async () => ui.dispose());
+	const api = createKnowledgePublication(
+		ui,
+		{ readReviewMode: async () => mode },
+		config,
+		new AbortController().signal,
+	);
+	const hooks = new Map<string, HookHandler>();
+	const current =
+		code === "not-prepared"
+			? null
+			: {
+					ticket: "t1",
+					query: "check citations",
+					service: {
+						check: async () => ({}),
+						validateAnswer: async () => {
+							throw Object.assign(new Error(code), { code, verified: { unverifiedCitationCount: 1 } });
+						},
+					},
+				};
+	const control = api.registerAnswerPublication(
+		{ on: (name: string, hook: HookHandler) => hooks.set(name, hook) },
+		{ getCurrent: () => current },
+	);
+	control.begin(true, true);
+	const res = await invokeMessageEnd(
+		hooks,
+		{ message: fauxAssistantMessage(reply, { stopReason: "stop" }) },
+		{ cwd: root, sessionId: "s-cit" },
+	);
+	const blocks = Array.isArray(res.message.content) ? res.message.content : [];
+	const text = blocks.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("");
+	return { text, pub: res.message.knowledgePublication };
+}
+
 describe("T790b bound Vault ordinary SSH chat integration", () => {
 	it("does not trigger false not-prepared advisories on SSH chat even when a Vault is bound", async () => {
-		const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-ssh-chat-")));
-		cleanups.push(() => rm(root, { recursive: true, force: true }));
-		const { agentDir, native, modelRuntime, provider } = await createBoundVaultRuntime(root);
-		const observed: unknown[] = [];
-		const sdk = await createAgentSessionRuntime(
-			async ({ cwd, agentDir: dir, sessionManager }) => {
-				const services = await createAgentSessionServices({
-					cwd,
-					agentDir: dir,
-					modelRuntime,
-					settingsManager: SettingsManager.inMemory(),
-					resourceLoaderOptions: {
-						noExtensions: true,
-						noSkills: true,
-						noContextFiles: true,
-						extensionFactories: [
-							native.extension,
-							(pi) => {
-								pi.on("message_end", (event) => {
-									if (event.message.role !== "assistant") return;
-									const published = event.message as { knowledgePublication?: unknown };
-									observed.push(published.knowledgePublication);
-								});
-							},
-						],
-					},
-				});
-				const result = await createAgentSessionFromServices({
-					services,
-					sessionManager,
-					model: provider.getModel(),
-					tools: [],
-				});
-				return { ...result, services, diagnostics: services.diagnostics };
-			},
-			{
-				cwd: root,
-				agentDir,
-				sessionManager: SessionManager.create(root, join(root, "history")),
-			},
+		const { text, observed } = await runBoundVaultPrompt(
+			"knowledge-ssh-chat-",
+			"怎么用 ssh 检查当前密钥？",
+			"Run ssh-add -l to list loaded keys.",
 		);
-		cleanups.push(() => sdk.dispose());
-		await sdk.session.bindExtensions({
-			onError: (error) => {
-				throw error;
-			},
-		});
-		provider.setResponses([fauxAssistantMessage("Run ssh-add -l to list loaded keys.")]);
-		await sdk.session.prompt("怎么用 ssh 检查当前密钥？");
-		const final = sdk.session.messages.findLast((m) => m.role === "assistant");
-		const text =
-			final && Array.isArray(final.content)
-				? final.content.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("")
-				: "";
 		expect(text).toBe("Run ssh-add -l to list loaded keys.");
 		expect(text).not.toContain("知识库准备步骤");
 		expect(observed).toEqual([expect.objectContaining({ status: "unconfigured" })]);
+	});
+
+	it("silently omits the not-prepared advisory suffix when a turn ends without preparing the Vault", async () => {
+		const { text } = await runBoundVaultPrompt(
+			"knowledge-not-prepared-silent-",
+			"请帮我基于知识库里的方法总结一下这段文献",
+			"这是一段直接给出的文献解读。",
+		);
+		expect(text).toBe("这是一段直接给出的文献解读。");
+		expect(text).not.toContain("【有提醒】");
+		expect(text).not.toContain("知识库准备步骤未完成");
+	});
+
+	it("still warns when an unsearched turn fabricates a wikilink citation", async () => {
+		const { text, observed } = await runBoundVaultPrompt(
+			"knowledge-not-prepared-fake-cite-",
+			"请帮我基于知识库里的方法总结一下这段文献",
+			"根据 [[Papers/fabricated-2026]]，实验结论显著成立。",
+		);
+		expect(text).toContain("【有提醒】");
+		expect(observed).toEqual([
+			expect.objectContaining({
+				status: "released",
+				scientificallyVerified: false,
+				unverifiedCitationCount: 1,
+				unverifiedCitations: ["Papers/fabricated-2026.md"],
+				warnings: [expect.objectContaining({ code: "search-required" })],
+			}),
+		]);
+	});
+
+	it("keeps fabricated/tampered citation advisories and strict blocks active for not-prepared, search-required, source-changed, citation-invalid, and source-unread", async () => {
+		for (const code of ["not-prepared", "search-required"]) {
+			expect((await runPublicationErrorCase("automatic", code, "无引用的直接回答。")).text).not.toContain(
+				"【有提醒】",
+			);
+			expect((await runPublicationErrorCase("automatic", code, "见 [[Papers/fake-note]]。")).text).toContain(
+				"【有提醒】",
+			);
+		}
+
+		for (const code of ["source-changed", "citation-invalid", "source-unread"]) {
+			const auto = await runPublicationErrorCase("automatic", code, "见 [[Papers/fake-note]]。");
+			expect(auto.text).toContain("【有提醒】");
+			expect(auto.pub).toMatchObject({ status: "released", scientificallyVerified: false });
+
+			const strict = await runPublicationErrorCase("strict", code, "见 [[Papers/fake-note]]。");
+			expect(strict.text).toContain("【知识库检查未通过】");
+			expect(strict.pub).toMatchObject({ status: "blocked", reason: code });
+		}
 	});
 });

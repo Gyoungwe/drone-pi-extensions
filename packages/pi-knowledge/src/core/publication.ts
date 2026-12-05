@@ -4,6 +4,7 @@ import { evaluateMetacognitivePublication } from "./metacognitive-policy.js";
 import {
 	advisoryLine,
 	advisoryNotice,
+	isSilentAdvisory,
 	knowledgeFailure,
 	publicationNotices as notices,
 	publicationNotice,
@@ -433,25 +434,18 @@ function createPublicationApi(
 			} catch (error) {
 				const info = knowledgeFailure(error);
 				if ((await readReviewMode()) === "automatic" && advisoryCodes.has(info.code) && !signal?.aborted) {
-					// not-prepared means no Vault evidence was read this turn, so there is no prepared
-					// binding to re-check; requiring one made this advisory unreachable (check-failed).
+					// not-prepared has no prepared binding to re-check; keep wikilink citations warned
+					// so fabricated [[...]] references are never silently released.
 					if (info.code !== "not-prepared")
 						try {
-							const current = currentTurn;
-							if (!current) throw Object.assign(new Error("not prepared"), { code: "not-prepared" });
-							await current.service.check(current.ticket, cwd);
+							if (!currentTurn) throw Object.assign(new Error("not prepared"), { code: "not-prepared" });
+							await currentTurn.service.check(currentTurn.ticket, cwd);
 						} catch (authorityError) {
 							return report(failure(message, authorityError));
 						}
-					const advisoryContent =
-						info.code === "citation-required"
-							? []
-							: [
-									{
-										type: "text",
-										text: `\n\n【有提醒】${advisoryLine(info.code, asPublicationError(error))}`,
-									},
-								];
+					const advisoryContent = isSilentAdvisory(info.code, text)
+						? []
+						: [{ type: "text", text: `\n\n【有提醒】${advisoryLine(info.code, asPublicationError(error))}` }];
 					return report(
 						seal(message, [...content, ...advisoryContent, ...advisoryFooter(flowCtx)], {
 							status: "released",

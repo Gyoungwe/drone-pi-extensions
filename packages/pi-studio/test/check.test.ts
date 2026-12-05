@@ -68,14 +68,14 @@ describe("studio_check", () => {
 
 		const res = await runStudioCheck(
 			{
-				query: "build an interactive dashboard viewer with custom-legacy-pkg and lodash.debounce",
+				query: "build an interactive dashboard checklist with custom-legacy-pkg and lodash.debounce",
 				cwd: root,
 				packagesToCheck: ["uuid", "chalk", "minimist"],
 			},
 			{ agentDir: join(root, "empty-agent"), manifestDir },
 		);
 
-		expect(res.recommendedCarrier).toBe("web-ui");
+		expect(res.recommendedCarrier).toBe("skill");
 		const pkgNames = res.replacements.map((r) => r.packageName);
 		expect(pkgNames).toContain("custom-legacy-pkg");
 		expect(pkgNames).toContain("lodash.debounce");

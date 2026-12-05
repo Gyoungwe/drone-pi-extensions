@@ -34,7 +34,6 @@ describe("pi-studio package registration", () => {
 		const verifyTool = makeStudioVerifyTool({
 			execRunner: {
 				runCliLint: async () => [],
-				runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass", message: "ok" }),
 				runMcpHandshake: async () => {
 					runnerCalls += 1;
 					return [{ id: "mcp-initialize", status: "pass", message: "ok" }];

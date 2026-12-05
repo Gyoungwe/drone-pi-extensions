@@ -20,16 +20,18 @@ function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
 }
 
 /**
- * Full entry (`dist/index.mjs`): everything that writes — the task runtime (task_plan, task_wait,
- * task_status, …), `todo`, `memory_save` and the `/pi-core-*` commands. The read-only tools live
- * in `dist/index.readonly.mjs`; load both (Pi does by default).
+ * Full entry (`dist/index.mjs`): `todo`, `memory_save` and the `/pi-core-*` commands.
+ * The legacy `task_plan` workbench gate is off by default and only attached when
+ * `PI_CORE_TASK_WORKBENCH=on` is explicitly set. Read-only tools live in `dist/index.readonly.mjs`.
  */
 export default function piCore(pi: ExtensionAPI) {
 	useLanguageSettings(() => pi.getSettings());
 	// Settings are read when used: Pi does not allow action methods while the extension loads.
-	createTaskApplication([], {
-		localReadCheck: () => readCoreSettings(pi.getSettings()).taskWorkbench,
-	}).attach(pi);
+	if (readCoreSettings(undefined).taskWorkbench) {
+		createTaskApplication([], {
+			localReadCheck: () => readCoreSettings(pi.getSettings()).taskWorkbench,
+		}).attach(pi);
+	}
 	registerCoreCommands(pi);
 	pi.registerTool(makeTodoTool(pi));
 	registerTodoReminder(pi);
