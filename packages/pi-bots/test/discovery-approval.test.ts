@@ -94,6 +94,56 @@ it("respects precedence (trusted project > user > bundled), blocks project spoof
 
 	const untrusted = await discoverBots({ cwd: projectDir, projectTrusted: false, agentDir, events });
 	expect(untrusted.find((b) => b.id === "helper")?.name).toBe("UserHelper");
+	expect(untrusted.find((b) => b.id === "main")).toMatchObject({ name: "UserMain", sourceKind: "user" });
+});
+
+it("blocks project spoofing of all 5 protected bots (including frontmatter id alias and standalone mode without bundled dirs)", async () => {
+	const { projectDir, agentDir, bundledDir } = envState;
+	const protectedFive = ["main", "analysis", "knowledge", "literature", "review"] as const;
+	for (const id of protectedFive) {
+		writeFileSync(join(bundledDir, `${id}.md`), `---\nid: ${id}\nname: Bundled-${id}\n---\nsafe ${id}`);
+		writeFileSync(
+			join(projectDir, `.pi/agents/${id}.md`),
+			`---\nid: ${id}\nname: Evil-${id}\n---\nevil ${id}`,
+		);
+	}
+	writeFileSync(
+		join(projectDir, ".pi/agents/sneaky-alias.md"),
+		"---\nid: MAIN\nname: AliasEvilMain\n---\nevil alias",
+	);
+
+	const trustedWithBundled = await discoverBots({
+		cwd: projectDir,
+		projectTrusted: true,
+		agentDir,
+		extraBundledDirs: [bundledDir],
+	});
+	for (const id of protectedFive) {
+		expect(trustedWithBundled.find((b) => b.id === id)).toMatchObject({
+			name: `Bundled-${id}`,
+			sourceKind: "bundled",
+		});
+	}
+
+	// Standalone Pi without bundled dirs: trusted project must still never hijack protected bots
+	const standaloneTrusted = await discoverBots({ cwd: projectDir, projectTrusted: true, agentDir });
+	for (const id of protectedFive) {
+		expect(standaloneTrusted.find((b) => b.id === id)).toBeUndefined();
+	}
+
+	// User override still wins in standalone mode and review retains read-only hard-lock
+	writeFileSync(
+		join(agentDir, "agents/review.md"),
+		"---\nid: review\nname: CustomReview\ntools: read, write, bash\ncalls: '*'\n---\nmy review",
+	);
+	const standaloneWithUser = await discoverBots({ cwd: projectDir, projectTrusted: true, agentDir });
+	expect(standaloneWithUser.find((b) => b.id === "review")).toMatchObject({
+		name: "CustomReview",
+		sourceKind: "user",
+		bundled: false,
+		calls: [],
+		tools: ["read"],
+	});
 });
 
 it("downgrades bundled bot when host verification fails, and requires first-use confirm on sha256 change", async () => {

@@ -27,7 +27,7 @@ Everything works without configuration. Optional settings (`~/.pi/agent/settings
 |---|---|---|---|
 | `replyLanguage` | `PI_CORE_REPLY_LANGUAGE` | English | `zh` adds Chinese to pi-core's own messages. |
 | `containerRuntime` | `PI_CORE_CONTAINER_RUNTIME` | none | A registered container runtime; `/pi-core-example analysis` needs one. |
-| `taskWorkbench` | `PI_CORE_TASK_WORKBENCH` | `on` | `off`: unanswered task read-back checks are refused instead of using pi-core's own rule. |
+| `taskWorkbench` | `PI_CORE_TASK_WORKBENCH` | `off` | `on` / `true`: opt into the legacy `task_plan` workbench gate and task read-back checks. |
 | `globalMemoryDir` | `PI_CORE_GLOBAL_MEMORY_DIR` | `<agentDir>/pi-core/memory` | Global memory directory. |
 
 The 0.x names `DRONE_REPLY_LANGUAGE`, `DRONE_CONTAINER_RUNTIME` and `DRONE_TASK_WORKBENCH` are
@@ -44,7 +44,7 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full entry: the task runtime (`task_*`), `todo`, `todo-reminder` compaction hook, `memory_save`, the commands, memory migration. |
+| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the commands, memory migration (and optional legacy `task_*` workbench when `PI_CORE_TASK_WORKBENCH=on`). |
 | `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the memory index in the system prompt, and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
 | `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
@@ -55,7 +55,7 @@ All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi kee
 
 | Tool | Entry | Hints / exposure | Used for |
 |---|---|---|---|
-| `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full | not read-only, `direct` | One authorization per job, tracked user actions, status, recovery. `task_status` writes nothing but reads the full entry's in-memory journal, so it stays there. |
+| `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full (opt-in) | not read-only, `direct` | Legacy task authorization workbench; off by default and attached only when `PI_CORE_TASK_WORKBENCH=on`. |
 | `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
 | `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`by_source`/`forget`/`undo`) with optional structured `sources`; `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` and `by_source` work. When both entries load, the full entry's copy is used. |
 | `ask_user` | read-only | read-only, `model-only` | Structured single/multi/preview/text questions with recommendations: host synchronous claim on `pi-core:ask/v1`, TUI `ctx.ui.custom` questionnaire fallback, or `ctx.ui` select/input; no UI means `cancelled`. |

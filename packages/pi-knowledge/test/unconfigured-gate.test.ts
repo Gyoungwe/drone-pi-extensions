@@ -287,6 +287,55 @@ async function runBoundVaultPrompt(prefix: string, prompt: string, reply: string
 	return { text, observed };
 }
 
+async function runPublicationErrorCase(mode: "automatic" | "strict", code: string, reply: string) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), `knowledge-gate-${code}-`)));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const vault = join(root, "Vault");
+	await mkdir(vault, { recursive: true });
+	const config = settingsConfig(join(root, "state"));
+	await config.saveKnowledgeBinding({
+		vault,
+		profile: "hybrid",
+		depositMode: "verified",
+		subagentPolicy: "none",
+	});
+	const ui = createKnowledgeUi(createKnowledgeRuntimeHost(), config);
+	cleanups.push(async () => ui.dispose());
+	const api = createKnowledgePublication(
+		ui,
+		{ readReviewMode: async () => mode },
+		config,
+		new AbortController().signal,
+	);
+	const hooks = new Map<string, HookHandler>();
+	const current =
+		code === "not-prepared"
+			? null
+			: {
+					ticket: "t1",
+					query: "check citations",
+					service: {
+						check: async () => ({}),
+						validateAnswer: async () => {
+							throw Object.assign(new Error(code), { code, verified: { unverifiedCitationCount: 1 } });
+						},
+					},
+				};
+	const control = api.registerAnswerPublication(
+		{ on: (name: string, hook: HookHandler) => hooks.set(name, hook) },
+		{ getCurrent: () => current },
+	);
+	control.begin(true, true);
+	const res = await invokeMessageEnd(
+		hooks,
+		{ message: fauxAssistantMessage(reply, { stopReason: "stop" }) },
+		{ cwd: root, sessionId: "s-cit" },
+	);
+	const blocks = Array.isArray(res.message.content) ? res.message.content : [];
+	const text = blocks.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("");
+	return { text, pub: res.message.knowledgePublication };
+}
+
 describe("T790b bound Vault ordinary SSH chat integration", () => {
 	it("does not trigger false not-prepared advisories on SSH chat even when a Vault is bound", async () => {
 		const { text, observed } = await runBoundVaultPrompt(
@@ -308,5 +357,44 @@ describe("T790b bound Vault ordinary SSH chat integration", () => {
 		expect(text).toBe("这是一段直接给出的文献解读。");
 		expect(text).not.toContain("【有提醒】");
 		expect(text).not.toContain("知识库准备步骤未完成");
+	});
+
+	it("still warns when an unsearched turn fabricates a wikilink citation", async () => {
+		const { text, observed } = await runBoundVaultPrompt(
+			"knowledge-not-prepared-fake-cite-",
+			"请帮我基于知识库里的方法总结一下这段文献",
+			"根据 [[Papers/fabricated-2026]]，实验结论显著成立。",
+		);
+		expect(text).toContain("【有提醒】");
+		expect(observed).toEqual([
+			expect.objectContaining({
+				status: "released",
+				scientificallyVerified: false,
+				unverifiedCitationCount: 1,
+				unverifiedCitations: ["Papers/fabricated-2026.md"],
+				warnings: [expect.objectContaining({ code: "search-required" })],
+			}),
+		]);
+	});
+
+	it("keeps fabricated/tampered citation advisories and strict blocks active for not-prepared, search-required, source-changed, citation-invalid, and source-unread", async () => {
+		for (const code of ["not-prepared", "search-required"]) {
+			expect((await runPublicationErrorCase("automatic", code, "无引用的直接回答。")).text).not.toContain(
+				"【有提醒】",
+			);
+			expect((await runPublicationErrorCase("automatic", code, "见 [[Papers/fake-note]]。")).text).toContain(
+				"【有提醒】",
+			);
+		}
+
+		for (const code of ["source-changed", "citation-invalid", "source-unread"]) {
+			const auto = await runPublicationErrorCase("automatic", code, "见 [[Papers/fake-note]]。");
+			expect(auto.text).toContain("【有提醒】");
+			expect(auto.pub).toMatchObject({ status: "released", scientificallyVerified: false });
+
+			const strict = await runPublicationErrorCase("strict", code, "见 [[Papers/fake-note]]。");
+			expect(strict.text).toContain("【知识库检查未通过】");
+			expect(strict.pub).toMatchObject({ status: "blocked", reason: code });
+		}
 	});
 });
