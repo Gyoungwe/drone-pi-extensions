@@ -1,7 +1,9 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
+import { fetchIciteMetrics } from "./literature-icite.js";
 import {
-	type GetJson,
+	BIORXIV_API_ENDPOINT,
+	DEFAULT_LITERATURE_PROVIDERS,
 	LITERATURE_ENDPOINTS,
 	LITERATURE_PROVIDERS,
 	type LiteratureHit,
@@ -9,23 +11,24 @@ import {
 	type LiteratureQuery,
 	SEARCHERS,
 } from "./literature-providers.js";
+import { type AssertUrl, createPublicHttpClient, DEFAULT_HTTP_TIMEOUT_MS } from "./public-http.js";
 
 /**
- * `literature_search` (T769c, merged into T768f): searches OpenAlex, Crossref and PubMed through
- * their key-free public APIs and returns the hits with one search receipt per provider, so a
- * systematic review can record every query mechanically. Only the query, the year range and the
- * limit leave this machine.
+ * `literature_search` (T769c, T811c): searches OpenAlex, Crossref, PubMed, Europe PMC,
+ * bioRxiv/medRxiv preprints, arXiv, Semantic Scholar and NIH iCite through their key-free public
+ * APIs and returns hits with one search receipt per provider.
  */
 
-const TIMEOUT_MS = 20_000;
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
 export interface LiteratureSearchParams {
 	query: string;
+	source?: LiteratureProvider;
 	providers?: LiteratureProvider[];
 	years?: { from?: number; to?: number };
 	limit?: number;
+	enrichIcite?: boolean;
 }
 
 /** One provider's part of the search, kept whether it succeeded or not. */
@@ -44,37 +47,37 @@ export interface LiteratureReceipt {
 
 export interface LiteratureSearchPorts {
 	fetch: typeof fetch;
-	endpoints: Readonly<Record<LiteratureProvider, string>>;
+	endpoints?: Partial<Readonly<Record<LiteratureProvider, string>>>;
+	biorxivApiEndpoint?: string;
+	s2ApiKey?: string;
+	assertUrl?: AssertUrl;
 	now(): Date;
 }
 
-const defaultPorts: LiteratureSearchPorts = { fetch, endpoints: LITERATURE_ENDPOINTS, now: () => new Date() };
+const defaultPorts: LiteratureSearchPorts = {
+	fetch,
+	endpoints: LITERATURE_ENDPOINTS,
+	biorxivApiEndpoint: BIORXIV_API_ENDPOINT,
+	now: () => new Date(),
+};
 
-function jsonGetter(fetchImpl: typeof fetch, signal: AbortSignal | undefined): GetJson {
-	return async (url) => {
-		const timeout = AbortSignal.timeout(TIMEOUT_MS);
-		const response = await fetchImpl(url, {
-			headers: { accept: "application/json", "user-agent": "pi-research literature_search" },
-			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-		});
-		if (!response.ok) {
-			await response.body?.cancel();
-			throw new Error(`HTTP ${response.status} from ${url.host}`);
-		}
-		return response.json();
-	};
-}
-
-function normalize(params: LiteratureSearchParams): LiteratureQuery & { providers: LiteratureProvider[] } {
+function normalize(
+	params: LiteratureSearchParams,
+): LiteratureQuery & { providers: LiteratureProvider[]; enrichIcite: boolean } {
 	const query = typeof params.query === "string" ? params.query.trim() : "";
 	if (!query) throw new Error("literature_search: give a query");
-	const providers = params.providers?.length ? [...new Set(params.providers)] : [...LITERATURE_PROVIDERS];
+	const requested = params.providers?.length
+		? params.providers
+		: params.source
+			? [params.source]
+			: [...DEFAULT_LITERATURE_PROVIDERS];
+	const providers = [...new Set(requested)];
 	const unknown = providers.filter((item) => !LITERATURE_PROVIDERS.includes(item));
 	if (unknown.length) throw new Error(`literature_search: unknown provider ${unknown.join(", ")}`);
 	const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(params.limit ?? DEFAULT_LIMIT)));
 	const { from, to } = params.years ?? {};
 	if (from && to && from > to) throw new Error("literature_search: years.from is after years.to");
-	return { query, providers, limit, from, to };
+	return { query, providers, limit, from, to, enrichIcite: params.enrichIcite === true };
 }
 
 export async function literatureSearch(
@@ -82,14 +85,23 @@ export async function literatureSearch(
 	signal?: AbortSignal,
 	ports: LiteratureSearchPorts = defaultPorts,
 ) {
-	const { providers, ...q } = normalize(params);
-	const get = jsonGetter(ports.fetch, signal);
+	const { providers, enrichIcite, ...q } = normalize(params);
+	const endpoints = { ...LITERATURE_ENDPOINTS, ...ports.endpoints };
+	const client = createPublicHttpClient(
+		{ fetch: ports.fetch, assertUrl: ports.assertUrl, timeoutMs: DEFAULT_HTTP_TIMEOUT_MS },
+		signal,
+		"pi-research literature_search",
+	);
+	const ctx = {
+		biorxivApiBase: ports.biorxivApiEndpoint ?? BIORXIV_API_ENDPOINT,
+		s2ApiKey: ports.s2ApiKey ?? process.env.S2_API_KEY,
+	};
 	const years = q.from || q.to ? { from: q.from, to: q.to } : undefined;
 	const runs = await Promise.all(
 		providers.map(async (provider) => {
 			const base = { provider, query: q.query, years, limit: q.limit };
 			try {
-				const answer = await SEARCHERS[provider](get, ports.endpoints[provider], q);
+				const answer = await SEARCHERS[provider](client, endpoints[provider], q, ctx);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "ok",
@@ -101,13 +113,12 @@ export async function literatureSearch(
 			} catch (error) {
 				// One provider failing leaves the others usable; its receipt records the failure.
 				if (signal?.aborted) throw error;
-				const message = errorMessage(error);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "error",
 					returned: 0,
 					retrievedAt: ports.now().toISOString(),
-					error: message,
+					error: errorMessage(error),
 				};
 				return { receipt, hits: [] as LiteratureHit[] };
 			}
@@ -118,17 +129,54 @@ export async function literatureSearch(
 		throw new Error(
 			`literature_search: every provider failed: ${receipts.map((item) => `${item.provider}: ${item.error}`).join("; ")}`,
 		);
-	return versionedResult({ query: q.query, receipts, hits: runs.flatMap((run) => run.hits) });
+	const hits = runs.flatMap((run) => run.hits);
+	let iciteEnriched: number | undefined;
+	let iciteError: string | undefined;
+	if (enrichIcite) {
+		const pmids = hits.flatMap((hit) => (hit.pmid && !hit.icite ? [hit.pmid] : []));
+		if (pmids.length) {
+			try {
+				const metrics = await fetchIciteMetrics(client, endpoints.icite, pmids);
+				let count = 0;
+				for (const hit of hits) {
+					const found = hit.pmid ? metrics.get(hit.pmid) : undefined;
+					if (found) {
+						hit.icite = found.metrics;
+						count++;
+					}
+				}
+				iciteEnriched = count;
+			} catch (error) {
+				if (signal?.aborted) throw error;
+				iciteError = errorMessage(error);
+			}
+		} else {
+			iciteEnriched = 0;
+		}
+	}
+	return versionedResult({
+		query: q.query,
+		receipts,
+		hits,
+		...(iciteEnriched !== undefined ? { iciteEnriched } : {}),
+		...(iciteError ? { iciteError } : {}),
+	});
 }
 
 const parameters = {
 	type: "object",
 	properties: {
-		query: { type: "string", description: "Search words, as typed into a literature database." },
+		query: { type: "string", description: "Search words, preprint DOI, or PMIDs (for icite)." },
+		source: {
+			type: "string",
+			enum: [...LITERATURE_PROVIDERS],
+			description: "Single database shorthand (alternative to providers).",
+		},
 		providers: {
 			type: "array",
 			items: { type: "string", enum: [...LITERATURE_PROVIDERS] },
-			description: "Databases to search (default all: openalex, crossref, pubmed).",
+			description:
+				"Databases to search (default: openalex, crossref, pubmed). Also supports europepmc, biorxiv, medrxiv, preprint, arxiv, semanticscholar, icite.",
 		},
 		years: {
 			type: "object",
@@ -142,6 +190,11 @@ const parameters = {
 			maximum: MAX_LIMIT,
 			description: `Hits per provider (default ${DEFAULT_LIMIT}).`,
 		},
+		enrichIcite: {
+			type: "boolean",
+			description:
+				"When true, enrich hits that have a PMID with NIH iCite citation metrics (RCR, percentile, APT).",
+		},
 	},
 	required: ["query"],
 	additionalProperties: false,
@@ -153,8 +206,8 @@ export function registerLiteratureSearchTool(pi: { registerTool(tool: object): v
 		label: "Literature Search",
 		...WEB_READ,
 		description:
-			"Search OpenAlex, Crossref and PubMed (key-free public APIs) for papers. Returns title, authors, year, venue, DOI and link per hit, plus one search receipt per provider (query, year range, total, returned, time, error). Only the query, years and limit are sent.",
-		promptSnippet: "literature_search({query, years?: {from, to}})",
+			"Search OpenAlex, Crossref, PubMed, Europe PMC, bioRxiv/medRxiv preprints, arXiv, Semantic Scholar and NIH iCite (key-free public APIs). Returns structured hits with one search receipt per provider, optional preprint-to-journal DOI resolution, and optional NIH iCite RCR/APT enrichment.",
+		promptSnippet: "literature_search({query, source?, providers?, years?: {from, to}, enrichIcite?})",
 		parameters,
 		execute: (_id: string, params: LiteratureSearchParams, signal?: AbortSignal) =>
 			literatureSearch(params, signal),

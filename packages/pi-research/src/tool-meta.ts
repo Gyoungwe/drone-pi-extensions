@@ -61,7 +61,7 @@ export const CHANGES_REMOTE = meta(
 );
 
 /** A tool result whose text is the JSON of its versioned `details`. */
-export function versionedResult(details: object, visible?: object) {
+export function versionedResult<T extends object>(details: T, visible?: object) {
 	const versioned = { v: RESEARCH_DETAILS_VERSION, ...details };
 	const shown = visible ? { v: RESEARCH_DETAILS_VERSION, ...visible } : versioned;
 	return { content: [{ type: "text" as const, text: JSON.stringify(shown, null, 2) }], details: versioned };

@@ -1,6 +1,6 @@
 # @gyoungwe/pi-research
 
-**1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-research-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-research-v1.0.1)) is a pure Pi extension: no plugin manifest, Desktop runtime, `/host` export, UI package or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
+**1.1.0** is a pure Pi extension: no plugin manifest, Desktop runtime, `/host` export, UI package or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).
 
 Evidence-gated research for Pi: search and read bounded local sources with hash-checked read
 receipts, answer only from two or more read sources, deposit source-linked candidate notes, track
@@ -74,7 +74,9 @@ activate domains automatically.
 | `research_zotero_status` | read-only | read-only, `openWorldHint` | Zotero desktop reachability, Web API / local write channels; never shows a key. |
 | `web_search` | read-only | read-only, `openWorldHint` | Search the web through the search model; answer plus `{title, url, snippet}` sources per query. |
 | `fetch_content` | read-only | read-only, `openWorldHint` | Readable text of one public page; refuses private, loopback and link-local targets, also after redirects. |
-| `literature_search` | read-only | read-only, `openWorldHint` | Papers from OpenAlex, Crossref and PubMed (key-free APIs) with one search receipt per provider. |
+| `literature_search` | read-only | read-only, `openWorldHint` | Papers from OpenAlex, Crossref, PubMed, Europe PMC, bioRxiv/medRxiv, arXiv, Semantic Scholar and NIH iCite (key-free APIs) with per-provider search receipts and optional iCite RCR/APT enrichment. |
+| `literature_fulltext` | read-only | read-only, `openWorldHint` | Legal OA full text via Europe PMC JATS XML (`/{pmcid}/fullTextXML`) with section-level extraction and Unpaywall OA metadata fallback. |
+| `citation_verify` | read-only | read-only, `openWorldHint` | Three-source cross-verification (Crossref, OpenAlex, Europe PMC) of 1–25 citations for fake DOIs (404), metadata mismatches, retractions, concerns and errata. |
 | `research_deposit_research_note` | full | writes workspace | Source-linked note under `.pi/research-notes`. |
 | `research_loop` | full | writes workspace | Start/advance/complete a tracked research run (`fast_readonly` or `deep_research`). |
 | `research_zotero_save` | full | `openWorldHint` | Create one item by exact DOI (dedup first). |
@@ -109,12 +111,25 @@ capped at 2 MiB and the text at `maxChars` (default 30000). The connection check
 connects to again, so a name that rebinds to a private address after the first check is refused.
 Requests go out directly through node:http(s); proxy environment variables are not used.
 
-`literature_search{query, providers?, years?: {from?, to?}, limit?}` searches OpenAlex, Crossref and
-PubMed (default all; `limit` 1–50 hits per provider, default 10) without keys and sends only the
-query, the year range and the limit. Each hit has `provider, title, authors (≤10), year, venue,
-doi, url` and `pmid` for PubMed. `details.receipts` holds one receipt per provider: `query,
-years, limit, status, total, returned, retrievedAt` and `error` when that provider failed; the
-others still answer. The call fails only when every provider fails.
+`literature_search{query, source?, providers?, years?: {from?, to?}, limit?, enrichIcite?}` searches
+OpenAlex, Crossref and PubMed by default, and also supports `europepmc`, `biorxiv`, `medrxiv`,
+`preprint` (Europe PMC `SRC:PPR` + `api.biorxiv.org` DOI version/published-journal resolution),
+`arxiv`, `semanticscholar` (optional `S2_API_KEY`, graceful 429 handling) and `icite` (NIH iCite
+RCR/percentile/APT metrics, also available via `enrichIcite: true`). `limit` is 1–50 hits per
+provider (default 10). `details.receipts` holds one receipt per provider; the call fails only when
+every provider fails.
+
+`literature_fulltext{pmcid?, pmid?, doi?, sections?, maxChars?}` resolves a paper to its Europe PMC
+JATS XML (`/{pmcid}/fullTextXML`), extracts structured sections by matching both `@sec-type` and
+`<title>` (returning the full `outline` plus filtered/assembled text capped at `maxChars`, default
+18000), and falls back to Unpaywall/Europe PMC legal OA metadata when JATS XML is unavailable.
+
+`citation_verify{citations: [{doi?, pmid?, title?, firstAuthor?, year?, volume?, issue?, pages?}]}`
+verifies 1–25 citations across Crossref Works API (`updated-by`, `update-to`, `relation`), OpenAlex
+(`is_retracted`) and Europe PMC (`pubTypeList`, `commentCorrectionList`), returning per-citation
+verdicts (`VERIFIED`, `RETRACTED`, `CONCERN`, `CORRECTED`, `MISMATCH`, `NOT_FOUND`, `UNVERIFIED`),
+per-source status (`sourceStatus`), canonical metadata, field discrepancies and retraction/erratum
+notices.
 
 ## Skill
 

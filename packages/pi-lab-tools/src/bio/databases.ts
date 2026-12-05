@@ -21,6 +21,23 @@ import {
 	uniprotEntryUrl,
 	uniprotSearchUrl,
 } from "./databases-data.js";
+import {
+	boldDownloadUrl,
+	boldQueryUrl,
+	datasetsAccessionUrl,
+	datasetsTaxonUrl,
+	formatBoldRecords,
+	formatDatasetsReports,
+	formatGbifMatch,
+	formatTaxonomyReports,
+	gbifSpeciesMatchUrl,
+	parseBoldNdjson,
+	parseDatasetsReports,
+	parseGbifMatch,
+	parseTaxonomyReports,
+	taxonomyTaxonUrl,
+} from "./databases-evo.js";
+import { type EnaRunRecord, resolveOmicsSamplesheet } from "./omics-manifest.js";
 
 const MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 20_000;
@@ -35,12 +52,20 @@ const bioDbParams = Type.Object({
 			Type.Literal("uniprot"),
 			Type.Literal("ensembl"),
 			Type.Literal("ena"),
+			Type.Literal("datasets"),
+			Type.Literal("taxonomy"),
+			Type.Literal("gbif"),
+			Type.Literal("bold"),
 		],
-		{ description: "Database: ncbi (E-utilities), geo (GEO DataSets), uniprot, ensembl, ena (ENA/SRA runs)" },
+		{
+			description:
+				"Database: ncbi, geo, uniprot, ensembl, ena, datasets (NCBI Datasets v2 genomes), taxonomy (NCBI Taxonomy v2), gbif (GBIF Species v1), bold (BOLD v5 barcodes)",
+		},
 	),
 	action: Type.Optional(
-		Type.Union([Type.Literal("search"), Type.Literal("fetch")], {
-			description: "search by query (default) or fetch one record by id/accession",
+		Type.Union([Type.Literal("search"), Type.Literal("fetch"), Type.Literal("samplesheet")], {
+			description:
+				"search by query (default), fetch one record by id/accession, or samplesheet (ena/geo -> nf-core/rnaseq CSV preview)",
 		}),
 	),
 	query: Type.Optional(
@@ -150,12 +175,104 @@ async function queryNcbiOrGeo(
 	return { lines, count };
 }
 
+interface BioQueryResult {
+	lines: string[];
+	count?: number;
+	resolvedAccession?: string;
+	runs?: EnaRunRecord[];
+	samplesheetCsv?: string;
+}
+
+async function queryEvoSource(
+	input: BioDbInput,
+	action: BioDbAction,
+	limit: number,
+	call: BioDbCaller,
+	needQuery: () => string,
+	needId: () => string,
+): Promise<BioQueryResult> {
+	if (input.source === "datasets") {
+		const url = action === "fetch" ? datasetsAccessionUrl(needId()) : datasetsTaxonUrl(needQuery(), limit);
+		const raw = await call(url, true);
+		const reports = raw ? parseDatasetsReports(JSON.parse(raw)) : [];
+		return { count: reports.length, lines: formatDatasetsReports(reports) };
+	}
+	if (input.source === "taxonomy") {
+		const target = (input.id ?? input.query ?? "").trim();
+		if (!target) throw new Error("taxonomy requires id or query (taxid or scientific name)");
+		const raw = await call(taxonomyTaxonUrl(target), true);
+		const records = raw ? parseTaxonomyReports(JSON.parse(raw)) : [];
+		return { count: records.length, lines: formatTaxonomyReports(records) };
+	}
+	if (input.source === "gbif") {
+		const name = (input.query ?? input.id ?? "").trim();
+		if (!name) throw new Error("gbif requires query or id (scientific name)");
+		const raw = await call(gbifSpeciesMatchUrl(name));
+		const match = raw ? parseGbifMatch(JSON.parse(raw)) : { matchType: "NONE" };
+		return { count: match.usageKey ? 1 : 0, lines: formatGbifMatch(match) };
+	}
+	const queryTerm = (input.query ?? input.id ?? "").trim();
+	if (!queryTerm) throw new Error("bold requires query or id (species name or BOLD query)");
+	const queryRaw = await call(boldQueryUrl(queryTerm));
+	const queryJson = queryRaw ? (JSON.parse(queryRaw) as { query_id?: string }) : {};
+	if (!queryJson.query_id) return { count: 0, lines: ["BOLD v5: query returned no query_id."] };
+	const ndjson = await call(boldDownloadUrl(queryJson.query_id));
+	const { records, totalLines } = parseBoldNdjson(ndjson, limit);
+	return { count: totalLines, lines: formatBoldRecords(records, totalLines) };
+}
+
+async function querySamplesheet(
+	input: BioDbInput,
+	needId: () => string,
+	call: BioDbCaller,
+): Promise<BioQueryResult> {
+	if (input.source !== "ena" && input.source !== "geo")
+		throw new Error(`samplesheet action is only supported for ena or geo, got "${input.source}"`);
+	const resolved = await resolveOmicsSamplesheet(needId(), call);
+	const lines = [
+		`ENA samplesheet (${resolved.resolutionPath.join(" -> ")}): ${resolved.runs.length} run(s).`,
+		"",
+		resolved.samplesheetCsv.trimEnd(),
+	];
+	return {
+		count: resolved.runs.length,
+		lines,
+		resolvedAccession: resolved.resolvedAccession,
+		runs: resolved.runs,
+		samplesheetCsv: resolved.samplesheetCsv,
+	};
+}
+
+async function queryEnsembl(
+	input: BioDbInput,
+	action: BioDbAction,
+	call: BioDbCaller,
+	needQuery: () => string,
+	needId: () => string,
+): Promise<BioQueryResult> {
+	const text =
+		action === "search"
+			? await call(ensemblSymbolUrl(input.species?.trim() || "homo_sapiens", needQuery()))
+			: await call(ensemblIdUrl(needId()));
+	const record = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+	const lines = [record ? ensemblLine(record) : "Ensembl: no matching record."];
+	try {
+		const info = JSON.parse(await call(ensemblReleaseUrl())) as { releases?: number[] };
+		if (info.releases?.length) lines.push(`Ensembl release: ${info.releases.join(", ")}`);
+	} catch {
+		// Release metadata is optional.
+	}
+	if (record && input.sequence && typeof record.id === "string")
+		lines.push("", (await call(ensemblSequenceUrl(record.id))).trim());
+	return { count: record ? 1 : 0, lines };
+}
+
 async function queryBioSource(
 	input: BioDbInput,
 	action: BioDbAction,
 	limit: number,
 	call: BioDbCaller,
-): Promise<{ lines: string[]; count?: number }> {
+): Promise<BioQueryResult> {
 	const needQuery = () => {
 		if (!input.query?.trim()) throw new Error(`${input.source} search needs a query`);
 		return input.query.trim();
@@ -165,6 +282,15 @@ async function queryBioSource(
 		if (!value) throw new Error(`${input.source} fetch needs an id`);
 		return value;
 	};
+	if (action === "samplesheet") return querySamplesheet(input, needId, call);
+	if (
+		input.source === "datasets" ||
+		input.source === "taxonomy" ||
+		input.source === "gbif" ||
+		input.source === "bold"
+	) {
+		return queryEvoSource(input, action, limit, call, needQuery, needId);
+	}
 	if (input.source === "ncbi" || input.source === "geo")
 		return queryNcbiOrGeo(input, action, limit, call, needQuery, needId);
 	if (input.source === "uniprot") {
@@ -182,23 +308,7 @@ async function queryBioSource(
 			lines.push("", (await call(uniprotEntryUrl(accession, "fasta"))).trim());
 		return { count: table.count, lines };
 	}
-	if (input.source === "ensembl") {
-		const text =
-			action === "search"
-				? await call(ensemblSymbolUrl(input.species?.trim() || "homo_sapiens", needQuery()))
-				: await call(ensemblIdUrl(needId()));
-		const record = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-		const lines = [record ? ensemblLine(record) : "Ensembl: no matching record."];
-		try {
-			const info = JSON.parse(await call(ensemblReleaseUrl())) as { releases?: number[] };
-			if (info.releases?.length) lines.push(`Ensembl release: ${info.releases.join(", ")}`);
-		} catch {
-			// Release metadata is optional.
-		}
-		if (record && input.sequence && typeof record.id === "string")
-			lines.push("", (await call(ensemblSequenceUrl(record.id))).trim());
-		return { count: record ? 1 : 0, lines };
-	}
+	if (input.source === "ensembl") return queryEnsembl(input, action, call, needQuery, needId);
 	let raw: string;
 	try {
 		raw = await call(action === "search" ? enaSearchUrl(needQuery(), limit) : enaFileReportUrl(needId()));
@@ -227,7 +337,7 @@ export function makeBioDatabaseTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 		description:
-			"Query public biological databases read-only: NCBI E-utilities (pubmed, gene, nuccore, protein, sra, assembly, taxonomy, bioproject, biosample), GEO DataSets, UniProtKB, Ensembl (gene lookup, sequence, release) and ENA/SRA sequencing runs (with FASTQ URLs and MD5s).",
+			"Query public biological databases read-only: NCBI E-utilities, GEO DataSets, UniProtKB, Ensembl, ENA/SRA runs (plus nf-core samplesheet preview via action:'samplesheet'), NCBI Datasets v2 genomes, NCBI Taxonomy v2, GBIF Species v1, and BOLD v5 DNA barcodes.",
 		promptSnippet: "bio_db({source, action?, query?, id?, db?, species?, sequence?, limit?})",
 		parameters: bioDbParams,
 		execute: async (_id, input, signal): Promise<AgentToolResult<BioDbDetails>> => {
@@ -255,8 +365,8 @@ export function makeBioDatabaseTool(
 				ncbiChain = next.catch(() => undefined);
 				return next;
 			};
-			const { lines, count } = await queryBioSource(input, action, input.limit ?? 10, call);
-			let text = [...lines, "", `Source URL(s): ${urls.join(" ")}`].join("\n");
+			const result = await queryBioSource(input, action, input.limit ?? 10, call);
+			let text = [...result.lines, "", `Source URL(s): ${urls.join(" ")}`].join("\n");
 			const truncated = text.length > MAX_CHARS;
 			if (truncated) text = `${text.slice(0, MAX_CHARS)}\n… (truncated; narrow the query or lower limit)`;
 			return {
@@ -266,7 +376,10 @@ export function makeBioDatabaseTool(
 					source: input.source,
 					action,
 					urls,
-					...(count === undefined ? {} : { count }),
+					...(result.count === undefined ? {} : { count: result.count }),
+					...(result.resolvedAccession === undefined ? {} : { resolvedAccession: result.resolvedAccession }),
+					...(result.runs === undefined ? {} : { runs: result.runs }),
+					...(result.samplesheetCsv === undefined ? {} : { samplesheetCsv: result.samplesheetCsv }),
 					truncated,
 				},
 			};

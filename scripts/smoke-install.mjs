@@ -139,6 +139,7 @@ try {
 		"ssh_probe",
 		"bio_environment",
 		"bio_env_registry",
+		"omics_fetch",
 		"ssh_hosts",
 		"bio_db",
 		"show_image",
@@ -172,6 +173,8 @@ try {
 		"web_search",
 		"fetch_content",
 		"literature_search",
+		"literature_fulltext",
+		"citation_verify",
 	]);
 	const suiteRoot = join(installRoot, "node_modules", "@gyoungwe", "research-suite");
 	const suitePackage = JSON.parse(await readFile(join(suiteRoot, "package.json"), "utf8"));

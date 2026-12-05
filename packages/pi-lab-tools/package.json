@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-lab-tools",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"description": "Remote SSH execution, biological database queries, bioinformatics environment management, image display, and bulk RNA-seq route planning as a pure Pi extension",
 	"keywords": [
 		"pi-package"
