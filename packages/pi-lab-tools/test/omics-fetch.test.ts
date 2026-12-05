@@ -39,6 +39,8 @@ function makeTrustedCtx(cwd: string) {
 	return { cwd, isProjectTrusted: () => true } as never;
 }
 
+const allowLoopbackTestUrl = async (rawUrl: string) => new URL(rawUrl);
+
 async function startRangeServer(files: Record<string, Buffer>) {
 	const rangeHeadersSeen: string[] = [];
 	const fileRequestCounts = new Map<string, number>();
@@ -96,6 +98,7 @@ describe("omics_fetch FASTQ resume & MD5", () => {
 		await writeFile(join(fastqDir, "SRR1_2.fastq.gz"), fq2Bytes);
 
 		const okTool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
 			fetch: makeEnaPassthroughFetch([
 				{
 					run_accession: "SRR1",
@@ -128,6 +131,7 @@ describe("omics_fetch FASTQ resume & MD5", () => {
 		const fq1Bytes = Buffer.from("@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n");
 		const { mirrorPrefix } = await startRangeServer({ "/vol1/SRR1_1.fastq.gz": fq1Bytes });
 		const badTool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
 			fetch: makeEnaPassthroughFetch([
 				{
 					run_accession: "SRR1",
@@ -159,6 +163,7 @@ describe("omics_fetch genome ZIP download", () => {
 		const fakeZip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("fake-zip-payload")]);
 		const methodsSeen: string[] = [];
 		const tool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
 			fetch: async (_input, init) => {
 				methodsSeen.push(init?.method ?? "GET");
 				if (init?.method === "HEAD") return new Response("Method Not Allowed", { status: 405 });
@@ -180,6 +185,7 @@ describe("omics_fetch genome ZIP download", () => {
 		expect(receipt.sha256).toBe(sha256Hex(fakeZip));
 
 		const badZipTool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
 			fetch: async () => new Response(Buffer.from("<html>error</html>"), { status: 200 }),
 		});
 		await expect(
@@ -198,6 +204,7 @@ describe("omics_fetch manifest & security boundaries", () => {
 	it("writes manifest + samplesheet.csv and falls back to GDS extrelations SRP", async () => {
 		const workDir = await makeTempDir("omics-manifest-");
 		const tool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
 			fetch: async (input) => {
 				const url = String(input);
 				if (url.includes("esearch.fcgi"))
@@ -251,7 +258,10 @@ describe("omics_fetch security boundaries", () => {
 		const workDir = await makeTempDir("omics-sec-");
 		const outsideDir = await makeTempDir("omics-outside-");
 		await symlink(outsideDir, join(workDir, "escape-link"));
-		const tool = makeOmicsFetchTool({ fetch: async () => new Response("[]", { status: 200 }) });
+		const tool = makeOmicsFetchTool({
+			assertUrl: allowLoopbackTestUrl,
+			fetch: async () => new Response("[]", { status: 200 }),
+		});
 
 		await expect(
 			tool.execute(

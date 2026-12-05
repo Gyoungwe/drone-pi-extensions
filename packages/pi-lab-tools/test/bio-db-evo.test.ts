@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeBioDatabaseTool } from "../src/bio/databases.js";
+import { parseBoldNdjson } from "../src/bio/databases-evo.js";
 
 const SAMPLE_GENOME_REPORT = {
 	accession: "GCF_000001405.40",
@@ -199,5 +200,16 @@ describe("bio_db evolutionary, taxonomy, and samplesheet upgrades", () => {
 		expect((bold.content[0] as { text: string }).text).not.toContain("PROC002");
 		expect(requestedUrls.some((u) => u.includes("query=tax%3Aspecies%3ADanaus+plexippus"))).toBe(true);
 		expect(requestedUrls.some((u) => u.includes("v4.boldsystems.org"))).toBe(false);
+	});
+});
+
+describe("parseBoldNdjson truncated stream handling", () => {
+	it("handles truncated trailing NDJSON line from bounded BOLD v5 streams without crashing", () => {
+		const ndjson = `${JSON.stringify({ processid: "PROC001", species: "Danaus plexippus" })}\n{"processid":"PROC002","nuc":"ACGT`;
+		const parsed = parseBoldNdjson(ndjson, 10);
+		expect(parsed.records).toHaveLength(1);
+		expect(parsed.records[0]?.processid).toBe("PROC001");
+		expect(parsed.totalLines).toBe(1);
+		expect(() => parseBoldNdjson("<html>BOLD Offline</html>", 10)).toThrow();
 	});
 });

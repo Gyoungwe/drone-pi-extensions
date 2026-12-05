@@ -127,8 +127,9 @@ JATS XML (`/{pmcid}/fullTextXML`), extracts structured sections by matching both
 `citation_verify{citations: [{doi?, pmid?, title?, firstAuthor?, year?, volume?, issue?, pages?}]}`
 verifies 1–25 citations across Crossref Works API (`updated-by`, `update-to`, `relation`), OpenAlex
 (`is_retracted`) and Europe PMC (`pubTypeList`, `commentCorrectionList`), returning per-citation
-verdicts (`VERIFIED`, `RETRACTED`, `CONCERN`, `CORRECTED`, `MISMATCH`, `NOT_FOUND`), canonical
-metadata, field discrepancies and retraction/erratum notices.
+verdicts (`VERIFIED`, `RETRACTED`, `CONCERN`, `CORRECTED`, `MISMATCH`, `NOT_FOUND`, `UNVERIFIED`),
+per-source status (`sourceStatus`), canonical metadata, field discrepancies and retraction/erratum
+notices.
 
 ## Skill
 

@@ -66,6 +66,7 @@ export interface LiteratureFulltextPorts {
 	endpoints?: Partial<typeof FULLTEXT_ENDPOINTS>;
 	contactEmail?: string;
 	assertUrl?: AssertUrl;
+	maxResponseBytes?: number;
 }
 
 const defaultPorts: LiteratureFulltextPorts = { fetch, endpoints: FULLTEXT_ENDPOINTS };
@@ -238,7 +239,12 @@ export async function literatureFulltext(
 	const { pmcid, pmid, doi, maxChars } = validateIds(params);
 	const endpoints = { ...FULLTEXT_ENDPOINTS, ...ports.endpoints };
 	const client = createPublicHttpClient(
-		{ fetch: ports.fetch, assertUrl: ports.assertUrl, timeoutMs: DEFAULT_HTTP_TIMEOUT_MS },
+		{
+			fetch: ports.fetch,
+			assertUrl: ports.assertUrl,
+			timeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
+			maxBytes: ports.maxResponseBytes,
+		},
 		signal,
 		"pi-research literature_fulltext",
 	);

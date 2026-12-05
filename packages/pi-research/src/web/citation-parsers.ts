@@ -11,7 +11,14 @@ import {
  * Source parsers and metadata discrepancy checks for `citation_verify` (T811c).
  */
 
-export type CitationVerdict = "VERIFIED" | "RETRACTED" | "CONCERN" | "CORRECTED" | "MISMATCH" | "NOT_FOUND";
+export type CitationVerdict =
+	| "VERIFIED"
+	| "RETRACTED"
+	| "CONCERN"
+	| "CORRECTED"
+	| "MISMATCH"
+	| "NOT_FOUND"
+	| "UNVERIFIED";
 
 export interface CitationInput {
 	doi?: string;

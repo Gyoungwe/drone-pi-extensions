@@ -98,7 +98,10 @@ async function fetchBiorxivDoiDetail(
 	server: "biorxiv" | "medrxiv",
 	doi: string,
 ): Promise<LiteratureHit | undefined> {
-	const url = new URL(`/details/${server}/${doi}/na/json`, biorxivBase);
+	const segments = doi.split("/");
+	if (segments.some((seg) => !seg || seg === "." || seg === "..")) return undefined;
+	const encodedDoi = segments.map((seg) => encodeURIComponent(seg)).join("/");
+	const url = new URL(`/details/${server}/${encodedDoi}/na/json`, biorxivBase);
 	const body = asRecord(await client.getJson(url));
 	const collection = asList(body.collection).map((entry) => asRecord(entry));
 	if (!collection.length) return undefined;

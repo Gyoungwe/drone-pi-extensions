@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { literatureFulltext } from "../src/web/literature-fulltext.js";
+import { literatureFulltext, parseJatsArticle } from "../src/web/literature-fulltext.js";
 
 const SAMPLE_JATS_NO_SEC_TYPE = `<?xml version="1.0" encoding="UTF-8"?>
 <article>
@@ -167,4 +167,43 @@ it("rejects invalid inputs and blocks private/loopback endpoints via SSRF guard"
 		}),
 	).rejects.toThrow(/Blocked URL: private address 127\.0\.0\.1/);
 	expect(called).toBe(false);
+});
+
+it("safely handles self-closing <sec/>, DTD/XXE entities, out-of-range numeric entities, deep nesting, and byte caps", async () => {
+	const trickyXml = `<?xml version="1.0"?>
+<!DOCTYPE article [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+<article>
+  <front><article-meta><title-group><article-title>Safe &amp; Sound &#99999999; &#x110000;</article-title></title-group></article-meta></front>
+  <body>
+    <!-- <sec><title>Commented</title></sec> -->
+    <sec id="empty" />
+    <sec>
+      <title>Methods</title>
+      <p>No XXE expansion: &xxe; and valid entity &#65;.</p>
+    </sec>
+  </body>
+</article>`;
+	const parsed = parseJatsArticle(trickyXml);
+	expect(parsed.title).toContain("Safe & Sound");
+	expect(parsed.title).toContain("&#99999999;");
+	expect(parsed.sections).toHaveLength(1);
+	expect(parsed.sections[0]?.title).toBe("Methods");
+	expect(parsed.sections[0]?.text).toContain("&xxe;");
+	expect(parsed.sections[0]?.text).toContain("valid entity A.");
+
+	const deepXml = `<article><body>${"<sec>".repeat(70)}<p>deep</p>${"</sec>".repeat(70)}</body></article>`;
+	expect(() => parseJatsArticle(deepXml)).toThrow(/nesting depth exceeded/u);
+
+	const hugeFetch: typeof fetch = async () =>
+		new Response(`<article><body><p>${"X".repeat(4096)}</p></body></article>`, {
+			status: 200,
+			headers: { "content-type": "application/xml" },
+		});
+	await expect(
+		literatureFulltext({ pmcid: "PMC7255293" }, undefined, {
+			fetch: hugeFetch,
+			assertUrl: allowHttps,
+			maxResponseBytes: 512,
+		}),
+	).rejects.toThrow(/exceeded 512 bytes limit/u);
 });

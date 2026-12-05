@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { literatureSearch } from "../src/web/literature-search.js";
+import { defaultAssertPublicUrl } from "../src/web/public-http.js";
 
 const allowHttps = async (rawUrl: string) => new URL(rawUrl);
 const fixedNow = () => new Date("2026-12-06T00:00:00Z");
@@ -218,4 +219,51 @@ it("supports standalone NIH iCite lookup and blocks private endpoints via ip-gua
 		}),
 	).rejects.toThrow(/Blocked URL: private address 127\.0\.0\.1/);
 	expect(called).toBe(false);
+});
+
+it("blocks SSRF on 302 redirect hops and strips S2_API_KEY across cross-origin redirects", async () => {
+	const guardWithMockPublic = async (rawUrl: string) => {
+		const u = new URL(rawUrl);
+		if (u.hostname === "api.semanticscholar.org" || u.hostname === "cdn.other.example") return u;
+		return defaultAssertPublicUrl(rawUrl);
+	};
+
+	const redirectToPrivateFetch: typeof fetch = async () =>
+		new Response("", { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+	await expect(
+		literatureSearch({ query: "crispr", source: "semanticscholar" }, undefined, {
+			fetch: redirectToPrivateFetch,
+			assertUrl: guardWithMockPublic,
+			s2ApiKey: "secret-s2-key",
+			now: fixedNow,
+		}),
+	).rejects.toThrow(/Blocked URL: private address 169\.254\.169\.254/);
+
+	const seenHeaders: Array<{ url: string; apiKey: string | null }> = [];
+	const crossOriginRedirectFetch: typeof fetch = async (input, init) => {
+		const url = String(input);
+		const headers = new Headers(init?.headers);
+		seenHeaders.push({ url, apiKey: headers.get("x-api-key") });
+		if (url.startsWith("https://api.semanticscholar.org/")) {
+			return new Response("", {
+				status: 302,
+				headers: { location: "https://cdn.other.example/paper-search.json" },
+			});
+		}
+		return jsonResponse({
+			total: 1,
+			data: [{ paperId: "p1", title: "Redirected paper", year: 2024, authors: [{ name: "Alice" }] }],
+		});
+	};
+	const res = await literatureSearch({ query: "crispr", source: "semanticscholar" }, undefined, {
+		fetch: crossOriginRedirectFetch,
+		assertUrl: guardWithMockPublic,
+		s2ApiKey: "secret-s2-key",
+		now: fixedNow,
+	});
+	expect(res.details.hits).toHaveLength(1);
+	expect(seenHeaders).toEqual([
+		{ url: expect.stringContaining("api.semanticscholar.org"), apiKey: "secret-s2-key" },
+		{ url: "https://cdn.other.example/paper-search.json", apiKey: null },
+	]);
 });

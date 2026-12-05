@@ -192,6 +192,7 @@ it("classifies fake 404 DOI as NOT_FOUND, tampered metadata as MISMATCH, and cle
 		corrected: 0,
 		mismatch: 1,
 		notFound: 1,
+		unverified: 0,
 	});
 	expect(res.details.results[0]?.verdict).toBe("NOT_FOUND");
 	expect(res.details.results[1]?.verdict).toBe("MISMATCH");
@@ -242,8 +243,65 @@ it("enforces the 25-item batch cap and blocks private/loopback endpoints via SSR
 		},
 	});
 	expect(called).toBe(false);
-	expect(ssrfRes.details.results[0]?.verdict).toBe("NOT_FOUND");
+	expect(ssrfRes.details.results[0]?.verdict).toBe("UNVERIFIED");
+	expect(ssrfRes.details.results[0]?.sourceStatus).toEqual({
+		crossref: "error",
+		openalex: "error",
+		europepmc: "error",
+	});
 	expect(ssrfRes.details.results[0]?.sourceErrors?.crossref).toMatch(
 		/Blocked URL: private address 127\.0\.0\.1/,
 	);
+});
+
+it("distinguishes network/5xx degradation (UNVERIFIED) from authoritative 404 (NOT_FOUND)", async () => {
+	// Crossref 503 + OpenAlex 429 + Europe PMC 200 empty -> must NOT accuse DOI of being fake (NOT_FOUND).
+	const degradedFetch: typeof fetch = async (input) => {
+		const url = String(input);
+		if (url.includes("api.crossref.org")) return jsonResponse({ error: "unavailable" }, 503);
+		if (url.includes("api.openalex.org")) return jsonResponse({ error: "rate limited" }, 429);
+		return jsonResponse({ resultList: { result: [] } }, 200);
+	};
+	const degraded = await citationVerify({ citations: [{ doi: "10.1038/s41586-021-03819-2" }] }, undefined, {
+		fetch: degradedFetch,
+		assertUrl: allowHttps,
+	});
+	expect(degraded.details.summary.unverified).toBe(1);
+	expect(degraded.details.summary.notFound).toBe(0);
+	expect(degraded.details.results[0]?.verdict).toBe("UNVERIFIED");
+	expect(degraded.details.results[0]?.sourceStatus).toEqual({
+		crossref: "error",
+		openalex: "error",
+		europepmc: "not_found",
+	});
+
+	// Crossref explicit 404 + OpenAlex 404 + Europe PMC 503 -> authoritative 404 => NOT_FOUND with error recorded.
+	const authoritative404Fetch: typeof fetch = async (input) => {
+		const url = String(input);
+		if (url.includes("europepmc")) return jsonResponse({ error: "down" }, 503);
+		return jsonResponse({}, 404);
+	};
+	const fake = await citationVerify({ citations: [{ doi: "10.9999/fake.doi" }] }, undefined, {
+		fetch: authoritative404Fetch,
+		assertUrl: allowHttps,
+	});
+	expect(fake.details.results[0]?.verdict).toBe("NOT_FOUND");
+	expect(fake.details.results[0]?.sourceStatus).toEqual({
+		crossref: "not_found",
+		openalex: "not_found",
+		europepmc: "error",
+	});
+	expect(fake.details.results[0]?.sourceErrors?.europepmc).toContain("HTTP 503");
+
+	// PMID-only when Europe PMC errors -> UNVERIFIED; when Europe PMC returns empty -> NOT_FOUND.
+	const pmidDown = await citationVerify({ citations: [{ pmid: "99999999" }] }, undefined, {
+		fetch: async () => jsonResponse({ error: "down" }, 503),
+		assertUrl: allowHttps,
+	});
+	expect(pmidDown.details.results[0]?.verdict).toBe("UNVERIFIED");
+	const pmidMissing = await citationVerify({ citations: [{ pmid: "99999999" }] }, undefined, {
+		fetch: async () => jsonResponse({ resultList: { result: [] } }, 200),
+		assertUrl: allowHttps,
+	});
+	expect(pmidMissing.details.results[0]?.verdict).toBe("NOT_FOUND");
 });

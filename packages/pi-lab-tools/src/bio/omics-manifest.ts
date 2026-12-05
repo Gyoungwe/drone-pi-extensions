@@ -84,10 +84,12 @@ export function normalizeEnaFtpUrl(rawUrl: string, mirrorPrefix?: string): strin
 	return httpsUrl.replace(/^https?:\/\/ftp\.sra\.ebi\.ac\.uk/iu, cleanMirror);
 }
 
+const SAFE_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/u;
+
 function safeBasename(urlStr: string): string {
 	const withoutQuery = urlStr.split(/[?#]/u)[0] ?? urlStr;
 	const base = withoutQuery.split("/").pop() ?? "";
-	if (!base || base === "." || base === ".." || base.includes("/") || base.includes("\\")) {
+	if (!base || base.includes("..") || !SAFE_FILENAME_RE.test(base)) {
 		throw new Error(`Invalid FASTQ filename in ENA URL: ${urlStr}`);
 	}
 	return base;

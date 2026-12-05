@@ -6,6 +6,10 @@ import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
  */
 
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
+export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const CROSS_ORIGIN_STRIP_HEADERS = new Set(["x-api-key", "authorization", "proxy-authorization", "cookie"]);
 
 export type AssertUrl = (rawUrl: string) => Promise<URL>;
 
@@ -14,6 +18,7 @@ export interface PublicHttpPorts {
 	assertUrl?: AssertUrl;
 	now?: () => Date;
 	timeoutMs?: number;
+	maxBytes?: number;
 }
 
 export interface HttpResponseError extends Error {
@@ -41,6 +46,14 @@ function makeHttpError(status: number, url: URL): HttpResponseError {
 	return error;
 }
 
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+	const cleaned: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers)) {
+		if (!CROSS_ORIGIN_STRIP_HEADERS.has(key.toLowerCase())) cleaned[key] = value;
+	}
+	return cleaned;
+}
+
 async function fetchGuarded(
 	ports: PublicHttpPorts,
 	url: URL,
@@ -48,12 +61,48 @@ async function fetchGuarded(
 	signal: AbortSignal | undefined,
 ): Promise<Response> {
 	const check = ports.assertUrl ?? defaultAssertPublicUrl;
-	const checked = await check(url.href);
 	const timeout = AbortSignal.timeout(ports.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
-	return ports.fetch(checked, {
-		headers,
-		signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-	});
+	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	let current = await check(url.href);
+	let currentHeaders = { ...headers };
+	for (let hop = 0; ; hop++) {
+		const response = await ports.fetch(current, {
+			headers: currentHeaders,
+			redirect: "manual",
+			signal: combined,
+		});
+		if (!REDIRECT_STATUSES.has(response.status)) return response;
+		const location = response.headers.get("location");
+		await response.body?.cancel();
+		if (!location)
+			throw new Error(`Redirect without Location from ${current.href} (HTTP ${response.status})`);
+		if (hop >= MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}) from ${url.href}`);
+		const next = await check(new URL(location, current).href);
+		if (next.origin !== current.origin) currentHeaders = stripSensitiveHeaders(currentHeaders);
+		current = next;
+	}
+}
+
+async function readBoundedText(response: Response, maxBytes: number, url: URL): Promise<string> {
+	const reader = response.body?.getReader();
+	if (!reader) return "";
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel();
+				throw new Error(`Response from ${url.host} exceeded ${maxBytes} bytes limit`);
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 export function createPublicHttpClient(
@@ -61,6 +110,7 @@ export function createPublicHttpClient(
 	signal: AbortSignal | undefined,
 	defaultUserAgent: string,
 ): PublicHttpClient {
+	const maxBytes = ports.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 	const baseHeaders = (accept: string, extra?: Record<string, string>) => ({
 		accept,
 		"user-agent": defaultUserAgent,
@@ -73,7 +123,7 @@ export function createPublicHttpClient(
 				await response.body?.cancel();
 				throw makeHttpError(response.status, url);
 			}
-			return response.json();
+			return JSON.parse(await readBoundedText(response, maxBytes, url));
 		},
 		async getJsonOrNull(url, headers) {
 			const response = await fetchGuarded(ports, url, baseHeaders("application/json", headers), signal);
@@ -85,7 +135,7 @@ export function createPublicHttpClient(
 				await response.body?.cancel();
 				throw makeHttpError(response.status, url);
 			}
-			return { status: response.status, data: await response.json() };
+			return { status: response.status, data: JSON.parse(await readBoundedText(response, maxBytes, url)) };
 		},
 		async getText(url, headers) {
 			const response = await fetchGuarded(
@@ -99,7 +149,7 @@ export function createPublicHttpClient(
 				throw makeHttpError(response.status, url);
 			}
 			return {
-				text: await response.text(),
+				text: await readBoundedText(response, maxBytes, url),
 				status: response.status,
 				contentType: response.headers.get("content-type") ?? "",
 			};
@@ -152,16 +202,17 @@ const XML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
 	nbsp: " ",
 });
 
+function safeCodePoint(code: number, fallback: string): string {
+	if (!Number.isInteger(code) || code < 1 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+		return fallback;
+	}
+	return String.fromCodePoint(code);
+}
+
 export function decodeXmlEntities(text: string): string {
 	return text.replaceAll(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/gu, (full, hex, dec, named) => {
-		if (hex) {
-			const code = Number.parseInt(hex, 16);
-			return Number.isFinite(code) ? String.fromCodePoint(code) : full;
-		}
-		if (dec) {
-			const code = Number.parseInt(dec, 10);
-			return Number.isFinite(code) ? String.fromCodePoint(code) : full;
-		}
+		if (hex) return safeCodePoint(Number.parseInt(hex, 16), full);
+		if (dec) return safeCodePoint(Number.parseInt(dec, 10), full);
 		return XML_ENTITIES[named] ?? full;
 	});
 }

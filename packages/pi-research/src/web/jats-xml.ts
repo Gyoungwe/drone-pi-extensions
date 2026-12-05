@@ -42,8 +42,18 @@ const SECTION_ALIASES: Readonly<Record<string, readonly string[]>> = Object.free
 	acknowledgments: ["acknowledgments", "acknowledgements", "ack"],
 });
 
+const MAX_JATS_XML_CHARS = 10_000_000;
+const MAX_SEC_DEPTH = 64;
+
+function stripXmlNonContent(xml: string): string {
+	return xml
+		.replaceAll(/<!DOCTYPE[\s\S]*?(?:\]\s*>|>)/giu, "")
+		.replaceAll(/<!--[\s\S]*?-->/gu, "")
+		.replaceAll(/<!\[CDATA\[([\s\S]*?)\]\]>/gu, "$1");
+}
+
 export function xmlToPlainText(fragment: string): string {
-	const withBreaks = fragment
+	const withBreaks = stripXmlNonContent(fragment)
 		.replaceAll(/<\/(?:p|title|sec|tr|li|caption)>/giu, "\n\n")
 		.replaceAll(/<br\s*\/?>/giu, "\n")
 		.replaceAll(/<[^>]+>/gu, " ");
@@ -69,8 +79,13 @@ function extractTopLevelSections(bodyXml: string): Array<{ secType?: string; inn
 	for (const match of bodyXml.matchAll(tagRe)) {
 		const isClose = match[1] === "/";
 		const attrs = match[2] ?? "";
+		const isSelfClosing = !isClose && /\/\s*$/u.test(attrs);
+		if (isSelfClosing) continue;
 		const index = match.index ?? 0;
 		if (!isClose) {
+			if (depth >= MAX_SEC_DEPTH) {
+				throw new Error(`JATS XML <sec> nesting depth exceeded limit (${MAX_SEC_DEPTH})`);
+			}
 			if (depth === 0) {
 				contentStart = index + match[0].length;
 				const typeMatch = /\bsec-type=["']([^"']+)["']/iu.exec(attrs);
@@ -94,24 +109,31 @@ export function parseJatsArticle(xml: string): {
 	journal?: string;
 	sections: FulltextSection[];
 } {
-	const title = firstTagContent(xml, "article-title");
-	const journal = firstTagContent(xml, "journal-title");
+	if (xml.length > MAX_JATS_XML_CHARS) {
+		throw new Error(`JATS XML exceeded maximum supported length (${MAX_JATS_XML_CHARS} chars)`);
+	}
+	const cleanedXml = stripXmlNonContent(xml);
+	const title = firstTagContent(cleanedXml, "article-title");
+	const journal = firstTagContent(cleanedXml, "journal-title");
 	const sections: FulltextSection[] = [];
-	const abstractMatch = /<abstract\b[^>]*>([\s\S]*?)<\/abstract>/iu.exec(xml);
+	const abstractMatch = /<abstract\b[^>]*>([\s\S]*?)<\/abstract>/iu.exec(cleanedXml);
 	if (abstractMatch?.[1]) {
 		const text = xmlToPlainText(abstractMatch[1]);
 		if (text)
 			sections.push({ index: 0, title: "Abstract", secType: "abstract", charCount: text.length, text });
 	}
-	const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/iu.exec(xml);
+	const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/iu.exec(cleanedXml);
 	if (bodyMatch?.[1]) {
 		const topSecs = extractTopLevelSections(bodyMatch[1]);
 		if (topSecs.length) {
 			for (const sec of topSecs) {
+				const nestedSecIdx = sec.innerXml.search(/<sec\b/iu);
 				const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(sec.innerXml);
-				const secTitle = titleMatch?.[1] ? cleanText(xmlToPlainText(titleMatch[1])) : undefined;
-				const rest = titleMatch
-					? `${sec.innerXml.slice(0, titleMatch.index)}${sec.innerXml.slice((titleMatch.index ?? 0) + titleMatch[0].length)}`
+				const directTitleMatch =
+					titleMatch && (nestedSecIdx === -1 || (titleMatch.index ?? 0) < nestedSecIdx) ? titleMatch : null;
+				const secTitle = directTitleMatch?.[1] ? cleanText(xmlToPlainText(directTitleMatch[1])) : undefined;
+				const rest = directTitleMatch
+					? `${sec.innerXml.slice(0, directTitleMatch.index)}${sec.innerXml.slice((directTitleMatch.index ?? 0) + directTitleMatch[0].length)}`
 					: sec.innerXml;
 				const text = xmlToPlainText(rest);
 				if (!text && !secTitle) continue;

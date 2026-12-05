@@ -285,8 +285,22 @@ export function parseBoldNdjson(
 ): { records: BoldBarcodeRecord[]; totalLines: number } {
 	const rawLines = ndjson.split(/\r?\n/u).filter((line) => line.trim().length > 0);
 	const records: BoldBarcodeRecord[] = [];
-	for (const line of rawLines.slice(0, limit)) {
-		const rec = asRecord(JSON.parse(line));
+	const slice = rawLines.slice(0, limit);
+	let droppedTrailing = false;
+	for (let i = 0; i < slice.length; i++) {
+		const line = slice[i] ?? "";
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch (error) {
+			const isLastLine = i === rawLines.length - 1;
+			if (isLastLine && records.length > 0) {
+				droppedTrailing = true;
+				break;
+			}
+			throw error;
+		}
+		const rec = asRecord(parsed);
 		records.push({
 			processid: asString(rec.processid),
 			sampleid: asString(rec.sampleid),
@@ -306,7 +320,7 @@ export function parseBoldNdjson(
 			coord: rec.coord,
 		});
 	}
-	return { records, totalLines: rawLines.length };
+	return { records, totalLines: droppedTrailing ? rawLines.length - 1 : rawLines.length };
 }
 
 export function formatBoldRecords(records: readonly BoldBarcodeRecord[], totalLines: number): string[] {

@@ -46,6 +46,8 @@ export const VERIFY_ENDPOINTS: Readonly<VerifyEndpoints> = Object.freeze({
 	europepmc: "https://www.ebi.ac.uk",
 });
 
+export type SourceCheckStatus = "found" | "not_found" | "error" | "skipped";
+
 export interface CitationVerificationResult {
 	index: number;
 	input: CitationInput;
@@ -54,6 +56,7 @@ export interface CitationVerificationResult {
 	mismatches: string[];
 	notices: CitationNotice[];
 	sourcesChecked: string[];
+	sourceStatus: Record<"crossref" | "openalex" | "europepmc", SourceCheckStatus>;
 	sourceErrors?: Record<string, string>;
 }
 
@@ -150,30 +153,26 @@ function resolveVerdict(notices: CitationNotice[], mismatches: string[]): Citati
 	return "VERIFIED";
 }
 
-async function verifyOneCitation(
-	index: number,
-	input: CitationInput,
+function toSourceStatus(
+	queried: boolean,
+	res: { checked: boolean; found?: boolean; error?: string },
+): SourceCheckStatus {
+	if (!queried) return "skipped";
+	if (res.error || !res.checked) return "error";
+	return res.found ? "found" : "not_found";
+}
+
+async function queryAllSources(
+	initialDoi: string | undefined,
+	pmid: string | undefined,
 	client: PublicHttpClient,
 	endpoints: typeof VERIFY_ENDPOINTS,
 	signal: AbortSignal | undefined,
-): Promise<CitationVerificationResult> {
-	let doi = input.doi ? normalizeBareDoi(input.doi) : undefined;
-	const pmid = input.pmid ? normalizeNumericPmid(input.pmid) : undefined;
-	if (!doi && !pmid) {
-		return {
-			index,
-			input,
-			verdict: "NOT_FOUND",
-			mismatches: ["missing valid doi or pmid"],
-			notices: [],
-			sourcesChecked: [],
-		};
-	}
-
+) {
+	let doi = initialDoi;
 	const epmcFirst =
 		!doi && pmid ? await queryEuropePmc(client, endpoints.europepmc, undefined, pmid, signal) : undefined;
 	if (epmcFirst?.meta.doi) doi = epmcFirst.meta.doi;
-
 	const [cr, oa, epmc] = doi
 		? await Promise.all([
 				queryCrossref(client, endpoints.crossref, doi, signal),
@@ -187,12 +186,41 @@ async function verifyOneCitation(
 				{ checked: false, found: false, meta: {}, notices: [], error: undefined },
 				epmcFirst ?? { checked: false, found: false, meta: {}, notices: [], error: undefined },
 			];
+	return { doi, cr, oa, epmc };
+}
 
+async function verifyOneCitation(
+	index: number,
+	input: CitationInput,
+	client: PublicHttpClient,
+	endpoints: typeof VERIFY_ENDPOINTS,
+	signal: AbortSignal | undefined,
+): Promise<CitationVerificationResult> {
+	const initialDoi = input.doi ? normalizeBareDoi(input.doi) : undefined;
+	const pmid = input.pmid ? normalizeNumericPmid(input.pmid) : undefined;
+	if (!initialDoi && !pmid) {
+		return {
+			index,
+			input,
+			verdict: "NOT_FOUND",
+			mismatches: ["missing valid doi or pmid"],
+			notices: [],
+			sourcesChecked: [],
+			sourceStatus: { crossref: "skipped", openalex: "skipped", europepmc: "skipped" },
+		};
+	}
+
+	const { doi, cr, oa, epmc } = await queryAllSources(initialDoi, pmid, client, endpoints, signal);
 	const sourcesChecked = [
 		...(cr.checked ? ["crossref"] : []),
 		...(oa.checked ? ["openalex"] : []),
 		...(epmc.checked ? ["europepmc"] : []),
 	];
+	const sourceStatus: Record<"crossref" | "openalex" | "europepmc", SourceCheckStatus> = {
+		crossref: toSourceStatus(Boolean(doi), cr),
+		openalex: toSourceStatus(Boolean(doi), oa),
+		europepmc: toSourceStatus(true, epmc),
+	};
 	const sourceErrors: Record<string, string> = {};
 	if (cr.error) sourceErrors.crossref = cr.error;
 	if (oa.error) sourceErrors.openalex = oa.error;
@@ -201,13 +229,15 @@ async function verifyOneCitation(
 	const foundAny = cr.found === true || oa.found || epmc.found;
 
 	if (!foundAny) {
+		const authoritativeNotFound = doi ? cr.checked && cr.found === false : epmc.checked && !epmc.found;
 		return {
 			index,
 			input,
-			verdict: "NOT_FOUND",
+			verdict: authoritativeNotFound ? "NOT_FOUND" : "UNVERIFIED",
 			mismatches: [],
 			notices,
 			sourcesChecked,
+			sourceStatus,
 			...(Object.keys(sourceErrors).length ? { sourceErrors } : {}),
 		};
 	}
@@ -222,6 +252,7 @@ async function verifyOneCitation(
 		mismatches,
 		notices,
 		sourcesChecked,
+		sourceStatus,
 		...(Object.keys(sourceErrors).length ? { sourceErrors } : {}),
 	};
 }
@@ -255,6 +286,7 @@ export async function citationVerify(
 		corrected: results.filter((r) => r.verdict === "CORRECTED").length,
 		mismatch: results.filter((r) => r.verdict === "MISMATCH").length,
 		notFound: results.filter((r) => r.verdict === "NOT_FOUND").length,
+		unverified: results.filter((r) => r.verdict === "UNVERIFIED").length,
 	};
 	return versionedResult({ checked: results.length, summary, results });
 }
