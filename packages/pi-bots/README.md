@@ -21,7 +21,7 @@ Everything works without configuration:
 
 - **Agent directory**: defaults to `~/.pi/agent` (override with `PI_CODING_AGENT_DIR`).
 - **Bot definitions**: discovered from `agents/*.md` in user/project directories (project directories require a trusted project) plus package-contributed directories collected via `pi-bots:agents.dirs/v1`.
-- **Tool exposure**: all tools are registered directly (none set `exposure: "deferred"`), so plain Pi does not need `tool_search` enabled to use them.
+- **Tool exposure**: all tools belong to namespace `pi-bots`. Core dispatch/handoff tools (`subagent`, `bot_roster`, `handoff_report`, `contact_supervisor`) stay `exposure: "direct"`, while low-frequency ledger/management tools (`handoff_candidates`, `item_*`, `bot_wait`, `bot_propose`) use `exposure: "deferred"` (discoverable via `tool_search` / `codemode`).
 
 ## Data Directory
 
@@ -49,7 +49,7 @@ All requests follow [PI-EXTENSION-CONVENTIONS.md](../../docs/PI-EXTENSION-CONVEN
 - `pi-bots:bundled.verify/v1` — ask host to verify bundled bot digest (unclaimed: trust bundled dir).
 - `pi-bots:approval.confirm/v1` — ask host to render first-use approval card (unclaimed: `ctx.ui.confirm`).
 - `pi-bots:slot/v1` — acquire/release global concurrency slot (unclaimed: local semaphore).
-- `pi-bots:session.spawn/v1` — ask host to spawn child `AgentSession` (unclaimed: in-process `createAgentSession` with readonly extension filter).
+- `pi-bots:session.spawn/v1` — ask host to spawn child `AgentSession` (forwards `mcpServers`; unclaimed native fallback loads full extensions for writable non-`review` bots and restricts `review`/read-only bots to `**/*.readonly.*`, picking only declared `mcpServers`).
 - `pi-bots:handoff.sign/v1` & `pi-bots:handoff.verify/v1` — sign/verify handoff records (unclaimed: `signed: false`).
 - `pi-bots:handoff.query/v1` — answered by `pi-bots` for delivery gate queries.
 - `pi-bots:candidate.adopt/v1` — delegate confirmed candidate adoption to owner packages (unclaimed: error).

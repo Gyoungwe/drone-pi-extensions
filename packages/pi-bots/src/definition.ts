@@ -26,9 +26,12 @@ const WRITE_TOOL_NAMES = new Set([
 	"handoff_candidates",
 	"memory_save",
 	"ssh",
+	"ssh_probe",
+	"bio_environment",
 	"bio_env_registry",
 	"evidence_capture",
 	"analysis_run",
+	"studio_import",
 ]);
 const VALID_LAYERS = new Set<MemoryLayer>(["project", "global"]);
 const VALID_ACCESS = new Set<MemoryAccess>(["off", "read", "readwrite"]);
@@ -145,6 +148,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 		...(model ? { model } : {}),
 		skills: parseStringList(meta.skills, []),
 		extensions: parseStringList(meta.extensions, []),
+		mcpServers: parseStringList(meta["mcp-servers"] ?? meta.mcpServers, []),
 		...(memory ? { memory } : {}),
 		memoryAccess: parseMemoryAccess(meta["memory-access"] ?? meta.memoryAccess),
 		permission,

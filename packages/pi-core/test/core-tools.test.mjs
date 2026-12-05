@@ -173,16 +173,21 @@ describe("ask_user menu controls", () => {
 	});
 });
 
-describe("memory index in the system prompt", () => {
-	it("the read-only entry adds the project and global index in trusted projects only", async () => {
+describe("memory bulk block in the system prompt", () => {
+	it("the read-only entry adds the project and global durable memory in trusted projects only", async () => {
 		const h = await host();
 		await h.call("memory_save", { type: "feedback", name: "Tables", body: "Prefer tables" });
 		await h.call("memory_save", { type: "user", name: "Role", body: "PI", layer: "global" });
 		const [handler] = h.handlers.get("before_agent_start");
 		const out = await handler({ systemPrompt: "base" }, h.ctx);
 		expect(out.systemPrompt).toContain("Project memory");
-		expect(out.systemPrompt).toContain("[Tables](feedback_tables.md)");
-		expect(out.systemPrompt).toContain("[Role](user_role.md)");
+		expect(out.systemPrompt).toContain("Tables");
+		expect(out.systemPrompt).toContain("feedback_tables.md");
+		expect(out.systemPrompt).toContain("Prefer tables");
+		expect(out.systemPrompt).toContain("Global memory");
+		expect(out.systemPrompt).toContain("Role");
+		expect(out.systemPrompt).toContain("user_role.md");
+		expect(out.systemPrompt).toContain("PI");
 		expect(
 			await handler({ systemPrompt: "base" }, { ...h.ctx, isProjectTrusted: () => false }),
 		).toBeUndefined();

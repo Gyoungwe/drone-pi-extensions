@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { requestMemoryIdentity } from "./memory/context.js";
-import { memoryIndexPrompt } from "./memory/prompt.js";
+import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
 import { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
 import { makeAskUserTool } from "./tools/ask-user.js";
@@ -15,15 +15,16 @@ const workbenchStatus: ToolDefinition = {
 		'Read this session\'s task list (from todo) and Workbench notes (from memory_save target "workbench").',
 	parameters: { type: "object", properties: {}, additionalProperties: false },
 	...toolMeta(true),
+	exposure: "deferred",
 	execute: async (_id, _params, _signal, _update, ctx) =>
 		versioned(readWorkbench(ctx.sessionManager.getBranch())),
 };
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`, the one bot sessions load): `ask_user`,
- * `workbench_status`, the memory index in the system prompt and `memory_save` limited by the
- * session identity: `access` from `pi-core:memory.context` decides each layer, and without an
- * identity it only reads.
+ * `workbench_status`, the bulk durable memory block in the system prompt and `memory_save`
+ * limited by the session identity: `access` from `pi-core:memory.context` decides each layer,
+ * and without an identity it only reads.
  */
 export default function piCoreReadOnly(pi: ExtensionAPI) {
 	pi.registerTool(makeAskUserTool(pi.events));
@@ -37,11 +38,12 @@ export default function piCoreReadOnly(pi: ExtensionAPI) {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!ctx.isProjectTrusted()) return;
+		if (hasDurableMemorySection(event.systemPrompt)) return;
 		const identity = await requestMemoryIdentity(pi.events, {
 			sessionId: ctx.sessionManager.getSessionId(),
 			cwd: ctx.cwd,
 		});
-		const index = memoryIndexPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
-		return index ? { systemPrompt: `${event.systemPrompt}\n\n${index}` } : undefined;
+		const bulk = memoryBulkPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
+		return bulk ? { systemPrompt: `${event.systemPrompt}\n\n${bulk}` } : undefined;
 	});
 }

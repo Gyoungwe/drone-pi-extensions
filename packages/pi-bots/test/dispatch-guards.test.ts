@@ -35,6 +35,7 @@ function makeBot(overrides: Partial<BotDefinition> = {}): BotDefinition {
 		tools: ["read", "grep"],
 		skills: [],
 		extensions: [],
+		mcpServers: [],
 		memoryAccess: {},
 		permission: "ask",
 		calls: "*",

@@ -44,14 +44,14 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the commands, memory migration (and optional legacy `task_*` workbench when `PI_CORE_TASK_WORKBENCH=on`). |
-| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the memory index in the system prompt, and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
+| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the bulk durable memory block in the system prompt (with host dedup guard), the commands, memory migration (and optional legacy `task_*` workbench when `PI_CORE_TASK_WORKBENCH=on`). |
+| `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the bulk durable memory block in the system prompt (with host dedup guard), and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
 | `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
 
 ## Tools
 
-All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi keeps `tool_search` off).
+All tools set `namespace: { name: "pi-core" }`. Core tools stay `direct` (plain Pi keeps `tool_search` off), while `set_status` uses `defaultActive: false` and `workbench_status` uses `deferred`.
 
 | Tool | Entry | Hints / exposure | Used for |
 |---|---|---|---|
@@ -59,8 +59,8 @@ All tools set `namespace: { name: "pi-core" }`; none is `deferred` (plain Pi kee
 | `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
 | `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`by_source`/`forget`/`undo`) with optional structured `sources`; `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` and `by_source` work. When both entries load, the full entry's copy is used. |
 | `ask_user` | read-only | read-only, `model-only` | Structured single/multi/preview/text questions with recommendations: host synchronous claim on `pi-core:ask/v1`, TUI `ctx.ui.custom` questionnaire fallback, or `ctx.ui` select/input; no UI means `cancelled`. |
-| `set_status` | read-only | read-only, `direct` | Live user-visible status updates (`plan`/`update`/`summary` and 11 phases); calls `ctx.ui.setStatus("pi-core", status)` when UI is available. |
-| `workbench_status` | read-only | read-only, `direct` | The session task list and notes. |
+| `set_status` | read-only | read-only, `direct`, `defaultActive: false` | Live user-visible status updates (`plan`/`update`/`summary` and 11 phases); calls `ctx.ui.setStatus("pi-core", status)` when UI is available. |
+| `workbench_status` | read-only | read-only, `deferred` | The session task list and notes. |
 
 Removed: `deliver_files` (Drone's harness provides it), `workbench_plan`,
 `workbench_todo`, `workbench_memory_save`.

@@ -20,6 +20,7 @@ export interface BotDefinition {
 	model?: string;
 	skills: string[];
 	extensions: string[];
+	mcpServers: string[];
 	memory?: MemoryLayer;
 	memoryAccess: BotMemoryAccess;
 	permission: BotPermission;
@@ -273,6 +274,7 @@ export interface BotProposalDraft {
 	tools: string[];
 	skills: string[];
 	extensions: string[];
+	mcpServers?: string[];
 	memory?: MemoryLayer;
 	memoryAccess: BotMemoryAccess;
 	permission: BotPermission;

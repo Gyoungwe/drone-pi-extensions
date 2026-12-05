@@ -11,6 +11,7 @@ import type {
 	MemoryAccess,
 	MemoryLayer,
 } from "../types.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 export const PROTECTED_BUNDLED_BOT_IDS: ReadonlySet<string> = new Set([
 	"main",
@@ -32,12 +33,19 @@ export function sanitizeBotId(raw: string): string {
 		.replaceAll(/^-+|-+$/gu, "");
 }
 
-function assertSingleLineScalar(value: string, label: string): string {
+function hasControlOrLineBreak(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
 		if (code <= 0x1f || code === 0x7f || code === 0x85 || code === 0x2028 || code === 0x2029) {
-			throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
+			return true;
 		}
+	}
+	return false;
+}
+
+function assertSingleLineScalar(value: string, label: string): string {
+	if (hasControlOrLineBreak(value)) {
+		throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
 	}
 	return value;
 }
@@ -89,13 +97,15 @@ function parseCalls(raw: unknown, isReview: boolean): "*" | string[] {
 }
 
 function quoteYaml(value: string): string {
-	return /[,:#[\]{}&*!|>'"%@`\n\r]/u.test(value) ||
+	const needsQuote =
+		hasControlOrLineBreak(value) ||
+		/[,:#[\]{}&*!|>'"%@`]/u.test(value) ||
 		/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/iu.test(value) ||
 		value.startsWith("-") ||
 		value.startsWith(" ") ||
-		value.endsWith(" ")
-		? JSON.stringify(value)
-		: value;
+		value.endsWith(" ");
+	if (!needsQuote) return value;
+	return JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 }
 
 export function renderBotProposalMarkdown(draft: BotProposalDraft): string {
@@ -108,6 +118,9 @@ export function renderBotProposalMarkdown(draft: BotProposalDraft): string {
 	];
 	if (draft.skills.length > 0) lines.push(`skills: [${draft.skills.map(quoteYaml).join(", ")}]`);
 	if (draft.extensions.length > 0) lines.push(`extensions: [${draft.extensions.map(quoteYaml).join(", ")}]`);
+	if (draft.mcpServers && draft.mcpServers.length > 0) {
+		lines.push(`mcp-servers: [${draft.mcpServers.map(quoteYaml).join(", ")}]`);
+	}
 	if (draft.memory) lines.push(`memory: ${draft.memory}`);
 	if (Object.keys(draft.memoryAccess).length > 0) {
 		const pairs = Object.entries(draft.memoryAccess).map(([k, v]) => `${k}: ${v}`);
@@ -174,6 +187,7 @@ export function buildBotProposalDraft(
 		typeof raw.avatar === "string" && raw.avatar.trim()
 			? assertSingleLineScalar(raw.avatar.trim(), "avatar")
 			: undefined;
+	const mcpServers = parseStringArray(raw.mcpServers ?? raw["mcp-servers"], [], "mcpServers");
 	const draft: BotProposalDraft = {
 		id,
 		name,
@@ -181,6 +195,7 @@ export function buildBotProposalDraft(
 		tools: parseStringArray(raw.tools, DEFAULT_PROPOSAL_TOOLS, "tools"),
 		skills: parseStringArray(raw.skills, [], "skills"),
 		extensions: parseStringArray(raw.extensions, [], "extensions"),
+		...(mcpServers.length > 0 ? { mcpServers } : {}),
 		...(memory ? { memory } : {}),
 		memoryAccess: parseMemoryAccess(raw.memoryAccess ?? raw["memory-access"]),
 		permission,
@@ -239,6 +254,7 @@ export function makeBotProposeTool(pi: ExtensionAPI): ToolDefinition {
 				tools: { type: "array", items: { type: "string" } },
 				skills: { type: "array", items: { type: "string" } },
 				extensions: { type: "array", items: { type: "string" } },
+				mcpServers: { type: "array", items: { type: "string" } },
 				memory: { type: "string", enum: ["project", "global"] },
 				memoryAccess: { type: "object" },
 				permission: { type: "string", enum: ["ask", "full"] },
@@ -249,7 +265,9 @@ export function makeBotProposeTool(pi: ExtensionAPI): ToolDefinition {
 			required: ["name", "description", "body"],
 			additionalProperties: false,
 		},
-		annotations: { readOnlyHint: true },
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		execute: async (_id, rawParams, _signal, _update, ctx) => executeBotPropose(pi, rawParams, ctx),
 	};
 }
