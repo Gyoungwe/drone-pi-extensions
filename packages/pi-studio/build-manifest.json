@@ -377,19 +377,19 @@
     "src/import.ts": "fb27b15fb8776f18528dc7b101838fce4497ad0e1daf184111cf3632c940e099",
     "src/index.ts": "ee4c3a111359b632da17818d370131d3aa0d9b7fe80e5c109ccb7946a7cc752c",
     "src/tools-write.ts": "e265f07aa85cecd1e6fd2abf9ad4e020db3c2ff6ccac7f16afd93424d9025a5a",
-    "src/url-guard.ts": "1402e7c95ea2f7e33d6eef76138dc3674b5a1315a471abd22be2734b73ce3254",
-    "src/verify-exec.ts": "f5901638425e9e908361746fcb05177067c968aaea7f940c241d064fb69e1de4",
+    "src/url-guard.ts": "c07c2a2f95bcb6838cd701eb91b0e426f2d2a807b44e3af2a98e29c9fc7b8d8a",
+    "src/verify-exec.ts": "391a0a959f9ea0baf9732ae25076632aaa0b674bc795743c94a5e10e12b855ca",
+    "src/verify-static.ts": "fd7126f9dfb9c6b91bfcbe52829563090c1b297f2d02c29e7decc31a42fbab65",
+    "src/verify.ts": "7638f568f3f4b7e177c6c4a58927609ed23edf245422e9c9c594e16135cc1ca5",
     "src/check.ts": "56a422a3af368809254b8e623329b8b06365bf05eb3dfcdac76b001f251d95b2",
     "src/index.readonly.ts": "f6cbd3facc716783c591d270c283a495c7551d73fe3dc09c680ef880f72b3210",
     "src/replacements.ts": "de948bbac54d59577aff3e43ce2e300c33f0de9b777b761f72a65cdc57100228",
-    "src/tools-readonly.ts": "fd299b9b25f1dbceb9a365e2fbb62b39e81de8004c09257def9b2ba0359afc5a",
-    "src/verify-static.ts": "fd7126f9dfb9c6b91bfcbe52829563090c1b297f2d02c29e7decc31a42fbab65",
-    "src/verify.ts": "48793db3519a22db761509926cbab8781e17961bbf6e73176ab8817d97eca66f",
+    "src/tools-readonly.ts": "a9739c4b7b1bd3848b29a98b42f91d22222ab46e897ac4d44c3d3aa28d175cec",
     "src/lib.ts": "49c9a2b5a29bcffc8c2b40025a7e1375187e3e8dd0de811294dbf3ee9bb5040f"
   },
   "outputs": {
-    "dist/index.mjs": "c001ddb973717ed14a9f2b467484c0f28932170b9c752a865209c756b924baef",
-    "dist/index.readonly.mjs": "0b010e05e67013c0a9f68339e06e7735043aa290775f96f71e4e8d8e2c54812f",
-    "dist/lib.mjs": "471fd56c5885dc1e2110d00fe847688f5f601b0aace73099c29d9d7910ca303a"
+    "dist/index.mjs": "155c7a1796c7e1f8b5f4489f32ff40f414bf9610364febef402d48e2b2c900e7",
+    "dist/index.readonly.mjs": "7b1a845ab6b19c0d0a8e25d82c941779a102f1d63c0b5cea6ebee0b1462e52fd",
+    "dist/lib.mjs": "9055fbcec6d41db58a2f86f65e2c031f5ae51d39b7660b1a9b01d5b23f4921d4"
   }
 }
