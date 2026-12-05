@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-evidence",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"description": "Portable evidence manifests, provenance, checkpoints and replay proofs as a read-only Pi extension",
 	"keywords": [
 		"pi-package",
