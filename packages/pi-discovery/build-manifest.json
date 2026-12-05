@@ -34,17 +34,17 @@
 		"src/runtime-state.ts": "13c029a19880f60be5c79ee472ef9631aafe82e151650fe75c73b65c8fcea79d",
 		"src/runtime-workspace.ts": "660297a4bac1b2f7daf91ed294043f04303a6fe5041ca536b8dcdab973c17f0c",
 		"src/runtime.ts": "d566be10e05c86fc0e4e23483bb5addb6c4beda42836dcb22d4007548dceb92a",
-		"src/script-exporter.ts": "62d287723804e0e657cc67dc240de311692170bdf5afc4895392b5760f25ed53",
+		"src/script-exporter.ts": "9820086410fe52d024d9eefedd5d5f07f229617d1d7d84202935bd521a82de20",
 		"src/service-kernels.ts": "304b221779679ea1c621590cb3f9cefd7bb3187b6b84b36b0819d73b0833f3fb",
 		"src/service.ts": "d3a6e7e06c1d1a9fe2844a31d202776e9c66c96aef80d61ca01bd1a3c81c0e56",
-		"src/stateful-repl-runner.ts": "47c8880b694f74f95b1cf89d3343765cdb7fc7a260235ba28215105aa1a592e0",
+		"src/stateful-repl-runner.ts": "676f6a836067c14d679787106c235251dfc3bd78ccf5a8de48fc7f755bed4317",
 		"src/tools.ts": "962fd31b3e7262f02db93f17d7251842378e4d7e2e865a97834b3db8fbe569a9",
 		"src/index.readonly.ts": "59e936326db97384454584e94ea2f53398cc7475560b30018383ae1e9dbad771",
 		"src/lib.ts": "80da0e8e564d10472be564cf5966cec70c48a3ef04491bbf41e7589acfef91ee"
 	},
 	"outputs": {
-		"dist/index.mjs": "5a59803f45fca19d2ad58823121ce827260d178410dfd11c2991111c2e3eab07",
+		"dist/index.mjs": "e0fcfa73d24770dfa87cf0374232d45f4ab688e795cecaa34ff3ff8e291f6980",
 		"dist/index.readonly.mjs": "a9d3322e5210122d94fcb4774a229c09d89ee20f3d1191e1e7148759abc20a9e",
-		"dist/lib.mjs": "668ca6e1e1cf867442b08410ab45b0e50b067a7ad0a78d44089013fe15e0d2b7"
+		"dist/lib.mjs": "8257e37d490357c51d01acd73120b919f13c8d008f2aa034819c5f13274d4c9e"
 	}
 }

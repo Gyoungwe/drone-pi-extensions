@@ -3,11 +3,11 @@
 	"generator": "packages/pi-analysis/scripts/build.mjs",
 	"inputsSha256": "1daff89ed3ecd506d7bc666d680fab543ebf1526d632d616937e3619ae0b45ad",
 	"outputs": {
-		"dist/index.mjs": "9f248c7aae1e0c1395677abd80f71f155b36a5f4bc099e396c693ecc8e98b274",
+		"dist/index.mjs": "b69ca7c54cf6de2766b1fa2f9bef441746cd68e98252eb1a2a5d3eceb495fd56",
 		"dist/index.readonly.mjs": "8382e25adb68e9db8f9a2f7c86e0474524b08b429b12c21f4b294b9349ab144d",
-		"dist/extension.mjs": "3b9e8afddb9664011ed1090f87813edff2b689664e66c7914cdd8f4f2d3d087f",
+		"dist/extension.mjs": "37d27f6c9c88b39ec13814c4b6e9e36f4b5dd904bbb68dbab212351263c51bd4",
 		"dist/index.d.ts": "1afac1ca50dbefd54ec04002c745ad684c79068b5690cdbe7feb5e19015fdf12",
 		"dist/index.readonly.d.ts": "032cea67568b9a3c6ed62fb6dff0ac10304e3fa1220ba98f0d10b1fe03e64289",
-		"dist/extension.d.ts": "f1a7e2697457b5e980a30925e3e24c4b104c357e4c603e8694984ffd06069f09"
+		"dist/extension.d.ts": "756831075c9e746ba6e86a57d8e743a4ff5b365761d0a3644ca76de1cdae8f42"
 	}
 }

@@ -373,12 +373,12 @@
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
     "src/contracts.ts": "ed65e13aa81af59a2c6480c76ffd2868bb9942bff0f8311c13bf7e0c00b88aea",
-    "src/distill-skill.ts": "0a02ef18b2e13f98baed14625f4db5740536ef3323a642cc6da2053a8b0c1504",
+    "src/distill-skill.ts": "87b8086fd53f990e6d0cd15d9ad8acb56b39041ae21ab402adbd9ef2ad4d6a5c",
     "src/frontmatter.ts": "a591a5f73af2d10f9ce4a401d59a51ba07518826b83b832ece3ec35e9be34d53",
     "src/import-source.ts": "8fd389324b2536a1a5e4a77e95e51a6459808799ea3aab52a7b91ecdbd573349",
     "src/import.ts": "fb27b15fb8776f18528dc7b101838fce4497ad0e1daf184111cf3632c940e099",
     "src/index.ts": "f836ea5f6d9c474dc8870a5e89107a7501afceeb51254fef30dff0afd3a664be",
-    "src/tools-write.ts": "033b0172dc27e28ae3151bde3372ea818c54b2f15b28ee218cc7d9ed7d6daf30",
+    "src/tools-write.ts": "c4319f778c0c16dcf36a554cc21dd609123ad3f7b3fb68a24f3d7e5a53c6f2ef",
     "src/url-guard.ts": "c07c2a2f95bcb6838cd701eb91b0e426f2d2a807b44e3af2a98e29c9fc7b8d8a",
     "src/verify-exec.ts": "f6f432b3c79f4c039ed90023e087914e029e79339b00c14bab8d59552ac889d5",
     "src/verify-static.ts": "a37842079b9f2ebd7dc24dfe6d5c041a238f70824a9969f73fc29afca8466384",
@@ -390,8 +390,8 @@
     "src/lib.ts": "6179c150f3a22629c8a6915aec974c5676c8e5948cdb41718c8a5bf23900e7dd"
   },
   "outputs": {
-    "dist/index.mjs": "3222a64b48d372e3dc5fc4a7bd374ca00796d0f3a5973b898bc01b91e523770c",
+    "dist/index.mjs": "f4bcf3fb7d8207ac787f23db3f2b65eed375ce3753787de61209e9816383b65a",
     "dist/index.readonly.mjs": "824d7f8e933d6f8be6a6afb28c60581cf00a855883f231ca810a8a0f0973f45b",
-    "dist/lib.mjs": "3f3e220ecb04d6ee836c5fad6f61bcf88817d859ee906a5a48cf56198ed025fe"
+    "dist/lib.mjs": "46918e995880e8030289f17187bb78e9c6d0cad676bd147268e230247d02c74f"
   }
 }
