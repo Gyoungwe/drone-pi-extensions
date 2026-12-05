@@ -37,14 +37,15 @@
 		"src/script-exporter.ts": "9820086410fe52d024d9eefedd5d5f07f229617d1d7d84202935bd521a82de20",
 		"src/service-kernels.ts": "304b221779679ea1c621590cb3f9cefd7bb3187b6b84b36b0819d73b0833f3fb",
 		"src/service.ts": "d3a6e7e06c1d1a9fe2844a31d202776e9c66c96aef80d61ca01bd1a3c81c0e56",
-		"src/stateful-repl-runner.ts": "676f6a836067c14d679787106c235251dfc3bd78ccf5a8de48fc7f755bed4317",
+		"src/stateful-repl-protocol.ts": "75da976d44502ca81932a007af971dd2990913c08f3d129d9de55a9fb7afd68c",
+		"src/stateful-repl-runner.ts": "79eaf04f9f875b3dc96e06d677619b973c514ce08e3506537efc0799e71bfee2",
 		"src/tools.ts": "962fd31b3e7262f02db93f17d7251842378e4d7e2e865a97834b3db8fbe569a9",
 		"src/index.readonly.ts": "59e936326db97384454584e94ea2f53398cc7475560b30018383ae1e9dbad771",
 		"src/lib.ts": "80da0e8e564d10472be564cf5966cec70c48a3ef04491bbf41e7589acfef91ee"
 	},
 	"outputs": {
-		"dist/index.mjs": "e0fcfa73d24770dfa87cf0374232d45f4ab688e795cecaa34ff3ff8e291f6980",
+		"dist/index.mjs": "ad3d4218b36c48ad3c431d2c106706e1f5ccfab80b3bd8f354a82e9059cdb7fb",
 		"dist/index.readonly.mjs": "a9d3322e5210122d94fcb4774a229c09d89ee20f3d1191e1e7148759abc20a9e",
-		"dist/lib.mjs": "8257e37d490357c51d01acd73120b919f13c8d008f2aa034819c5f13274d4c9e"
+		"dist/lib.mjs": "ef1b1d76922c2992aa4a1d837a8b9d029c5bc91803f9de12a16f6244bc969702"
 	}
 }
