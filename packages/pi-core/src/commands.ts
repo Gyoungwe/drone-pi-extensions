@@ -3,14 +3,14 @@ import { readCoreSettings } from "./settings.js";
 
 /** Report schema of `/pi-core-doctor` and `/pi-core-example` (README "Commands"). v2: renamed commands. */
 export const COMMAND_SCHEMA_VERSION = 2 as const;
-export const PI_CORE_PACKAGE_VERSION = "1.0.2" as const;
+export const PI_CORE_PACKAGE_VERSION = "1.1.2" as const;
 export const PI_HOST_RANGE = ">=1.1.0 <2.0.0" as const;
 
 /** `/drone-doctor` and `/drone-example` stay as aliases until pi-core 2.0. */
 const COMMANDS = { doctor: "pi-core-doctor", example: "pi-core-example" } as const;
 const LEGACY_COMMANDS = { doctor: "drone-doctor", example: "drone-example" } as const;
 
-const CORE_TOOLS = ["ask_user", "todo", "memory_save", "task_plan", "task_status", "task_wait"] as const;
+const CORE_TOOLS = ["ask_user", "todo", "memory_save"] as const;
 
 export type ExampleKind = "knowledge" | "research" | "analysis" | "evidence";
 type KnowledgeStatus = "configured" | "unconfigured" | "unknown";

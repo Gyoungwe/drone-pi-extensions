@@ -40,7 +40,7 @@ export function makeTodoTool(pi: Pick<ExtensionAPI, "appendEntry">): ToolDefinit
 		name: TODO_TOOL_NAME,
 		label: "Todo",
 		description:
-			"Maintain the task list for complex multi-step work. Call with the FULL updated list on every change; it replaces the previous list. Keep at most ONE item in_progress, mark items completed as soon as they are done, and pass an empty list when the whole task is finished.",
+			"Create and update the live task/todo list shown in the sidebar whenever the user asks to plan tasks or during multi-step work. Call directly with the FULL updated list on every change (pending / in_progress / completed) — no extra approval popup is needed. Keep at most ONE item in_progress, mark items completed as soon as they are done, and pass an empty list when the whole task is finished.",
 		promptSnippet: "todo({todos})",
 		parameters: todoParams,
 		...toolMeta(false),

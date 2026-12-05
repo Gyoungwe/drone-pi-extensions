@@ -5,7 +5,7 @@ export const STUDIO_NAMESPACE = {
 
 export const STUDIO_VERIFY_EXEC_TOPIC = "pi-studio:verify.exec/v1";
 
-export type StudioCarrier = "existing" | "skill" | "pi-extension" | "mcp" | "hook" | "web-ui";
+export type StudioCarrier = "existing" | "skill" | "pi-extension" | "mcp" | "hook";
 
 export interface InstalledCapabilityMatch {
 	kind: "skill" | "mcp" | "package";
@@ -48,7 +48,7 @@ export interface StudioImportDetails {
 	preview?: string;
 }
 
-export type StudioVerifyTargetKind = "skill" | "pi-extension" | "mcp" | "hook" | "web-ui";
+export type StudioVerifyTargetKind = "skill" | "pi-extension" | "mcp" | "hook";
 
 export interface VerifyCheckItem {
 	id: string;
@@ -81,12 +81,6 @@ export type StudioVerifyExecRequest =
 	  }
 	| {
 			v: 1;
-			kind: "legacy-scan";
-			targetPath: string;
-			reply: (result: Promise<VerifyCheckItem>) => void;
-	  }
-	| {
-			v: 1;
 			kind: "mcp-handshake";
 			mcp: McpVerifyTarget;
 			reply: (result: Promise<VerifyCheckItem[]>) => void;
@@ -99,6 +93,5 @@ export interface StudioVerifyApprovalContext {
 
 export interface StudioVerifyExecRunner {
 	runCliLint(targetPath: string, cwd?: string): Promise<VerifyCheckItem[]>;
-	runLegacyScan(targetPath: string): Promise<VerifyCheckItem>;
 	runMcpHandshake(mcp: McpVerifyTarget): Promise<VerifyCheckItem[]>;
 }

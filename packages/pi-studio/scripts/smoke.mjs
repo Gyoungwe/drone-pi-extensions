@@ -45,12 +45,12 @@ try {
 			assert.deepEqual([...lib.STUDIO_TOOL_NAMES], ["studio_check", "studio_import", "studio_verify"]);
 
 			const checkResult = await lib.runStudioCheck({
-				query: "use node-fetch to build an interactive dashboard",
+				query: "use node-fetch to wrap a local script tool",
 				cwd: homeRoot,
 				packagesToCheck: ["rimraf", "uuid"],
 			});
 			assert.equal(checkResult.v, 1);
-			assert.equal(checkResult.recommendedCarrier, "web-ui");
+			assert.equal(checkResult.recommendedCarrier, "pi-extension");
 			assert(checkResult.replacements.some((item) => item.packageName === "node-fetch"));
 			assert(checkResult.replacements.some((item) => item.packageName === "rimraf"));
 

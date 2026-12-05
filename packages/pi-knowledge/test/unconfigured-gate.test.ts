@@ -233,64 +233,80 @@ describe("T790b ordinary chat routing and promotion guard", () => {
 	});
 });
 
+async function runBoundVaultPrompt(prefix: string, prompt: string, reply: string) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const { agentDir, native, modelRuntime, provider } = await createBoundVaultRuntime(root);
+	const observed: unknown[] = [];
+	const sdk = await createAgentSessionRuntime(
+		async ({ cwd, agentDir: dir, sessionManager }) => {
+			const services = await createAgentSessionServices({
+				cwd,
+				agentDir: dir,
+				modelRuntime,
+				settingsManager: SettingsManager.inMemory(),
+				resourceLoaderOptions: {
+					noExtensions: true,
+					noSkills: true,
+					noContextFiles: true,
+					extensionFactories: [
+						native.extension,
+						(pi) => {
+							pi.on("message_end", (event) => {
+								if (event.message.role !== "assistant") return;
+								const published = event.message as { knowledgePublication?: unknown };
+								observed.push(published.knowledgePublication);
+							});
+						},
+					],
+				},
+			});
+			const result = await createAgentSessionFromServices({
+				services,
+				sessionManager,
+				model: provider.getModel(),
+				tools: [],
+			});
+			return { ...result, services, diagnostics: services.diagnostics };
+		},
+		{ cwd: root, agentDir, sessionManager: SessionManager.create(root, join(root, "history")) },
+	);
+	cleanups.push(() => sdk.dispose());
+	await sdk.session.bindExtensions({
+		onError: (error) => {
+			throw error;
+		},
+	});
+	provider.setResponses([fauxAssistantMessage(reply)]);
+	await sdk.session.prompt(prompt);
+	const final = sdk.session.messages.findLast((m) => m.role === "assistant");
+	const text =
+		final && Array.isArray(final.content)
+			? final.content.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("")
+			: "";
+	return { text, observed };
+}
+
 describe("T790b bound Vault ordinary SSH chat integration", () => {
 	it("does not trigger false not-prepared advisories on SSH chat even when a Vault is bound", async () => {
-		const root = await realpath(await mkdtemp(join(tmpdir(), "knowledge-ssh-chat-")));
-		cleanups.push(() => rm(root, { recursive: true, force: true }));
-		const { agentDir, native, modelRuntime, provider } = await createBoundVaultRuntime(root);
-		const observed: unknown[] = [];
-		const sdk = await createAgentSessionRuntime(
-			async ({ cwd, agentDir: dir, sessionManager }) => {
-				const services = await createAgentSessionServices({
-					cwd,
-					agentDir: dir,
-					modelRuntime,
-					settingsManager: SettingsManager.inMemory(),
-					resourceLoaderOptions: {
-						noExtensions: true,
-						noSkills: true,
-						noContextFiles: true,
-						extensionFactories: [
-							native.extension,
-							(pi) => {
-								pi.on("message_end", (event) => {
-									if (event.message.role !== "assistant") return;
-									const published = event.message as { knowledgePublication?: unknown };
-									observed.push(published.knowledgePublication);
-								});
-							},
-						],
-					},
-				});
-				const result = await createAgentSessionFromServices({
-					services,
-					sessionManager,
-					model: provider.getModel(),
-					tools: [],
-				});
-				return { ...result, services, diagnostics: services.diagnostics };
-			},
-			{
-				cwd: root,
-				agentDir,
-				sessionManager: SessionManager.create(root, join(root, "history")),
-			},
+		const { text, observed } = await runBoundVaultPrompt(
+			"knowledge-ssh-chat-",
+			"怎么用 ssh 检查当前密钥？",
+			"Run ssh-add -l to list loaded keys.",
 		);
-		cleanups.push(() => sdk.dispose());
-		await sdk.session.bindExtensions({
-			onError: (error) => {
-				throw error;
-			},
-		});
-		provider.setResponses([fauxAssistantMessage("Run ssh-add -l to list loaded keys.")]);
-		await sdk.session.prompt("怎么用 ssh 检查当前密钥？");
-		const final = sdk.session.messages.findLast((m) => m.role === "assistant");
-		const text =
-			final && Array.isArray(final.content)
-				? final.content.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("")
-				: "";
 		expect(text).toBe("Run ssh-add -l to list loaded keys.");
 		expect(text).not.toContain("知识库准备步骤");
 		expect(observed).toEqual([expect.objectContaining({ status: "unconfigured" })]);
+	});
+
+	it("silently omits the not-prepared advisory suffix when a turn ends without preparing the Vault", async () => {
+		const { text } = await runBoundVaultPrompt(
+			"knowledge-not-prepared-silent-",
+			"请帮我基于知识库里的方法总结一下这段文献",
+			"这是一段直接给出的文献解读。",
+		);
+		expect(text).toBe("这是一段直接给出的文献解读。");
+		expect(text).not.toContain("【有提醒】");
+		expect(text).not.toContain("知识库准备步骤未完成");
 	});
 });

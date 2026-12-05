@@ -60,9 +60,9 @@ function mergeBotPrecedence(
 	const chosen = new Map<string, BotDefinition>();
 	for (const bot of [...projectBots, ...userBots, ...bundledBots]) {
 		if (chosen.has(bot.id)) continue;
-		if (protectedIds.has(bot.id) && bundledById.has(bot.id)) {
-			const bundledCopy = bundledById.get(bot.id);
-			if (bundledCopy) chosen.set(bot.id, bundledCopy);
+		if (bot.sourceKind === "project" && protectedIds.has(bot.id) && bundledById.has(bot.id)) {
+			// Only block project-level spoofing of protected bundled bots; user-level overrides
+			// (~/.pi/agent/agents/<id>.md) are explicitly allowed.
 			continue;
 		}
 		chosen.set(bot.id, bot);

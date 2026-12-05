@@ -443,15 +443,9 @@ function createPublicationApi(
 						} catch (authorityError) {
 							return report(failure(message, authorityError));
 						}
-					const advisoryContent =
-						info.code === "citation-required"
-							? []
-							: [
-									{
-										type: "text",
-										text: `\n\n【有提醒】${advisoryLine(info.code, asPublicationError(error))}`,
-									},
-								];
+					const advisoryContent = ["citation-required", "not-prepared", "search-required"].includes(info.code)
+						? []
+						: [{ type: "text", text: `\n\n【有提醒】${advisoryLine(info.code, asPublicationError(error))}` }];
 					return report(
 						seal(message, [...content, ...advisoryContent, ...advisoryFooter(flowCtx)], {
 							status: "released",

@@ -130,7 +130,14 @@ test("native task_plan executes the plugin policy before appending task state", 
 		getSettings: () => ({}),
 		events: createEventBus(),
 	};
-	piCore(pi);
+	const prev = process.env.PI_CORE_TASK_WORKBENCH;
+	process.env.PI_CORE_TASK_WORKBENCH = "on";
+	try {
+		piCore(pi);
+	} finally {
+		if (prev === undefined) delete process.env.PI_CORE_TASK_WORKBENCH;
+		else process.env.PI_CORE_TASK_WORKBENCH = prev;
+	}
 	const ctx = {
 		cwd: tmpdir(),
 		sessionManager: {

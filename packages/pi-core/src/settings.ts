@@ -8,7 +8,7 @@ export type ReplyLanguage = "zh" | "en";
 
 /** The resolved `pi-core` settings after environment overrides. */
 export interface CoreSettings {
-	/** `pi-core.taskWorkbench`: "off" turns off pi-core's own task read-back check. */
+	/** `pi-core.taskWorkbench`: defaults to false (off); set "on" to opt into the legacy task_plan workbench gate. */
 	readonly taskWorkbench: boolean;
 	/** `pi-core.containerRuntime`: the registered container runtime name, if any. */
 	readonly containerRuntime: string | null;
@@ -68,8 +68,9 @@ export function readCoreSettings(settings: unknown, env: NodeJS.ProcessEnv = pro
 		return fallback;
 	};
 	const globalMemoryDir = pick("globalMemoryDir");
+	const taskWorkbenchValue = pick("taskWorkbench")?.toLowerCase();
 	return {
-		taskWorkbench: pick("taskWorkbench") !== "off",
+		taskWorkbench: taskWorkbenchValue === "on" || taskWorkbenchValue === "true",
 		containerRuntime: pick("containerRuntime"),
 		replyLanguage: language(pick("replyLanguage")),
 		globalMemoryDir: globalMemoryDir ? expandPath(globalMemoryDir) : null,

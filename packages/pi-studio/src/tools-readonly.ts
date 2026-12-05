@@ -39,20 +39,14 @@ const studioCheckParams = Type.Object(
 const studioVerifyParams = Type.Object(
 	{
 		targetKind: Type.Union(
-			[
-				Type.Literal("skill"),
-				Type.Literal("pi-extension"),
-				Type.Literal("mcp"),
-				Type.Literal("hook"),
-				Type.Literal("web-ui"),
-			],
+			[Type.Literal("skill"), Type.Literal("pi-extension"), Type.Literal("mcp"), Type.Literal("hook")],
 			{ description: "Artifact kind to verify." },
 		),
 		path: Type.Optional(
 			Type.String({
 				minLength: 1,
 				maxLength: 1024,
-				description: "File or directory path for skill, pi-extension, hook, or web-ui verification.",
+				description: "File or directory path for skill, pi-extension, or hook verification.",
 			}),
 		),
 		mcp: Type.Optional(
@@ -96,24 +90,6 @@ export function createEventsVerifyExecRunner(events: ExtensionAPI["events"]): St
 				{ id: "ext-jscpd", status: "skipped", message: "Skipped in read-only mode (no subprocess runner)." },
 			];
 		},
-		runLegacyScan: async (targetPath) => {
-			let pending: Promise<VerifyCheckItem> | undefined;
-			const req: StudioVerifyExecRequest = {
-				v: 1,
-				kind: "legacy-scan",
-				targetPath,
-				reply: (res) => {
-					pending = res;
-				},
-			};
-			events.emit(STUDIO_VERIFY_EXEC_TOPIC, req);
-			if (pending) return await pending;
-			return {
-				id: "webui-legacy-scan",
-				status: "skipped",
-				message: "Skipped in read-only mode (no subprocess runner).",
-			};
-		},
 		runMcpHandshake: async (mcp) => {
 			let pending: Promise<VerifyCheckItem[]> | undefined;
 			const req: StudioVerifyExecRequest = {
@@ -147,7 +123,7 @@ export function makeStudioCheckTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Search-before-build preflight: scans local Pi skills, MCP configs, and installed packages, checks Node 22/ES2024 native replacements, and recommends the minimal capability carrier.",
+			"Search-before-build capability resource preflight: scans local Pi skills, MCP configs, and installed packages, checks Node 22/ES2024 native replacements, and recommends the minimal reusable capability resource carrier (skill, pi-extension, mcp, or hook).",
 		promptSnippet: "studio_check({query, cwd?, packagesToCheck?})",
 		parameters: studioCheckParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioCheckDetails>> => {
@@ -167,13 +143,13 @@ export function makeStudioVerifyTool(
 		options.execRunner ?? (options.events ? createEventsVerifyExecRunner(options.events) : undefined);
 	return {
 		name: "studio_verify",
-		label: "Verify generated Skill, Pi extension, MCP, hook, or Web UI",
+		label: "Verify generated Skill, Pi extension, MCP, or hook",
 		namespace: STUDIO_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Deterministic quality and security gate for skills, pure Pi extensions, MCP stdio servers, hooks, and modern HTML web UIs.",
-		promptSnippet: "studio_verify({targetKind: 'skill'|'pi-extension'|'mcp'|'hook'|'web-ui', path?, mcp?})",
+			"Deterministic quality and security gate for skills, pure Pi extensions, MCP stdio servers, and hooks.",
+		promptSnippet: "studio_verify({targetKind: 'skill'|'pi-extension'|'mcp'|'hook', path?, mcp?})",
 		parameters: studioVerifyParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioVerifyDetails>> => {
 			const details = await runStudioVerify({ ...input, cwd: input.cwd ?? ctx.cwd }, runner, {

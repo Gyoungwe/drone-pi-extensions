@@ -74,7 +74,6 @@ describe("studio_verify MCP security", () => {
 		let spawnAttempts = 0;
 		const spyRunner = {
 			runCliLint: async () => [],
-			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
 			runMcpHandshake: async () => {
 				spawnAttempts += 1;
 				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
@@ -121,7 +120,6 @@ describe("studio_verify MCP env and cwd hardening", () => {
 		let spawnCount = 0;
 		const spyRunner = {
 			runCliLint: async () => [],
-			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
 			runMcpHandshake: async () => {
 				spawnCount += 1;
 				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
@@ -161,7 +159,6 @@ describe("studio_verify MCP env and cwd hardening", () => {
 		let receivedCwd: string | undefined;
 		const spyRunner = {
 			runCliLint: async () => [],
-			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
 			runMcpHandshake: async (mcp: { cwd?: string }) => {
 				receivedCwd = mcp.cwd;
 				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
@@ -230,7 +227,7 @@ describe("studio_verify MCP handshake", () => {
 	});
 });
 
-describe("studio_verify hooks and web-ui", () => {
+describe("studio_verify hooks", () => {
 	it("verifies Pi hook events and dual-engine .agents/.claude hook symmetry", async () => {
 		const dir = await makeTempDir("pi-studio-verify-hook-");
 		const piHook = join(dir, "guard.ts");
@@ -252,25 +249,5 @@ describe("studio_verify hooks and web-ui", () => {
 
 		await writeFile(join(dir, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [] } }));
 		expect((await runStudioVerify({ targetKind: "hook", path: dir })).ok).toBe(false);
-	});
-
-	it("verifies web-ui against legacy host coupling, 127.0.0.1, and unguarded Enter IME handlers", async () => {
-		const dir = await makeTempDir("pi-studio-verify-webui-");
-		const goodHtml = join(dir, "good.html");
-		await writeFile(
-			goodHtml,
-			'<!doctype html><html><body><dialog closedby="any"></dialog><script>document.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") console.log("ok"); });</script></body></html>',
-		);
-		expect((await runStudioVerify({ targetKind: "web-ui", path: goodHtml })).ok).toBe(true);
-
-		const badHtml = join(dir, "bad.html");
-		await writeFile(
-			badHtml,
-			'<script>window.DroneUI.mount("http://127.0.0.1:9999"); input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });</script>',
-		);
-		const fail = await runStudioVerify({ targetKind: "web-ui", path: badHtml });
-		expect(fail.ok).toBe(false);
-		expect(fail.checks.some((c) => c.id === "webui-no-legacy-host" && c.status === "fail")).toBe(true);
-		expect(fail.checks.some((c) => c.id === "webui-ime-enter-guard" && c.status === "fail")).toBe(true);
 	});
 });

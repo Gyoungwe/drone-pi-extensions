@@ -9,12 +9,7 @@ import type {
 	StudioVerifyTargetKind,
 	VerifyCheckItem,
 } from "./contracts.js";
-import {
-	verifyHookStatic,
-	verifyPiExtensionStatic,
-	verifySkillStatic,
-	verifyWebUiStatic,
-} from "./verify-static.js";
+import { verifyHookStatic, verifyPiExtensionStatic, verifySkillStatic } from "./verify-static.js";
 
 export interface StudioVerifyInput {
 	targetKind: StudioVerifyTargetKind;
@@ -282,15 +277,6 @@ export async function runStudioVerify(
 			checks.push({ id: "hook-path", status: "fail", message: "path is required for targetKind=hook" });
 		} else {
 			checks.push(...(await verifyHookStatic(input.path)));
-		}
-	} else if (input.targetKind === "web-ui") {
-		if (!input.path) {
-			checks.push({ id: "webui-path", status: "fail", message: "path is required for targetKind=web-ui" });
-		} else {
-			checks.push(...(await verifyWebUiStatic(input.path)));
-			if (execRunner) {
-				checks.push(await execRunner.runLegacyScan(input.path));
-			}
 		}
 	}
 

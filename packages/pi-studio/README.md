@@ -9,7 +9,7 @@ All tools are registered with `exposure: "deferred"` and explicit TypeBox schema
 | Tool | Entry | Read-Only | Purpose |
 | --- | --- | --- | --- |
 | `studio_check` | `dist/index.readonly.mjs` | Yes | Scans local Pi skills, MCP configs, and installed packages; checks Node 22/ES2024 native replacements (built-in + optional `module-replacements` manifests); recommends minimal carrier. |
-| `studio_verify` | `dist/index.readonly.mjs` | Yes | Deterministic gate for `skill`, `pi-extension`, `mcp`, `hook`, and `web-ui` artifacts. |
+| `studio_verify` | `dist/index.readonly.mjs` | Yes | Deterministic gate for `skill`, `pi-extension`, `mcp`, and `hook` artifacts. |
 | `studio_import` | `dist/index.mjs` | No | Fail-closed two-stage (`preview` -> `apply`) importer for Skills (`owner/repo@skill`, GitHub blob/tree URL, HTTPS `SKILL.md`, local dir) and workspace script wrappers (`.py`/`.R`/`.sh` -> `.pi/extensions/<name>.ts`). |
 
 ## Skills
@@ -18,7 +18,7 @@ All tools are registered with `exposure: "deferred"` and explicit TypeBox schema
 
 ## Events
 
-- `pi-studio:verify.exec/v1` (package-private request/reply): `dist/index.readonly.mjs` emits bounded verification probe requests (`cli-lint`, `legacy-scan`, `mcp-handshake`); `dist/index.mjs` subscribes and executes them. When only `dist/index.readonly.mjs` is loaded (read-only bot session), subprocess checks cleanly report `skipped` or read-only refusal without importing `node:child_process`.
+- `pi-studio:verify.exec/v1` (package-private request/reply): `dist/index.readonly.mjs` emits bounded verification probe requests (`cli-lint`, `mcp-handshake`); `dist/index.mjs` subscribes and executes them. When only `dist/index.readonly.mjs` is loaded (read-only bot session), subprocess checks cleanly report `skipped` or read-only refusal without importing `node:child_process`.
 
 ## Public Library Exports (`@gyoungwe/pi-studio`)
 

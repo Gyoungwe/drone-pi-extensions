@@ -5,7 +5,7 @@
 	"file-lines\tpackages/pi-core/test/task-runtime/task-workbench.test.mjs": 492,
 	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 933,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-frontmatter.ts": 752,
-	"file-lines\tpackages/pi-knowledge/src/core/publication.ts": 617,
+	"file-lines\tpackages/pi-knowledge/src/core/publication.ts": 611,
 	"file-lines\tpackages/pi-knowledge/src/core/semantic-model.ts": 461,
 	"file-lines\tpackages/pi-knowledge/src/core/specialists.ts": 565,
 	"file-lines\tpackages/pi-knowledge/src/core/topic-memory.ts": 514,

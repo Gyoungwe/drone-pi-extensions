@@ -121,13 +121,6 @@ function recommendCarrier(
 		};
 	}
 	const lowered = query.toLowerCase();
-	if (/(?:dashboard|ui|html|viewer|interactive|widget|chart|table|看板|界面|可视化|交互)/u.test(lowered)) {
-		return {
-			carrier: "web-ui",
-			rationale:
-				"Interactive visual requests belong in a zero-build modern HTML artifact (native <dialog>/Popover/@container) rather than host UI coupling.",
-		};
-	}
 	if (/(?:hook|guard|intercept|pre-commit|policy|守卫|拦截|钩子)/u.test(lowered)) {
 		return {
 			carrier: "hook",
