@@ -71,7 +71,6 @@ const probes = [
 	},
 ];
 
-const platformPackages = new Set(["pi-core", "pi-bots"]);
 const domainPackages = new Set([
 	"pi-analysis",
 	"pi-evidence",
@@ -111,7 +110,9 @@ async function readOnlyToolNames(work, packages) {
 				);
 			}
 			if (definition.annotations?.readOnlyHint === true) {
-				(definition.exposure === "deferred" ? deferred : direct).push(definition.name);
+				(definition.exposure === "deferred" || definition.defaultActive === false ? deferred : direct).push(
+					definition.name,
+				);
 			}
 		}
 	}
@@ -224,16 +225,16 @@ try {
 	const args = ["-p", "--no-session", "-e", probe, "--provider", "pi-cli-probe", "--model", "probe", "probe"];
 	const readOnly = await readOnlyToolNames(work, probes);
 
-	// 1) Unactivated plain Pi: domain deferred tools are hidden ("not found"), pi-core direct tools work.
+	// 1) Unactivated plain Pi: deferred/inactive tools are hidden ("not found"), active direct tools work.
 	const unactivatedCalls = probes.map(({ name, arguments: callArgs }) => ({ name, arguments: callArgs }));
 	const unactivated = await run(pi, args, {
 		cwd: project,
 		env: { ...env, PI_CLI_PROBE_CALLS: JSON.stringify(unactivatedCalls) },
 	});
-	for (const { pkg, name, expect } of probes) {
+	for (const { name, expect } of probes) {
 		const line = unactivated.stdout.split("\n").find((item) => item.startsWith(`PROBE ${name} `));
 		assert(line, `${name} was not probed in unactivated Pi:\n${unactivated.stdout}\n${unactivated.stderr}`);
-		if (platformPackages.has(pkg)) {
+		if (readOnly.direct.includes(name)) {
 			assert.match(line, / error=false /, line);
 			assert.match(line, expect, line);
 		} else {
