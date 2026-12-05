@@ -51,7 +51,7 @@ const replaceControl = (text: unknown): string =>
 
 const clean = (text: unknown, limit = 300): string =>
 	replaceControl(text)
-		.replace(/(?:bearer\s+|api[_-]?key[=:]\s*)[^\s]+/gi, "[redacted]")
+		.replaceAll(/(?:bearer\s+|api[_-]?key[=:]\s*)[^\s]+/gi, "[redacted]")
 		.trim()
 		.slice(0, limit);
 
@@ -172,7 +172,7 @@ export function createTaskFeedback(): TaskFeedback {
 			lines.push(
 				"本轮实际写入的产物（内容仍需核验）：\n" +
 					current.files
-						.map((file) => `- [${file.name.replace(/[[\]]/g, "")}](${pathToFileURL(file.path).href})`)
+						.map((file) => `- [${file.name.replaceAll(/[[\]]/g, "")}](${pathToFileURL(file.path).href})`)
 						.join("\n"),
 			);
 		if (current.failures.length)

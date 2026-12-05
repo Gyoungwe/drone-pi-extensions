@@ -74,7 +74,7 @@ function round(value: number): number {
 }
 
 function shellQuote(value: string): string {
-	return `'${value.replace(/'/gu, `'\\''`)}'`;
+	return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 export function parseCondaEnvs(text: string): string[] {

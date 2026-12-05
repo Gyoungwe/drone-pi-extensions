@@ -94,7 +94,7 @@ for (const name of expectedSkills) {
 	skills.push(relativePath);
 }
 
-const sourceFiles = (await collectFiles(join(packageRoot, "src"))).filter((path) => /\.ts$/.test(path));
+const sourceFiles = (await collectFiles(join(packageRoot, "src"))).filter((path) => path.endsWith(".ts"));
 const sourceHashes = {};
 const sourceDigest = createHash("sha256");
 for (const path of sourceFiles) {

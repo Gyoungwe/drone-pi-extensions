@@ -19,7 +19,7 @@ export const LIMITS = Object.freeze({
 
 export const clean = (value: unknown, max = 180) =>
 	String(value ?? "")
-		.replace(/(?:bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+/gi, "[redacted]")
+		.replaceAll(/(?:bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+/gi, "[redacted]")
 		.split("")
 		.map((character) =>
 			character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127 || "<>".includes(character)

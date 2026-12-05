@@ -27,7 +27,7 @@ export function noteIdentity(body: unknown) {
 	const match = body.match(/^(?:---[\s\S]*?\n)?(?:doi|DOI|pmid|PMID|arxiv|ArXiv)\s*:\s*([^\s#]+)\s*$/m);
 	if (!match?.[1]) return null;
 	const field = match[0].split(":", 1)[0]?.toLowerCase();
-	return `${field}:${match[1].replace(/[<>"']/g, "").trim()}`;
+	return `${field}:${match[1].replaceAll(/[<>"']/g, "").trim()}`;
 }
 
 type GraphEdge = SemanticEdgeInput & { target: string };

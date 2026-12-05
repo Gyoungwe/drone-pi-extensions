@@ -128,8 +128,8 @@ const STAGES = new Set([
 function text(value: unknown, max = 1000): string {
 	return String(value ?? "")
 		.normalize("NFKC")
-		.replace(/\p{Cc}/gu, " ")
-		.replace(/\s+/gu, " ")
+		.replaceAll(/\p{Cc}/gu, " ")
+		.replaceAll(/\s+/gu, " ")
 		.trim()
 		.slice(0, max);
 }

@@ -145,7 +145,8 @@ export function semanticCandidates(
 		}
 		observer.onBatch?.({ fetched: rows.length, decoded: counter.decoded });
 		if (rows.length < batchSize) break;
-		const last = rows[rows.length - 1];
+		const last = rows.at(-1);
+		if (!last) break;
 		cursor = [last.path, last.chunk_index, last.hash, last.fingerprint];
 	}
 	const items = [...best.values()]

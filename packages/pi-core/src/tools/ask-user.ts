@@ -75,8 +75,8 @@ function menuChoices(question: AskQuestion) {
 		throw new Error(`Question ${question.id} has duplicate options`);
 	}
 	const offerOther = question.allowCustomText === true;
-	const controls = [...(offerOther ? [OTHER] : []), ...(question.type === "multi" ? [DONE] : [])];
-	const clash = options.find((option) => controls.includes(option.label));
+	const controls = new Set([...(offerOther ? [OTHER] : []), ...(question.type === "multi" ? [DONE] : [])]);
+	const clash = options.find((option) => controls.has(option.label));
 	if (clash) throw new Error(`Question ${question.id}: "${clash.label}" is a reserved label here; rename it`);
 	return { options, offerOther };
 }

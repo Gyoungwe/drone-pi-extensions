@@ -106,8 +106,8 @@ export function deriveStages(flow: KnowledgeFlow): KnowledgeFlowStages {
 export function knowledgeExcerpt(text: unknown, limit = 320): string {
 	return String(text || "")
 		.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/\s+/g, " ")
+		.replaceAll(/<!--[\s\S]*?-->/g, "")
+		.replaceAll(/\s+/g, " ")
 		.trim()
 		.slice(0, limit);
 }

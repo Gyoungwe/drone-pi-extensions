@@ -39,8 +39,8 @@ const LABELS: Record<string, string> = {
 function text(value: unknown, max = 480): string {
 	return String(value ?? "")
 		.normalize("NFKC")
-		.replace(/\p{Cc}/gu, " ")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\p{Cc}/gu, " ")
+		.replaceAll(/\s+/g, " ")
 		.trim()
 		.slice(0, max);
 }

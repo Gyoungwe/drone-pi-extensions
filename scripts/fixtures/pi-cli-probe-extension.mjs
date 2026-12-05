@@ -11,7 +11,7 @@ function report(context) {
 		.filter((message) => message.role === "toolResult")
 		.map((message) => {
 			const text = message.content.map((part) => part.text ?? "").join("");
-			return `PROBE ${message.toolName} error=${message.isError} ${text.replace(/\s+/g, " ").slice(0, 160)}`;
+			return `PROBE ${message.toolName} error=${message.isError} ${text.replaceAll(/\s+/g, " ").slice(0, 160)}`;
 		});
 	return fauxAssistantMessage(fauxText(lines.join("\n")));
 }

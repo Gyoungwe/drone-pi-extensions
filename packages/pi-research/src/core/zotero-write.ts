@@ -88,8 +88,8 @@ export function textField(value: unknown, max: number, name: string): string {
 	if (value === undefined || value === null) return "";
 	if (typeof value !== "string" && typeof value !== "number") throw new Error(`${name} must be a string`);
 	const text = String(value)
-		.replace(/\p{Cc}/gu, " ")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\p{Cc}/gu, " ")
+		.replaceAll(/\s+/g, " ")
 		.trim();
 	if (text.length > max) throw new Error(`${name} exceeds ${max} characters`);
 	return text;

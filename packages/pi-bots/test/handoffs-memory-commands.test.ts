@@ -217,7 +217,7 @@ it("handles /bot use, /bot run, store readBotRoster, and handoff_candidates adop
 		});
 	});
 	await botCmd.handler("run scout --source channel Check papers", host.ctx);
-	expect((host.messages[host.messages.length - 1] as { content: string }).content).toContain("来源：频道");
+	expect((host.messages.at(-1) as { content: string }).content).toContain("来源：频道");
 
 	const roster = readBotRoster({
 		cwd: envState.projectDir,

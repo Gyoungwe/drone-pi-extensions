@@ -54,7 +54,7 @@ export async function inspectTaskBytes(
 			const normalize = (value: string | undefined) =>
 				String(value || "")
 					.toLowerCase()
-					.replace(/[^a-z0-9\u3400-\u9fff]/g, "");
+					.replaceAll(/[^a-z0-9\u3400-\u9fff]/g, "");
 			const doi = String(expected.doi || "")
 				.toLowerCase()
 				.replace(/^https?:\/\/(?:dx\.)?doi\.org\//, "");

@@ -39,7 +39,7 @@ export function buildProxiedUrl(originalUrl: string, template?: string): string 
 				if (trimmed.endsWith("?") || trimmed.endsWith("&"))
 					return `${trimmed}${encodeURIComponent(originalUrl)}`;
 				if (trimmed.includes("url=")) {
-					if (/url=$/.test(trimmed)) return `${trimmed}${encodeURIComponent(originalUrl)}`;
+					if (trimmed.endsWith("url=")) return `${trimmed}${encodeURIComponent(originalUrl)}`;
 					return `${trimmed}&url=${encodeURIComponent(originalUrl)}`;
 				}
 				return `${trimmed}&url=${encodeURIComponent(originalUrl)}`;

@@ -201,7 +201,7 @@ describe("open-access resolver", () => {
 			["crossref", "https://onlinelibrary.wiley.com/doi/pdf/10.1111/imb.12628"],
 		]);
 		expect(result.candidates[0]).toMatchObject({ license: "CC BY", version: "publishedVersion" });
-		expect(result.candidates.every((c) => /^https:\/\//.test(c.url))).toBe(true);
+		expect(result.candidates.every((c) => c.url.startsWith("https://"))).toBe(true);
 		expect(result.queried.map((q) => `${q.source}:${q.status}`)).toEqual([
 			"europepmc:ok",
 			"pmc-cloud:ok",

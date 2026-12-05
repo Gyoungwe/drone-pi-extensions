@@ -78,7 +78,7 @@ function repairLines(raw: string): string {
 
 /** `tags: #a #b` parses as an empty value with a comment; it always means a tag list. */
 function hashTagLines(raw: string): string {
-	return raw.replace(
+	return raw.replaceAll(
 		/^([ \t]*)(tags?|Tags?|TAGS?)([ \t]*:[ \t]*)(#[^\s#]+(?:[ \t]+#[^\s#]+)*)[ \t]*$/gmu,
 		(_all, indent: string, key: string, separator: string, tags: string) =>
 			`${indent}${key}${separator}[${tags

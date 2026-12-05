@@ -37,7 +37,7 @@ const showImageParams = Type.Object({
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/gu;
 
 export function resolveShowImagePath(rawPath: string, cwd: string, home: string = homedir()): string {
-	let normalized = rawPath.replace(UNICODE_SPACES, " ");
+	let normalized = rawPath.replaceAll(UNICODE_SPACES, " ");
 	if (normalized === "~") normalized = home;
 	else if (normalized.startsWith("~/") || normalized.startsWith("~\\"))
 		normalized = join(home, normalized.slice(2));

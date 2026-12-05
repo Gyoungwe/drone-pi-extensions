@@ -61,7 +61,7 @@ export function registerDepositTool(pi: Pi, files: SourceFiles = nodeSourceFiles
 			if (!ids.length) throw new Error("source_ids must contain at least one source read this session");
 			const cwd = resolve(String(ctx?.cwd || process.cwd()));
 			const sources = await currentBranchReads(files, ctx, cwd, ids);
-			const slug = safeSegment(params?.slug || String(params.title).slice(0, 48).replace(/\s+/g, "-"));
+			const slug = safeSegment(params?.slug || String(params.title).slice(0, 48).replaceAll(/\s+/g, "-"));
 			const path = join(cwd, ".pi", "research-notes", `${slug}.md`);
 			if (!contained(cwd, path)) throw new Error("note path escapes workspace");
 			await writeFileAtomic(path, noteText(String(params.title), String(params.markdown), sources), {

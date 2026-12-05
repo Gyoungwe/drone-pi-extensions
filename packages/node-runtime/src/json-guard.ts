@@ -16,7 +16,7 @@ export function readBoundedText(
 ): string {
 	if (opts.requireString && typeof v !== "string") throw new Error(`${label} must be a non-empty string`);
 	const raw = String(v ?? "");
-	const text = opts.normalize ? raw.normalize("NFKC").replace(/\s+/g, " ").trim() : raw.trim();
+	const text = opts.normalize ? raw.normalize("NFKC").replaceAll(/\s+/g, " ").trim() : raw.trim();
 	if (!text || text.length > (opts.maxLength ?? 256) || text.includes("\u0000"))
 		throw new Error(`${label} must be a non-empty bounded string`);
 	return text;

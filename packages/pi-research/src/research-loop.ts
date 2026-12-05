@@ -40,8 +40,8 @@ export function registerResearchLoop(pi: unknown): void {
 	const resolveProject = async (cwd: string) =>
 		basename(resolve(cwd))
 			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-|-$/g, "") || "research-project";
+			.replaceAll(/[^a-z0-9]+/g, "-")
+			.replaceAll(/^-|-$/g, "") || "research-project";
 	const ports: ResearchExtensionPorts = {
 		workspace,
 		resolveProject,

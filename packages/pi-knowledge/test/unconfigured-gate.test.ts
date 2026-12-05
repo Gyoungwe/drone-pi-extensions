@@ -284,7 +284,7 @@ describe("T790b bound Vault ordinary SSH chat integration", () => {
 		});
 		provider.setResponses([fauxAssistantMessage("Run ssh-add -l to list loaded keys.")]);
 		await sdk.session.prompt("怎么用 ssh 检查当前密钥？");
-		const final = sdk.session.messages.filter((m) => m.role === "assistant").at(-1);
+		const final = sdk.session.messages.findLast((m) => m.role === "assistant");
 		const text =
 			final && Array.isArray(final.content)
 				? final.content.map((b) => ("text" in b && typeof b.text === "string" ? b.text : "")).join("")

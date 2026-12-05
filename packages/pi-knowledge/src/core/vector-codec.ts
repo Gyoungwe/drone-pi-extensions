@@ -96,7 +96,7 @@ export function decodeVector(row: { bytes: Uint8Array | string; dimension: numbe
 	if (typeof row.bytes === "string") {
 		const parsed = JSON.parse(row.bytes);
 		if (!Array.isArray(parsed)) throw new Error("Stored vector is not an array");
-		return parsed.map((component) => Number(component));
+		return parsed.map(Number);
 	}
 	const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
 	const values: number[] = [];

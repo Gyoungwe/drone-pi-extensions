@@ -72,6 +72,6 @@ export function externallyModified(
 	text: string | null,
 	rows = readRevisions(dir),
 ): boolean {
-	const last = rows.filter((row) => row.file === file).at(-1);
+	const last = rows.findLast((row) => row.file === file);
 	return !!last && last.afterHash !== hashOf(text);
 }

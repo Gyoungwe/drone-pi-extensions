@@ -43,7 +43,7 @@ export interface RemainingTask {
 
 const text = (value: unknown, max = 180) =>
 	String(value || "")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\s+/g, " ")
 		.slice(0, max);
 function remainingMilestoneLine(
 	task: RemainingTask,

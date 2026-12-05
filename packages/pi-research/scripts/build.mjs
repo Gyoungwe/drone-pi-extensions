@@ -64,7 +64,7 @@ for (const input of inputs) {
 	}
 	if (input.startsWith("src/")) {
 		const source = await readFile(join(packageRoot, input), "utf8");
-		if (FORBIDDEN_BUNDLE.test(source.replace(ALLOWED_SOURCE_REFS, "")))
+		if (FORBIDDEN_BUNDLE.test(source.replaceAll(ALLOWED_SOURCE_REFS, "")))
 			fail(`forbidden source dependency in ${input}`);
 	}
 }

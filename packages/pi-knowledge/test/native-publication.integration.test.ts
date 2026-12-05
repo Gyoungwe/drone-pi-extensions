@@ -193,7 +193,7 @@ it("real native SDK privately replays signed protocol, persists only tool calls 
 		expect(persisted).not.toContain(unchecked);
 		for (const visible of [JSON.stringify(sdk.session.messages), persisted])
 			expect(visible).not.toMatch(/query-private|header-private|STACK_PRIVATE|DETAIL_HEADER_PRIVATE/);
-		const final: any = sdk.session.messages.filter((message) => message.role === "assistant").at(-1);
+		const final: any = sdk.session.messages.findLast((message) => message.role === "assistant");
 		expect(observedPublication).toEqual(["tool-only", "blocked"]);
 		expect(final.knowledgePublication).toBeUndefined();
 		expect(JSON.stringify(final.content)).not.toContain(unchecked);

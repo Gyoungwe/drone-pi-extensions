@@ -45,7 +45,7 @@ function record(value: unknown, label: string): Record<string, unknown> {
 function text(value: unknown, label: string, max = 256): string {
 	const normalized = String(value ?? "")
 		.normalize("NFKC")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\s+/g, " ")
 		.trim();
 	if (!normalized || normalized.length > max) throw new Error(`${label} must be a non-empty bounded string`);
 	return normalized;

@@ -23,7 +23,7 @@ function hasCallableTool(pi: ExtensionAPI, ctx: ExtensionToolContext | undefined
 }
 
 function sanitizeSessionId(id: string): string {
-	const clean = id.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+	const clean = id.replaceAll(/[^a-zA-Z0-9._-]+/g, "-").replaceAll(/^-+|-+$/g, "");
 	return (clean || "analysis-run").slice(0, 128);
 }
 

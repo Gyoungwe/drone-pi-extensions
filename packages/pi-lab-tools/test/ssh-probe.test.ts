@@ -262,7 +262,7 @@ describe("makeSshProbeTool snapshot persistence", () => {
 				req.reply({ action: "allow" });
 			});
 			const run = vi.fn<SshRunner>(async (args) => {
-				expect(args[args.length - 1]).toBe(SSH_PROBE_REMOTE_COMMAND);
+				expect(args.at(-1)).toBe(SSH_PROBE_REMOTE_COMMAND);
 				return {
 					stdout: [
 						"OS=Linux",

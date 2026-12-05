@@ -157,7 +157,7 @@ function validatePort(port: number | undefined): void {
 }
 
 function shellQuote(value: string): string {
-	return `'${value.replace(/'/gu, `'\\''`)}'`;
+	return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /** Build argv without a shell; command is intentionally one trailing argument. */

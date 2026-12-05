@@ -147,7 +147,7 @@ export async function updateVaultNavigation(
 	if (
 		start < 0 !== end < 0 ||
 		end < start ||
-		(start >= 0 && (base.indexOf(MANAGED_START, start + 1) >= 0 || base.indexOf(MANAGED_END, end + 1) >= 0))
+		(start >= 0 && (base.includes(MANAGED_START, start + 1) || base.includes(MANAGED_END, end + 1)))
 	)
 		throw new Error("Invalid navigation managed markers");
 	const updated =

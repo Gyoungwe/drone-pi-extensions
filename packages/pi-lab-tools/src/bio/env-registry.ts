@@ -156,7 +156,7 @@ export function verifyArgv(record: Pick<EnvRecord, "manager" | "name" | "prefix"
 }
 
 export function shellQuote(value: string): string {
-	return /^[A-Za-z0-9._\-/:=@+]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
+	return /^[A-Za-z0-9._\-/:=@+]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 export function remoteVerifyScript(record: EnvRecord, tools: readonly string[]): string {

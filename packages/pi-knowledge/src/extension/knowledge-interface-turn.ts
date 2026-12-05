@@ -26,7 +26,7 @@ export function isKnowledgeRequest(s: Session, prompt: string, researchContinuat
 }
 
 export function knowledgeTool(name: string) {
-	return /^research_/.test(String(name || "")) && !OPERATIONAL_RESEARCH_TOOLS.has(String(name));
+	return String(name || "").startsWith("research_") && !OPERATIONAL_RESEARCH_TOOLS.has(String(name));
 }
 
 export function appendFooter(s: Session, text: string) {

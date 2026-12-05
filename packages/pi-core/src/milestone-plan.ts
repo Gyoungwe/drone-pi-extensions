@@ -24,7 +24,7 @@ export interface TaskPlanMilestone {
 
 const clean = (value: unknown, max = 180): string =>
 	String(value ?? "")
-		.replace(/(?:bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+/gi, "[redacted]")
+		.replaceAll(/(?:bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+/gi, "[redacted]")
 		.split("")
 		.map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || "<>".includes(c) ? " " : c))
 		.join("")

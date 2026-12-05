@@ -81,7 +81,7 @@ export function createSpecialistDelivery(
 		if (
 			!contained(root, run) ||
 			relative(root, run).split(sep).length !== 2 ||
-			!run.split(sep).slice(-1)[0].startsWith("run-") ||
+			!(run.split(sep).at(-1) ?? "").startsWith("run-") ||
 			!(await lstat(join(run, "metadata.json"))).isFile()
 		)
 			throw new Error("Explainer destination must be an existing research run");

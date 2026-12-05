@@ -16,7 +16,7 @@ export function pureExtensionFailures(packageJson, label = packageJson.name) {
 	if ((packageJson.files ?? []).includes("plugin.manifest.json"))
 		failures.push("pure Pi extension must not publish plugin.manifest.json");
 	const entries = packageJson.pi?.extensions ?? [];
-	if (!entries.some((entry) => /\.readonly\.mjs$/u.test(entry)))
+	if (!entries.some((entry) => entry.endsWith(".readonly.mjs")))
 		failures.push("pure Pi extension must list a dist/*.readonly.mjs entry in pi.extensions");
 	return failures.map((message) => `${label}: ${message}`);
 }

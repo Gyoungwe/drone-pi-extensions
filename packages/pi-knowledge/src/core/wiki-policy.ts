@@ -125,7 +125,7 @@ export function managedParts(text: string): ManagedParts {
 	if (
 		start < 0 !== end < 0 ||
 		end < start ||
-		(start >= 0 && (text.indexOf(MANAGED_START, start + 1) >= 0 || text.indexOf(MANAGED_END, end + 1) >= 0))
+		(start >= 0 && (text.includes(MANAGED_START, start + 1) || text.includes(MANAGED_END, end + 1)))
 	)
 		throw new Error("Invalid managed block markers");
 	return { start, end, body: start < 0 ? "" : text.slice(start + MANAGED_START.length, end).trim() };

@@ -46,7 +46,7 @@ export function safeFilename(input: unknown, fallback: string): string {
 	const candidate = [...basename(value)]
 		.map((char) => (char.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(char) ? "-" : char))
 		.join("")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\s+/g, " ")
 		.trim();
 	if (!candidate || candidate === "." || candidate === "..") return fallback;
 	return candidate.slice(0, 180);

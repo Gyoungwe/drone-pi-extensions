@@ -53,7 +53,7 @@ function filenameFromResponse(response: any, url: string, category: string) {
 	}
 	const fallback = `${category}-${new Date()
 		.toISOString()
-		.replace(/[-:.TZ]/g, "")
+		.replaceAll(/[-:.TZ]/g, "")
 		.slice(0, 14)}.bin`;
 	return safeFilename(filename, fallback);
 }

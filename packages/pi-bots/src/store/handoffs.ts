@@ -13,7 +13,7 @@ export interface HandoffFilter {
 }
 
 function handoffPath(id: string, agentDir?: string): string {
-	const safeId = id.replace(/[^a-zA-Z0-9_-]/gu, "_");
+	const safeId = id.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
 	return join(getPiBotsPaths(agentDir).handoffsDir, `${safeId}.json`);
 }
 

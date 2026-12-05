@@ -223,7 +223,7 @@ async function startResearchRun(ports: ResearchLoopPorts, input: StartInput) {
 	const slug = safeSlug(input.resultSlug || "research-question", "result_slug");
 	const { resultsRoot } = await ports.workspace(cwd);
 	const at = now();
-	const runId = `run-${at.replace(/[-:.TZ]/g, "").slice(0, 14)}-${randomUUID().slice(0, 8)}`;
+	const runId = `run-${at.replaceAll(/[-:.TZ]/g, "").slice(0, 14)}-${randomUUID().slice(0, 8)}`;
 	const slugDir = join(resultsRoot, slug);
 	await mkdir(slugDir, { recursive: true });
 	const root = await realpath(resultsRoot);

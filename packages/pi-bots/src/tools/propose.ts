@@ -28,8 +28,8 @@ export function sanitizeBotId(raw: string): string {
 	return raw
 		.trim()
 		.toLowerCase()
-		.replace(/[^a-z0-9_-]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
+		.replaceAll(/[^a-z0-9_-]+/gu, "-")
+		.replaceAll(/^-+|-+$/gu, "");
 }
 
 function assertSingleLineScalar(value: string, label: string): string {

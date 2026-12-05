@@ -207,7 +207,7 @@ async function executeSubagent(options: {
 		chainOutcomes.push(outcome);
 		previousOutput = outcome.text;
 	}
-	const last = chainOutcomes[chainOutcomes.length - 1];
+	const last = chainOutcomes.at(-1);
 	return {
 		content: [{ type: "text" as const, text: last?.text || "Chain completed." }],
 		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },

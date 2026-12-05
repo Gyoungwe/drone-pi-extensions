@@ -152,17 +152,18 @@ export function initializeIndexSchema(db: DatabaseSync) {
 			db.exec("ROLLBACK");
 		}
 	}
-	const semanticColumns = rowsOf<{ name: string }>(db.prepare("PRAGMA table_info(semantic_chunks)"))
-		.all()
-		.map((column) => column.name);
-	if (!semanticColumns.includes("start_char"))
+	const semanticColumns = new Set(
+		rowsOf<{ name: string }>(db.prepare("PRAGMA table_info(semantic_chunks)"))
+			.all()
+			.map((column) => column.name),
+	);
+	if (!semanticColumns.has("start_char"))
 		db.exec("ALTER TABLE semantic_chunks ADD COLUMN start_char INTEGER");
-	if (!semanticColumns.includes("end_char"))
-		db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
-	if (!semanticColumns.includes("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
+	if (!semanticColumns.has("end_char")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
+	if (!semanticColumns.has("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
 	// KP5b — the filename column and its index; see `note-filename.ts`.
 	ensureNoteFilenameColumn(db);
-	if (semanticColumns.includes("text")) {
+	if (semanticColumns.has("text")) {
 		db.exec(`BEGIN IMMEDIATE;
 	DROP INDEX IF EXISTS semantic_chunks_lookup;
 	ALTER TABLE semantic_chunks RENAME TO semantic_chunks_legacy;

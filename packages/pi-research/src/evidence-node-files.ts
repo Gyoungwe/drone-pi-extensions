@@ -27,7 +27,7 @@ async function readPdfText(path: string): Promise<string> {
 			const text = content.items
 				.map((item) => ("str" in item ? item.str : ""))
 				.join(" ")
-				.replace(/\s+/gu, " ")
+				.replaceAll(/\s+/gu, " ")
 				.trim();
 			pages.push(`[[page:${pageNumber}]]${text ? `\n${text}` : ""}`);
 			page.cleanup();

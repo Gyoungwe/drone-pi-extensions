@@ -28,7 +28,7 @@ function v4FromMappedV6(ip6: string): string | undefined {
 		.map((group) => group.padStart(4, "0"))
 		.join("");
 	if (hex.length !== 8) return undefined;
-	return [0, 2, 4, 6].map((offset) => parseInt(hex.slice(offset, offset + 2), 16)).join(".");
+	return [0, 2, 4, 6].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16)).join(".");
 }
 
 /** Expands a (compressed) IPv6 into 8 four-digit groups, converting a dotted v4 tail. */
@@ -56,7 +56,7 @@ function expandV6(ip6: string): string[] | undefined {
 
 function v4FromLastGroups(g6: string, g7: string): string {
 	const hex = `${g6}${g7}`;
-	return [0, 2, 4, 6].map((offset) => parseInt(hex.slice(offset, offset + 2), 16)).join(".");
+	return [0, 2, 4, 6].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16)).join(".");
 }
 
 function isPublicV4(ip: string): boolean {

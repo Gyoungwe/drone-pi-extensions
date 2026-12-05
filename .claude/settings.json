@@ -1,8 +1,36 @@
 {
 	"hooks": {
+		"SessionStart": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event SessionStart",
+						"timeout": 60
+					}
+				]
+			}
+		],
+		"PreToolUse": [
+			{
+				"matcher": "Edit|Write|MultiEdit",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event PreToolUse",
+						"timeout": 10
+					}
+				]
+			}
+		],
 		"Stop": [
 			{
 				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event Stop",
+						"timeout": 120
+					},
 					{
 						"type": "command",
 						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-check.mjs\"",

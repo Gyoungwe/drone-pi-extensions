@@ -256,7 +256,7 @@ function answerFromReads(question: string, reads: readonly ReadReceipt[]) {
 	return result({
 		question,
 		answer: reads
-			.map((read) => `${read.title}: ${read.readText.replace(/\s+/g, " ").slice(0, 640)}`)
+			.map((read) => `${read.title}: ${read.readText.replaceAll(/\s+/g, " ").slice(0, 640)}`)
 			.join("\n\n"),
 		citations: reads.map((read) => ({
 			...publicSource(read),

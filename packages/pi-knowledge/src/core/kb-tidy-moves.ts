@@ -14,8 +14,8 @@ export const projectSlug = (name: string) =>
 	name
 		.normalize("NFKD")
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
+		.replaceAll(/[^a-z0-9]+/gu, "-")
+		.replaceAll(/^-+|-+$/gu, "");
 
 function proposed(finding: HealthFinding): Omit<TidyMove, "from"> | null {
 	const name = nameOf(finding.path);
@@ -26,7 +26,7 @@ function proposed(finding: HealthFinding): Omit<TidyMove, "from"> | null {
 	if (finding.reason === "notion-id-name")
 		return { to: sibling(finding.path, name.replace(NOTION_ID, "")), reason: "notion-id-name" };
 	if (finding.reason === "logseq-namespace")
-		return { to: sibling(finding.path, name.replace(/%2F/giu, "/")), reason: "logseq-namespace" };
+		return { to: sibling(finding.path, name.replaceAll(/%2F/giu, "/")), reason: "logseq-namespace" };
 	return null;
 }
 

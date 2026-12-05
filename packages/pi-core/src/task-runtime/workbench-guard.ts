@@ -41,7 +41,7 @@ const permittedBeforePlan = (
 	name: string,
 	input: Record<string, unknown> | null | undefined,
 	readOnly: ReadOnlyCheck,
-) => controls.has(name) || readOnly(name, input) || /^research_/.test(name) || name === "ask_user";
+) => controls.has(name) || readOnly(name, input) || name.startsWith("research_") || name === "ask_user";
 
 function checkTaskGuard(
 	task: TaskRecord,

@@ -206,7 +206,7 @@ function targetKey({ toolName, args = {} }: ResearchToolStep) {
 		const stripped = value.normalize("NFKC").trim();
 		return [
 			field,
-			field === "query" || field === "doi" ? stripped.toLowerCase().replace(/\s+/g, " ") : stripped,
+			field === "query" || field === "doi" ? stripped.toLowerCase().replaceAll(/\s+/g, " ") : stripped,
 		];
 	});
 	return fileHash(JSON.stringify([toolName, target]));

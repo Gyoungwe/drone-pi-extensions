@@ -39,11 +39,11 @@ export interface KnowledgeSetupResult {
 	project?: string | null;
 }
 
-const KNOWLEDGE_PACKETS: readonly (string | undefined)[] = [
+const KNOWLEDGE_PACKETS: ReadonlySet<string | undefined> = new Set([
 	"drone-knowledge-navigation",
 	"drone-knowledge-specialists",
 	"drone-knowledge-topic-memory",
-];
+]);
 
 const PUBLICATION_GUIDANCE =
 	" Read original evidence as needed for accuracy, but do not call research_check_answer or repeat read/search merely to satisfy publication. Missing evidence is a visible warning, not a task to loop on. Wiki updates to new or agent-written pages are saved directly; pages with human edits stay pending for the user's Wiki review, and conflicts remain protected. " +
@@ -211,7 +211,7 @@ async function onContext(s: Session, event: ContextEvent, ctx: Context | undefin
 	const topic = await topicPacket(s);
 	return {
 		messages: [
-			...event.messages.filter((message) => !KNOWLEDGE_PACKETS.includes(message.customType)),
+			...event.messages.filter((message) => !KNOWLEDGE_PACKETS.has(message.customType)),
 			s.bootstrap,
 			...(packet ? [packet] : []),
 			...(topic ? [topic] : []),

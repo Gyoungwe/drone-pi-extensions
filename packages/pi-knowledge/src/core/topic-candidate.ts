@@ -23,7 +23,7 @@ function titleFromSummary(summary: string, query: unknown, resultSlug: unknown):
 	const fallback = (String(query || "").split(/[\n。]/)[0] ?? "").trim();
 	const slug = String(resultSlug || "research-topic")
 		.replace(/[-_]20\d{6,14}$/, "")
-		.replace(/[-_]+/g, " ")
+		.replaceAll(/[-_]+/g, " ")
 		.trim();
 	return (heading || fallback || slug || "Research topic").slice(0, 180);
 }
@@ -36,9 +36,9 @@ function fileStem(resultSlug: unknown, title: string): string {
 	value = [...value.normalize("NFKC")]
 		.map((char) => (char.charCodeAt(0) < 32 || '\\/[]#|<>:"*?'.includes(char) ? "-" : char))
 		.join("")
-		.replace(/\s+/g, "-")
-		.replace(/-+/g, "-")
-		.replace(/^[.\- ]+|[.\- ]+$/g, "")
+		.replaceAll(/\s+/g, "-")
+		.replaceAll(/-+/g, "-")
+		.replaceAll(/^[.\- ]+|[.\- ]+$/g, "")
 		.slice(0, 120);
 	return value || "research-topic";
 }
