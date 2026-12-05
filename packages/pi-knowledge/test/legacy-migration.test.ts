@@ -6,8 +6,9 @@ import { migrateLegacyState } from "../src/core/legacy-migration.js";
 
 const roots: string[] = [];
 const tempRoot = async () => {
-	roots.push(await mkdtemp(join(tmpdir(), "pi-knowledge-legacy-")));
-	return roots.at(-1);
+	const dir = await mkdtemp(join(tmpdir(), "pi-knowledge-legacy-"));
+	roots.push(dir);
+	return dir;
 };
 afterEach(async () => {
 	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
