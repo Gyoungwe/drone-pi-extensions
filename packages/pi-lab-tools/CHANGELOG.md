@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Added `pi-lab-tools:ssh-activity/v1` event and atomic `ssh-hosts-state.json` writeback (with credential redaction and prototype/bounds hardening), `ssh_probe` tool, and read-only `ssh_hosts` enrichment (T790c).
+
 ## 0.1.0
 
 - Initial pure Pi extension package `@gyoungwe/pi-lab-tools`.

@@ -331,3 +331,61 @@ it("enforces maxParallelPerParent and maxPairRounds across root parallel/chain b
 		),
 	).rejects.toThrow(/Rework round limit/i);
 });
+
+it("forwards child usage via pi.appendUsage and guards invalid or throwing sources", async () => {
+	writeFileSync(join(envState.bundledDir, "alpha.md"), "---\nid: alpha\nname: Alpha\ntools: read\n---\nA");
+	const rec = {
+		provider: "anthropic",
+		model: "claude-sonnet-4-5",
+		usage: {
+			input: 120,
+			output: 80,
+			cacheRead: 20,
+			cacheWrite: 10,
+			totalTokens: 230,
+			cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
+		},
+	};
+	const run = async (onAppend?: (entry: unknown) => void, getUsageRecord = () => rec) => {
+		const host = createFakeHost({ cwd: envState.projectDir });
+		if (onAppend) (host.pi as { appendUsage?: (entry: unknown) => void }).appendUsage = onAppend;
+		piBots(host.pi);
+		host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+			(p as { reply: (v: unknown) => void }).reply({ dirs: [envState.bundledDir] });
+		});
+		host.pi.events.on(BOT_EVENTS.sessionSpawn, (p) => {
+			const req = p as { runContext: { sessionId: string }; reply: (v: unknown) => void };
+			req.reply({
+				session: {
+					sessionId: req.runContext.sessionId,
+					prompt: async () => undefined,
+					getLastAssistantText: () => "ok",
+					getTokenUsage: () => 230,
+					getUsageRecord,
+				},
+			});
+		});
+		const args = { bot: "alpha", task: "Check usage", brief: VALID_BRIEF };
+		const res = await must(host.tools.get("subagent")).execute(
+			"u",
+			args,
+			new AbortController().signal,
+			undefined,
+			host.ctx,
+		);
+		return (res.details as { status: string }).status;
+	};
+	const appended: unknown[] = [];
+	const push = (entry: unknown) => appended.push(entry);
+	const bad = { ...rec, usage: { ...rec.usage, input: Number.NaN, totalTokens: Infinity } };
+	const boom = () => {
+		throw new Error("boom");
+	};
+	expect(await run(push)).toBe("completed");
+	expect(appended).toEqual([{ kind: "subagent", ...rec, note: "alpha" }]);
+	expect(await run(push, () => bad)).toBe("completed");
+	expect(await run(push, boom)).toBe("completed");
+	expect(await run(boom)).toBe("completed");
+	expect(await run()).toBe("completed");
+	expect(appended).toHaveLength(1);
+});

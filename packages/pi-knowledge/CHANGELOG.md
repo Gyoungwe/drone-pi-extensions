@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- Added `pi-knowledge.enabled` / `PI_KNOWLEDGE_ENABLED` toggle and bypassed strict publication/not-prepared warnings when Vault is unconfigured/disabled or on unprimed non-Vault/custom turns (T790b).
+
 ## 1.0.1 (unreleased)
 
 - Switched all tools (including `knowledge_cloud_sync`) to `namespace: { name: "domain.knowledge-base" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.
