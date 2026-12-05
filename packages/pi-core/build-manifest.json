@@ -372,8 +372,8 @@
     "node_modules/typebox/build/type/types/unsafe.mjs": "141d72b5b92600f2f2db54ce61793ee439f9e47c5303b56fd804ddc34adb26e7",
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
-    "src/commands.ts": "fb73134cba8952d194149d306b1e728caa99e5ea9a3134b5c0afdae8711b01db",
-    "src/index.ts": "c373e692ba266e0fa447b7fd2077c42c76973e2b6f9e9071c41c9fd935f9b84e",
+    "src/commands.ts": "53b93256b91c9e07765e85faa89fc87b9c9728570eccfeebb7a894880322351f",
+    "src/index.ts": "52fba978411ce961df1fa0669a097d172b9d4cdb6beac61f26a58fd4912ca4d6",
     "src/memory/context.ts": "d90ca655adc03fa05b4076470d5fd88b83a16d5aae9ffd0d15e5dc637e0ce2cf",
     "src/memory/entries.ts": "a2175d33197c105ec3df7fd81c84c637af998142f76bae30126ab3920eab3815",
     "src/memory/files.ts": "c99017878e9b78cf9f11480dd07a8980b297a748d745fb4a05ec531ae71c7cb7",
@@ -383,7 +383,7 @@
     "src/memory/store.ts": "f9c702295bb092cb625a6ff2f3b0b3f65cc88a76d2743d65d5847c1d2d40ae2d",
     "src/memory/tool.ts": "6e06226348984b9c69b83d6c5117f01b3398bf6031872aaf4b349208f1cb4317",
     "src/milestone-plan.ts": "e7ea3ed9aae56c7d4ccab1c9e279fb8593d0e7373b69c23478f70cd591487073",
-    "src/settings.ts": "c9327c5dbd5eeebc1915a9c53d837f7c620bb89f86eddaf1d027e8677fd1f048",
+    "src/settings.ts": "4ccbac4cf9e78dd0970d6b6a63429c56414007ade3f9399c67af873d15f6ca10",
     "src/task-runtime/acceptance.ts": "dee2d3bbdada3ea44c4b09954c4a363911a8b037c0c3a5bb7a3c9234b7f3c877",
     "src/task-runtime/application-state.ts": "5a48a42b3613f67a874eb9f87848b8ff0e4e7be8338e6dfbed5e1715aacf56fc",
     "src/task-runtime/ask-authorization.ts": "df31468422a4f1c3cb02452c6ecb6953b41527d9b14404418af6a8dec27857de",
@@ -432,7 +432,7 @@
     "src/task-runtime/workbench.ts": "9aeb20e9362562078a77d474de1e6badd1b066db4daf06e20d6abc9b38e192d0",
     "src/tools/shared.ts": "b71c9917c9aaec054a4ba33c476814542e7a8e90dffa4aff51bf5772cc10da18",
     "src/tools/todo-reminder.ts": "752607b2fe72804de41367d8ec6aa0736f7a8dffdaa95d49b917783ea2d7e0b4",
-    "src/tools/todo.ts": "a2457a6f7649d9ab31336a9713c30a7f0d89a413afbc34eb611024f92cc4c2e8",
+    "src/tools/todo.ts": "53637370f0627d47255043645e7e67bb030a1fb1535ab451675300bd8ed0bd63",
     "src/workbench.ts": "4f4058372b08d95c2c56b4dd10467079ca12d76cf1cba05b0597a0ce429e379d",
     "src/index.readonly.ts": "81f3ca29a380ee001090a5745c52731f02d382afa2c16e9642a9049887678ef7",
     "src/memory/prompt.ts": "99a27f227a8e670bb60d910da1bf16053d3c851f3d24e9ddb2bf2699383a635b",
@@ -447,9 +447,9 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "97d0891df2568e8dac2948b944740da56359d1881f7ef8c261f7b529e1ad3bab",
-    "dist/index.readonly.mjs": "f6c159edb73b7b8fb4413f9d30477788f555bdb5349eabb0872c95ed17b699d3",
-    "dist/lib.mjs": "9c7908b15da2960db8073aef8c1c415beae177077a445eab2e08cff29f6fdeb5",
+    "dist/index.mjs": "8076401076d467d9271b6f76f0dac6880616fae5820a539ff48ec941ab6b7b97",
+    "dist/index.readonly.mjs": "236a9d927b9faf4a47e3d38c7ca3a8cd7d116894dd41be987d32e467ad2cbe9f",
+    "dist/lib.mjs": "7fc9e610ddd244fc917a16c1a39cfe0a1fcca038cc733b7d9bb8f0096ae1dea9",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
 }
