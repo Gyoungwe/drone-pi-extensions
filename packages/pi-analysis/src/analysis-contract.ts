@@ -108,7 +108,7 @@ export function createAnalysisContext(input: {
 	adapter: AnalysisIdentity;
 }): AnalysisContext {
 	const clean = (value: string, label: string, max: number) => {
-		const text = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+		const text = value.normalize("NFKC").replaceAll(/\s+/g, " ").trim();
 		if (!text || text.length > max) throw new Error(`${label} must be a non-empty bounded string`);
 		return text;
 	};

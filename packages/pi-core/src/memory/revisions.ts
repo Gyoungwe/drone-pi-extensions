@@ -72,6 +72,12 @@ export function externallyModified(
 	text: string | null,
 	rows = readRevisions(dir),
 ): boolean {
-	const last = rows.filter((row) => row.file === file).at(-1);
+	let last: MemoryRevision | undefined;
+	for (let i = rows.length - 1; i >= 0; i--) {
+		if (rows[i]?.file === file) {
+			last = rows[i];
+			break;
+		}
+	}
 	return !!last && last.afterHash !== hashOf(text);
 }

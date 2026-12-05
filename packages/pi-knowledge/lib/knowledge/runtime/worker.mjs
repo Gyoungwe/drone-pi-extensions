@@ -14381,7 +14381,7 @@ function isbn13Check(first12) {
   return (10 - sum % 10) % 10;
 }
 function normalizeIsbn(input) {
-  const text4 = clean(input, 64).replace(/^isbn(?:-1[03])?\s*:?\s*/i, "").replace(/[\s-]/g, "").toUpperCase();
+  const text4 = clean(input, 64).replace(/^isbn(?:-1[03])?\s*:?\s*/i, "").replaceAll(/[\s-]/g, "").toUpperCase();
   if (/^\d{9}[\dX]$/.test(text4)) {
     if (!isbn10Valid(text4)) return null;
     const first12 = `978${text4.slice(0, 9)}`;
@@ -14413,7 +14413,7 @@ function normalizeUrl(input) {
   const port = url.port && url.port !== "80" && url.port !== "443" ? `:${url.port}` : "";
   const params2 = [...url.searchParams.entries()].filter(([key]) => !TRACKING_PARAMS.test(key)).sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv));
   const query = params2.length ? `?${new URLSearchParams(params2).toString()}` : "";
-  let path3 = url.pathname.replace(/\/{2,}/g, "/");
+  let path3 = url.pathname.replaceAll(/\/{2,}/g, "/");
   if (path3.length > 1) path3 = path3.replace(/\/+$/, "");
   if (path3 === "/") path3 = "";
   return `https://${host}${port}${path3}${query}`;
@@ -14439,7 +14439,7 @@ function normalizeIdentity(input) {
   return out;
 }
 function normalizeTitleKey(title) {
-  return clean(title, 4e3).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ").slice(0, 300);
+  return clean(title, 4e3).toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, " ").trim().replaceAll(/\s+/g, " ").slice(0, 300);
 }
 function identityKeys(identity, options = {}) {
   const normalized2 = normalizeIdentity(identity);
@@ -14467,7 +14467,7 @@ function stripFrontmatter(text4) {
   return rest.replace(/^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, "");
 }
 function contentHash(text4) {
-  const body = stripFrontmatter(text4).replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/^\n+|\n+$/g, "");
+  const body = stripFrontmatter(text4).replaceAll(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replaceAll(/^\n+|\n+$/g, "");
   return sha256(body.normalize("NFC"));
 }
 
@@ -14548,13 +14548,13 @@ function parseScalar(raw) {
       try {
         return JSON.parse(text4);
       } catch {
-        return text4.slice(1, -1).replace(/\\"/g, '"');
+        return text4.slice(1, -1).replaceAll('\\"', '"');
       }
     }
     throw new Error("Unterminated double-quoted string");
   }
   if (text4.startsWith("'")) {
-    if (text4.endsWith("'") && text4.length >= 2) return text4.slice(1, -1).replace(/''/g, "'");
+    if (text4.endsWith("'") && text4.length >= 2) return text4.slice(1, -1).replaceAll("''", "'");
     throw new Error("Unterminated single-quoted string");
   }
   if (text4.startsWith("[")) {
@@ -14683,7 +14683,7 @@ var Parser = class {
 };
 function toLines(raw) {
   const lines = [];
-  const source = raw.replace(/\r\n?/g, "\n").split("\n");
+  const source = raw.replaceAll(/\r\n?/g, "\n").split("\n");
   for (let i = 0; i < source.length; i++) {
     const text4 = source[i] ?? "";
     if (!text4.trim() || /^\s*#/.test(text4)) continue;
@@ -15178,7 +15178,7 @@ function noteIdentity(body) {
   const match = body.match(/^(?:---[\s\S]*?\n)?(?:doi|DOI|pmid|PMID|arxiv|ArXiv)\s*:\s*([^\s#]+)\s*$/m);
   if (!match?.[1]) return null;
   const field = match[0].split(":", 1)[0]?.toLowerCase();
-  return `${field}:${match[1].replace(/[<>"']/g, "").trim()}`;
+  return `${field}:${match[1].replaceAll(/[<>"']/g, "").trim()}`;
 }
 function visibleGraph({ readNotes, readLinks, resolve: resolve2 }, project) {
   const allNotes = new Map(
@@ -15354,7 +15354,7 @@ function ensureNoteFilenameColumn(database) {
 }
 
 // src/core/note-title.ts
-var clean2 = (value) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+var clean2 = (value) => typeof value === "string" ? value.replaceAll(/\s+/g, " ").trim().slice(0, 200) : "";
 function looksLikeFileName(title) {
   const value = String(title || "").trim();
   if (!value) return true;
@@ -15437,7 +15437,7 @@ function decodeVector(row) {
   if (typeof row.bytes === "string") {
     const parsed = JSON.parse(row.bytes);
     if (!Array.isArray(parsed)) throw new Error("Stored vector is not an array");
-    return parsed.map((component) => Number(component));
+    return parsed.map(Number);
   }
   const view = new DataView(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
   const values = [];
@@ -15620,14 +15620,15 @@ function initializeIndexSchema(db) {
       db.exec("ROLLBACK");
     }
   }
-  const semanticColumns = rowsOf(db.prepare("PRAGMA table_info(semantic_chunks)")).all().map((column) => column.name);
-  if (!semanticColumns.includes("start_char"))
+  const semanticColumns = new Set(
+    rowsOf(db.prepare("PRAGMA table_info(semantic_chunks)")).all().map((column) => column.name)
+  );
+  if (!semanticColumns.has("start_char"))
     db.exec("ALTER TABLE semantic_chunks ADD COLUMN start_char INTEGER");
-  if (!semanticColumns.includes("end_char"))
-    db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
-  if (!semanticColumns.includes("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
+  if (!semanticColumns.has("end_char")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN end_char INTEGER");
+  if (!semanticColumns.has("norm")) db.exec("ALTER TABLE semantic_chunks ADD COLUMN norm REAL");
   ensureNoteFilenameColumn(db);
-  if (semanticColumns.includes("text")) {
+  if (semanticColumns.has("text")) {
     db.exec(`BEGIN IMMEDIATE;
 	DROP INDEX IF EXISTS semantic_chunks_lookup;
 	ALTER TABLE semantic_chunks RENAME TO semantic_chunks_legacy;
@@ -16725,7 +16726,7 @@ function unifyMixedLineEndings(text4) {
   const crlf = text4.match(/\r\n/gu)?.length ?? 0;
   const lf = (text4.match(/\n/gu)?.length ?? 0) - crlf;
   if (crlf === 0 || lf === 0) return text4;
-  return text4.replace(/\r?\n/gu, lineEnding(text4));
+  return text4.replaceAll(/\r?\n/gu, lineEnding(text4));
 }
 var WIKI_LINK = /(?<!\\)(!?)\[\[([^[\]|#\n]+)((?:#[^[\]|\n]*)?)((?:\|[^[\]\n]*)?)\]\]/gu;
 var lineAt2 = (text4, index) => text4.slice(0, index).split("\n").length;
@@ -16765,7 +16766,7 @@ function rowAt(text4, start) {
   const end = text4.indexOf("\n", start);
   const line = text4.slice(start, end < 0 ? text4.length : end).replace(/\r$/u, "");
   const quote = /^(?:[ \t]*>)*/u.exec(line)?.[0] ?? "";
-  return { start, quote: quote.replace(/[ \t]/gu, ""), cells: line.slice(quote.length) };
+  return { start, quote: quote.replaceAll(/[ \t]/gu, ""), cells: line.slice(quote.length) };
 }
 var previousRow = (text4, start) => start === 0 ? null : rowAt(text4, start === 1 ? 0 : text4.lastIndexOf("\n", start - 2) + 1);
 var isDelimiter = (row) => row.cells.includes("|") && /^\|?(?:[ \t]*:?-+:?[ \t]*\|)*[ \t]*:?-+:?[ \t]*\|?$/u.test(row.cells.trim());
@@ -16812,7 +16813,7 @@ function joinPath(directory, relative2) {
 var directoryOf = (path3) => path3.split("/").slice(0, -1).join("/");
 function decode(value, keepSlash) {
   try {
-    return decodeURIComponent(keepSlash ? value.replace(/%2F/giu, "%252F") : value);
+    return decodeURIComponent(keepSlash ? value.replaceAll(/%2F/giu, "%252F") : value);
   } catch {
     return null;
   }
@@ -16855,7 +16856,7 @@ function markdownEdits(path3, text4, notes, out, guard) {
   for (const match of text4.matchAll(/(?<![!\\])\[([^[\]\n]*)\]\((<[^>\n]+>|[^)\s]+)\)/gu)) {
     const start = match.index;
     const end = start + match[0].length;
-    const raw = (match[2] ?? "").replace(/^<|>$/gu, "");
+    const raw = (match[2] ?? "").replaceAll(/^<|>$/gu, "");
     if (insideAny(guard, start, end) || /^[a-z][a-z0-9+.-]*:|^#|^\//iu.test(raw)) continue;
     const [target = "", anchor = ""] = raw.split(/#(.*)/su);
     if (!/\.md$/iu.test(target) && !/%[0-9a-f]{2}/iu.test(target)) continue;
@@ -16912,7 +16913,7 @@ var lower3 = (value) => value.toLowerCase();
 var parentOf = (path3) => path3.split("/").slice(0, -1).join("/");
 var nameOf = (path3) => path3.split("/").at(-1) ?? path3;
 var sibling = (path3, name) => parentOf(path3) ? `${parentOf(path3)}/${name}` : name;
-var projectSlug = (name) => name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+var projectSlug = (name) => name.normalize("NFKD").toLowerCase().replaceAll(/[^a-z0-9]+/gu, "-").replaceAll(/^-+|-+$/gu, "");
 function proposed(finding2) {
   const name = nameOf(finding2.path);
   if (finding2.reason === "reserved-case") {
@@ -16922,7 +16923,7 @@ function proposed(finding2) {
   if (finding2.reason === "notion-id-name")
     return { to: sibling(finding2.path, name.replace(NOTION_ID2, "")), reason: "notion-id-name" };
   if (finding2.reason === "logseq-namespace")
-    return { to: sibling(finding2.path, name.replace(/%2F/giu, "/")), reason: "logseq-namespace" };
+    return { to: sibling(finding2.path, name.replaceAll(/%2F/giu, "/")), reason: "logseq-namespace" };
   return null;
 }
 function projectFolders(notes) {
@@ -36000,7 +36001,7 @@ function repairLines(raw) {
   }).join("");
 }
 function hashTagLines(raw) {
-  return raw.replace(
+  return raw.replaceAll(
     /^([ \t]*)(tags?|Tags?|TAGS?)([ \t]*:[ \t]*)(#[^\s#]+(?:[ \t]+#[^\s#]+)*)[ \t]*$/gmu,
     (_all, indent2, key, separator, tags) => `${indent2}${key}${separator}[${tags.split(/\s+/u).map((tag) => yamlScalar(tag.slice(1))).join(", ")}]`
   );
@@ -36240,7 +36241,7 @@ function onlyBlockRemoved(before, after, removed) {
   return contentHash(expected) === contentHash(after) ? null : "body-changed-beyond-properties";
 }
 function whitespaceOnly2(before, after) {
-  return before.replace(/\s+/gu, "") === after.replace(/\s+/gu, "") ? null : "format-changed-characters";
+  return before.replaceAll(/\s+/gu, "") === after.replaceAll(/\s+/gu, "") ? null : "format-changed-characters";
 }
 
 // src/core/kb-tidy-note.ts
@@ -36379,7 +36380,7 @@ function existing(files, path3) {
 }
 function resolveUrl(files, from, url) {
   for (const rooted of url.startsWith("/") ? [true] : [false, true])
-    for (const raw of [url.replace(/%2F/giu, "%252F"), url]) {
+    for (const raw of [url.replaceAll(/%2F/giu, "%252F"), url]) {
       let decoded;
       try {
         decoded = decodeURIComponent(raw);
@@ -36392,7 +36393,7 @@ function resolveUrl(files, from, url) {
     }
   return null;
 }
-var encodeSegment = (segment) => encodeURIComponent(segment).replace(
+var encodeSegment = (segment) => encodeURIComponent(segment).replaceAll(
   /[()]/gu,
   (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
 );
@@ -36923,7 +36924,8 @@ function semanticCandidates(db, args, observer = {}) {
     }
     observer.onBatch?.({ fetched: rows.length, decoded: counter.decoded });
     if (rows.length < batchSize) break;
-    const last = rows[rows.length - 1];
+    const last = rows.at(-1);
+    if (!last) break;
     cursor = [last.path, last.chunk_index, last.hash, last.fingerprint];
   }
   const items = [...best.values()].sort((left, right) => right.score - left.score || left.path.localeCompare(right.path)).slice(0, limit);
@@ -37037,8 +37039,9 @@ async function scanSemanticBatch(state, db, request, hooks) {
       return { items, partial: true };
     }
     const window = semanticMissingNotes(db, fingerprint, scope, chunkChars, after, SCAN_WINDOW, inside2);
-    if (!window.length) break;
-    after = window[window.length - 1].path;
+    const last = window.at(-1);
+    if (!last) break;
+    after = last.path;
     inside2 = false;
     for (const row of window) {
       if (items.length >= limit) {

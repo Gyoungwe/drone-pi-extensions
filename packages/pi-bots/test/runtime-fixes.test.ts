@@ -106,7 +106,7 @@ describe("T790a Fix 1: child session error stopReason sets failed status", () =>
 		expect(result.content[0].type === "text" && result.content[0].text).toContain(
 			"Provider rate limit exceeded",
 		);
-		expect(updates[updates.length - 1]?.status).toBe("failed");
+		expect(updates.at(-1)?.status).toBe("failed");
 
 		const saved = must(readRunRecord(details.runId, envState.agentDir), "saved run");
 		expect(saved.status).toBe("failed");
@@ -273,7 +273,7 @@ describe("T790a Fix 3: bot_wait projectDir, deadline_expired, /wait cancel", () 
 		const waitCmd = must(host.commands.get("wait"), "/wait");
 		await waitCmd.handler(`cancel ${wait2.id}`, host.ctx);
 		expect(readWait(wait2.id, envState.agentDir)?.status).toBe("cancelled");
-		const lastChanged = changedEvents[changedEvents.length - 1];
+		const lastChanged = changedEvents.at(-1);
 		expect(lastChanged).toMatchObject({ action: "cancel", waitId: wait2.id });
 	});
 });

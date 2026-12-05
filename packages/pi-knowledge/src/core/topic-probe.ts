@@ -23,7 +23,7 @@ export function mentionedWikiTitle(query: string, titles: readonly string[]): st
 		const title = String(raw || "")
 			.toLocaleLowerCase()
 			.replace(/\.md$/, "")
-			.replace(/[-_]+/g, " ")
+			.replaceAll(/[-_]+/g, " ")
 			.trim();
 		if (!title) continue;
 		// Whole title mentioned (covers CJK titles such as "转录组分析").

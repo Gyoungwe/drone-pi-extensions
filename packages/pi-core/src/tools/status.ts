@@ -29,7 +29,7 @@ export function makeStatusTool(): ToolDefinition<typeof statusParams> {
 		parameters: statusParams,
 		...toolMeta(true),
 		execute: async (_id, params, _signal, _onUpdate, ctx): Promise<AgentToolResult<StatusToolDetails>> => {
-			const status = params.text.replace(/\s+/g, " ").trim();
+			const status = params.text.replaceAll(/\s+/g, " ").trim();
 			if (!status) throw new Error("set_status text must not be empty");
 			if (ctx.hasUI && typeof ctx.ui?.setStatus === "function") {
 				ctx.ui.setStatus("pi-core", status);

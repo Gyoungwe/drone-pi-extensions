@@ -76,13 +76,13 @@ export function memorySlug(name: string): string {
 	const slug = name
 		.trim()
 		.toLowerCase()
-		.replace(/[^\p{L}\p{N}]+/gu, "-")
-		.replace(/^-+|-+$/g, "")
+		.replaceAll(/[^\p{L}\p{N}]+/gu, "-")
+		.replaceAll(/^-+|-+$/g, "")
 		.slice(0, 64);
 	return slug || "memory";
 }
 
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+const oneLine = (s: string) => s.replaceAll(/\s+/g, " ").trim();
 
 /** Author, claim and sources are written only when set, so an older entry rewritten stays byte-identical. */
 export function serializeMemory(entry: MemoryEntry): string {
@@ -105,7 +105,7 @@ function parseSourcesField(raw: string | undefined): MemorySource[] {
 }
 
 export function parseMemory(text: string): MemoryEntry | null {
-	const m = text.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+	const m = text.replaceAll("\r\n", "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
 	if (!m) return null;
 	const fields: Record<string, string> = {};
 	for (const line of (m[1] ?? "").split("\n")) {

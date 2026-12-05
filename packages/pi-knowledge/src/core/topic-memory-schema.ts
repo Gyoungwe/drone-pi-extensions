@@ -90,14 +90,14 @@ export const digest = (value: unknown) => createHash("sha256").update(String(val
 export const text = (value: unknown, limit: number) =>
 	String(value ?? "")
 		.normalize("NFKC")
-		.replace(/[\u0000-\u001f\u007f]/g, " ")
+		.replaceAll(/[\u0000-\u001f\u007f]/g, " ")
 		.trim()
 		.slice(0, limit);
 export const slug = (value: unknown) =>
 	text(value, 160)
 		.toLowerCase()
-		.replace(/[^a-z0-9\u0080-\uffff]+/g, "-")
-		.replace(/^-+|-+$/g, "")
+		.replaceAll(/[^a-z0-9\u0080-\uffff]+/g, "-")
+		.replaceAll(/^-+|-+$/g, "")
 		.slice(0, 96) || "topic";
 export const safeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isDigest = (value: string | null | undefined): value is string => /^[a-f0-9]{64}$/.test(value || "");

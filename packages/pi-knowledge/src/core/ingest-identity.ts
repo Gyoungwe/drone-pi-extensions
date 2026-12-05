@@ -115,7 +115,7 @@ function isbn13Check(first12: string): number {
 export function normalizeIsbn(input: unknown): string | null {
 	const text = clean(input, 64)
 		.replace(/^isbn(?:-1[03])?\s*:?\s*/i, "")
-		.replace(/[\s-]/g, "")
+		.replaceAll(/[\s-]/g, "")
 		.toUpperCase();
 	if (/^\d{9}[\dX]$/.test(text)) {
 		if (!isbn10Valid(text)) return null;
@@ -158,7 +158,7 @@ export function normalizeUrl(input: unknown): string | null {
 		.filter(([key]) => !TRACKING_PARAMS.test(key))
 		.sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv));
 	const query = params.length ? `?${new URLSearchParams(params).toString()}` : "";
-	let path = url.pathname.replace(/\/{2,}/g, "/");
+	let path = url.pathname.replaceAll(/\/{2,}/g, "/");
 	if (path.length > 1) path = path.replace(/\/+$/, "");
 	if (path === "/") path = "";
 	return `https://${host}${port}${path}${query}`;
@@ -268,9 +268,9 @@ export function identityFromReferences(references: readonly unknown[]): Knowledg
 export function normalizeTitleKey(title: unknown): string {
 	return clean(title, 4000)
 		.toLowerCase()
-		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.replaceAll(/[^\p{L}\p{N}]+/gu, " ")
 		.trim()
-		.replace(/\s+/g, " ")
+		.replaceAll(/\s+/g, " ")
 		.slice(0, 300);
 }
 
@@ -325,11 +325,11 @@ export function stripFrontmatter(text: string): string {
  */
 export function contentHash(text: string): string {
 	const body = stripFrontmatter(text)
-		.replace(/\r\n?/g, "\n")
+		.replaceAll(/\r\n?/g, "\n")
 		.split("\n")
 		.map((line) => line.replace(/[ \t]+$/, ""))
 		.join("\n")
-		.replace(/^\n+|\n+$/g, "");
+		.replaceAll(/^\n+|\n+$/g, "");
 	return sha256(body.normalize("NFC"));
 }
 
@@ -354,7 +354,7 @@ export function claimHash(claim: ClaimHashInput): string {
 		claim.tissue,
 		claim.stage,
 		claim.method,
-	].map((value) => clean(value, 4000).toLowerCase().replace(/\s+/g, " "));
+	].map((value) => clean(value, 4000).toLowerCase().replaceAll(/\s+/g, " "));
 	const source = clean(claim.sourceHash, 128).toLowerCase();
 	return sha256([...fields, source].join("\u001f"));
 }

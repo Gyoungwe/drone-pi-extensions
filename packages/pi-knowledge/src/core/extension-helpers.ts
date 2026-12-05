@@ -34,8 +34,8 @@ export function explainerTopicId(value: unknown, title = "research-topic"): stri
 		.normalize("NFKC")
 		.toLowerCase()
 		.replace(/[-_]20\d{6,14}$/, "")
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "")
+		.replaceAll(/[^a-z0-9]+/g, "-")
+		.replaceAll(/^-|-$/g, "")
 		.slice(0, 96);
 	return base || "research-topic";
 }

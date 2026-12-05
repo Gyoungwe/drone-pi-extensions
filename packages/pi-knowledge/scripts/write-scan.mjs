@@ -29,11 +29,11 @@ const OPAQUE = new RegExp(
 /** Write-capable names in one `{ ... }` clause; comments and quoted (string) names are normalised. */
 function namedWrites(clause, sqlite) {
 	return clause
-		.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu, "")
+		.replaceAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu, "")
 		.split(",")
 		.map((raw) => raw.trim())
 		.filter((raw) => raw && !/^type\s/u.test(raw))
-		.map((raw) => raw.split(/\s+as\s+/u)[0].replace(/^["']|["']$/gu, ""))
+		.map((raw) => raw.split(/\s+as\s+/u)[0].replaceAll(/^["']|["']$/gu, ""))
 		.filter((name) => sqlite || WRITE_API.test(name) || WHOLE_MODULE.has(name));
 }
 
@@ -44,9 +44,9 @@ export function writeApiUses(text) {
 		if (/^type\s+\S/u.test(clause)) continue;
 		const named = /^\{([^}]*)\}$/u.exec(clause);
 		if (named) uses.push(...namedWrites(named[1], module.includes("sqlite")));
-		else uses.push(statement.replace(/\s+/gu, " "));
+		else uses.push(statement.replaceAll(/\s+/gu, " "));
 	}
-	for (const match of text.matchAll(OPAQUE)) uses.push(match[0].replace(/\s+/gu, " "));
+	for (const match of text.matchAll(OPAQUE)) uses.push(match[0].replaceAll(/\s+/gu, " "));
 	return uses;
 }
 

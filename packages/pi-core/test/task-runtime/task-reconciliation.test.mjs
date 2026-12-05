@@ -8,7 +8,7 @@ import { it } from "./scoped-test.mjs";
 
 vi.setConfig({ testTimeout: 30000 });
 function pdf(text) {
-	const stream = `BT /F1 12 Tf 50 750 Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET`;
+	const stream = `BT /F1 12 Tf 50 750 Td (${text.replaceAll(/[()\\]/g, "\\$&")}) Tj ET`;
 	const objects = [
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

@@ -52,5 +52,7 @@ export function onlyBlockRemoved(
 
 /** Formatting may only insert or delete whitespace. */
 export function whitespaceOnly(before: string, after: string): InvariantCheck {
-	return before.replace(/\s+/gu, "") === after.replace(/\s+/gu, "") ? null : "format-changed-characters";
+	return before.replaceAll(/\s+/gu, "") === after.replaceAll(/\s+/gu, "")
+		? null
+		: "format-changed-characters";
 }

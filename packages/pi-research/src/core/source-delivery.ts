@@ -36,7 +36,7 @@ export function assessManualPage(bytes: Uint8Array, contentType: unknown, url: s
 		};
 	}
 	const html = new TextDecoder().decode(bytes).slice(0, 250_000);
-	const text = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ");
+	const text = html.replaceAll(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replaceAll(/<[^>]*>/g, " ");
 	const flags = [...new Set(text.match(/(?:^|\s)-{1,2}[a-zA-Z][a-zA-Z0-9_-]{2,}/g) || [])];
 	const candidates: Array<{ url: string; title: string }> = [];
 	for (const match of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
@@ -44,12 +44,12 @@ export function assessManualPage(bytes: Uint8Array, contentType: unknown, url: s
 			const href = match[1];
 			const label = match[2];
 			if (!href || label === undefined) continue;
-			const resolved = new URL(href.replace(/&amp;/g, "&"), url);
+			const resolved = new URL(href.replaceAll("&amp;", "&"), url);
 			const base = new URL(url);
 			resolved.hash = "";
 			const title = label
-				.replace(/<[^>]*>/g, " ")
-				.replace(/\s+/g, " ")
+				.replaceAll(/<[^>]*>/g, " ")
+				.replaceAll(/\s+/g, " ")
 				.trim()
 				.slice(0, 160);
 			if (

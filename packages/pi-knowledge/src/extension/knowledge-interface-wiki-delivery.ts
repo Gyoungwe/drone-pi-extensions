@@ -23,7 +23,7 @@ const CONFLICT_MESSAGE =
 export function runSlug(args: KnowledgeToolArgs) {
 	return String(args.run_dir || "")
 		.split(/[\\/]/)
-		.slice(-2, -1)[0];
+		.at(-2);
 }
 
 /** Records a host-performed operation in both the UI flow and the task feedback ledger. */

@@ -39,7 +39,7 @@ const record = (value: unknown): Json =>
 	value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const text = (value: unknown): string | undefined =>
-	typeof value === "string" && value.trim() ? value.replace(/\s+/gu, " ").trim() : undefined;
+	typeof value === "string" && value.trim() ? value.replaceAll(/\s+/gu, " ").trim() : undefined;
 const year = (value: unknown): number | undefined => {
 	const found = /\b(\d{4})\b/u.exec(String(value ?? ""));
 	return found ? Number(found[1]) : undefined;

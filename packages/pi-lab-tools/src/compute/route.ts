@@ -19,7 +19,7 @@ const FIXTURE_HOST = "fixture-local";
 
 function cleanIntent(value: string): string {
 	if (typeof value !== "string") throw new Error("RNA-seq intent must be text");
-	const intent = value.replace(/\s+/gu, " ").trim();
+	const intent = value.replaceAll(/\s+/gu, " ").trim();
 	if (!intent || intent.length > MAX_INTENT_LENGTH) throw new Error("RNA-seq intent is empty or too long");
 	return intent;
 }
@@ -86,7 +86,7 @@ function safeResources(value: ResourceRequest | undefined): ResourceRequest | un
 
 function parameterFromIntent(intent: string, pattern: RegExp): string | undefined {
 	const match = pattern.exec(intent);
-	return match?.[1] ? match[1].replace(/[),.;]+$/gu, "") : undefined;
+	return match?.[1] ? match[1].replaceAll(/[),.;]+$/gu, "") : undefined;
 }
 
 function taskIdFor(input: RnaseqIntentInput, route: ExecutionRoute): string {

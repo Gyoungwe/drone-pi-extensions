@@ -27,7 +27,7 @@ export interface MetacognitiveCheckContext {
 function bounded(value: unknown, max = MAX_TEXT): string {
 	const text = typeof value === "string" ? value : JSON.stringify(value);
 	return String(text ?? "")
-		.replace(/[\r\n]+/g, " ")
+		.replaceAll(/[\r\n]+/g, " ")
 		.slice(0, max);
 }
 

@@ -147,7 +147,7 @@ function parseBlockValue(
 }
 
 export function parseFrontmatterYaml(yamlBlock: string): Record<string, unknown> {
-	const lines = yamlBlock.replace(/\r\n/gu, "\n").split("\n");
+	const lines = yamlBlock.replaceAll("\r\n", "\n").split("\n");
 	const result: Record<string, unknown> = {};
 	let idx = 0;
 	while (idx < lines.length) {

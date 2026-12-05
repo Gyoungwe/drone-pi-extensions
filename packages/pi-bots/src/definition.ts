@@ -38,7 +38,7 @@ export function sha256Text(text: string): string {
 }
 
 function splitFrontmatter(raw: string): { meta: Record<string, unknown>; body: string } {
-	const normalized = raw.replace(/\r\n/gu, "\n");
+	const normalized = raw.replaceAll("\r\n", "\n");
 	if (!normalized.startsWith("---\n")) return { meta: {}, body: normalized.trim() };
 	const endIdx = normalized.indexOf("\n---", 4);
 	if (endIdx < 0) return { meta: {}, body: normalized.trim() };
@@ -101,8 +101,8 @@ function sanitizeId(raw: string): string {
 	const cleaned = raw
 		.trim()
 		.toLowerCase()
-		.replace(/[^a-z0-9_-]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
+		.replaceAll(/[^a-z0-9_-]+/gu, "-")
+		.replaceAll(/^-+|-+$/gu, "");
 	return cleaned.length > 0 ? cleaned : "unnamed-bot";
 }
 

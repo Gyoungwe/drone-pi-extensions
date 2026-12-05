@@ -86,7 +86,7 @@ function frozenCopy<T>(value: T): T {
 		for (const child of Object.values(node)) freeze(child);
 		Object.freeze(node);
 	};
-	const copy: T = JSON.parse(JSON.stringify(value));
+	const copy: T = structuredClone(value);
 	freeze(copy);
 	return copy;
 }

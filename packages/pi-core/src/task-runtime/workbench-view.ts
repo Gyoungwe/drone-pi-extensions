@@ -64,7 +64,7 @@ function artifactLink(artifact: string, state: string) {
 	const encoded = path
 		.split("/")
 		.map((segment) =>
-			encodeURIComponent(segment).replace(
+			encodeURIComponent(segment).replaceAll(
 				/[!'()*]/g,
 				(character) => `%${character.charCodeAt(0).toString(16)}`,
 			),
@@ -75,7 +75,7 @@ function artifactLink(artifact: string, state: string) {
 		: path.startsWith("/")
 			? `file://${encoded}`
 			: `./${encoded}`;
-	const label = (path.split("/").pop() || "产物").replace(/[[\]\\]/g, "\\$&");
+	const label = (path.split("/").pop() || "产物").replaceAll(/[[\]\\]/g, "\\$&");
 	return `- 文件：[${label}](${href}) · ${artifactStates[state] || state}`;
 }
 

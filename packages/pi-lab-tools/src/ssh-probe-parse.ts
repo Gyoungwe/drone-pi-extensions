@@ -112,18 +112,18 @@ export function parseSshProbeOutput(stdout: string, nowIso?: string): SshProbeSn
  */
 export function sanitizeCommandPreview(command: string, maxLen = 180): string {
 	const singleLine = command
-		.replace(/[\r\n]+/gu, " ")
-		.replace(/\s+/gu, " ")
+		.replaceAll(/[\r\n]+/gu, " ")
+		.replaceAll(/\s+/gu, " ")
 		.trim();
 	const redacted = singleLine
-		.replace(PEM_KEY_RE, "[REDACTED]")
-		.replace(URL_CRED_RE, "$1[REDACTED]@")
-		.replace(SSHPASS_FLAG_RE, "sshpass -p [REDACTED]")
-		.replace(BASIC_USER_FLAG_RE, " -u [REDACTED]")
-		.replace(SECRET_ASSIGN_RE, "[REDACTED]")
-		.replace(SECRET_FLAG_RE, "[REDACTED]")
-		.replace(AUTH_HEADER_RE, "$1[REDACTED]")
-		.replace(KNOWN_TOKEN_RE, "[REDACTED]")
+		.replaceAll(PEM_KEY_RE, "[REDACTED]")
+		.replaceAll(URL_CRED_RE, "$1[REDACTED]@")
+		.replaceAll(SSHPASS_FLAG_RE, "sshpass -p [REDACTED]")
+		.replaceAll(BASIC_USER_FLAG_RE, " -u [REDACTED]")
+		.replaceAll(SECRET_ASSIGN_RE, "[REDACTED]")
+		.replaceAll(SECRET_FLAG_RE, "[REDACTED]")
+		.replaceAll(AUTH_HEADER_RE, "$1[REDACTED]")
+		.replaceAll(KNOWN_TOKEN_RE, "[REDACTED]")
 		.trim();
 	if (redacted.length <= maxLen) return redacted;
 	if (maxLen <= 3) return redacted.slice(0, Math.max(0, maxLen));

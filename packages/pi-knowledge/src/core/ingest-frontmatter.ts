@@ -219,13 +219,13 @@ function parseScalar(raw: string): unknown {
 			try {
 				return JSON.parse(text);
 			} catch {
-				return text.slice(1, -1).replace(/\\"/g, '"');
+				return text.slice(1, -1).replaceAll('\\"', '"');
 			}
 		}
 		throw new Error("Unterminated double-quoted string");
 	}
 	if (text.startsWith("'")) {
-		if (text.endsWith("'") && text.length >= 2) return text.slice(1, -1).replace(/''/g, "'");
+		if (text.endsWith("'") && text.length >= 2) return text.slice(1, -1).replaceAll("''", "'");
 		throw new Error("Unterminated single-quoted string");
 	}
 	if (text.startsWith("[")) {
@@ -364,7 +364,7 @@ class Parser {
 
 function toLines(raw: string): Line[] {
 	const lines: Line[] = [];
-	const source = raw.replace(/\r\n?/g, "\n").split("\n");
+	const source = raw.replaceAll(/\r\n?/g, "\n").split("\n");
 	for (let i = 0; i < source.length; i++) {
 		const text = source[i] ?? "";
 		if (!text.trim() || /^\s*#/.test(text)) continue;
@@ -417,10 +417,10 @@ export function normalizeTag(input: unknown): string | null {
 	if (!text) return null;
 	const tag = text
 		.replace(/^#+/, "")
-		.replace(/\s+/g, "-")
+		.replaceAll(/\s+/g, "-")
 		.toLowerCase()
-		.replace(/\/{2,}/g, "/")
-		.replace(/^\/|\/$/g, "");
+		.replaceAll(/\/{2,}/g, "/")
+		.replaceAll(/^\/|\/$/g, "");
 	if (!tag || !/^[\p{L}\p{N}_\-/]+$/u.test(tag) || /^\d+$/.test(tag)) return null;
 	return tag;
 }

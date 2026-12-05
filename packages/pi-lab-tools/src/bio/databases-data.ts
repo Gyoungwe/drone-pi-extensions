@@ -132,8 +132,8 @@ export function formatNcbiSummary(db: string, json: unknown): string[] {
 			case "sra":
 				fields = pick("expxml").map((xml) =>
 					xml
-						.replace(/<[^>]+>/gu, " ")
-						.replace(/\s+/gu, " ")
+						.replaceAll(/<[^>]+>/gu, " ")
+						.replaceAll(/\s+/gu, " ")
 						.slice(0, 300),
 				);
 				break;

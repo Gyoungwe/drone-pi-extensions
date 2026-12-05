@@ -373,9 +373,9 @@
     "node_modules/typebox/build/type/types/unsafe.mjs": "141d72b5b92600f2f2db54ce61793ee439f9e47c5303b56fd804ddc34adb26e7",
     "node_modules/typebox/build/type/types/void.mjs": "f02f69c92d3377a3d9b8a5f232e79e4b675762a4341ea4db78b1a1ac710f5957",
     "node_modules/typebox/build/typebox.mjs": "fd9bc5e236a6e46f2f3f357ec2b7d45b2b1f027c67ce078ae8aa5b08aa246f36",
-    "src/bio/env-registry.ts": "44e80b175e09a902b9b714ad81f2d3f2e59ae98ed7cd84f05f90902a71e0ec22",
+    "src/bio/env-registry.ts": "2014dc44eb2075a4b288c864f88bbed35eb09bacd6ea40ac88b24b0ca86d611d",
     "src/bio/environment-tool.ts": "a82b8372f3caa71c7a9ab3520db7898b0bb35c08610a75fe178f815b0a69cb92",
-    "src/bio/environment.ts": "3f4f86a7a03e5aa6cdcd3e24a2c775b6e0467f0083ad6cee649eeaf7f85d12fe",
+    "src/bio/environment.ts": "2848eb4c3cab571d1be0c9e6b3bbc8308686994c5aa9bdfa9c77b380f3d99666",
     "src/bio/exec.ts": "1f3da1ee25c1e350751e6f7ca71d8592a53fc751e431be8e4e236d40a3087f72",
     "src/bio/extension.ts": "96f7da2654a558a13c3863d2b60b690230ad786e576fd825a2599217b396dcc9",
     "src/bio/platform.ts": "a0c421a0851018711a0311cbc21b719a82154fa61754ccec73604da33a5cd48c",
@@ -386,21 +386,21 @@
     "src/ssh-activity.ts": "300e90cba73e7bd780daa9896984e113b2c57f8b7b6ce7d635a03cad2ceb0c6e",
     "src/ssh-config.ts": "412f430cb16aae9d8c15aa58de7605ec64dbf013d1d42e20a11d199f873eaa49",
     "src/ssh-hosts.ts": "9784802e7079d43045d7cc7203eb4f6726da524a1aade847fe3a1e1c7470252f",
-    "src/ssh-probe-parse.ts": "69ccce0b9030a65c4d27ab37e204de8f84e00e3342d51c8ce90e9e52a99602c5",
-    "src/ssh.ts": "5f659425b24344fbaedd126c02f66fc98150178533196d98117336b8913df5f1",
+    "src/ssh-probe-parse.ts": "d136b89b28e741f52d490ddc136a9b747494ed9b3bdc16120e3ba2b00247a712",
+    "src/ssh.ts": "18fdf9dcd621479fb85a92537137241183c253501087023f11205163d6fdb872",
     "../node-runtime/src/error-message.ts": "9857fe1f71d7a7c5d18dc38471a932d008b6f3627d2a01287cd03e99b809f6ff",
-    "src/bio/databases-data.ts": "24c6768704df4f538a3ea725bd80c773ccec6f4b22914e436da3f06527849668",
+    "src/bio/databases-data.ts": "b9a6ea279aac2de4a3330e52baf2a53fe929da1535f0dfd38ffd98bf2f4bfce7",
     "src/bio/databases.ts": "b7215c721c4698456c214eba3ce62c2af17ba6d1e1bf5271d35319c95bff6baf",
     "src/compute/catalog.ts": "94b79e84799aab605a216f0d4cd5204e0304c8159f6d2a65bcb8f839744ae17f",
-    "src/compute/route.ts": "77257d425f6a92a61634b8c69653ddbb61383d18eacf6eb453877ee41ed7807c",
+    "src/compute/route.ts": "b3e51e6104bd172302d98edf0bf8748db16b7733227ce70c0bccedbc17e5592d",
     "src/compute/tool.ts": "8701fa6ac50bd5c1dc797ded452b5199e03a03c959b0ff169203e1a25215a830",
     "src/index.readonly.ts": "0e2f4e8657a28d096a9ccbb9c70fc16794a3e484ab67bbaee3001d7281546de9",
-    "src/show-image.ts": "eff8f3303531eb32e6c25858275db0699a4d950d976541b644493f33a629f56a",
+    "src/show-image.ts": "2b4a3141567b29a864e27f76eeeb5d35c56f790d85aeef8d2ccd934bbe20cae8",
     "src/lib.ts": "9f9dd9659cce25235530eccafa4fb2791ff15ae335b376e92c606b6ca3480983"
   },
   "outputs": {
-    "dist/index.mjs": "e1445a9e54a53f381e5be8dc359e6054dc0423977f066d270f7854e334aa34ba",
-    "dist/index.readonly.mjs": "58857b6b0ca46dba28fde8f80861127cdcf278c6608f4e92c1f44b86786a7559",
-    "dist/lib.mjs": "64603da5a4f279be4ddfdc2e5e7fc7d8dc30eb672bc653a0ba38c7e2fb7e5b98"
+    "dist/index.mjs": "4998457a1eddd83c745fb3ba87a966d3d428bc65f42f4b953dccbdce8938be2a",
+    "dist/index.readonly.mjs": "77ac3a3745f18aeea5e47ced132def4e31b33d6f87877d103c9768698c502887",
+    "dist/lib.mjs": "bd741beb5ebd90605f34d68055abd0fd46fa052d240b2e022a309d9e988b6312"
   }
 }

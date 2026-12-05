@@ -15,7 +15,7 @@ export function unifyMixedLineEndings(text: string): string {
 	const crlf = text.match(/\r\n/gu)?.length ?? 0;
 	const lf = (text.match(/\n/gu)?.length ?? 0) - crlf;
 	if (crlf === 0 || lf === 0) return text;
-	return text.replace(/\r?\n/gu, lineEnding(text));
+	return text.replaceAll(/\r?\n/gu, lineEnding(text));
 }
 
 /**
@@ -81,7 +81,7 @@ function rowAt(text: string, start: number): Row {
 	const end = text.indexOf("\n", start);
 	const line = text.slice(start, end < 0 ? text.length : end).replace(/\r$/u, "");
 	const quote = /^(?:[ \t]*>)*/u.exec(line)?.[0] ?? "";
-	return { start, quote: quote.replace(/[ \t]/gu, ""), cells: line.slice(quote.length) };
+	return { start, quote: quote.replaceAll(/[ \t]/gu, ""), cells: line.slice(quote.length) };
 }
 
 const previousRow = (text: string, start: number) =>

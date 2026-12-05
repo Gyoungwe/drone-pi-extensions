@@ -42,7 +42,7 @@ const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
 function decode(value: string, keepSlash: boolean): string | null {
 	try {
-		return decodeURIComponent(keepSlash ? value.replace(/%2F/giu, "%252F") : value);
+		return decodeURIComponent(keepSlash ? value.replaceAll(/%2F/giu, "%252F") : value);
 	} catch {
 		return null;
 	}
@@ -108,7 +108,7 @@ function markdownEdits(
 	for (const match of text.matchAll(/(?<![!\\])\[([^[\]\n]*)\]\((<[^>\n]+>|[^)\s]+)\)/gu)) {
 		const start = match.index;
 		const end = start + match[0].length;
-		const raw = (match[2] ?? "").replace(/^<|>$/gu, "");
+		const raw = (match[2] ?? "").replaceAll(/^<|>$/gu, "");
 		if (insideAny(guard, start, end) || /^[a-z][a-z0-9+.-]*:|^#|^\//iu.test(raw)) continue;
 		const [target = "", anchor = ""] = raw.split(/#(.*)/su);
 		if (!/\.md$/iu.test(target) && !/%[0-9a-f]{2}/iu.test(target)) continue;

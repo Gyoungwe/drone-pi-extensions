@@ -57,7 +57,7 @@ function existing(files: VaultNotes, path: string): string | null {
 /** A Markdown or HTML URL as a Vault file: relative to the note, else from the Vault root. */
 function resolveUrl(files: VaultNotes, from: string, url: string): { path: string; rooted: boolean } | null {
 	for (const rooted of url.startsWith("/") ? [true] : [false, true])
-		for (const raw of [url.replace(/%2F/giu, "%252F"), url]) {
+		for (const raw of [url.replaceAll(/%2F/giu, "%252F"), url]) {
 			let decoded: string;
 			try {
 				decoded = decodeURIComponent(raw);
@@ -72,7 +72,7 @@ function resolveUrl(files: VaultNotes, from: string, url: string): { path: strin
 }
 
 const encodeSegment = (segment: string) =>
-	encodeURIComponent(segment).replace(
+	encodeURIComponent(segment).replaceAll(
 		/[()]/gu,
 		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
 	);

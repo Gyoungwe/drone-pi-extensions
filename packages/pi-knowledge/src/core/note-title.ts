@@ -1,7 +1,7 @@
 import { parseFrontmatter } from "./ingest-frontmatter.js";
 
 const clean = (value: unknown) =>
-	typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+	typeof value === "string" ? value.replaceAll(/\s+/g, " ").trim().slice(0, 200) : "";
 
 /** A title that is really a file name ("PMC7022188.1.pdf", "lora-2106-09685") says nothing about the content. */
 export function looksLikeFileName(title: string): boolean {

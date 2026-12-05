@@ -14,7 +14,7 @@ export function diagnosticText(value: unknown, limit = 4096): string {
 	if (typeof value !== "string" && typeof value !== "number") return "";
 	return String(value)
 		.slice(0, 8192)
-		.replace(/https?:\/\/[^\s<>"']+/gi, (raw) => {
+		.replaceAll(/https?:\/\/[^\s<>"']+/gi, (raw) => {
 			try {
 				const url = new URL(raw);
 				url.username = "";
@@ -26,13 +26,13 @@ export function diagnosticText(value: unknown, limit = 4096): string {
 				return "[URL omitted]";
 			}
 		})
-		.replace(/(?:bearer\s+)[^\s,;"']+/gi, "Bearer [redacted]")
-		.replace(
+		.replaceAll(/(?:bearer\s+)[^\s,;"']+/gi, "Bearer [redacted]")
+		.replaceAll(
 			/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|authorization|cookie)["']?\s*[=:]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi,
 			"$1[redacted]",
 		)
-		.replace(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
-		.replace(/[\u0000-\u001f\u007f<>]/g, " ")
+		.replaceAll(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
+		.replaceAll(/[\u0000-\u001f\u007f<>]/g, " ")
 		.slice(0, Math.max(0, limit));
 }
 

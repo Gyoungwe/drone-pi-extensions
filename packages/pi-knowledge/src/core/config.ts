@@ -67,8 +67,8 @@ export function projectIdentity(cwd: string, configured?: unknown): string {
 	const stem =
 		basename(path)
 			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-|-$/g, "")
+			.replaceAll(/[^a-z0-9]+/g, "-")
+			.replaceAll(/^-|-$/g, "")
 			.slice(0, 40) || "project";
 	return `${stem}-${createHash("sha256").update(path).digest("hex").slice(0, 10)}`;
 }

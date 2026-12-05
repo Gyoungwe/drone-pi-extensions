@@ -145,7 +145,7 @@ function clampLimit(value: number | undefined): number {
 }
 
 function text(value: unknown): string {
-	return typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
+	return typeof value === "string" ? value.replaceAll(/\s+/gu, " ").trim() : "";
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> {

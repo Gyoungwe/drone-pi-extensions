@@ -118,7 +118,7 @@ export async function webRequest(
 	};
 	if (write) {
 		headers["Content-Type"] = "application/json";
-		headers["Zotero-Write-Token"] = randomUUID().replace(/-/g, "");
+		headers["Zotero-Write-Token"] = randomUUID().replaceAll("-", "");
 	}
 	const response = await fetchImpl(`${config.base || ZOTERO_ENDPOINTS.webApi}${path}`, {
 		method,
@@ -412,7 +412,7 @@ export async function executeZoteroSave(
 	try {
 		if (plan.channel === "connector") {
 			const payload: Record<string, any> = {
-				sessionID: randomUUID().replace(/-/g, "").slice(0, 8),
+				sessionID: randomUUID().replaceAll("-", "").slice(0, 8),
 				uri: plan.item.url,
 				items: [toConnectorItem(plan.item, plan.attachment)],
 			};
@@ -777,7 +777,7 @@ async function uploadAttachment(
 	// The Web API hands out an https storage URL; Zotero 10's local API hands out its own loopback receiver.
 	const allowed = config.local
 		? uploadUrl.startsWith(`${new URL(ZOTERO_ENDPOINTS.localApi).origin}/`)
-		: /^https:\/\//.test(uploadUrl);
+		: uploadUrl.startsWith("https://");
 	if (!allowed) return { key, error: "upload authorization returned an unexpected upload URL" };
 	const uploaded = await fetchImpl(uploadUrl, {
 		method: "POST",

@@ -1,0 +1,19 @@
+{
+	"threshold": 100,
+	"minLines": 18,
+	"minTokens": 120,
+	"reporters": ["json"],
+	"ignore": [
+		"**/node_modules/**",
+		"**/dist/**",
+		"**/out/**",
+		"**/coverage/**",
+		"packages/pi-knowledge/lib/**",
+		"**/*.test.*",
+		"**/*.spec.*",
+		"**/fixtures/**",
+		"**/.turbo/**",
+		"**/.local/**"
+	],
+	"format": ["typescript", "tsx", "javascript", "jsx"]
+}

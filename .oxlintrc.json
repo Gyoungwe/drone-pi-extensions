@@ -1,0 +1,45 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["unicorn", "oxc"],
+	"categories": {
+		"correctness": "off",
+		"suspicious": "off",
+		"pedantic": "off",
+		"perf": "off",
+		"style": "off",
+		"restriction": "off",
+		"nursery": "off"
+	},
+	"rules": {
+		"unicorn/prefer-array-find": "warn",
+		"unicorn/prefer-array-flat": "warn",
+		"unicorn/prefer-array-flat-map": "warn",
+		"unicorn/prefer-array-index-of": "warn",
+		"unicorn/prefer-array-some": "warn",
+		"unicorn/prefer-at": "warn",
+		"unicorn/prefer-date-now": "warn",
+		"unicorn/prefer-includes": "warn",
+		"unicorn/prefer-math-trunc": "warn",
+		"unicorn/prefer-modern-math-apis": "warn",
+		"unicorn/prefer-native-coercion-functions": "warn",
+		"unicorn/prefer-node-protocol": "warn",
+		"unicorn/prefer-number-properties": "warn",
+		"unicorn/prefer-object-from-entries": "warn",
+		"unicorn/prefer-regexp-test": "warn",
+		"unicorn/prefer-set-has": "warn",
+		"unicorn/prefer-set-size": "warn",
+		"unicorn/prefer-string-replace-all": "warn",
+		"unicorn/prefer-string-slice": "warn",
+		"unicorn/prefer-string-starts-ends-with": "warn",
+		"unicorn/prefer-string-trim-start-end": "warn",
+		"unicorn/prefer-structured-clone": "warn"
+	},
+	"ignorePatterns": [
+		"**/dist/**",
+		"**/out/**",
+		"**/coverage/**",
+		"**/node_modules/**",
+		"packages/pi-knowledge/lib/**",
+		"**/*.d.ts"
+	]
+}

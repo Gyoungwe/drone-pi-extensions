@@ -161,8 +161,8 @@ it("binds recovery receipts and publication to the same existing task and reject
 		await state.emitHook("session_start");
 		const read = state.tools.get("research_read_knowledge");
 		await read.execute("read-1", { path: "Library/note.md", start_line: 2 }, undefined, undefined, state.ctx);
-		const receipt = state.entries.filter((entry) => entry.customType === "drone-knowledge-recovery-v1").at(-1)
-			.data.records[0];
+		const receipt = state.entries.findLast((entry) => entry.customType === "drone-knowledge-recovery-v1").data
+			.records[0];
 		expect(receipt.taskId).toBe("task-with-evidence");
 		expect(state.publication().getTaskRuntime()).toBe(journal);
 		state.emitter.emit("drone:context-evicted", { sessionId: "session", toolCallIds: ["read-1"] });

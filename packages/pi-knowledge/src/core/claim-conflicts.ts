@@ -33,8 +33,8 @@ const normalize = (value: unknown): string =>
 	String(value ?? "")
 		.normalize("NFKC")
 		.toLowerCase()
-		.replace(/[\u0000-\u001f\u007f]/g, " ")
-		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.replaceAll(/[\u0000-\u001f\u007f]/g, " ")
+		.replaceAll(/[^\p{L}\p{N}]+/gu, " ")
 		.trim();
 
 const tokens = (value: unknown): Set<string> =>
@@ -68,7 +68,7 @@ function direction(claim: KnowledgeClaim): NonNullable<KnowledgeClaim["direction
 	return "unknown";
 }
 function comparableValue(value: unknown): string {
-	return normalize(value).replace(
+	return normalize(value).replaceAll(
 		/\b(?:does|do|not|no|without|fails|increase[sd]?|decrease[sd]?|activate[sd]?)\b|不|无|未|增加|减少|降低|升高|激活/g,
 		" ",
 	);

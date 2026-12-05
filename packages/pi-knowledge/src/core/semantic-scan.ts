@@ -331,8 +331,9 @@ export async function scanSemanticBatch(
 			return { items, partial: true };
 		}
 		const window = semanticMissingNotes(db, fingerprint, scope, chunkChars, after, SCAN_WINDOW, inside);
-		if (!window.length) break;
-		after = window[window.length - 1].path;
+		const last = window.at(-1);
+		if (!last) break;
+		after = last.path;
 		inside = false;
 
 		for (const row of window) {
