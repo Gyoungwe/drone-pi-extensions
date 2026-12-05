@@ -379,7 +379,7 @@
     "src/memory/files.ts": "c99017878e9b78cf9f11480dd07a8980b297a748d745fb4a05ec531ae71c7cb7",
     "src/memory/locations.ts": "b55d9c19dc2bcb1acee6699dc11316048201e3f5d0a16b18e9372c78661e0eb4",
     "src/memory/migrate.ts": "80da057251be86549ebe65c4160be076a56e6994247613378569a9990a8e5253",
-    "src/memory/revisions.ts": "ece41e85fab58ada7a8a468450ee518822896597ab1fdac09ee6348675d4ac27",
+    "src/memory/revisions.ts": "55b344c516d7bea74127116842752a62e3d05258212edf575182ec2c53409585",
     "src/memory/store.ts": "f9c702295bb092cb625a6ff2f3b0b3f65cc88a76d2743d65d5847c1d2d40ae2d",
     "src/memory/tool.ts": "6e06226348984b9c69b83d6c5117f01b3398bf6031872aaf4b349208f1cb4317",
     "src/milestone-plan.ts": "e7ea3ed9aae56c7d4ccab1c9e279fb8593d0e7373b69c23478f70cd591487073",
@@ -447,9 +447,9 @@
     "src/task-runtime/pdf-worker.ts": "bd593c91aff6b25d19aa40cd8ab78d1259ea29fa4cffd912cd453ddbbc1c493f"
   },
   "outputs": {
-    "dist/index.mjs": "6bd18c7e5f8489a6cf30aece374b372a1518e05b205df863b6ae22081dd85c9b",
-    "dist/index.readonly.mjs": "f4530cab3247b57e57e8b98d32d1bd61370fd2b37e67a0f38bfb49c59cb4249e",
-    "dist/lib.mjs": "550d758be5343fb64839f04496f1ee058a39d1b4f0d8f5c972a798177a605e37",
+    "dist/index.mjs": "97d0891df2568e8dac2948b944740da56359d1881f7ef8c261f7b529e1ad3bab",
+    "dist/index.readonly.mjs": "f6c159edb73b7b8fb4413f9d30477788f555bdb5349eabb0872c95ed17b699d3",
+    "dist/lib.mjs": "9c7908b15da2960db8073aef8c1c415beae177077a445eab2e08cff29f6fdeb5",
     "dist/pdf-worker.mjs": "0f6f6c3558b3595870218570e31d1d2fd9a6711d160aeb49f6c48567d65feb36"
   }
 }
