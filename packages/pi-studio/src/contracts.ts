@@ -92,6 +92,11 @@ export type StudioVerifyExecRequest =
 			reply: (result: Promise<VerifyCheckItem[]>) => void;
 	  };
 
+export interface StudioVerifyApprovalContext {
+	hasUI: boolean;
+	confirm?: (title: string, message: string) => Promise<boolean>;
+}
+
 export interface StudioVerifyExecRunner {
 	runCliLint(targetPath: string, cwd?: string): Promise<VerifyCheckItem[]>;
 	runLegacyScan(targetPath: string): Promise<VerifyCheckItem>;

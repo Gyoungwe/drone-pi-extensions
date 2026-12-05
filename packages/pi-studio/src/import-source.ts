@@ -1,12 +1,12 @@
-import { readFile, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isPathInside, isValidSlug, parseSkillDocument, sha256Text } from "./frontmatter.js";
+import { assertSafeHttpsUrl, type DnsLookupFn, fetchSafeHttpsText } from "./url-guard.js";
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;
 const SCRIPT_PREVIEW_BYTES = 8 * 1024;
-const SHORTHAND_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)$/u;
-const GH_BLOB_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/u;
-const GH_TREE_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/tree\/([^/]+)\/(.+)$/u;
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/u;
+const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
 
 export interface ResolvedImportPayload {
 	resolvedSource: string;
@@ -16,67 +16,113 @@ export interface ResolvedImportPayload {
 	bytes: number;
 }
 
-async function fetchLimitedText(url: string, fetchImpl: typeof fetch): Promise<string> {
-	const response = await fetchImpl(url, {
-		redirect: "follow",
-		signal: AbortSignal.timeout(10_000),
+function isSafePathSegment(segment: string): boolean {
+	return SAFE_SEGMENT_RE.test(segment) && segment !== "." && segment !== ".." && !segment.includes("..");
+}
+
+function assertSafeRelativeSegments(segments: string[], label: string): string[] {
+	if (segments.length === 0) throw new Error(`Invalid empty ${label} path.`);
+	for (const seg of segments) {
+		if (
+			!seg ||
+			seg === "." ||
+			seg === ".." ||
+			seg.includes("/") ||
+			seg.includes("\\") ||
+			seg.includes("\0")
+		) {
+			throw new Error(`Unsafe ${label} path segment rejected: ${seg}`);
+		}
+	}
+	return segments;
+}
+
+function rawUrlPathHasUnsafeSegment(rawUrl: string): boolean {
+	const afterScheme = rawUrl.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u, "");
+	const slashIdx = afterScheme.indexOf("/");
+	if (slashIdx < 0) return false;
+	const rawPath = (afterScheme.slice(slashIdx + 1).split(/[?#]/u)[0] ?? "").replace(/\/+$/u, "");
+	if (!rawPath) return false;
+	return rawPath.split("/").some((segment) => {
+		if (segment === "") return true;
+		try {
+			const decoded = decodeURIComponent(segment);
+			return decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\");
+		} catch {
+			return true;
+		}
 	});
-	if (!response.ok) {
-		throw new Error(`HTTP ${response.status} fetching ${url}`);
-	}
-	const declaredLength = Number(response.headers.get("content-length") ?? "0");
-	if (Number.isFinite(declaredLength) && declaredLength > MAX_IMPORT_BYTES) {
-		throw new Error(`Remote file exceeds 1 MB limit (${declaredLength} bytes)`);
-	}
-	const arrayBuffer = await response.arrayBuffer();
-	if (arrayBuffer.byteLength > MAX_IMPORT_BYTES) {
-		throw new Error(`Remote file exceeds 1 MB limit (${arrayBuffer.byteLength} bytes)`);
-	}
-	return Buffer.from(arrayBuffer).toString("utf8");
 }
 
 function resolveSkillCandidateUrls(source: string): string[] {
 	const trimmed = source.trim();
 	const shorthand = SHORTHAND_RE.exec(trimmed);
 	if (shorthand) {
-		const [, owner, repo, skill] = shorthand;
+		const [, owner, rawRepo, rawSkill] = shorthand;
+		const repo = rawRepo?.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+		if (!owner || !repo || !isSafePathSegment(owner) || !isSafePathSegment(repo)) {
+			throw new Error(`Unsafe skill shorthand repository: ${trimmed}`);
+		}
+		const skillSegments = (rawSkill ?? "").split("/");
+		assertSafeRelativeSegments(skillSegments, "skill");
+		const encodedSkill = skillSegments.map(encodeURIComponent).join("/");
 		return [
-			`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/skills/${skill}/SKILL.md`,
-			`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${skill}/SKILL.md`,
+			`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/skills/${encodedSkill}/SKILL.md`,
+			`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${encodedSkill}/SKILL.md`,
 		];
 	}
-	const blobMatch = GH_BLOB_RE.exec(trimmed);
-	if (blobMatch) {
-		const [, owner, repo, ref, filePath] = blobMatch;
-		return [`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${filePath}`];
-	}
-	const treeMatch = GH_TREE_RE.exec(trimmed);
-	if (treeMatch) {
-		const [, owner, repo, ref, subPath] = treeMatch;
-		const normalizedSub = subPath.replace(/\/+$/u, "");
-		const target = normalizedSub.endsWith("SKILL.md") ? normalizedSub : `${normalizedSub}/SKILL.md`;
-		return [`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${target}`];
-	}
-	if (trimmed.startsWith("https://")) {
-		const parsed = new URL(trimmed);
-		if (!parsed.pathname.endsWith("/SKILL.md") && parsed.pathname !== "/SKILL.md") {
+
+	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(trimmed)) {
+		const parsed = assertSafeHttpsUrl(trimmed);
+		if (rawUrlPathHasUnsafeSegment(trimmed)) {
+			throw new Error(`Unsafe path segment in skill URL: ${trimmed}`);
+		}
+		if (parsed.hostname.toLowerCase() === "github.com") {
+			const rawParts = parsed.pathname.split("/").filter(Boolean);
+			const parts = rawParts.map((part) => {
+				try {
+					return decodeURIComponent(part);
+				} catch {
+					throw new Error(`Malformed percent-encoding in GitHub URL: ${trimmed}`);
+				}
+			});
+			const [owner, rawRepo, mode, ref, ...rest] = parts;
+			if ((mode === "blob" || mode === "tree") && owner && rawRepo && ref) {
+				const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+				if (!isSafePathSegment(owner) || !isSafePathSegment(repo) || ref === "." || ref === "..") {
+					throw new Error(`Unsafe GitHub repository or ref segment: ${trimmed}`);
+				}
+				assertSafeRelativeSegments(rest, "GitHub skill");
+				const encodedRest = rest.map(encodeURIComponent);
+				if (mode === "tree" && rest.at(-1) !== "SKILL.md") {
+					encodedRest.push("SKILL.md");
+				}
+				return [
+					`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(ref)}/${encodedRest.join("/")}`,
+				];
+			}
+		}
+		const lastSegment = decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
+		if (lastSegment.toLowerCase() !== "skill.md") {
 			throw new Error("Direct HTTPS skill URL must point to a SKILL.md file");
 		}
-		return [trimmed];
+		return [parsed.href];
 	}
+
 	return [];
 }
 
 export async function resolveSkillImport(
 	source: string,
 	fetchImpl: typeof fetch = globalThis.fetch,
+	lookupImpl?: DnsLookupFn,
 ): Promise<ResolvedImportPayload> {
 	const trimmed = source.trim();
 	let content = "";
 	let resolvedSource = "";
 
 	if (isAbsolute(trimmed)) {
-		const skillFile = trimmed.endsWith("SKILL.md") ? trimmed : join(trimmed, "SKILL.md");
+		const skillFile = basename(trimmed) === "SKILL.md" ? trimmed : join(trimmed, "SKILL.md");
 		const info = await stat(skillFile);
 		if (!info.isFile()) throw new Error(`Not a file: ${skillFile}`);
 		if (info.size > MAX_IMPORT_BYTES) {
@@ -94,8 +140,9 @@ export async function resolveSkillImport(
 		let lastError: unknown;
 		for (const url of candidates) {
 			try {
-				content = await fetchLimitedText(url, fetchImpl);
-				resolvedSource = url;
+				const fetched = await fetchSafeHttpsText(url, MAX_IMPORT_BYTES, fetchImpl, lookupImpl);
+				content = fetched.text;
+				resolvedSource = fetched.finalUrl;
 				break;
 			} catch (error) {
 				lastError = error;
@@ -209,14 +256,22 @@ export async function buildScriptWrapperImport(
 	cwd: string,
 	customName?: string,
 ): Promise<ResolvedImportPayload> {
+	if (customName && (customName.includes("/") || customName.includes("\\") || customName.includes(".."))) {
+		throw new Error(`Unsafe custom extension name rejected: ${customName}`);
+	}
 	const resolvedCwd = resolve(cwd);
 	const resolvedScript = resolve(resolvedCwd, scriptPath);
 	if (!isPathInside(resolvedCwd, resolvedScript)) {
 		throw new Error(`Script path escapes workspace cwd: ${scriptPath}`);
 	}
-	const ext = extname(resolvedScript);
+	const realCwd = await realpath(resolvedCwd);
+	const realScript = await realpath(resolvedScript);
+	if (!isPathInside(realCwd, realScript)) {
+		throw new Error(`Script symlink escapes workspace cwd: ${scriptPath}`);
+	}
+	const ext = extname(realScript);
 	const { bin, label } = interpreterForExtension(ext);
-	const rawBuffer = await readFile(resolvedScript);
+	const rawBuffer = await readFile(realScript);
 	const headText = rawBuffer.subarray(0, SCRIPT_PREVIEW_BYTES).toString("utf8");
 	const usage = extractUsageSummary(headText);
 	const baseSlug = sanitizeToolIdentifier(customName ?? basename(resolvedScript, ext));
@@ -225,7 +280,8 @@ export async function buildScriptWrapperImport(
 	if (!isValidSlug(fileSlug)) {
 		throw new Error(`Invalid generated extension name: ${fileSlug}`);
 	}
-	const relScript = relative(resolvedCwd, resolvedScript).replaceAll("\\", "/");
+	const rawRel = relative(realCwd, realScript);
+	const relScript = sep === "\\" ? rawRel.replaceAll("\\", "/") : rawRel;
 	const code = renderScriptWrapperSource({
 		relScript,
 		interpreter: bin,
@@ -235,7 +291,7 @@ export async function buildScriptWrapperImport(
 		usage,
 	});
 	return {
-		resolvedSource: resolvedScript,
+		resolvedSource: realScript,
 		name: fileSlug,
 		content: code,
 		sha256: sha256Text(code),

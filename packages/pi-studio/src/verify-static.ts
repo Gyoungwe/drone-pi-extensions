@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { VerifyCheckItem } from "./contracts.js";
 import { extractSkillRelativeRefs, isPathInside, parseSkillDocument } from "./frontmatter.js";
 
@@ -37,7 +37,7 @@ const VALID_PI_EVENTS = new Set([
 export async function verifySkillStatic(targetPath: string): Promise<VerifyCheckItem[]> {
 	const checks: VerifyCheckItem[] = [];
 	const resolved = resolve(targetPath);
-	const skillFile = resolved.endsWith("SKILL.md") ? resolved : join(resolved, "SKILL.md");
+	const skillFile = basename(resolved) === "SKILL.md" ? resolved : join(resolved, "SKILL.md");
 	const skillDir = dirname(skillFile);
 
 	if (!existsSync(skillFile)) {
@@ -111,6 +111,10 @@ export async function verifyPiExtensionStatic(targetPath: string): Promise<Verif
 	const resolved = resolve(targetPath);
 	if (!existsSync(resolved)) {
 		checks.push({ id: "ext-exists", status: "fail", message: `Extension file not found: ${resolved}` });
+		return checks;
+	}
+	if (!(await stat(resolved)).isFile()) {
+		checks.push({ id: "ext-exists", status: "fail", message: `Extension target is not a file: ${resolved}` });
 		return checks;
 	}
 	const raw = await readFile(resolved, "utf8");
@@ -248,6 +252,10 @@ export async function verifyWebUiStatic(targetPath: string): Promise<VerifyCheck
 	const resolved = resolve(targetPath);
 	if (!existsSync(resolved)) {
 		checks.push({ id: "webui-exists", status: "fail", message: `Web UI file not found: ${resolved}` });
+		return checks;
+	}
+	if (!(await stat(resolved)).isFile()) {
+		checks.push({ id: "webui-exists", status: "fail", message: `Web UI target is not a file: ${resolved}` });
 		return checks;
 	}
 	const raw = await readFile(resolved, "utf8");

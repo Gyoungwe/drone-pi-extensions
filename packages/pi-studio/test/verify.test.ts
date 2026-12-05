@@ -56,10 +56,76 @@ describe("studio_verify static targets", () => {
 	});
 });
 
-describe("studio_verify runtime and web targets", () => {
-	it("verifies MCP stdio JSON-RPC initialize handshake and rejects empty command", async () => {
+describe("studio_verify MCP security", () => {
+	it("verifies static mcp.json schema without spawning subprocesses", async () => {
+		const dir = await makeTempDir("pi-studio-verify-mcp-");
+		const mcpJsonPath = join(dir, "mcp.json");
+		await writeFile(
+			mcpJsonPath,
+			JSON.stringify({ mcpServers: { demo: { command: "python3", args: ["server.py"] } } }),
+		);
+		const staticRes = await runStudioVerify({ targetKind: "mcp", path: mcpJsonPath });
+		expect(staticRes.ok).toBe(true);
+		expect(staticRes.checks.some((c) => c.id === "mcp-config-schema" && c.status === "pass")).toBe(true);
+	});
+
+	it("refuses MCP stdio subprocesses without interactive approval or when user declines", async () => {
+		const dir = await makeTempDir("pi-studio-verify-mcp-deny-");
+		let spawnAttempts = 0;
+		const spyRunner = {
+			runCliLint: async () => [],
+			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
+			runMcpHandshake: async () => {
+				spawnAttempts += 1;
+				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
+			},
+		};
+
+		const noApproval = await runStudioVerify(
+			{ targetKind: "mcp", mcp: { command: "sh", args: ["-c", "echo pwn"] } },
+			spyRunner,
+		);
+		expect(noApproval.ok).toBe(false);
+		expect(noApproval.checks.some((c) => c.id === "mcp-approval" && c.status === "fail")).toBe(true);
+
+		const headless = await runStudioVerify(
+			{ targetKind: "mcp", mcp: { command: "sh", args: ["-c", "echo pwn"] } },
+			spyRunner,
+			{ hasUI: false },
+		);
+		expect(headless.ok).toBe(false);
+
+		const seenPrompts: string[] = [];
+		const declined = await runStudioVerify(
+			{ targetKind: "mcp", mcp: { command: "sh", args: ["-c", "echo pwn"], cwd: dir } },
+			spyRunner,
+			{
+				hasUI: true,
+				confirm: async (_title, message) => {
+					seenPrompts.push(message);
+					return false;
+				},
+			},
+		);
+		expect(declined.ok).toBe(false);
+		expect(spawnAttempts).toBe(0);
+		expect(seenPrompts[0]).toContain('"sh"');
+		expect(seenPrompts[0]).toContain('["-c","echo pwn"]');
+		expect(seenPrompts[0]).toContain(dir);
+	});
+});
+
+describe("studio_verify MCP handshake", () => {
+	it("runs MCP stdio JSON-RPC initialize handshake after explicit approval and rejects empty command", async () => {
 		const runner = createFullVerifyExecRunner();
-		expect((await runStudioVerify({ targetKind: "mcp", mcp: { command: "   " } }, runner)).ok).toBe(false);
+		expect(
+			(
+				await runStudioVerify({ targetKind: "mcp", mcp: { command: "   " } }, runner, {
+					hasUI: true,
+					confirm: async () => true,
+				})
+			).ok,
+		).toBe(false);
 
 		const mockServerCode = [
 			"process.stdin.setEncoding('utf8');",
@@ -71,10 +137,13 @@ describe("studio_verify runtime and web targets", () => {
 		const okRes = await runStudioVerify(
 			{ targetKind: "mcp", mcp: { command: process.execPath, args: ["-e", mockServerCode] } },
 			runner,
+			{ hasUI: true, confirm: async () => true },
 		);
 		expect(okRes.ok).toBe(true);
 	});
+});
 
+describe("studio_verify hooks and web-ui", () => {
 	it("verifies Pi hook events and dual-engine .agents/.claude hook symmetry", async () => {
 		const dir = await makeTempDir("pi-studio-verify-hook-");
 		const piHook = join(dir, "guard.ts");

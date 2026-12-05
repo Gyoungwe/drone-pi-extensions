@@ -5,8 +5,10 @@ import { createFullVerifyExecRunner } from "./verify-exec.js";
 
 function attachVerifyExecResponder(pi: ExtensionAPI): void {
 	const runner = createFullVerifyExecRunner();
+	let unsubscribe: (() => void) | undefined;
 	const subscribe = () => {
-		pi.events.on(STUDIO_VERIFY_EXEC_TOPIC, (payload: unknown) => {
+		unsubscribe?.();
+		unsubscribe = pi.events.on(STUDIO_VERIFY_EXEC_TOPIC, (payload: unknown) => {
 			const req = payload as StudioVerifyExecRequest | undefined;
 			if (req?.v !== 1 || typeof req.reply !== "function") return;
 			if (req.kind === "cli-lint") {
@@ -21,6 +23,10 @@ function attachVerifyExecResponder(pi: ExtensionAPI): void {
 	subscribe();
 	pi.on("session_start", () => {
 		subscribe();
+	});
+	pi.on("session_shutdown", () => {
+		unsubscribe?.();
+		unsubscribe = undefined;
 	});
 }
 

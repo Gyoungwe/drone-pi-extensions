@@ -171,7 +171,10 @@ export function makeStudioVerifyTool(
 		promptSnippet: "studio_verify({targetKind: 'skill'|'pi-extension'|'mcp'|'hook'|'web-ui', path?, mcp?})",
 		parameters: studioVerifyParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioVerifyDetails>> => {
-			const details = await runStudioVerify({ ...input, cwd: input.cwd ?? ctx.cwd }, runner);
+			const details = await runStudioVerify({ ...input, cwd: input.cwd ?? ctx.cwd }, runner, {
+				hasUI: ctx.hasUI,
+				confirm: (title, message) => ctx.ui.confirm(title, message),
+			});
 			return {
 				content: [{ type: "text", text: formatVerifySummary(details) }],
 				details,

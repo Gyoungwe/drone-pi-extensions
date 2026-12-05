@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
 	StudioImportDetails,
 	StudioImportMode,
@@ -9,10 +9,12 @@ import type {
 } from "./contracts.js";
 import { isPathInside, isValidSlug, resolveAgentDir, sha256Text } from "./frontmatter.js";
 import { buildScriptWrapperImport, resolveSkillImport } from "./import-source.js";
+import type { DnsLookupFn } from "./url-guard.js";
 
 export interface StudioImportOptions {
 	agentDir?: string;
 	fetchImpl?: typeof fetch;
+	lookupImpl?: DnsLookupFn;
 	approveToken?: string;
 }
 
@@ -38,33 +40,65 @@ function computeTargetPath(
 	scope: StudioImportScope,
 	cwd: string,
 	agentDir: string,
-): { allowedRoot: string; targetPath: string } {
+): { baseRoot: string; allowedRoot: string; targetPath: string } {
 	if (!isValidSlug(name)) {
 		throw new Error(`Unsafe target name "${name}" rejected.`);
 	}
 	if (sourceKind === "skill") {
+		const baseRoot = scope === "user" ? agentDir : cwd;
 		const allowedRoot = scope === "user" ? join(agentDir, "skills") : join(cwd, ".pi", "skills");
 		const targetPath = resolve(allowedRoot, name, "SKILL.md");
 		if (!isPathInside(allowedRoot, targetPath)) {
 			throw new Error(`Target skill path escapes allowed root: ${targetPath}`);
 		}
-		return { allowedRoot, targetPath };
+		return { baseRoot, allowedRoot, targetPath };
 	}
+	const baseRoot = cwd;
 	const allowedRoot = join(cwd, ".pi", "extensions");
 	const targetPath = resolve(allowedRoot, `${name}.ts`);
 	if (!isPathInside(allowedRoot, targetPath)) {
 		throw new Error(`Target extension path escapes allowed root: ${targetPath}`);
 	}
-	return { allowedRoot, targetPath };
+	return { baseRoot, allowedRoot, targetPath };
+}
+
+async function assertNoSymlinkEscape(baseRoot: string, targetPath: string): Promise<void> {
+	const realBase = await realpath(baseRoot);
+	const rel = relative(resolve(baseRoot), resolve(targetPath));
+	if (!rel || rel.startsWith("..") || rel.startsWith(sep)) {
+		throw new Error(`Target path escapes allowed base root: ${targetPath}`);
+	}
+	let cursor = resolve(baseRoot);
+	for (const part of rel.split(sep).filter(Boolean)) {
+		cursor = join(cursor, part);
+		let entryStat: Awaited<ReturnType<typeof lstat>>;
+		try {
+			entryStat = await lstat(cursor);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw error;
+		}
+		if (entryStat.isSymbolicLink()) {
+			throw new Error(`Refused symlink along target path: ${cursor}`);
+		}
+		const realCursor = await realpath(cursor);
+		if (!isPathInside(realBase, realCursor)) {
+			throw new Error(`Target path resolves outside allowed root: ${cursor}`);
+		}
+	}
 }
 
 async function atomicWriteAndVerify(
+	baseRoot: string,
 	targetPath: string,
 	content: string,
 	expectedSha256: string,
 ): Promise<void> {
+	await mkdir(baseRoot, { recursive: true });
+	await assertNoSymlinkEscape(baseRoot, targetPath);
 	const dir = dirname(targetPath);
 	await mkdir(dir, { recursive: true });
+	await assertNoSymlinkEscape(baseRoot, targetPath);
 	const tempPath = join(dir, `.pi-studio-tmp-${randomUUID()}`);
 	try {
 		await writeFile(tempPath, content, "utf8");
@@ -118,10 +152,10 @@ export async function runStudioImport(
 
 	const payload =
 		input.sourceKind === "skill"
-			? await resolveSkillImport(input.source, options.fetchImpl)
+			? await resolveSkillImport(input.source, options.fetchImpl, options.lookupImpl)
 			: await buildScriptWrapperImport(input.source, cwd, input.name);
 
-	const { targetPath } = computeTargetPath(input.sourceKind, payload.name, scope, cwd, agentDir);
+	const { baseRoot, targetPath } = computeTargetPath(input.sourceKind, payload.name, scope, cwd, agentDir);
 	const base = {
 		v: 1 as const,
 		mode: input.mode,
@@ -147,7 +181,7 @@ export async function runStudioImport(
 		return { ...base, applied: false, reason: refusal };
 	}
 
-	await atomicWriteAndVerify(targetPath, payload.content, payload.sha256);
+	await atomicWriteAndVerify(baseRoot, targetPath, payload.content, payload.sha256);
 	return { ...base, applied: true };
 }
 

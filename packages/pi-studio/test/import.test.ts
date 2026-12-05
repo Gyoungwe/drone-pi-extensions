@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -181,4 +181,161 @@ describe("studio_import script-wrapper", () => {
 		expect(applied.applied).toBe(true);
 		expect(existsSync(applied.targetPath)).toBe(true);
 	});
+});
+
+describe("studio_import security boundaries", () => {
+	it("rejects SSRF hosts, credential URLs, and traversal shorthands before fetching", async () => {
+		const root = await makeTempDir("pi-studio-import-ssrf-");
+		const cwd = join(root, "workspace");
+		await mkdir(cwd, { recursive: true });
+
+		const neverCalledFetch: typeof fetch = async () => {
+			throw new Error("fetch must not be called for blocked URL");
+		};
+		for (const badUrl of [
+			"http://example.com/SKILL.md",
+			"https://127.0.0.1/SKILL.md",
+			"https://localhost:8443/SKILL.md",
+			"https://169.254.169.254/latest/meta-data/SKILL.md",
+			"https://10.0.0.5/SKILL.md",
+			"https://192.168.1.10/SKILL.md",
+			"https://[::1]/SKILL.md",
+			"https://[::ffff:127.0.0.1]/SKILL.md",
+			"https://user:pass@example.com/SKILL.md",
+			"https://github.com/owner/repo/blob/main/skills/%2e%2e/secret/SKILL.md",
+			"acme/repo@../secret",
+			"../repo@demo",
+		]) {
+			await expect(
+				runStudioImport(
+					{ mode: "preview", sourceKind: "skill", source: badUrl, cwd },
+					{ hasUI: false },
+					{ fetchImpl: neverCalledFetch },
+				),
+			).rejects.toThrow();
+		}
+	});
+
+	it("blocks non-HTTPS redirects, private DNS rebinding, and streaming >1MB bodies", async () => {
+		const root = await makeTempDir("pi-studio-import-redirect-");
+		const cwd = join(root, "workspace");
+		await mkdir(cwd, { recursive: true });
+
+		const neverCalledFetch: typeof fetch = async () => {
+			throw new Error("fetch must not be called");
+		};
+		const redirectFetch: typeof fetch = async () =>
+			new Response(null, { status: 302, headers: { location: "http://169.254.169.254/SKILL.md" } });
+		await expect(
+			runStudioImport(
+				{ mode: "preview", sourceKind: "skill", source: "https://public.example/SKILL.md", cwd },
+				{ hasUI: false },
+				{ fetchImpl: redirectFetch },
+			),
+		).rejects.toThrow(/Only https:\/\/ URLs|Refused/u);
+
+		await expect(
+			runStudioImport(
+				{ mode: "preview", sourceKind: "skill", source: "https://rebind.example/SKILL.md", cwd },
+				{ hasUI: false },
+				{ fetchImpl: neverCalledFetch, lookupImpl: async () => [{ address: "127.0.0.1" }] },
+			),
+		).rejects.toThrow(/private\/reserved IP/u);
+
+		const bigStreamFetch: typeof fetch = async () => {
+			let sent = 0;
+			const chunk = new Uint8Array(256 * 1024).fill(65);
+			const stream = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (sent >= 5) {
+						controller.close();
+						return;
+					}
+					sent += 1;
+					controller.enqueue(chunk);
+				},
+			});
+			return new Response(stream, { status: 200 });
+		};
+		await expect(
+			runStudioImport(
+				{ mode: "preview", sourceKind: "skill", source: "https://public.example/SKILL.md", cwd },
+				{ hasUI: false },
+				{ fetchImpl: bigStreamFetch },
+			),
+		).rejects.toThrow(/exceeds 1048576 byte limit/u);
+	});
+});
+
+describe("studio_import symlink & script-wrapper escaping", () => {
+	it.skipIf(process.platform === "win32")(
+		"blocks symlink escapes on write targets and script sources",
+		async () => {
+			const root = await makeTempDir("pi-studio-import-symlink-");
+			const cwd = join(root, "workspace");
+			const outside = join(root, "outside");
+			await mkdir(join(cwd, ".pi"), { recursive: true });
+			await mkdir(outside, { recursive: true });
+			await symlink(outside, join(cwd, ".pi", "skills"));
+
+			const skillText = "---\nname: demo-skill\ndescription: Demo\n---\nBody\n";
+			const { fetchImpl } = makeMockSkillFetch(skillText);
+			const preview = await runStudioImport(
+				{ mode: "preview", sourceKind: "skill", source: "acme/repo@demo-skill", scope: "project", cwd },
+				{ hasUI: false },
+				{ fetchImpl },
+			);
+			await expect(
+				runStudioImport(
+					{
+						mode: "apply",
+						sourceKind: "skill",
+						source: "acme/repo@demo-skill",
+						scope: "project",
+						cwd,
+						expectedSha256: preview.sha256,
+					},
+					{ hasUI: true, confirm: async () => true },
+					{ fetchImpl },
+				),
+			).rejects.toThrow(/symlink/u);
+
+			await writeFile(join(outside, "leak.sh"), "# secret\necho leak\n");
+			await mkdir(join(cwd, "scripts"), { recursive: true });
+			await symlink(join(outside, "leak.sh"), join(cwd, "scripts", "link.sh"));
+			await expect(
+				runStudioImport(
+					{ mode: "preview", sourceKind: "script-wrapper", source: "scripts/link.sh", cwd },
+					{ hasUI: false },
+				),
+			).rejects.toThrow(/escapes workspace cwd/u);
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"safely escapes quotes, backticks, dollar expressions, and backslashes in script-wrapper output",
+		async () => {
+			const root = await makeTempDir("pi-studio-import-escape-");
+			const cwd = join(root, "workspace");
+			const interp = "$" + "{1}";
+			const injectExpr = "$" + "{process.exit(1)}";
+			const trickyDir = join(cwd, "scripts", "dir'\"`$\\x");
+			await mkdir(trickyDir, { recursive: true });
+			const trickyName = `run'"\`${interp}.py`;
+			const trickyRel = `scripts/dir'"\`$\\x/${trickyName}`;
+			await writeFile(
+				join(trickyDir, trickyName),
+				`#!/usr/bin/env python3\n# Run with \`${injectExpr}\` and "quotes" \\ path\n`,
+			);
+			const trickyPreview = await runStudioImport(
+				{ mode: "preview", sourceKind: "script-wrapper", source: trickyRel, cwd },
+				{ hasUI: false },
+			);
+			expect(trickyPreview.preview).toContain("shell: false");
+			expect(trickyPreview.preview).toContain(`const SCRIPT_REL_PATH = ${JSON.stringify(trickyRel)};`);
+			expect(trickyPreview.preview).toContain(
+				`description: ${JSON.stringify(`Run with \`${injectExpr}\` and 'quotes' \\ path`)},`,
+			);
+		},
+	);
 });

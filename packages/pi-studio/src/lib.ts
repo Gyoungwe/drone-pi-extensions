@@ -1,4 +1,5 @@
 import { runStudioCheck } from "./check.js";
+import type { StudioVerifyApprovalContext } from "./contracts.js";
 import type { StudioVerifyInput } from "./verify.js";
 import { runStudioVerify as runStudioVerifyCore } from "./verify.js";
 import { createFullVerifyExecRunner } from "./verify-exec.js";
@@ -16,6 +17,7 @@ export {
 	type StudioImportMode,
 	type StudioImportScope,
 	type StudioImportSourceKind,
+	type StudioVerifyApprovalContext,
 	type StudioVerifyDetails,
 	type StudioVerifyExecRunner,
 	type StudioVerifyTargetKind,
@@ -38,6 +40,7 @@ export {
 } from "./import.js";
 export { buildScriptWrapperImport, MAX_IMPORT_BYTES, resolveSkillImport } from "./import-source.js";
 export { findNativeReplacements } from "./replacements.js";
+export { assertSafeHttpsUrl, isPrivateOrReservedIp } from "./url-guard.js";
 export type { StudioVerifyInput } from "./verify.js";
 export {
 	createFullVerifyExecRunner,
@@ -47,8 +50,8 @@ export {
 } from "./verify-exec.js";
 
 /** Runs studio_verify with the full Node subprocess runner enabled by default. */
-export async function runStudioVerify(input: StudioVerifyInput) {
-	return runStudioVerifyCore(input, createFullVerifyExecRunner());
+export async function runStudioVerify(input: StudioVerifyInput, approval?: StudioVerifyApprovalContext) {
+	return runStudioVerifyCore(input, createFullVerifyExecRunner(), approval);
 }
 
 export const STUDIO_TOOL_NAMES = ["studio_check", "studio_import", "studio_verify"] as const;
