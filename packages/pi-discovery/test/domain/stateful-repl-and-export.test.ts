@@ -211,3 +211,45 @@ it("T812b security: blocks symlink runDirectory escapes, forged sentinels, and u
 		await nestedRunner.close();
 	}
 });
+
+it("T812b regression: allows exit-0 stderr warnings under internal policy and prevents cross-cell stderr leakage across 15 alternating error rounds", async () => {
+	const projectRoot = await makeTempDir("dual-sentinel-");
+	const runDir = "runs/dual-sentinel-check";
+	const runner = new StatefulReplRunner({
+		projectRoot,
+		runDirectory: runDir,
+		language: "python",
+	});
+	const session = new KernelSession({
+		sessionId: "py-dual-sentinel",
+		runDirectory: runDir,
+		language: "python",
+		dataClassification: "internal",
+		runner,
+		executionTimeoutMs: 5_000,
+		maxExecutions: 40,
+	});
+	try {
+		const warnCell = await session.execute(
+			"import sys\nsys.stderr.write('FutureWarning: scanpy.pp.pca deprecated argument\\n')\nprint('clusters=7')",
+		);
+		expect(warnCell.status).toBe("succeeded");
+		expect(warnCell.output).toContain("clusters=7");
+		expect(warnCell.output).toContain("FutureWarning: scanpy.pp.pca");
+
+		for (let round = 0; round < 15; round += 1) {
+			const failCell = await session.execute(
+				`import sys\nsys.stderr.write('extra-err-line-${round}\\n' * 8)\nraise ValueError('boom-round-${round}')`,
+			);
+			expect(failCell.status).toBe("failed");
+			expect(failCell.output).toContain(`boom-round-${round}`);
+
+			const okCell = await session.execute(`print('clean-round=${round}')`);
+			expect(okCell.status).toBe("succeeded");
+			expect(okCell.output).toBe(`clean-round=${round}`);
+		}
+	} finally {
+		await session.close();
+		await runner.close();
+	}
+});

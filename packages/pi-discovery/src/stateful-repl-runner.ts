@@ -10,49 +10,16 @@ import type {
 	KernelRunRequest,
 	KernelRunResult,
 } from "./domain/kernel-types.js";
-
-const SENTINEL_PREFIX = "__DRONE_REPL_DONE_";
-const SENTINEL_TAIL_WINDOW = 256;
-const MIN_HARD_STDOUT_BYTES = 1024 * 1024;
-const PYTHON_BOOTSTRAP = [
-	"def _drone_exec(_b64, _tok):",
-	"    import base64, sys, traceback",
-	"    _rc = 0",
-	"    try:",
-	"        _src = base64.b64decode(_b64).decode('utf-8')",
-	"        exec(compile(_src, '<cell>', 'exec'), globals())",
-	"    except BaseException:",
-	"        traceback.print_exc()",
-	"        _rc = 1",
-	"    sys.stdout.flush()",
-	"    sys.stderr.flush()",
-	"    _out = sys.__stdout__ or sys.stdout",
-	`    _out.write(f"\\n${SENTINEL_PREFIX}{_tok}__:{_rc}\\n")`,
-	"    _out.flush()",
-	"",
-	"",
-].join("\n");
-
-const R_BOOTSTRAP = [
-	".drone_exec <- function(hex, tok) {",
-	"  rc <- 0L",
-	"  tryCatch({",
-	"    if (nzchar(hex)) {",
-	"      idx <- seq.int(1L, nchar(hex), by = 2L)",
-	"      bytes <- as.raw(strtoi(substring(hex, idx, idx + 1L), 16L))",
-	"      code <- rawToChar(bytes)",
-	"      eval(parse(text = code), envir = .GlobalEnv)",
-	"    }",
-	"  }, error = function(e) {",
-	"    cat(paste0('Error: ', conditionMessage(e), '\\n'), file = stderr())",
-	"    rc <<- 1L",
-	"  })",
-	"  flush.console()",
-	`  cat(sprintf("\\n${SENTINEL_PREFIX}%s__:%d\\n", tok, rc))`,
-	"  flush.console()",
-	"}",
-	"",
-].join("\n");
+import {
+	buildCellCommand,
+	cleanReplStderr,
+	createFrameCollector,
+	createFrameSentinels,
+	type FrameOutcome,
+	type FrameSentinels,
+	PYTHON_BOOTSTRAP,
+	R_BOOTSTRAP,
+} from "./stateful-repl-protocol.js";
 
 export interface StatefulReplRunnerOptions {
 	readonly projectRoot: string;
@@ -110,62 +77,6 @@ export async function assertLockedRunDirectorySafe(
 	return target;
 }
 
-function truncateUtf8Bytes(input: string, maxBytes: number): string {
-	const limit = Math.max(0, Math.trunc(maxBytes));
-	if (Buffer.byteLength(input, "utf8") <= limit) return input;
-	const buf = Buffer.from(input, "utf8").subarray(0, limit);
-	return buf.toString("utf8").replace(/\uFFFD$/u, "");
-}
-
-interface FrameOutcome {
-	readonly stdout: string;
-	readonly stderr: string;
-	readonly exitCode: number;
-}
-
-function createFrameCollector(
-	sentinelRe: RegExp,
-	maxOutputBytes: number,
-	onMatch: (outcome: FrameOutcome) => void,
-	onOverflow: (limit: number) => void,
-) {
-	const hardLimit = Math.max(maxOutputBytes * 16, MIN_HARD_STDOUT_BYTES);
-	const cap = maxOutputBytes + SENTINEL_TAIL_WINDOW;
-	let stdoutCaptured = "";
-	let stdoutTail = "";
-	let stdoutBytes = 0;
-	let stderrBuf = "";
-	return {
-		onStdout(chunk: Buffer) {
-			stdoutBytes += chunk.byteLength;
-			const text = chunk.toString("utf8");
-			if (Buffer.byteLength(stdoutCaptured, "utf8") < cap)
-				stdoutCaptured = truncateUtf8Bytes(stdoutCaptured + text, cap);
-			stdoutTail = (stdoutTail + text).slice(-(SENTINEL_TAIL_WINDOW * 2));
-			const match = sentinelRe.exec(stdoutTail);
-			if (match) {
-				const capMatch = sentinelRe.exec(stdoutCaptured);
-				const rawBefore = (capMatch ? stdoutCaptured.slice(0, capMatch.index) : stdoutCaptured).replaceAll(
-					/^\n+|\n+$/gu,
-					"",
-				);
-				const exitCode = Number.parseInt(match[1] ?? "1", 10);
-				onMatch({
-					stdout: truncateUtf8Bytes(rawBefore, maxOutputBytes),
-					stderr: truncateUtf8Bytes(stderrBuf, maxOutputBytes),
-					exitCode: Number.isFinite(exitCode) ? exitCode : 1,
-				});
-				return;
-			}
-			if (stdoutBytes > hardLimit) onOverflow(hardLimit);
-		},
-		onStderr(chunk: Buffer) {
-			if (Buffer.byteLength(stderrBuf, "utf8") < maxOutputBytes)
-				stderrBuf = truncateUtf8Bytes(stderrBuf + chunk.toString("utf8"), maxOutputBytes);
-		},
-	};
-}
-
 function signalProcessGroup(proc: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
 	if (process.platform !== "win32" && typeof proc.pid === "number") {
 		try {
@@ -180,23 +91,6 @@ function signalProcessGroup(proc: ChildProcessWithoutNullStreams, signal: NodeJS
 	} catch {
 		// Ignore ESRCH on already exited process.
 	}
-}
-
-function cleanReplStderr(raw: string): string {
-	return raw
-		.replaceAll(/^(?:>>> |\.\.\. )+/gmu, "")
-		.replace(/^Python \d+\.\d+.*?\n/u, "")
-		.replace(/^Type "help".*?\n/u, "")
-		.trim();
-}
-
-function buildCellCommand(language: KernelLanguage, code: string, token: string): string {
-	if (language === "python") {
-		const encoded = Buffer.from(code, "utf8").toString("base64");
-		return `_drone_exec(${JSON.stringify(encoded)}, ${JSON.stringify(token)})\n`;
-	}
-	const hex = Buffer.from(code, "utf8").toString("hex");
-	return `.drone_exec(${JSON.stringify(hex)}, ${JSON.stringify(token)})\n`;
 }
 
 /**
@@ -303,25 +197,13 @@ export class StatefulReplRunner implements ControlledKernelRunner {
 		try {
 			const proc = await this.ensureProcess();
 			const token = randomBytes(16).toString("hex");
-			const sentinelRe = new RegExp(`(?:^|\\r?\\n)${SENTINEL_PREFIX}${token}__:(\\d+)\\r?\\n`, "u");
+			const sentinels = createFrameSentinels(token);
 			const command = buildCellCommand(this.language, request.code, token);
-			const outcome = await this.executeFramed(proc, command, sentinelRe, request);
+			const outcome = await this.executeFramed(proc, command, sentinels, request);
 			const durationMs = Math.max(0, Date.now() - started);
 			const outputs: KernelRunOutput[] = [];
-			if (outcome.stdout) {
-				outputs.push({
-					text: outcome.stdout,
-					contentKind: "summary",
-					classification: request.dataClassification,
-				});
-			}
-			const stderrText = cleanReplStderr(outcome.stderr);
-			if (stderrText) {
-				outputs.push({
-					text: stderrText,
-					contentKind: "raw",
-					classification: request.dataClassification,
-				});
+			for (const text of [outcome.stdout, cleanReplStderr(outcome.stderr)]) {
+				if (text) outputs.push({ text, contentKind: "summary", classification: request.dataClassification });
 			}
 			const producedBytes = outputs.reduce((acc, item) => acc + Buffer.byteLength(item.text, "utf8"), 0);
 			return { exitCode: outcome.exitCode, outputs, durationMs, producedBytes };
@@ -333,45 +215,39 @@ export class StatefulReplRunner implements ControlledKernelRunner {
 	private executeFramed(
 		proc: ChildProcessWithoutNullStreams,
 		command: string,
-		sentinelRe: RegExp,
+		sentinels: FrameSentinels,
 		request: KernelRunRequest,
 	): Promise<FrameOutcome> {
 		const maxOutputBytes = Math.max(1, Math.trunc(request.maxOutputBytes));
 		return new Promise((resolveRun, rejectRun) => {
 			let settled = false;
-			const cleanup = () => {
+			const settle = (action: () => void) => {
+				if (settled) return;
+				settled = true;
 				clearTimeout(timer);
 				proc.stdout.off("data", collector.onStdout);
 				proc.stderr.off("data", collector.onStderr);
 				proc.off("exit", onExit);
 				proc.off("error", onError);
 				request.signal?.removeEventListener("abort", onAbort);
+				action();
 			};
-			const failAndRecycle = (err: Error) => {
-				if (settled) return;
-				settled = true;
-				cleanup();
-				if (this.child === proc) this.child = null;
-				void this.killProcess(proc).finally(() => rejectRun(err));
-			};
+			const failAndRecycle = (err: Error) =>
+				settle(() => {
+					if (this.child === proc) this.child = null;
+					void this.killProcess(proc).finally(() => rejectRun(err));
+				});
 			const collector = createFrameCollector(
-				sentinelRe,
+				sentinels,
 				maxOutputBytes,
-				(outcome) => {
-					if (settled) return;
-					settled = true;
-					cleanup();
-					resolveRun(outcome);
-				},
+				(outcome) => settle(() => resolveRun(outcome)),
 				(limit) =>
-					failAndRecycle(new Error(`Stateful REPL stdout exceeded hard safety limit (${limit} bytes)`)),
+					failAndRecycle(new Error(`Stateful REPL output exceeded hard safety limit (${limit} bytes)`)),
 			);
-			const onExit = (code: number | null) => {
-				if (settled) return;
-				settled = true;
-				cleanup();
-				rejectRun(new Error(`Stateful ${this.language} REPL exited unexpectedly (code ${code ?? "null"})`));
-			};
+			const onExit = (code: number | null) =>
+				settle(() =>
+					rejectRun(new Error(`Stateful ${this.language} REPL exited unexpectedly (code ${code ?? "null"})`)),
+				);
 			const onError = (err: Error) => failAndRecycle(err);
 			const onAbort = () => failAndRecycle(new Error("Stateful REPL execution aborted"));
 			const timer = setTimeout(
