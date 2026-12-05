@@ -14,8 +14,8 @@
     "src/index.ts": "98eeb6b26a94640fddc93d1bb2dab5700f11891008a4bd1c06db62be8f43b30f",
     "src/paths.ts": "44c5f0022ceb18a78fce05d70d3a7a1b9f63331a4242e4d04e06aa488ce430e8",
     "src/runtime/approval.ts": "706aa6ca53ba3d4bac83ce917c94eaf6b67192895076be3cb2f697907ac21531",
-    "src/runtime/child-runner.ts": "2eabe066a84d0d2fc47f72abef9ee6a08d81d32cfe67bc0be4640be7ace92723",
-    "src/runtime/child-session.ts": "cf71761a31439d73692379b2c0aab783fe56a39c71efb32b494c97c45074ae0c",
+    "src/runtime/child-runner.ts": "d70b7d450e863c3b3f2a162f32623d39b04671917b9b9c8db2c3ef4b4c41fa5e",
+    "src/runtime/child-session.ts": "0e593385b783999f2ead51c634ad7057e9a2820ae8a083832e77880874d76272",
     "src/runtime/guards.ts": "a05da4a11db873b39b501a23ad5e9368165713b16fcb05cc597ac0fe7a06bd31",
     "src/runtime/handoff-query.ts": "6817878b9cfe90cb51f0f0d33763e814f445eafeec256a55a3e60db2ecbde9c6",
     "src/runtime/memory-responder.ts": "8f4f86b6b16ef716e194f552ffef69994486d772de13d9a39b66fc9c85776d5f",
@@ -40,8 +40,8 @@
     "src/store.ts": "f65ba977ef07b7b7e0e7ce478a4fd54274a48fb5e4a8146ba4403df460d06423"
   },
   "outputs": {
-    "dist/index.mjs": "2d640a8da3b3038cc6d069040fa7102f49a9c8c0fafbfb83b922c6cd5a00f62f",
-    "dist/index.readonly.mjs": "765dcb8064de33983d16e852941c071e606e3aebb20c4b9db46a2944178323c7",
+    "dist/index.mjs": "118dd86d1297c41e039d2540ac8035ee83e6f64cd01cc921e938824ac893ef40",
+    "dist/index.readonly.mjs": "23e2e75d846245419e0a33c797918b2ad1789515122d7b42ec74bd79b24bad7d",
     "dist/lib.mjs": "da3a4fdad819717c2a81e361fce91f0399936083b6df3ee0144298f5f9612bf1",
     "dist/store.mjs": "6e907882ada9f62d317306f83e92a6e46e03ffb528931519fbf70015ea3f1839"
   }
