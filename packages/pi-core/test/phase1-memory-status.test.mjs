@@ -1,3 +1,9 @@
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { expect, test } from "vitest";
 import piCoreReadOnly from "../src/index.readonly.ts";
 import piCore from "../src/index.ts";
@@ -8,6 +14,7 @@ import {
 	memoryBulkPrompt,
 	memoryIndexPrompt,
 } from "../src/memory/prompt.ts";
+import { openMemoryLayer } from "../src/memory/store.ts";
 import { makeStatusTool } from "../src/tools/status.ts";
 import { branded, memoryHost } from "./memory-helpers.mjs";
 
@@ -20,7 +27,7 @@ async function runBeforeAgentStart(host, systemPrompt = "Base system prompt") {
 	return current;
 }
 
-test("pi-core set_status registers with defaultActive: false while keeping direct exposure", async () => {
+test("pi-core set_status (defaultActive: false) and workbench_status (deferred) stay out of default active tools", async () => {
 	const status = makeStatusTool();
 	expect(status.defaultActive).toBe(false);
 	expect(status.exposure).toBe("direct");
@@ -29,6 +36,37 @@ test("pi-core set_status registers with defaultActive: false while keeping direc
 	piCoreReadOnly(h.pi);
 	await h.start();
 	expect(h.tools.get("set_status")?.defaultActive).toBe(false);
+	expect(h.tools.get("workbench_status")?.exposure).toBe("deferred");
+	expect(h.tools.get("workbench_status")?.namespace?.name).toBe("pi-core");
+
+	const settings = SettingsManager.inMemory({});
+	const loader = new DefaultResourceLoader({
+		cwd: h.project,
+		agentDir: h.agentDir,
+		settingsManager: settings,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		extensionFactories: [piCore, piCoreReadOnly],
+	});
+	await loader.reload();
+	const { session } = await createAgentSession({
+		cwd: h.project,
+		agentDir: h.agentDir,
+		resourceLoader: loader,
+		settingsManager: settings,
+		sessionManager: SessionManager.inMemory(),
+	});
+	try {
+		const all = session.getAllTools().map((t) => t.name);
+		const active = session.getActiveToolNames();
+		expect(all).toContain("set_status");
+		expect(all).toContain("workbench_status");
+		expect(active).not.toContain("set_status");
+		expect(active).not.toContain("workbench_status");
+	} finally {
+		session.dispose();
+	}
 });
 
 test("memoryBulkPrompt renders full project and global bodies with metadata and access filtering", async () => {
@@ -126,4 +164,49 @@ test("before_agent_start injects bulk memory in full & readonly entries without 
 	childHost.answer(branded("bot:analysis", { access: { project: "read", global: "off" } }));
 	const childPrompt = await runBeforeAgentStart(childHost, "Child base");
 	expect(childPrompt).toContain("Visible to child bot.");
+
+	const hostChineseHeading =
+		"System base\n\n# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）\n## 本项目记忆\n- **QC**";
+	expect(hasDurableMemorySection(hostChineseHeading)).toBe(true);
+	expect(hasDurableMemorySection("# 长期记忆（已完整加载）\n- item")).toBe(true);
+	expect(hasDurableMemorySection("Inline mention of # 长期记忆 inside prose")).toBe(false);
+	expect(await runBeforeAgentStart(h, hostChineseHeading)).toBe(hostChineseHeading);
+});
+
+test("memoryBulkPrompt enforces project/global off access and isolates cross-bot global memories", async () => {
+	const h = await memoryHost();
+	saveMemoryAsUser(
+		{ layer: "project", projectPath: h.project },
+		{ type: "project", name: "Secret Project", body: "Project secret payload" },
+	);
+	saveMemoryAsUser(
+		{ layer: "global" },
+		{ type: "user", name: "User Global", body: "Shared user preference" },
+	);
+	const globalStore = openMemoryLayer({ layer: "global" });
+	globalStore.save(null, { type: "user", name: "Legacy Authorless", body: "Visible to all bots" });
+	globalStore.save("bot:analysis", { type: "feedback", name: "Analysis Own", body: "Analysis private note" });
+	globalStore.save("bot:literature", {
+		type: "feedback",
+		name: "Lit Private",
+		body: "Literature private secret",
+	});
+
+	const allOff = memoryBulkPrompt(h.project, null, {
+		v: 1,
+		author: "bot:review",
+		access: { project: "off", global: "off" },
+	});
+	expect(allOff).toBe("");
+
+	const globalOnly = memoryBulkPrompt(h.project, null, {
+		v: 1,
+		author: "bot:analysis",
+		access: { project: "off", global: "read" },
+	});
+	expect(globalOnly).not.toContain("Project secret payload");
+	expect(globalOnly).toContain("Shared user preference");
+	expect(globalOnly).toContain("Visible to all bots");
+	expect(globalOnly).toContain("Analysis private note");
+	expect(globalOnly).not.toContain("Literature private secret");
 });

@@ -4,10 +4,17 @@ import type { BotDefinition } from "../types.js";
 
 type InMemorySettingsArg = NonNullable<Parameters<typeof SettingsManager.inMemory>[0]>;
 
-const READONLY_EXTENSION_RE = /\.readonly\.[^/]+$/u;
+const READONLY_EXTENSION_RE = /\.readonly\.[^/\\]+$/u;
+/** Write tools for review-bot stripping that are already provided (identity-gated) by `*.readonly.*` entries. */
+const READONLY_ENTRY_WRITE_TOOLS = new Set(["memory_save"]);
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function needsWritableChildExtensions(bot: Pick<BotDefinition, "id" | "tools">): boolean {
-	return bot.id !== "review" && bot.tools.some((tool) => tool === "*" || isWriteToolName(tool));
+	if (bot.id.trim().toLowerCase() === "review") return false;
+	return bot.tools.some((tool) => {
+		const lower = tool.trim().toLowerCase();
+		return lower === "*" || (isWriteToolName(lower) && !READONLY_ENTRY_WRITE_TOOLS.has(lower));
+	});
 }
 
 export function buildChildPackageSpecs(
@@ -46,7 +53,7 @@ export function pickChildMcpServers(
 	const source = raw as Record<string, unknown>;
 	const picked: Record<string, unknown> = {};
 	for (const name of allowedServers) {
-		if (Object.hasOwn(source, name)) {
+		if (!FORBIDDEN_RECORD_KEYS.has(name) && Object.hasOwn(source, name)) {
 			picked[name] = source[name];
 		}
 	}

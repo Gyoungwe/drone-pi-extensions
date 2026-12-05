@@ -33,12 +33,19 @@ export function sanitizeBotId(raw: string): string {
 		.replaceAll(/^-+|-+$/gu, "");
 }
 
-function assertSingleLineScalar(value: string, label: string): string {
+function hasControlOrLineBreak(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
 		if (code <= 0x1f || code === 0x7f || code === 0x85 || code === 0x2028 || code === 0x2029) {
-			throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
+			return true;
 		}
+	}
+	return false;
+}
+
+function assertSingleLineScalar(value: string, label: string): string {
+	if (hasControlOrLineBreak(value)) {
+		throw new Error(`Bot proposal ${label} must not contain control characters or line breaks.`);
 	}
 	return value;
 }
@@ -90,13 +97,15 @@ function parseCalls(raw: unknown, isReview: boolean): "*" | string[] {
 }
 
 function quoteYaml(value: string): string {
-	return /[,:#[\]{}&*!|>'"%@`\n\r]/u.test(value) ||
+	const needsQuote =
+		hasControlOrLineBreak(value) ||
+		/[,:#[\]{}&*!|>'"%@`]/u.test(value) ||
 		/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/iu.test(value) ||
 		value.startsWith("-") ||
 		value.startsWith(" ") ||
-		value.endsWith(" ")
-		? JSON.stringify(value)
-		: value;
+		value.endsWith(" ");
+	if (!needsQuote) return value;
+	return JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 }
 
 export function renderBotProposalMarkdown(draft: BotProposalDraft): string {

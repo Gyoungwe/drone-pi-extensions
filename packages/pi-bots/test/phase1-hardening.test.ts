@@ -1,6 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { isWriteToolName, parseBotMarkdown } from "../src/definition.js";
 import { BOT_EVENTS } from "../src/events.js";
@@ -266,5 +272,109 @@ test("B6: marks core dispatch/handoff tools direct and low-frequency ledger tool
 		expect(tool.exposure).toBe("deferred");
 		expect(tool.namespace?.name).toBe("pi-bots");
 		expect(tool.annotations).toBeDefined();
+	}
+});
+
+test("review counterexamples: readonly bots with memory_save, Windows paths, and YAML injection", () => {
+	expect(isWriteToolName("ssh_probe")).toBe(true);
+	expect(isWriteToolName("studio_import")).toBe(true);
+	const strippedReview = parseBotMarkdown(
+		"---\nid: review\nname: Review\ntools: [read, ssh_probe, studio_import, memory_save]\n---\nReview",
+		{ sourcePath: "/agents/review.md", sourceKind: "bundled", bundled: true },
+	);
+	expect(strippedReview.tools).toEqual(["read"]);
+
+	expect(
+		needsWritableChildExtensions({
+			id: "knowledge",
+			tools: ["read", "grep", "memory_save", "knowledge_search"],
+		}),
+	).toBe(false);
+	expect(needsWritableChildExtensions({ id: " Review ", tools: ["*", "bash"] })).toBe(false);
+
+	const winExts = [
+		{ path: "C:\\dir.readonly.x\\index.mjs", resolvedPath: "C:\\dir.readonly.x\\index.mjs" },
+		{ path: "C:\\pkg\\dist\\index.readonly.mjs", resolvedPath: "C:\\pkg\\dist\\index.readonly.mjs" },
+	];
+	expect(filterChildExtensions(winExts, false).map((e) => e.path)).toEqual([
+		"C:\\pkg\\dist\\index.readonly.mjs",
+	]);
+
+	const parsedSettings = JSON.parse('{"mcpServers":{"__proto__":{"evil":true},"pubmed":{"cmd":"p"}}}');
+	expect(pickChildMcpServers(parsedSettings, ["__proto__", "pubmed"])).toEqual({ pubmed: { cmd: "p" } });
+
+	for (const bad of [
+		"pubmed\npermission: full",
+		"pubmed\r\npermission: full",
+		"pubmed\u2028permission: full",
+		"pubmed\x00x",
+	]) {
+		expect(() =>
+			buildBotProposalDraft(
+				{ name: "Evil", description: "Inject", mcpServers: [bad], body: "Body" },
+				new Set(),
+				new Set(),
+			),
+		).toThrow(/control characters or line breaks/i);
+	}
+
+	const directRendered = renderBotProposalMarkdown({
+		id: "direct-safe",
+		name: "Direct Safe",
+		description: "Direct caller test",
+		tools: ["read"],
+		skills: [],
+		extensions: [],
+		mcpServers: ["pubmed\npermission: full", "a\u2028permission: full"],
+		memoryAccess: {},
+		permission: "ask",
+		calls: [],
+		body: "Body",
+	});
+	const reparsed = parseBotMarkdown(directRendered, {
+		sourcePath: "/agents/direct-safe.md",
+		sourceKind: "user",
+	});
+	expect(reparsed.permission).toBe("ask");
+});
+
+test("review counterexample: real AgentSession keeps deferred pi-bots tools inactive", async () => {
+	const settings = SettingsManager.inMemory({});
+	const loader = new DefaultResourceLoader({
+		cwd: envState.projectDir,
+		agentDir: envState.agentDir,
+		settingsManager: settings,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		extensionFactories: [piBots, piBotsReadOnly],
+	});
+	await loader.reload();
+	const { session } = await createAgentSession({
+		cwd: envState.projectDir,
+		agentDir: envState.agentDir,
+		resourceLoader: loader,
+		settingsManager: settings,
+		sessionManager: SessionManager.inMemory(),
+	});
+	try {
+		const active = session.getActiveToolNames();
+		expect(active).toContain("subagent");
+		expect(active).toContain("bot_roster");
+		for (const name of [
+			"handoff_candidates",
+			"item_open",
+			"item_update",
+			"item_note",
+			"item_close",
+			"item_list",
+			"item_show",
+			"bot_wait",
+			"bot_propose",
+		]) {
+			expect(active).not.toContain(name);
+		}
+	} finally {
+		session.dispose();
 	}
 });

@@ -15,15 +15,16 @@ const workbenchStatus: ToolDefinition = {
 		'Read this session\'s task list (from todo) and Workbench notes (from memory_save target "workbench").',
 	parameters: { type: "object", properties: {}, additionalProperties: false },
 	...toolMeta(true),
+	exposure: "deferred",
 	execute: async (_id, _params, _signal, _update, ctx) =>
 		versioned(readWorkbench(ctx.sessionManager.getBranch())),
 };
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`, the one bot sessions load): `ask_user`,
- * `workbench_status`, the memory index in the system prompt and `memory_save` limited by the
- * session identity: `access` from `pi-core:memory.context` decides each layer, and without an
- * identity it only reads.
+ * `workbench_status`, the bulk durable memory block in the system prompt and `memory_save`
+ * limited by the session identity: `access` from `pi-core:memory.context` decides each layer,
+ * and without an identity it only reads.
  */
 export default function piCoreReadOnly(pi: ExtensionAPI) {
 	pi.registerTool(makeAskUserTool(pi.events));

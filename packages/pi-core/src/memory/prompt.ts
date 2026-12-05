@@ -88,9 +88,15 @@ function appendSection(state: BulkRenderState, heading: string, entries: readonl
 	}
 }
 
+const HOST_DURABLE_MEMORY_HEADING_RE = /(?:^|\r?\n)# 长期记忆/u;
+
 /** Returns true when a host or another entry has already injected durable memory into the prompt. */
 export function hasDurableMemorySection(systemPrompt: string): boolean {
-	return systemPrompt.includes(DURABLE_MEMORY_MARKER) || systemPrompt.includes("## Durable Memory");
+	return (
+		systemPrompt.includes(DURABLE_MEMORY_MARKER) ||
+		systemPrompt.includes("## Durable Memory") ||
+		HOST_DURABLE_MEMORY_HEADING_RE.test(systemPrompt)
+	);
 }
 
 /**
@@ -119,7 +125,13 @@ export function memoryBulkPrompt(
 	const total = projectEntries.length + globalEntries.length;
 	if (total === 0) return "";
 
-	const maxChars = Math.max(256, options?.maxChars ?? DEFAULT_BULK_MEMORY_MAX_CHARS);
+	const requestedMax = options?.maxChars;
+	const maxChars = Math.max(
+		256,
+		typeof requestedMax === "number" && Number.isFinite(requestedMax)
+			? Math.floor(requestedMax)
+			: DEFAULT_BULK_MEMORY_MAX_CHARS,
+	);
 	const header = `${DURABLE_MEMORY_MARKER}\n## Durable Memory (${total} ${total === 1 ? "entry" : "entries"})`;
 	const state: BulkRenderState = {
 		blocks: [header],
