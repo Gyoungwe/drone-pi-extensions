@@ -6,7 +6,7 @@
     "../node-runtime/src/binary-state-write.ts": "43020f45fa7bb3bd029cf6d384acdc081f4210ca4f3937473fd00277e1a0c032",
     "../node-runtime/src/error-message.ts": "9857fe1f71d7a7c5d18dc38471a932d008b6f3627d2a01287cd03e99b809f6ff",
     "../node-runtime/src/fs-atomic.ts": "6019d0ea33dcdcda0a85365b971c09cc08fba5e8829836c4badca139742a5eca",
-    "../node-runtime/src/json-guard.ts": "d5942f6529cdab4f8bbe8a2644790aab217a2a3d60350af5a0988fa7efc9a3fc",
+    "../node-runtime/src/json-guard.ts": "104507250b37037172a9db54bbce90dbbff5f065f3f5d77f90b5a970bcd9b2d8",
     "../node-runtime/src/pi-settings.ts": "6c0fa78a5d9b8d4fba1b16251c4864b14e6435eb8b26152e0b9be0d14b0b221d",
     "../node-runtime/src/reservations.ts": "3499740bf7de23eb64bc010ea4c2ebd1c78c3cc2e75a6740d01b38fc0d5b0b25",
     "node_modules/typebox/build/format/_idna.mjs": "b010636fee65bc965d9dbc80f4a7950cd8c9dc85161793d2b41dc28089b87063",
