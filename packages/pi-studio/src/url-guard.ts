@@ -1,9 +1,14 @@
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import type { IncomingMessage } from "node:http";
+import { request as httpsRequest, type RequestOptions } from "node:https";
 import { isIP } from "node:net";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 const MAX_URL_LENGTH = 4096;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const HEX_GROUP_RE = /^[0-9a-f]{1,4}$/iu;
 
 const BLOCKED_HOSTNAMES = new Set([
 	"localhost",
@@ -14,7 +19,14 @@ const BLOCKED_HOSTNAMES = new Set([
 	"metadata",
 ]);
 
-export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
+
+interface PinnedAddress {
+	address: string;
+	family: 4 | 6;
+}
+
+type PinnedHttpsOutcome = { kind: "redirect"; location?: string } | { kind: "ok"; text: string };
 
 function normalizeHostname(rawHost: string): string {
 	const lower = rawHost.toLowerCase().replace(/\.+$/u, "");
@@ -44,62 +56,75 @@ function isBlockedIpv4(ip: string): boolean {
 	return false;
 }
 
-function parseMappedIpv4Hex(hexPart: string): string | undefined {
-	const parts = hexPart.split(":");
-	if (parts.length !== 2) return undefined;
-	const hi = Number.parseInt(parts[0] ?? "", 16);
-	const lo = Number.parseInt(parts[1] ?? "", 16);
-	if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) {
-		return undefined;
+function parseIpv6Half(part: string, allowIpv4Tail: boolean): number[] | undefined {
+	if (part === "") return [];
+	const segments = part.split(":");
+	const groups: number[] = [];
+	for (let i = 0; i < segments.length; i += 1) {
+		const seg = segments[i] ?? "";
+		if (allowIpv4Tail && i === segments.length - 1 && seg.includes(".")) {
+			const octets = parseIpv4Octets(seg);
+			if (!octets) return undefined;
+			groups.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+			continue;
+		}
+		if (!HEX_GROUP_RE.test(seg)) return undefined;
+		groups.push(Number.parseInt(seg, 16));
 	}
-	return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+	return groups;
+}
+
+function parseIpv6Groups(rawIp: string): number[] | undefined {
+	const halves = rawIp.split("::");
+	if (halves.length > 2) return undefined;
+	if (halves.length === 1) {
+		const groups = parseIpv6Half(halves[0] ?? "", true);
+		return groups && groups.length === 8 ? groups : undefined;
+	}
+	const left = parseIpv6Half(halves[0] ?? "", false);
+	const right = parseIpv6Half(halves[1] ?? "", true);
+	if (!left || !right) return undefined;
+	const missing = 8 - (left.length + right.length);
+	if (missing < 1) return undefined;
+	return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(ip: string): boolean {
+	const groups = parseIpv6Groups(ip);
+	if (!groups) return true;
+	const [g0 = 0, g1 = 0, g2 = 0] = groups;
+	// Allow only global unicast 2000::/3 minus Teredo, Benchmarking, ORCHID/ORCHIDv2, Documentation, and 6to4.
+	if (g0 < 0x2000 || g0 > 0x3fff || g0 === 0x2002) return true;
+	if (g0 === 0x2001) {
+		if (g1 === 0x0000 || g1 === 0x0db8) return true;
+		if (g1 === 0x0002 && g2 === 0x0000) return true;
+		if ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020) return true;
+	}
+	return false;
 }
 
 export function isPrivateOrReservedIp(rawIp: string): boolean {
 	const ip = normalizeHostname(rawIp).split("%")[0] ?? "";
 	const family = isIP(ip);
 	if (family === 4) return isBlockedIpv4(ip);
-	if (family !== 6) return false;
-	const lower = ip.toLowerCase();
-	if (lower === "::" || lower === "::1" || lower === "0:0:0:0:0:0:0:1" || lower === "0:0:0:0:0:0:0:0") {
-		return true;
-	}
-	if (lower.startsWith("::ffff:")) {
-		const tail = lower.slice("::ffff:".length);
-		if (isIP(tail) === 4) return isBlockedIpv4(tail);
-		const dotted = parseMappedIpv4Hex(tail);
-		return dotted ? isBlockedIpv4(dotted) : true;
-	}
-	const firstGroup = lower.split(":")[0] ?? "";
-	const firstWord = Number.parseInt(firstGroup || "0", 16);
-	if (Number.isNaN(firstWord)) return true;
-	if ((firstWord & 0xfe00) === 0xfc00) return true; // Unique local fc00::/7
-	if ((firstWord & 0xffc0) === 0xfe80) return true; // Link-local fe80::/10
-	if ((firstWord & 0xff00) === 0xff00) return true; // Multicast ff00::/8
+	if (family === 6) return isBlockedIpv6(ip);
 	return false;
 }
 
 export function assertSafeHttpsUrl(rawUrl: string, base?: URL): URL {
 	const trimmed = rawUrl.trim();
-	if (!trimmed || trimmed.length > MAX_URL_LENGTH) {
-		throw new Error("URL is empty or exceeds maximum length.");
-	}
+	if (!trimmed || trimmed.length > MAX_URL_LENGTH) throw new Error("URL is empty or exceeds maximum length.");
 	let parsed: URL;
 	try {
 		parsed = base ? new URL(trimmed, base) : new URL(trimmed);
 	} catch {
 		throw new Error(`Invalid URL: ${trimmed}`);
 	}
-	if (parsed.protocol !== "https:") {
+	if (parsed.protocol !== "https:")
 		throw new Error(`Only https:// URLs are allowed (got ${parsed.protocol}).`);
-	}
-	if (parsed.username || parsed.password) {
-		throw new Error("URLs with embedded credentials are not allowed.");
-	}
+	if (parsed.username || parsed.password) throw new Error("URLs with embedded credentials are not allowed.");
 	const host = normalizeHostname(parsed.hostname);
-	if (!host) {
-		throw new Error("URL must include a non-empty hostname.");
-	}
+	if (!host) throw new Error("URL must include a non-empty hostname.");
 	if (
 		BLOCKED_HOSTNAMES.has(host) ||
 		host.endsWith(".localhost") ||
@@ -114,17 +139,26 @@ export function assertSafeHttpsUrl(rawUrl: string, base?: URL): URL {
 	return parsed;
 }
 
-async function verifyDnsResolution(host: string, lookupImpl: DnsLookupFn): Promise<void> {
-	if (isIP(host) !== 0) return;
-	const records = await lookupImpl(host);
-	if (records.length === 0) {
-		throw new Error(`DNS resolution returned no addresses for ${host}`);
+async function resolvePinnedAddress(host: string, lookupImpl: DnsLookupFn): Promise<PinnedAddress> {
+	const directFamily = isIP(host);
+	if (directFamily === 4 || directFamily === 6) {
+		if (isPrivateOrReservedIp(host))
+			throw new Error(`Refused private, loopback, or metadata IP address: ${host}`);
+		return { address: host, family: directFamily };
 	}
+	const records = await lookupImpl(host);
+	if (records.length === 0) throw new Error(`DNS resolution returned no addresses for ${host}`);
+	let pinned: PinnedAddress | undefined;
 	for (const record of records) {
-		if (isPrivateOrReservedIp(record.address)) {
+		const addr = normalizeHostname(record.address).split("%")[0] ?? "";
+		const fam = isIP(addr);
+		if ((fam !== 4 && fam !== 6) || isPrivateOrReservedIp(addr)) {
 			throw new Error(`Refused hostname ${host} resolving to private/reserved IP ${record.address}`);
 		}
+		if (!pinned) pinned = { address: addr, family: fam };
 	}
+	if (!pinned) throw new Error(`DNS resolution returned no valid addresses for ${host}`);
+	return pinned;
 }
 
 async function readStreamLimited(response: Response, maxBytes: number): Promise<string> {
@@ -161,39 +195,159 @@ async function readStreamLimited(response: Response, maxBytes: number): Promise<
 	}
 }
 
+function readIncomingLimited(
+	res: IncomingMessage,
+	maxBytes: number,
+	onResolve: (text: string) => void,
+	onReject: (error: Error) => void,
+): void {
+	const declaredLength = Number(res.headers["content-length"] ?? "0");
+	if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+		res.destroy();
+		onReject(new Error(`Remote file exceeds ${maxBytes} byte limit (${declaredLength} bytes)`));
+		return;
+	}
+	const chunks: Buffer[] = [];
+	let total = 0;
+	res.on("data", (chunk: Buffer | string) => {
+		const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+		total += buf.byteLength;
+		if (total > maxBytes) {
+			res.destroy();
+			onReject(new Error(`Remote file exceeds ${maxBytes} byte limit`));
+			return;
+		}
+		chunks.push(buf);
+	});
+	res.on("end", () => onResolve(Buffer.concat(chunks, total).toString("utf8")));
+	res.on("error", (err) => onReject(err instanceof Error ? err : new Error(String(err))));
+}
+
+function buildPinnedLookup(pinned: PinnedAddress): NonNullable<RequestOptions["lookup"]> {
+	return ((
+		_host: string,
+		opts: { all?: boolean } | number | undefined,
+		cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+	) => {
+		if (opts && typeof opts === "object" && opts.all) {
+			cb(null, [{ address: pinned.address, family: pinned.family }]);
+		} else {
+			cb(null, pinned.address, pinned.family);
+		}
+	}) as NonNullable<RequestOptions["lookup"]>;
+}
+
+function requestPinnedHttps(
+	url: URL,
+	pinned: PinnedAddress,
+	maxBytes: number,
+	timeoutMs: number,
+	requestImpl: typeof httpsRequest,
+): Promise<PinnedHttpsOutcome> {
+	return new Promise((resolveOutcome, rejectOutcome) => {
+		let settled = false;
+		let activeRes: IncomingMessage | undefined;
+		const settle = (outcome?: PinnedHttpsOutcome, error?: Error) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (error) rejectOutcome(error);
+			else if (outcome) resolveOutcome(outcome);
+		};
+		const host = normalizeHostname(url.hostname);
+		const req = requestImpl(
+			{
+				hostname: host,
+				port: url.port ? Number(url.port) : 443,
+				path: `${url.pathname}${url.search}`,
+				method: "GET",
+				headers: { host: url.host },
+				servername: isIP(host) === 0 ? host : undefined,
+				lookup: buildPinnedLookup(pinned),
+				timeout: timeoutMs,
+			},
+			(res) => {
+				activeRes = res;
+				const status = res.statusCode ?? 0;
+				if (REDIRECT_STATUSES.has(status)) {
+					const rawLoc = res.headers.location;
+					res.destroy();
+					settle({ kind: "redirect", location: Array.isArray(rawLoc) ? rawLoc[0] : rawLoc });
+					return;
+				}
+				if (status < 200 || status >= 300) {
+					res.destroy();
+					settle(undefined, new Error(`HTTP ${status} fetching ${url.href}`));
+					return;
+				}
+				readIncomingLimited(
+					res,
+					maxBytes,
+					(text) => settle({ kind: "ok", text }),
+					(e) => settle(undefined, e),
+				);
+			},
+		);
+		const timer = setTimeout(() => {
+			const timeoutErr = new Error(`HTTPS request timed out after ${timeoutMs}ms`);
+			req.destroy(timeoutErr);
+			activeRes?.destroy(timeoutErr);
+			settle(undefined, timeoutErr);
+		}, timeoutMs);
+		req.on("error", (err) => settle(undefined, err instanceof Error ? err : new Error(String(err))));
+		req.end();
+	});
+}
+
+async function fetchViaCustomImpl(
+	url: URL,
+	maxBytes: number,
+	timeoutMs: number,
+	fetchImpl: typeof fetch,
+): Promise<PinnedHttpsOutcome> {
+	const response = await fetchImpl(url.href, {
+		redirect: "manual",
+		signal: AbortSignal.timeout(timeoutMs),
+	});
+	if (REDIRECT_STATUSES.has(response.status)) {
+		const location = response.headers.get("location") ?? undefined;
+		await response.body?.cancel().catch(() => undefined);
+		return { kind: "redirect", location };
+	}
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new Error(`HTTP ${response.status} fetching ${url.href}`);
+	}
+	return { kind: "ok", text: await readStreamLimited(response, maxBytes) };
+}
+
 export async function fetchSafeHttpsText(
 	rawUrl: string,
 	maxBytes: number,
 	fetchImpl: typeof fetch,
 	lookupImpl?: DnsLookupFn,
+	requestImpl: typeof httpsRequest = httpsRequest,
+	timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<{ text: string; finalUrl: string }> {
+	const usePinnedHttps = fetchImpl === globalThis.fetch;
 	const resolver: DnsLookupFn | undefined =
-		lookupImpl ??
-		(fetchImpl === globalThis.fetch ? (host) => lookup(host, { all: true, verbatim: true }) : undefined);
+		lookupImpl ?? (usePinnedHttps ? (host) => lookup(host, { all: true, verbatim: true }) : undefined);
 
 	let current = assertSafeHttpsUrl(rawUrl);
 	for (let hop = 0; ; hop += 1) {
-		if (resolver) {
-			await verifyDnsResolution(normalizeHostname(current.hostname), resolver);
-		}
-		const response = await fetchImpl(current.href, {
-			redirect: "manual",
-			signal: AbortSignal.timeout(10_000),
-		});
-		if (REDIRECT_STATUSES.has(response.status)) {
-			const location = response.headers.get("location");
-			await response.body?.cancel().catch(() => undefined);
-			if (!location || hop >= MAX_REDIRECTS) {
+		const host = normalizeHostname(current.hostname);
+		const pinned = resolver ? await resolvePinnedAddress(host, resolver) : undefined;
+		const outcome =
+			usePinnedHttps && pinned
+				? await requestPinnedHttps(current, pinned, maxBytes, timeoutMs, requestImpl)
+				: await fetchViaCustomImpl(current, maxBytes, timeoutMs, fetchImpl);
+		if (outcome.kind === "redirect") {
+			if (!outcome.location || hop >= MAX_REDIRECTS) {
 				throw new Error(`Refused invalid or excessive redirect from ${current.href}`);
 			}
-			current = assertSafeHttpsUrl(location, current);
+			current = assertSafeHttpsUrl(outcome.location, current);
 			continue;
 		}
-		if (!response.ok) {
-			await response.body?.cancel().catch(() => undefined);
-			throw new Error(`HTTP ${response.status} fetching ${current.href}`);
-		}
-		const text = await readStreamLimited(response, maxBytes);
-		return { text, finalUrl: current.href };
+		return { text: outcome.text, finalUrl: current.href };
 	}
 }

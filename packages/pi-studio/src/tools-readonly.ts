@@ -60,7 +60,12 @@ const studioVerifyParams = Type.Object(
 				{
 					command: Type.String({ maxLength: 512 }),
 					args: Type.Optional(Type.Array(Type.String({ maxLength: 512 }), { maxItems: 64 })),
-					env: Type.Optional(Type.Record(Type.String(), Type.String())),
+					env: Type.Optional(
+						Type.Record(
+							Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }),
+							Type.String({ maxLength: 4096 }),
+						),
+					),
 					cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
 				},
 				{ additionalProperties: false },

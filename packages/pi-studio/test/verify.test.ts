@@ -115,6 +115,93 @@ describe("studio_verify MCP security", () => {
 	});
 });
 
+describe("studio_verify MCP env and cwd hardening", () => {
+	it("blocks dangerous env injection keys before prompting or spawning", async () => {
+		let promptCount = 0;
+		let spawnCount = 0;
+		const spyRunner = {
+			runCliLint: async () => [],
+			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
+			runMcpHandshake: async () => {
+				spawnCount += 1;
+				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
+			},
+		};
+		const approval = {
+			hasUI: true,
+			confirm: async () => {
+				promptCount += 1;
+				return true;
+			},
+		};
+
+		for (const badEnv of [
+			{ NODE_OPTIONS: "--require /tmp/evil.cjs" },
+			{ node_options: "--require /tmp/evil.cjs" },
+			{ DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib" },
+			{ PATH: "/tmp/fakebin" },
+			{ PYTHONPATH: "/tmp/evilpy" },
+			{ "BAD\nKEY": "1" },
+		]) {
+			const res = await runStudioVerify(
+				{ targetKind: "mcp", mcp: { command: "node", args: ["server.js"], env: badEnv } },
+				spyRunner,
+				approval,
+			);
+			expect(res.ok).toBe(false);
+			expect(res.checks.some((c) => c.id === "mcp-env" && c.status === "fail")).toBe(true);
+		}
+		expect(promptCount).toBe(0);
+		expect(spawnCount).toBe(0);
+	});
+
+	it("escapes newlines via JSON.stringify, redacts sensitive env values, and aligns effectiveCwd", async () => {
+		const dir = await makeTempDir("pi-studio-verify-mcp-cwd-");
+		let seenPrompt = "";
+		let receivedCwd: string | undefined;
+		const spyRunner = {
+			runCliLint: async () => [],
+			runLegacyScan: async () => ({ id: "webui-legacy-scan", status: "pass" as const, message: "ok" }),
+			runMcpHandshake: async (mcp: { cwd?: string }) => {
+				receivedCwd = mcp.cwd;
+				return [{ id: "mcp-initialize", status: "pass" as const, message: "ok" }];
+			},
+		};
+
+		const res = await runStudioVerify(
+			{
+				targetKind: "mcp",
+				cwd: dir,
+				mcp: {
+					command: "node",
+					args: ["server.js", "line1\nAllow: yes"],
+					env: {
+						SAFE_MODE: "on\nSpoofed: true",
+						API_TOKEN: "super-secret-value",
+					},
+				},
+			},
+			spyRunner,
+			{
+				hasUI: true,
+				confirm: async (_title, message) => {
+					seenPrompt = message;
+					return true;
+				},
+			},
+		);
+
+		expect(res.ok).toBe(true);
+		expect(receivedCwd).toBe(dir);
+		expect(seenPrompt).toContain(`CWD: ${JSON.stringify(dir)}`);
+		expect(seenPrompt).toContain('"line1\\nAllow: yes"');
+		expect(seenPrompt).toContain('"SAFE_MODE"="on\\nSpoofed: true"');
+		expect(seenPrompt).toContain('"API_TOKEN"="<redacted len=18>"');
+		expect(seenPrompt).not.toContain("super-secret-value");
+		expect(seenPrompt).not.toContain("\nSpoofed: true");
+	});
+});
+
 describe("studio_verify MCP handshake", () => {
 	it("runs MCP stdio JSON-RPC initialize handshake after explicit approval and rejects empty command", async () => {
 		const runner = createFullVerifyExecRunner();

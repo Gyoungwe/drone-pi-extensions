@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { McpVerifyTarget, StudioVerifyExecRunner, VerifyCheckItem } from "./contracts.js";
+import { validateMcpEnv } from "./verify.js";
 
 const execFileAsync = promisify(execFile);
 const MCP_HANDSHAKE_TIMEOUT_MS = 3000;
@@ -147,7 +148,7 @@ function parseMcpInitializeBuffer(buffer: string): VerifyCheckItem | undefined {
 
 export async function runMcpStdioHandshake(mcp: McpVerifyTarget): Promise<VerifyCheckItem[]> {
 	const command = mcp.command.trim();
-	if (!command) {
+	if (!command || /[\0\r\n]/u.test(command)) {
 		return [
 			{
 				id: "mcp-command",
@@ -156,6 +157,8 @@ export async function runMcpStdioHandshake(mcp: McpVerifyTarget): Promise<Verify
 			},
 		];
 	}
+	const envIssue = validateMcpEnv(mcp.env);
+	if (envIssue) return [envIssue];
 
 	const child = spawn(command, mcp.args ?? [], {
 		cwd: mcp.cwd,

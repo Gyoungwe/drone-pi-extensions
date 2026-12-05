@@ -96,16 +96,80 @@ async function verifyMcpConfigFileStatic(configPath: string): Promise<VerifyChec
 	}
 }
 
-function formatMcpApprovalMessage(mcp: McpVerifyTarget, fallbackCwd?: string): string {
+const VALID_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+const SENSITIVE_ENV_KEY_RE = /KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE/iu;
+const BLOCKED_MCP_ENV_KEYS = new Set([
+	"NODE_OPTIONS",
+	"NODE_PATH",
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+	"LD_AUDIT",
+	"BASH_ENV",
+	"ENV",
+	"SHELLOPTS",
+	"BASHOPTS",
+	"PS4",
+	"IFS",
+	"PATH",
+	"CDPATH",
+	"RUBYOPT",
+	"RUBYLIB",
+	"PERL5OPT",
+	"PERL5LIB",
+	"JAVA_TOOL_OPTIONS",
+	"DOTNET_STARTUP_HOOKS",
+]);
+
+function isBlockedMcpEnvKey(key: string): boolean {
+	const upper = key.toUpperCase();
+	return BLOCKED_MCP_ENV_KEYS.has(upper) || upper.startsWith("DYLD_") || upper.startsWith("PYTHON");
+}
+
+export function validateMcpEnv(env?: Record<string, string>): VerifyCheckItem | undefined {
+	if (!env) return undefined;
+	for (const key of Object.keys(env)) {
+		if (!VALID_ENV_KEY_RE.test(key)) {
+			return {
+				id: "mcp-env",
+				status: "fail",
+				message: `Refused invalid MCP environment variable name: ${JSON.stringify(key)}`,
+			};
+		}
+		if (isBlockedMcpEnvKey(key)) {
+			return {
+				id: "mcp-env",
+				status: "fail",
+				message: `Refused dangerous MCP environment variable: ${JSON.stringify(key)}`,
+			};
+		}
+	}
+	return undefined;
+}
+
+function formatMcpEnvSummary(env?: Record<string, string>): string {
+	if (!env) return "(inherited only)";
+	const keys = [...Object.keys(env)].sort();
+	if (keys.length === 0) return "(inherited only)";
+	return keys
+		.map((key) => {
+			const val = env[key] ?? "";
+			const rendered = SENSITIVE_ENV_KEY_RE.test(key)
+				? `"<redacted len=${val.length}>"`
+				: JSON.stringify(val.slice(0, 120));
+			return `${JSON.stringify(key)}=${rendered}`;
+		})
+		.join(", ");
+}
+
+function formatMcpApprovalMessage(mcp: McpVerifyTarget, effectiveCwd?: string): string {
 	const argsJson = JSON.stringify(mcp.args ?? []);
-	const effectiveCwd = mcp.cwd ?? fallbackCwd ?? "(current working directory)";
-	const envKeys = mcp.env ? Object.keys(mcp.env).sort() : [];
+	const cwdDisplay = effectiveCwd ? JSON.stringify(effectiveCwd) : "(current working directory)";
 	return [
 		"studio_verify requests spawning a local MCP subprocess for a 3s JSON-RPC initialize probe:",
 		`Command: ${JSON.stringify(mcp.command.trim())}`,
 		`Args: ${argsJson}`,
-		`CWD: ${effectiveCwd}`,
-		`Env keys: ${envKeys.length > 0 ? envKeys.join(", ") : "(inherited only)"}`,
+		`CWD: ${cwdDisplay}`,
+		`Env: ${formatMcpEnvSummary(mcp.env)}`,
 		"",
 		"Allow executing this command?",
 	].join("\n");
@@ -141,8 +205,14 @@ async function verifyMcpTarget(
 		});
 		return { target: command, checks };
 	}
+	const envIssue = validateMcpEnv(input.mcp.env);
+	if (envIssue) {
+		checks.push(envIssue);
+		return { target: command, checks };
+	}
 	checks.push({ id: "mcp-command", status: "pass", message: "MCP command config schema valid." });
 
+	const effectiveCwd = input.mcp.cwd ?? input.cwd;
 	if (!approval?.hasUI || !approval.confirm) {
 		checks.push({
 			id: "mcp-approval",
@@ -154,7 +224,7 @@ async function verifyMcpTarget(
 	}
 	const confirmed = await approval.confirm(
 		"Confirm MCP stdio probe execution",
-		formatMcpApprovalMessage(input.mcp, input.cwd),
+		formatMcpApprovalMessage(input.mcp, effectiveCwd),
 	);
 	if (!confirmed) {
 		checks.push({
@@ -172,7 +242,7 @@ async function verifyMcpTarget(
 		});
 		return { target: command, checks };
 	}
-	checks.push(...(await execRunner.runMcpHandshake(input.mcp)));
+	checks.push(...(await execRunner.runMcpHandshake({ ...input.mcp, cwd: effectiveCwd })));
 	return { target: command, checks };
 }
 
