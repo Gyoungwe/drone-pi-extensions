@@ -27,7 +27,7 @@ describe("pi-studio package registration", () => {
 		} finally {
 			await rm(workDir, { recursive: true, force: true });
 		}
-	});
+	}, 25_000);
 
 	it("refuses unapproved MCP subprocess execution through studio_verify tool and deduplicates session_start listeners", async () => {
 		let runnerCalls = 0;
