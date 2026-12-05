@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Allow read-only tools and read-only `bot_wait` / `bio_env_registry` actions before `task_plan` and after `task_reconcile`, while blocking `matchToolFamily` parameter spoofing and `readOnlyHint: false` overrides (T790d).
+
 ## 1.1.0 (unpublished)
 
 - `ask_user` adds the `pi-core:ask/v1` structured host-claim contract (synchronous `claim()` + async `reply()`, `ASK_TOPIC`, `ASK_RESPONSE_BRAND`, `preview` questions, structured `recommendation`, `allowCustomText`, `elaborate` mode), a terminal TUI multi-question fallback via `ctx.ui.custom`, and preserves sequential `ctx.ui.select`/`input` and `no-ui` fallbacks (T763 / T776).

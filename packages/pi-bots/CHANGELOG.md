@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Forward child session token/cost usage to parent `pi.appendUsage({ kind: "subagent", ..., note })` when available on Pi 1.8.0+ while remaining backward-compatible with Pi 1.7.0 (T795).
+- Classify child session `stopReason` (`error`/`aborted`) accurately, exempt `continue`/`playbook` in `validateBrief` with partial-brief synthesis, persist `bot_wait` `projectDir`, settle `wait.deadline_expired`, add `/wait cancel`, and mark read-only tools `readOnlyHint: true` (T790a).
+
 ## 0.1.0
 
 - Initial release of `@gyoungwe/pi-bots` as a pure Pi extension package.

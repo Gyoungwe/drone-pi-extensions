@@ -19,6 +19,7 @@ import {
 	acquireSlot,
 	buildChildPrompt,
 	type ChildSessionHandle,
+	forwardChildUsageToParent,
 	spawnChildSession,
 } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
@@ -261,6 +262,7 @@ function finalizeOutcome(
 	const latestHandoff = listHandoffs({ runId: runCtx.runId }, agentDir)[0];
 	const tokenUsage = childHandle.getTokenUsage?.() ?? 0;
 	counters.totalTokens += tokenUsage;
+	forwardChildUsageToParent(input.pi, childHandle, input.targetBot.id);
 	const stopReason = childHandle.getLastStopReason?.();
 	const errorMsg = childHandle.getLastErrorMessage?.();
 	const aborted = Boolean(input.signal?.aborted || stopReason === "aborted");
