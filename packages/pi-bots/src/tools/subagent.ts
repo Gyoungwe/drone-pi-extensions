@@ -4,6 +4,7 @@ import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js
 import { ensureBotApproved } from "../runtime/approval.js";
 import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-runner.js";
 import type { HandoffBrief, SubagentUpdateDetails } from "../types.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 
@@ -220,6 +221,9 @@ export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
 		label: "Bots · subagent",
 		description:
 			"Dispatch one or more bots (single, parallel, chain, or continue a finished runId) under depth, cycle, and budget guardrails.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "direct",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		parameters: SUBAGENT_PARAMETERS,
 		execute: async (_id, rawParams, signal, onUpdate, ctx) =>
 			executeSubagent({ pi, rawParams, signal, onUpdate, ctx }),

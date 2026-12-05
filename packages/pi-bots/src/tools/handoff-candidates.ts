@@ -3,6 +3,7 @@ import { BOT_EVENTS, requestSingle } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
 import { listHandoffs, readHandoff, recordCandidateDecision } from "../store/handoffs.js";
 import type { HandoffCandidate, HandoffRecord } from "../types.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 interface CandidateOutcome {
 	handoffId: string;
@@ -87,6 +88,9 @@ export function makeHandoffCandidatesTool(pi: ExtensionAPI): ToolDefinition {
 		name: "handoff_candidates",
 		label: "Bots · handoff candidates",
 		description: "List or interactively confirm and adopt candidate entries from a bot handoff report.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {

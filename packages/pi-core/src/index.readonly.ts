@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { requestMemoryIdentity } from "./memory/context.js";
-import { memoryIndexPrompt } from "./memory/prompt.js";
+import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
 import { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
 import { makeAskUserTool } from "./tools/ask-user.js";
@@ -37,11 +37,12 @@ export default function piCoreReadOnly(pi: ExtensionAPI) {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!ctx.isProjectTrusted()) return;
+		if (hasDurableMemorySection(event.systemPrompt)) return;
 		const identity = await requestMemoryIdentity(pi.events, {
 			sessionId: ctx.sessionManager.getSessionId(),
 			cwd: ctx.cwd,
 		});
-		const index = memoryIndexPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
-		return index ? { systemPrompt: `${event.systemPrompt}\n\n${index}` } : undefined;
+		const bulk = memoryBulkPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
+		return bulk ? { systemPrompt: `${event.systemPrompt}\n\n${bulk}` } : undefined;
 	});
 }

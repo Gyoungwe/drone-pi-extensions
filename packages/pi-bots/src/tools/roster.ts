@@ -1,12 +1,15 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { discoverBots } from "../discovery.js";
 import { getRuntimeState } from "../runtime/state.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 export function makeBotRosterTool(pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "bot_roster",
 		label: "Bots · roster",
 		description: "List discovered bots, their sources, enabled state, and the current session bot identity.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "direct",
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: {
 			type: "object",

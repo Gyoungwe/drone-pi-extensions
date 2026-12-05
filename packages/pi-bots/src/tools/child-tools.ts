@@ -18,6 +18,7 @@ import type {
 	ReviewedFileDigest,
 } from "../types.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 const VALID_VERDICTS = new Set<HandoffVerdict>(["pass", "issue", "blocked"]);
 
@@ -161,6 +162,9 @@ export function makeContactSupervisorTool(): ToolDefinition {
 		label: "Bots · contact supervisor",
 		description:
 			"Send a progress update to the parent session or ask the user for a decision / interview input.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "direct",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {
@@ -322,6 +326,9 @@ export function makeHandoffReportTool(pi: ExtensionAPI): ToolDefinition {
 		label: "Bots · handoff report",
 		description:
 			"Submit a structured handoff report (pass, issue, or blocked) with evidence pointers, optional steps, and optional candidates.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "direct",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {

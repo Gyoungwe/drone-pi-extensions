@@ -9,6 +9,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS, type EventBusLike, requestSingle } from "../events.js";
 import type { BotDefinition, HandoffBrief, RunContext } from "../types.js";
+import {
+	buildChildSettingsInit,
+	filterChildExtensions,
+	needsWritableChildExtensions,
+} from "./child-extensions.js";
 import { getRuntimeState } from "./state.js";
 
 const LOCAL_MAX_SLOTS = 6;
@@ -261,26 +266,22 @@ async function createNativeChildSession(options: {
 	agentDir: string;
 }): Promise<ChildSessionHandle> {
 	const { pi, ctx, runCtx, agentDir } = options;
-	const allowedPackages = runCtx.bot.extensions.map((source) => ({
-		source,
-		extensions: ["**/*.readonly.*"],
-	}));
-	const childSettings = SettingsManager.inMemory(
-		allowedPackages.length > 0 ? { packages: allowedPackages } : {},
-	);
+	const writable = needsWritableChildExtensions(runCtx.bot);
+	const parentSettings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+	const childSettingsInit = buildChildSettingsInit(runCtx.bot, parentSettings);
+	const hasPackages = (childSettingsInit.packages?.length ?? 0) > 0;
+	const childSettings = SettingsManager.inMemory(childSettingsInit);
 	const loader = new DefaultResourceLoader({
 		cwd: runCtx.cwd,
 		agentDir,
 		settingsManager: childSettings,
 		eventBus: pi.events,
-		noExtensions: allowedPackages.length === 0,
+		noExtensions: !hasPackages,
 		noSkills: runCtx.bot.skills.length === 0,
 		noPromptTemplates: true,
 		extensionsOverride: (base) => ({
 			...base,
-			extensions: base.extensions.filter(
-				(ext) => ext.path.startsWith("<inline:") || /\.readonly\.[^/]+$/u.test(ext.resolvedPath ?? ext.path),
-			),
+			extensions: filterChildExtensions(base.extensions, writable),
 		}),
 	});
 	await loader.reload();
@@ -331,6 +332,7 @@ export async function spawnChildSession(options: {
 			cwd: runCtx.cwd,
 			tools: runCtx.bot.tools,
 			extensions: runCtx.bot.extensions,
+			mcpServers: runCtx.bot.mcpServers,
 			skills: runCtx.bot.skills,
 			model: runCtx.bot.model,
 			promptSegments,

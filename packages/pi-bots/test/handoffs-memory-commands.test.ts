@@ -34,6 +34,7 @@ function makeReviewBot(): BotDefinition {
 		tools: ["read", "grep"],
 		skills: [],
 		extensions: [],
+		mcpServers: [],
 		memory: "project",
 		memoryAccess: { project: "readwrite", global: "off" },
 		permission: "ask",

@@ -9,6 +9,7 @@ import {
 	updateItem,
 } from "../store/items.js";
 import type { ItemRecord, ItemStatus } from "../types.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 function formatItemSummary(item: ItemRecord): string {
 	const openAsks = item.asks.filter((a) => !a.answer).length;
@@ -48,6 +49,9 @@ export function makeItemOpenTool(): ToolDefinition {
 		name: "item_open",
 		label: "Bots · item open",
 		description: "Open a new persistent research item in the items ledger.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {
@@ -85,6 +89,9 @@ export function makeItemUpdateTool(): ToolDefinition {
 		label: "Bots · item update",
 		description:
 			"Update an existing research item with optimistic locking (expectedVersion must match current version).",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {
@@ -132,6 +139,9 @@ export function makeItemNoteTool(): ToolDefinition {
 		name: "item_note",
 		label: "Bots · item note",
 		description: "Append a progress note/comment to an existing research item.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {
@@ -162,6 +172,9 @@ export function makeItemCloseTool(): ToolDefinition {
 		name: "item_close",
 		label: "Bots · item close",
 		description: "Close a research item as done or cancelled with optimistic locking.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {
@@ -206,6 +219,8 @@ export function makeItemListTool(): ToolDefinition {
 			},
 			additionalProperties: false,
 		},
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		execute: async (_id, rawParams) => {
 			const params = (rawParams ?? {}) as Record<string, unknown>;
@@ -236,6 +251,8 @@ export function makeItemShowTool(): ToolDefinition {
 			required: ["id"],
 			additionalProperties: false,
 		},
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		execute: async (_id, rawParams) => {
 			const params = (rawParams ?? {}) as Record<string, unknown>;

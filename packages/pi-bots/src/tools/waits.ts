@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import { BOT_EVENTS } from "../events.js";
 import { cancelWait, createWait, isWaitEventTopic, readWaits } from "../store/waits.js";
 import type { WaitEventTopic, WaitRecord, WaitStatus } from "../types.js";
+import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 function parseMatchFilter(raw: unknown): Record<string, string> | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -85,6 +86,9 @@ export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 		label: "Bots · wait trigger",
 		description:
 			"Create, list, or cancel one-shot waits triggered by internal events (compute.job_finished, handoff.completed, zotero.item_added, knowledge.changed) or a deadline.",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: {
 			type: "object",
 			properties: {

@@ -106,9 +106,10 @@ export async function handleBotCreate(
 	}
 
 	const markdown = renderBotProposalMarkdown(draft);
+	const mcpLine = draft.mcpServers?.length ? `\nMCP servers: ${draft.mcpServers.join(", ")}` : "";
 	const confirmed = await ctx.ui.confirm(
 		`Create bot "${draft.name}" (${draft.id})?`,
-		`Target: ${targetPath}\nTools: ${draft.tools.join(", ")}\nPermission: ${draft.permission}\n\n${markdown.slice(0, 600)}`,
+		`Target: ${targetPath}\nTools: ${draft.tools.join(", ")}${mcpLine}\nPermission: ${draft.permission}\n\n${markdown.slice(0, 600)}`,
 	);
 	if (!confirmed) {
 		notify(ctx, `Cancelled creating bot "${draft.id}".`, "warning");

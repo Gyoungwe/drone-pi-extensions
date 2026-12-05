@@ -28,6 +28,7 @@ export function makeStatusTool(): ToolDefinition<typeof statusParams> {
 		promptSnippet: "set_status({text, kind?, phase?, detail?, next?})",
 		parameters: statusParams,
 		...toolMeta(true),
+		defaultActive: false,
 		execute: async (_id, params, _signal, _onUpdate, ctx): Promise<AgentToolResult<StatusToolDetails>> => {
 			const status = params.text.replaceAll(/\s+/g, " ").trim();
 			if (!status) throw new Error("set_status text must not be empty");
