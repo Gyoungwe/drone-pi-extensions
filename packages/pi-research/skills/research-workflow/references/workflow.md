@@ -48,6 +48,5 @@ source; then report what is still open.
 For a report, manuscript, figure or slide deck: if the session has a review bot or a
 specialist reviewer (in Drone, delivering files waits for the review bot), hand the draft to
 it. Otherwise expand the `writing-review` domain, self-review with its skills, fix or disclose
-each finding, and state that the result was not independently reviewed. With a knowledge Vault in
-`strict` review mode, also preflight the final draft with `research_check_answer`.
+each finding, and state that the result was not independently reviewed.
 Delivery is a visible reply that links the files produced and lists failures.

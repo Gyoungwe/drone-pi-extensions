@@ -1,5 +1,4 @@
 import type { KnowledgeConfigApi } from "./config.js";
-import type { ReviewModeReader } from "./review-policy.js";
 import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import type { createKnowledgeUi } from "./ui-state.js";
 import * as wikiPolicy from "./wiki-policy.js";
@@ -23,14 +22,13 @@ import {
 
 export function createKnowledgeWikiReview(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
-	config: Pick<KnowledgeConfigApi, "withKnowledgeBinding">,
-	reviewPolicy: ReviewModeReader,
+	config: Pick<KnowledgeConfigApi, "withKnowledgeBinding" | "settings">,
 	ui: Pick<ReturnType<typeof createKnowledgeUi>, "invalidateKnowledgeUi">,
 	io: WikiReviewPorts,
 ) {
 	const { runRuntimeExclusive } = runtime;
 	const { withKnowledgeBinding } = config;
-	const { readReviewMode } = reviewPolicy;
+	const readReviewMode = () => config.settings().reviewMode;
 	const { invalidateKnowledgeUi } = ui;
 	const AUTOMATIC_AUTHORITY = Symbol("host-automatic-wiki");
 	async function exclusive<T>(key: string, operation: () => Promise<T>) {
@@ -215,8 +213,7 @@ export function createKnowledgeWikiReview(
 					const current = await currentNote(service, p.path);
 					const recovered = current?.hash === p.afterHash;
 					if (review.actor === "automatic") {
-						if ((await readReviewMode()) !== "automatic")
-							throw new Error("Strict review requires confirmation");
+						if (readReviewMode() !== "automatic") throw new Error("Strict review requires confirmation");
 						if (
 							!recovered &&
 							current &&
@@ -279,7 +276,7 @@ export function createKnowledgeWikiReview(
 		project: string,
 		expectedHash: string,
 	) {
-		if ((await readReviewMode()) !== "automatic") return { id, status: "pending", reason: "strict-review" };
+		if (readReviewMode() !== "automatic") return { id, status: "pending", reason: "strict-review" };
 		try {
 			return await decideWikiProposal(service, id, project, expectedHash, "apply", {
 				actor: "automatic",

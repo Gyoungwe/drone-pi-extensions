@@ -8,8 +8,6 @@ export type ReplyLanguage = "zh" | "en";
 
 /** The resolved `pi-core` settings after environment overrides. */
 export interface CoreSettings {
-	/** `pi-core.taskWorkbench`: defaults to false (off); set "on" to opt into the legacy task_plan workbench gate. */
-	readonly taskWorkbench: boolean;
 	/** `pi-core.containerRuntime`: the registered container runtime name, if any. */
 	readonly containerRuntime: string | null;
 	/** `pi-core.replyLanguage`: language of pi-core's own user-facing text. */
@@ -22,7 +20,6 @@ export interface CoreSettings {
 
 /** Legacy names are honoured until pi-core 2.0; README lists the renames. */
 const KEYS = {
-	taskWorkbench: { env: "PI_CORE_TASK_WORKBENCH", legacy: "DRONE_TASK_WORKBENCH" },
 	containerRuntime: { env: "PI_CORE_CONTAINER_RUNTIME", legacy: "DRONE_CONTAINER_RUNTIME" },
 	replyLanguage: { env: "PI_CORE_REPLY_LANGUAGE", legacy: "DRONE_REPLY_LANGUAGE" },
 	globalMemoryDir: { env: "PI_CORE_GLOBAL_MEMORY_DIR", legacy: null },
@@ -68,9 +65,7 @@ export function readCoreSettings(settings: unknown, env: NodeJS.ProcessEnv = pro
 		return fallback;
 	};
 	const globalMemoryDir = pick("globalMemoryDir");
-	const taskWorkbenchValue = pick("taskWorkbench")?.toLowerCase();
 	return {
-		taskWorkbench: taskWorkbenchValue === "on" || taskWorkbenchValue === "true",
 		containerRuntime: pick("containerRuntime"),
 		replyLanguage: language(pick("replyLanguage")),
 		globalMemoryDir: globalMemoryDir ? expandPath(globalMemoryDir) : null,

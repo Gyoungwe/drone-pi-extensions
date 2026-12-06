@@ -66,7 +66,7 @@ export interface ResearchExtensionHandle {
 export const CONTEXT_EVICTED_TOPIC = "pi-research:host.context-evicted";
 
 const USER_QUESTION_FOCUS =
-	"Answer the current question. Use evidence for factual research claims. For simple questions with local literature tools, start a fast_readonly run and complete from verified local excerpts. If evidence is insufficient or a write is required, explicitly escalate before using deep research tools. For substantive tasks, do bounded read-only preparation and consolidate scope, permissions and deliverables into one task_plan for user approval. Carry out authorized steps within that scope and respect prior decisions. Request approval for new risks or scope. Link actual outputs, distinguish execution from validation, and keep internal counters out of the answer.";
+	"Answer the current question. Use evidence for factual research claims. For simple questions with local literature tools, start a fast_readonly run and complete from verified local excerpts. If evidence is insufficient or a write is required, explicitly escalate before using deep research tools. Focus directly on retrieving and verifying evidence for the current research question, track multi-step work with todo when helpful, and ask the user via ask_user only when scope or high-impact decisions are genuinely ambiguous. Link actual outputs, distinguish execution from validation, and keep internal counters out of the answer.";
 
 function sessionKey(ctx: Context): string {
 	return ctx.sessionManager?.getSessionId?.() || ctx.sessionId || ctx.cwd;

@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { buildDoctorReport, buildExampleReport, parseExampleArgs } from "../src/commands.ts";
@@ -106,53 +105,28 @@ describe("commands", () => {
 	});
 });
 
-describe("task session ownership", () => {
-	it("a restored session never borrows another owner from a session-manager property", async () => {
+describe("retired task_plan workbench", () => {
+	it("never registers task_plan tools or drone:task-runtime listeners even when PI_CORE_TASK_WORKBENCH=on", () => {
 		const prev = process.env.PI_CORE_TASK_WORKBENCH;
 		process.env.PI_CORE_TASK_WORKBENCH = "on";
 		try {
-			function host() {
-				const emitter = new EventEmitter();
-				const events = {
-					on(name, handler) {
-						emitter.on(name, handler);
-						return () => emitter.off(name, handler);
-					},
-					emit: (name, value) => emitter.emit(name, value),
-				};
-				const { pi, hooks } = fakePi(events);
-				piCore(pi);
-				const readJournal = () => {
-					let journal;
-					const remove = pi.events.on("drone:task-runtime/v1", (value) => {
-						journal = value.registry.journal;
-					});
-					pi.events.emit("drone:task-runtime/request/v1", { version: 1 });
-					remove();
-					return journal;
-				};
-				return { hooks, readJournal };
-			}
-			const first = host();
-			const restored = host();
-			const original = first.readJournal();
-			expect(restored.readJournal()).not.toBe(original);
-			const manager = {
-				getSessionFile: () => undefined,
-				getSessionId: () => "restored",
-				getBranch: () => [],
-			};
-			Object.defineProperty(manager, "__drone_task_workbench_v2", {
-				value: { version: 2, journal: original },
+			const { pi, tools } = fakePi();
+			piCore(pi);
+			const names = tools.map((tool) => tool.name);
+			for (const retired of [
+				"task_plan",
+				"task_wait",
+				"task_status",
+				"task_reconcile",
+				"task_evidence_restore",
+			])
+				expect(names).not.toContain(retired);
+			let responded = false;
+			pi.events.on("drone:task-runtime/v1", () => {
+				responded = true;
 			});
-			const ctx = {
-				cwd: process.cwd(),
-				sessionManager: manager,
-				isProjectTrusted: () => false,
-				hasUI: false,
-			};
-			for (const handler of restored.hooks.get("session_start") ?? []) await handler({}, ctx);
-			expect(restored.readJournal()).not.toBe(original);
+			pi.events.emit("drone:task-runtime/request/v1", { version: 1 });
+			expect(responded).toBe(false);
 		} finally {
 			if (prev === undefined) delete process.env.PI_CORE_TASK_WORKBENCH;
 			else process.env.PI_CORE_TASK_WORKBENCH = prev;

@@ -21,7 +21,7 @@ export { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export type { MemoryRevision } from "./memory/revisions.js";
 export type { MemoryChange, MemoryEntryView, MemorySourceQuery } from "./memory/store.js";
-export { TASK_STATUS_MESSAGE } from "./task-runtime/task-types.js";
+export const TASK_STATUS_MESSAGE = "pi-core.task-status";
 export type {
 	AskAnswer,
 	AskAnswerInput,

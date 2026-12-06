@@ -27,10 +27,9 @@ Everything works without configuration. Optional settings (`~/.pi/agent/settings
 |---|---|---|---|
 | `replyLanguage` | `PI_CORE_REPLY_LANGUAGE` | English | `zh` adds Chinese to pi-core's own messages. |
 | `containerRuntime` | `PI_CORE_CONTAINER_RUNTIME` | none | A registered container runtime; `/pi-core-example analysis` needs one. |
-| `taskWorkbench` | `PI_CORE_TASK_WORKBENCH` | `off` | `on` / `true`: opt into the legacy `task_plan` workbench gate and task read-back checks. |
 | `globalMemoryDir` | `PI_CORE_GLOBAL_MEMORY_DIR` | `<agentDir>/pi-core/memory` | Global memory directory. |
 
-The 0.x names `DRONE_REPLY_LANGUAGE`, `DRONE_CONTAINER_RUNTIME` and `DRONE_TASK_WORKBENCH` are
+The 0.x names `DRONE_REPLY_LANGUAGE` and `DRONE_CONTAINER_RUNTIME` are
 still read when the new name is unset, with a warning; they go away in 2.0. `DRONE_KNOWLEDGE_DIR`
 is no longer read: the Vault binding comes from pi-knowledge (`pi-knowledge:read`).
 
@@ -44,10 +43,9 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the bulk durable memory block in the system prompt (with host dedup guard), the commands, memory migration (and optional legacy `task_*` workbench when `PI_CORE_TASK_WORKBENCH=on`). |
+| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the bulk durable memory block in the system prompt (with host dedup guard), the commands, and memory migration. |
 | `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the bulk durable memory block in the system prompt (with host dedup guard), and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
-| `dist/pdf-worker.mjs` | pdf.js bundled into a worker; reads the first pages of a PDF deliverable. |
 
 ## Tools
 
@@ -55,7 +53,6 @@ All tools set `namespace: { name: "pi-core" }`. Core tools stay `direct` (plain 
 
 | Tool | Entry | Hints / exposure | Used for |
 |---|---|---|---|
-| `task_plan`, `task_wait`, `task_status`, `task_reconcile`, `task_evidence_restore` | full (opt-in) | not read-only, `direct` | Legacy task authorization workbench; off by default and attached only when `PI_CORE_TASK_WORKBENCH=on`. |
 | `todo` | full | not read-only, `direct` | The task list (full replace). Replaces 0.x `workbench_plan`/`workbench_todo`. |
 | `memory_save` | full, read-only | not read-only, `direct` | Long-term memory (`save`/`read`/`by_source`/`forget`/`undo`) with optional structured `sources`; `target: "workbench"` keeps a note for this session only (0.x `workbench_memory_save`). From the read-only entry, writes need a `pi-core:memory.context` identity and its `access`; without one only `read` and `by_source` work. When both entries load, the full entry's copy is used. |
 | `ask_user` | read-only | read-only, `model-only` | Structured single/multi/preview/text questions with recommendations: host synchronous claim on `pi-core:ask/v1`, TUI `ctx.ui.custom` questionnaire fallback, or `ctx.ui` select/input; no UI means `cancelled`. |
@@ -63,11 +60,11 @@ All tools set `namespace: { name: "pi-core" }`. Core tools stay `direct` (plain 
 | `workbench_status` | read-only | read-only, `deferred` | The session task list and notes. |
 
 Removed: `deliver_files` (Drone's harness provides it), `workbench_plan`,
-`workbench_todo`, `workbench_memory_save`.
+`workbench_todo`, `workbench_memory_save`, and the retired `task_*` workbench tools.
 
 Commands: `/pi-core-doctor` (JSON report of host version, tools, commands) and
 `/pi-core-example [knowledge|research|analysis|evidence] [--run <question>]`. `/drone-doctor` and
-`/drone-example` still work with a warning until 2.0. `/task-status` and `/task-action` drive the task card.
+`/drone-example` still work with a warning until 2.0.
 
 ## Memory
 
@@ -96,18 +93,12 @@ else project.
 | `pi-core:ask/v1` | request, pi-core → host | `{v:1, sessionId, toolCallId, title?, kind?, questions, signal?, claim(), reply(response)}`; first synchronous `claim()` wins and resolves asynchronously via `reply({kind:"answer", mode?, answers})` or `reply({kind:"cancel"})` (optional brand `Symbol.for("@gyoungwe/pi-core/ask-response@1")`). | Immediately falls back to TUI `ctx.ui.custom` or sequential `ctx.ui.select`/`input`. |
 | `pi-core:memory.context` | request, pi-core → harness | `{v:1, sessionId, cwd, reply}`; answer `{[Symbol.for("@gyoungwe/pi-core/memory-context@1")]: true, v:1, author:"bot:<id>", defaultLayer?, access?:{project?,global?: "off"\|"read"\|"readwrite"}}` (may be a Promise). More than one answer, a missing brand, or an author other than `bot:<id>` means no identity. | No identity. |
 | `pi-core:memory.changed` | pi-core → subscribers | `{v:1, action:"save"\|"forget"\|"undo", layer, file, actor, claim, revisionId, hash, renamed?, sessionId, projectPath?}` — never the entry text. | — |
-| `pi-core:task.authorized` | pi-core → subscribers | `{v:1, sessionId, cwd, authorization}` on every change of the write authorization; `authorization` is `{taskId, writeRoots, contractHash, approvedAt, maxCalls, maxAutoResumes, acceptances}` or `null` when it ends. | — |
-| `pi-core:task.read-check` | request, pi-core → harness | `{v:1, sessionId, cwd, path, reply(boolean)}` before reading a task file back. One answer decides; several are refused. | pi-core's rule: interactive session and the file is inside an authorized directory (off with `taskWorkbench: "off"`). |
-| `pi-core:task.decision` | pi-core → subscribers | `{v:1, record:{id, kind:"task-authorization"\|"rebind", summary, basis, at}}` | — |
-| `pi-core:host.context-evicted` | harness → pi-core | `{v:1, sessionId, toolCallIds}` when the harness drops tool results from the model context; `task_evidence_restore` can restore them. | Nothing is evicted. |
-| `pi-knowledge:read` | request, pi-core → pi-knowledge | `{v:1, kind:"overview", reply}`; uses `binding.{vaultId, revision, vault?}` of the answer. | No Vault binding; Vault deliverables are unavailable. |
 
 ### Trust on the bus
 
 Every extension in the process shares `pi.events`, and `Symbol.for` brands are a namespace tag, not
 a secret. pi-core freezes its requests and their `reply` (a listener cannot swap or shadow it),
-refuses several answers and sends `pi-core:task.authorized`, `pi-core:task.decision` and
-`pi-core:memory.changed` as deep-frozen copies, so a third
+refuses several answers and sends `pi-core:memory.changed` as deep-frozen copies, so a third
 extension can block an identity or a read check over the bus, never take one over, and cannot edit
 the announcement other listeners see.
 

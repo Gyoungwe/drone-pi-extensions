@@ -8,12 +8,10 @@ import type {
 import type { KnowledgeHookContext as Context } from "./knowledge-interface-shared.js";
 import { ensureTurn, prepare, requireTopicTurn, topicMemoryFor } from "./knowledge-interface-turn.js";
 import {
-	createKnowledgeAnswerCheckTool,
 	createKnowledgePrepareTool,
 	createKnowledgeReadTool,
 	createKnowledgeSearchTool,
 	type KnowledgeReadParameters,
-	type KnowledgeSearchParameters,
 } from "./read-tools.js";
 
 const PREVIOUS_TOPIC = /(?:previous|prior|last|earlier|continue|resume|之前|上个|继续|刚才|它|那个|那它)/i;
@@ -101,7 +99,7 @@ async function recordRecoverableRead(
 	s.recovery.set(id, {
 		id,
 		sessionId: sessionIdentity(ctx),
-		taskId: s.getTaskRuntime()?.snapshot()?.id || null,
+		taskId: null,
 		path: p.path,
 		hash: page.hash,
 		startLine: p.start_line || 1,
@@ -125,7 +123,7 @@ async function restoreEvidence(s: Session, input: { receipt_id: string }, ctx: C
 	if (
 		!r?.evicted ||
 		r.used ||
-		r.taskId !== (s.getTaskRuntime()?.snapshot()?.id || null) ||
+		r.taskId !== null ||
 		r.vaultId !== c.binding.vaultId ||
 		r.bindingRevision !== c.binding.revision
 	)
@@ -175,21 +173,6 @@ function searchTool(s: Session) {
 		searchContext: async (_ctx, c) =>
 			s.activeTopic ? JSON.parse(String(await topicMemoryFor(s, c).context(s.activeTopic.id))) : undefined,
 	});
-}
-
-function taskStatusTool(s: Session) {
-	return {
-		name: "research_task_status",
-		label: "Obsidian · 已完成产物与阻塞原因",
-		description:
-			"Return observed current-turn tool facts, output files and failures. This is an operational report, not scientific validation or permission to publish a draft.",
-		parameters: { type: "object", properties: {} },
-		execute: async () =>
-			result({
-				...s.feedback.facts(),
-				specialists: { decisions: s.specialists.decisions().slice(-16), budget: s.specialists.budget() },
-			}),
-	};
 }
 
 function searchExplainersTool(s: Session) {
@@ -265,14 +248,6 @@ export function registerReadTools(s: Session) {
 	);
 	api.registerTool(pi, restoreEvidenceTool(s));
 	api.registerTool(pi, searchTool(s));
-	api.registerTool(
-		pi,
-		createKnowledgeAnswerCheckTool({
-			ensureTurn: turn,
-			preflight: (ctx, draft) => s.publication.preflight(ctx, draft),
-		}),
-	);
-	api.registerTool(pi, taskStatusTool(s));
 	api.registerTool(pi, searchExplainersTool(s));
 	api.registerTool(pi, knowledgeStatusTool(s));
 }

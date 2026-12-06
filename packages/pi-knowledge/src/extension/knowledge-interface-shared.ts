@@ -117,16 +117,6 @@ export interface KnowledgeServicePort extends Omit<KnowledgeService, "read"> {
 	): ReturnType<KnowledgeService["read"]>;
 }
 type KnowledgeServiceFactory = (...args: Parameters<ServiceFactory>) => Promise<KnowledgeServicePort>;
-// core/publication.ts likewise infers `null` for every defaulted publication port.
-type PublicationFactory = KnowledgeInterfaceDependencies["publication"]["registerAnswerPublication"];
-interface AnswerPublicationOptions {
-	getCurrent(ctx: KnowledgeHookContext): unknown;
-	evidenceOnly?: () => boolean;
-	getDeliveryFooter?: () => string | null;
-	getTaskFeedback?: () => unknown;
-	getTaskRuntime?: () => unknown;
-	getMetacognition?: (ctx: KnowledgeHookContext, turn: { metacognition?: unknown } | null) => unknown;
-}
 
 export type KnowledgeInterfaceApiDependencies = Omit<KnowledgeInterfaceDependencies, "ui" | "config"> & {
 	// 0.2 and unmanaged hosts pass the full config port and no `available`.
@@ -146,10 +136,6 @@ export type KnowledgeInterfaceApiDependencies = Omit<KnowledgeInterfaceDependenc
 
 export type KnowledgeInterfaceApi = ReturnType<typeof resolveKnowledgeInterfaceApi>;
 type WikiPorts = KnowledgeInterfaceApiDependencies["wiki"];
-type ReviewPorts = Pick<WikiPorts, "previewWikiProposal"> & {
-	getKnowledgeService: KnowledgeServiceFactory;
-	currentProject: typeof compatibilityProject;
-};
 
 /**
  * 知识闭环（每轮引导）：先查本地 → 本地不够才用会话里已有的文献或联网工具 → 只经真实存在的写工具沉淀 → 回答并标注来源。
@@ -219,7 +205,6 @@ export function resolveKnowledgeInterfaceApi(
 		knowledgeAvailable: dependencies.available ?? configuredAvailability(dependencies.config),
 		currentProject: dependencies.project ?? compatibilityProject,
 		getKnowledgeService: core.getKnowledgeService,
-		registerAnswerPublication: core.registerAnswerPublication,
 		saveSpecialistExplainer: dependencies.delivery.saveSpecialistExplainer,
 		createKnowledgeSpecialists: core.createKnowledgeSpecialists,
 		createTopicMemory: core.createTopicMemory,
@@ -253,7 +238,6 @@ export function resolveKnowledgeInterfaceApi(
 	return Object.assign(api, {
 		stageWikiUpdate: (service: KnowledgeServicePort, ticket: string, cwd: string, input: WikiProposalInput) =>
 			stageWikiUpdate(api, service, ticket, cwd, input),
-		registerWikiReviewAcceptance: () => createWikiReviewAcceptance(api),
 	});
 }
 
@@ -261,10 +245,6 @@ export function resolveKnowledgeInterfaceApi(
 function widenedCorePorts(dependencies: KnowledgeInterfaceApiDependencies) {
 	return {
 		getKnowledgeService: dependencies.services.getKnowledgeService,
-		registerAnswerPublication: dependencies.publication.registerAnswerPublication as (
-			pi: KnowledgePi,
-			options: AnswerPublicationOptions,
-		) => ReturnType<PublicationFactory>,
 		createKnowledgeSpecialists: dependencies.specialists.createKnowledgeSpecialists as (
 			...args: Parameters<SpecialistFactory>
 		) => KnowledgeSpecialists,
@@ -295,58 +275,4 @@ async function stageWikiUpdate(
 	const applied = await api.autoApplyWikiProposal(service, staged.id, staged.project, staged.proposalHash);
 	if (applied.status !== "applied") return { ...staged, pendingReason: applied.reason };
 	return { ...staged, ...applied, status: "applied", vaultWritten: true };
-}
-
-/** A review that cannot be read back stays unresolved; the verifier never invents a status. */
-async function resolveWikiReview(
-	api: ReviewPorts,
-	review: { id: string; project?: string },
-	{ cwd }: { cwd: string },
-) {
-	try {
-		const service = await api.getKnowledgeService();
-		const p = await api.previewWikiProposal(
-			service,
-			review.id,
-			review.project || (await api.currentProject(cwd)),
-		);
-		const stale = p.sources.some((s) => s.changed);
-		return {
-			status: p.status,
-			path: p.path,
-			stale,
-			...(p.status === "rejected" || stale ? { reason: "wiki-rejected-or-stale" } : {}),
-		};
-	} catch {
-		return null;
-	}
-}
-
-/**
- * wiki_review 里程碑验收（挂钩 2）：research_propose_wiki_update 产生的候选是「待外部审阅的对象」，
- * 只有用户在 Wiki 审阅页通过（宿主读回 applied 且来源未变）才算完成；任务卡上的「确认」不能替代。
- */
-function createWikiReviewAcceptance(api: ReviewPorts) {
-	return {
-		evidenceKind: "wiki-applied",
-		operationVerifier: "wiki-review-record-not-scientific-proof",
-		label: () => "Wiki 更新经你在审阅页确认",
-		acknowledgeError: {
-			code: "wiki-review-required",
-			message: "Use the existing Wiki review entry; task cards cannot approve live Wiki.",
-		},
-		observe: (
-			event: { toolName?: unknown },
-			details: { id?: unknown; project?: unknown } | null | undefined,
-		) =>
-			event.toolName === "research_propose_wiki_update" && details?.id
-				? { id: String(details.id), ...(details.project ? { project: String(details.project) } : {}) }
-				: null,
-		resolve: (review: { id: string; project?: string }, context: { cwd: string }) =>
-			resolveWikiReview(api, review, context),
-		pending: () => ({
-			reason: "Wiki 上的修改还没经过你审阅通过",
-			next: "去 Wiki 审阅页看一下这次改了什么，通过或打回都在那里操作",
-		}),
-	};
 }

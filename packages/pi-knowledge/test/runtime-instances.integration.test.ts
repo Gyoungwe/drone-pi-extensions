@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
-import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
 import { createKnowledgeServicePool } from "../src/core/service.js";
@@ -43,12 +42,10 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 		);
 		const ui = createKnowledgeUi(runtime, config);
 		const semantic = createSemanticSettingsApi(() => config.settings().semantic);
-		const review = createKnowledgeReviewPolicy(config);
 		const services = createKnowledgeServicePool(
 			runtime,
 			config,
 			semantic,
-			review,
 			createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, (input) =>
 				acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 			),
@@ -60,7 +57,6 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 			binding,
 			live,
 			services,
-			review,
 			semantic,
 			specialists,
 			replace: () => {
@@ -87,8 +83,8 @@ it("keeps real SQLite workers, binding checks and persisted policies on their in
 		]);
 		a.config.own.reviewMode = "strict";
 		b.config.own.reviewMode = "automatic";
-		expect(await a.review.readReviewMode()).toBe("strict");
-		expect(await b.review.readReviewMode()).toBe("automatic");
+		expect(a.config.settings().reviewMode).toBe("strict");
+		expect(b.config.settings().reviewMode).toBe("automatic");
 		a.config.own.specialists = { mode: "manual" };
 		expect((await a.specialists.specialistSettings()).mode).toBe("manual");
 		expect((await b.specialists.specialistSettings()).mode).toBe("automatic");

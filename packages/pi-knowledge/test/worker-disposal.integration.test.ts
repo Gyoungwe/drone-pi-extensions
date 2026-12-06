@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
 import { createKnowledgeServicePool } from "../src/core/service.js";
@@ -53,7 +52,6 @@ it("reports failed drain and pool disposal while releasing the lease only after 
 		runtime,
 		config,
 		createSemanticSettingsApi(() => undefined),
-		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 	);
 	const service = await services.getKnowledgeService();
@@ -96,7 +94,6 @@ it("releases a constructor's acquired lease when the actual worker resource cann
 		runtime,
 		config,
 		createSemanticSettingsApi(() => undefined),
-		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 	);
 	try {
@@ -145,7 +142,6 @@ it("closes accepted requests still reading their binding, then permits a later c
 		runtime,
 		delayedConfig,
 		createSemanticSettingsApi(() => undefined),
-		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, (input) =>
 			acquireKnowledgeWriterLease(input, join(root, "leases"), root),
 		),
@@ -216,7 +212,6 @@ for (const failure of ["exit", "error"] as const) {
 			runtime,
 			config,
 			createSemanticSettingsApi(() => undefined),
-			createKnowledgeReviewPolicy(config),
 			createKnowledgeWorkerTransportFactory(runtime, config, ui.invalidateKnowledgeUi, acquire),
 		);
 		try {

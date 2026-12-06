@@ -1,5 +1,4 @@
 import type { KnowledgeBinding } from "./config.js";
-import type { ReviewModeReader } from "./review-policy.js";
 import type {
 	KnowledgeRuntimeHost,
 	KnowledgeWorkerLifecycleStage,
@@ -7,7 +6,6 @@ import type {
 } from "./runtime-host.js";
 import { embedTexts } from "./semantic-provider.js";
 import type { SemanticConfig, SemanticSettingsApi } from "./semantic-settings.js";
-import { validateAnswerForService } from "./service-answer.js";
 import {
 	currentReadEvidenceForService,
 	deliveryReceiptForService,
@@ -181,14 +179,6 @@ class KnowledgeServiceImpl {
 	deliveryReceipt(ticket: string, cwd: string, absolutePath: string) {
 		return deliveryReceiptForService(this, ticket, cwd, absolutePath);
 	}
-	validateAnswer(
-		ticket: string,
-		cwd: string,
-		text: string,
-		options: { deliveries?: readonly KnowledgeDeliveryReceipt[] } = {},
-	) {
-		return validateAnswerForService(this, this.deps, ticket, cwd, text, options);
-	}
 	close(): Promise<void> {
 		if (!this.closePromise)
 			this.closePromise = this.transport
@@ -225,7 +215,6 @@ function createKnowledgeServicePoolApi(
 	runtime: KnowledgeRuntimeHost,
 	config: KnowledgeServiceConfig,
 	semantic: SemanticSettingsApi,
-	reviewPolicy: ReviewModeReader,
 	transportFactory: KnowledgeServiceTransportFactory,
 	emitLegacyPeerEvent: ProcessEventEmitter | null,
 ) {
@@ -233,7 +222,6 @@ function createKnowledgeServicePoolApi(
 		runtime,
 		config,
 		semantic,
-		reviewPolicy,
 		transportFactory,
 		emitLegacyPeerEvent,
 	};
@@ -294,8 +282,7 @@ export function createKnowledgeServicePool(
 	runtime: KnowledgeRuntimeHost,
 	config: KnowledgeServiceConfig,
 	semantic: SemanticSettingsApi,
-	reviewPolicy: ReviewModeReader,
 	transportFactory: KnowledgeServiceTransportFactory,
 ) {
-	return createKnowledgeServicePoolApi(runtime, config, semantic, reviewPolicy, transportFactory, null);
+	return createKnowledgeServicePoolApi(runtime, config, semantic, transportFactory, null);
 }

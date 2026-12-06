@@ -80,7 +80,7 @@ pair with `drone-harness` to activate the domain automatically.
 
 | Entry | Tools | Annotations |
 |---|---|---|
-| read-only | `knowledge_status`, `knowledge_search`, `knowledge_health_check`, `research_prepare_knowledge`, `research_topics`, `research_resume_topic`, `research_read_knowledge`, `research_restore_evidence`, `research_search_knowledge`, `research_check_answer`, `research_task_status`, `research_search_explainers`, `research_knowledge_status`, `research_wiki_review_status` | `readOnlyHint: true` |
+| read-only | `knowledge_status`, `knowledge_search`, `knowledge_health_check`, `research_prepare_knowledge`, `research_topics`, `research_resume_topic`, `research_read_knowledge`, `research_restore_evidence`, `research_search_knowledge`, `research_search_explainers`, `research_knowledge_status`, `research_wiki_review_status` | `readOnlyHint: true` |
 | full | `research_update_topic`, `research_archive_topic`, `research_maintain_knowledge`, `research_archive_explainer`, `knowledge_tidy_plan` | write |
 | full | `research_propose_wiki_update` | write, `destructiveHint` (may apply automatically) |
 | full | `research_delegate_knowledge` | write, `openWorldHint` (calls a model) |

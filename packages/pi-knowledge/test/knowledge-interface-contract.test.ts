@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeRuntime, type KnowledgeRuntime } from "../src/core/knowledge-runtime.js";
-import { createKnowledgePublication } from "../src/core/publication.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import {
 	createKnowledgeInterface,
@@ -55,12 +54,6 @@ async function dependencies(available: boolean): Promise<KnowledgeInterfaceDepen
 		config: owner.config,
 		available: () => available,
 		services: owner.services,
-		publication: createKnowledgePublication(
-			owner.ui,
-			owner.reviewPolicy,
-			owner.config,
-			new AbortController().signal,
-		),
 		delivery: owner.delivery,
 		specialists: owner.specialistTools,
 		topics: owner.topics,
@@ -69,18 +62,7 @@ async function dependencies(available: boolean): Promise<KnowledgeInterfaceDepen
 	};
 }
 
-const BASE = [
-	"events.on:drone:acceptance-verifier/request/v1",
-	"events.emit:drone:acceptance-verifier/v1",
-	"on:session_shutdown",
-	"events.on:drone:task-runtime/v1",
-	"events.emit:drone:task-runtime/request/v1",
-	"events.off:drone:task-runtime/v1",
-	"on:session_start",
-	"on:session_tree",
-	"events.on:drone:context-evicted",
-	"on:session_tree",
-];
+const BASE = ["events.on:pi-knowledge:host.context-evicted", "on:session_tree", "on:session_shutdown"];
 
 const READ_TOOLS = [
 	"tool:research_prepare_knowledge",
@@ -89,8 +71,6 @@ const READ_TOOLS = [
 	"tool:research_read_knowledge",
 	"tool:research_restore_evidence",
 	"tool:research_search_knowledge",
-	"tool:research_check_answer",
-	"tool:research_task_status",
 	"tool:research_search_explainers",
 	"tool:research_knowledge_status",
 ];
@@ -105,7 +85,6 @@ const WRITE_TOOLS = [
 	"research_propose_wiki_update",
 ];
 
-const PUBLICATION = ["on:context", "on:message_end"];
 const OBSERVERS = ["on:tool_result", "on:tool_execution_start", "on:tool_execution_end"];
 const LIFECYCLE = ["on:message_start", "on:session_shutdown", "on:context"];
 
@@ -115,7 +94,6 @@ it("registers the read side in order and hands write tools and the review comman
 	cleanup.push(() => session.dispose());
 	expect(calls).toEqual([
 		...BASE,
-		...PUBLICATION,
 		...OBSERVERS,
 		...READ_TOOLS,
 		"tool:research_wiki_review_status",
