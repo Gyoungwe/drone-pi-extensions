@@ -214,7 +214,7 @@ async function invokePi({ pi, packageSource, runRoot, env, expected }) {
 	// Keep this invocation literal and visible in evidence. It is the actual
 	// regression target, rather than a loader-only approximation.
 	const requestedCommands =
-		expected === "pass" ? ["/pi-core-doctor", "/drone-doctor", "/drone-example"] : ["/task-status"];
+		expected === "pass" ? ["/task-status", "/drone-doctor", "/drone-example"] : ["/task-status"];
 	const probes = [];
 	for (const requested of requestedCommands) {
 		const execution = await run(pi.bin, ["-p", "--no-session", requested], { cwd: runRoot, env });
@@ -320,7 +320,7 @@ try {
 	results.push(await runCase({ label: "legacy", source: legacySource, expected: "fail" }));
 
 	const summary = {
-		command: "pi -p --no-session /pi-core-doctor",
+		command: "pi -p --no-session /task-status",
 		piVersions,
 		timeoutMs,
 		positiveSource,
