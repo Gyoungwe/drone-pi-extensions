@@ -1,7 +1,7 @@
 import { result } from "../core/extension-helpers.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type { KnowledgeHookContext as Context } from "./knowledge-interface-shared.js";
-import { requireTopicTurn, requireTurn, topicMemoryFor } from "./knowledge-interface-turn.js";
+import { ensureTurn, requireTopicTurn, topicMemoryFor } from "./knowledge-interface-turn.js";
 import { ARCHIVE_TOPIC_SPEC, MAINTAIN_KNOWLEDGE_SPEC, UPDATE_TOPIC_SPEC } from "./write-tool-specs.js";
 
 /** Tool parameters as Pi validated them against the schemas below; topic-memory checks the rest. */
@@ -68,7 +68,7 @@ function maintainKnowledgeTool(s: Session) {
 			_u: unknown,
 			ctx: Context,
 		) => {
-			const c = requireTurn(s, ctx);
+			const c = await ensureTurn(s, ctx);
 			return result(
 				await s.api.withKnowledgeBinding(c.binding, async () =>
 					p.action === "reconcile"

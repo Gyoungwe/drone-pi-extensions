@@ -4,7 +4,6 @@ import { createKnowledgeTidy } from "../tidy/tidy-service.js";
 import { readAnswerMetrics } from "./answer-metrics.js";
 import type { KnowledgeConfigApi } from "./config.js";
 import { createKnowledgeOwnerLifecycle } from "./owner-lifecycle.js";
-import { createKnowledgeReviewPolicy } from "./review-policy.js";
 import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import { createSemanticSettingsApi } from "./semantic-settings.js";
 import { createKnowledgeServicePool } from "./service.js";
@@ -69,10 +68,9 @@ function createRuntimeStores(
 	host: KnowledgeRuntimeHost,
 	writer: WriterSlot,
 	ui: ReturnType<typeof createKnowledgeUi>,
-	reviewPolicy: ReturnType<typeof createKnowledgeReviewPolicy>,
 ) {
 	const ports = delegatingWikiPorts(createLocalWikiReviewReader(config), writer);
-	const wiki = createKnowledgeWikiReview(host, config, reviewPolicy, ui, ports);
+	const wiki = createKnowledgeWikiReview(host, config, ui, ports);
 	const readTopics = localTopicMemoryStorage(config.knowledgeDirectory(), null);
 	const topics = createTopicMemoryApi(host, (binding, project) =>
 		(writer.current()?.topicStorage ?? readTopics)(binding, project),
@@ -100,13 +98,11 @@ export function createKnowledgeRuntime(
 		write: async (value, version) => writer.current()?.writeAnswerMetrics(value, version),
 	});
 	const semantic = createSemanticSettingsApi(() => config.settings().semantic);
-	const reviewPolicy = createKnowledgeReviewPolicy(config);
 	const writerReservations = createKnowledgeWriterLeaseGroup(acquireWriterLease);
 	const services = createKnowledgeServicePool(
 		host,
 		config,
 		semantic,
-		reviewPolicy,
 		createKnowledgeWorkerTransportFactory(
 			host,
 			config,
@@ -116,7 +112,7 @@ export function createKnowledgeRuntime(
 	);
 	const specialists = createKnowledgeSpecialistHost(host, config, ui);
 	const specialistTools = createKnowledgeSpecialistTools(host, config, specialists, ui);
-	const { wiki, topics, delivery, reviewState } = createRuntimeStores(config, host, writer, ui, reviewPolicy);
+	const { wiki, topics, delivery, reviewState } = createRuntimeStores(config, host, writer, ui);
 	const lifecycle = createKnowledgeOwnerLifecycle({
 		beforeDrain: () => specialists.dispose(),
 		async dispose() {
@@ -141,7 +137,6 @@ export function createKnowledgeRuntime(
 		extensionHost,
 		ui,
 		semantic,
-		reviewPolicy,
 		services,
 		specialists,
 		specialistTools,

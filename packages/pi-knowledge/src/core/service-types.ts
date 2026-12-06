@@ -2,21 +2,19 @@ import type { KnowledgeCategoryCounts } from "./category-count-cache.js";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import { canRead, noteScope } from "./files.js";
 import type { GraphNeighbor } from "./graph-retrieval.js";
-import type { ReviewMode } from "./review-policy.js";
 import type { KnowledgeRuntimeHost, KnowledgeWorkerMetadata, ProcessEventEmitter } from "./runtime-host.js";
 import type { SemanticSettingsApi } from "./semantic-settings.js";
 import type { KnowledgeServiceTransportFactory } from "./service-transport.js";
 
 export type KnowledgeServiceConfig = Pick<
 	KnowledgeConfigApi,
-	"readKnowledgeBinding" | "withKnowledgeBinding"
+	"readKnowledgeBinding" | "withKnowledgeBinding" | "settings"
 >;
 
 export interface KnowledgeServiceDependencies {
 	runtime: KnowledgeRuntimeHost;
 	config: KnowledgeServiceConfig;
 	semantic: SemanticSettingsApi;
-	reviewPolicy: { readReviewMode(): Promise<ReviewMode> };
 	transportFactory: KnowledgeServiceTransportFactory;
 	emitLegacyPeerEvent: ProcessEventEmitter | null;
 }

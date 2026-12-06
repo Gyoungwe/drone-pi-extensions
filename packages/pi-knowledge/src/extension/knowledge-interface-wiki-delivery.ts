@@ -1,5 +1,5 @@
 import type { KnowledgeService } from "../core/service.js";
-import type { TaskFeedbackEvent } from "../core/task-feedback.js";
+import type { ResearchToolResultEvent } from "../core/tool-result-guard.js";
 import { autoTopicCandidate, type TopicCandidate } from "../core/topic-candidate.js";
 import type { KnowledgeTurn, KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type { KnowledgeHookContext as Context, KnowledgeToolArgs } from "./knowledge-interface-shared.js";
@@ -26,16 +26,15 @@ export function runSlug(args: KnowledgeToolArgs) {
 		.at(-2);
 }
 
-/** Records a host-performed operation in both the UI flow and the task feedback ledger. */
+/** Records a host-performed operation in the UI flow. */
 export async function observeOperation(
 	s: Session,
 	ctx: Context,
 	toolName: string,
 	toolCallId: string,
-	details: TaskFeedbackEvent["details"],
+	details: ResearchToolResultEvent["details"],
 ) {
 	s.api.noteKnowledgeOperation(ctx, { toolName, toolCallId, result: { details }, isError: false });
-	await s.feedback.observe({ toolName, toolCallId, details, content: [], isError: false }, ctx);
 }
 
 function hostStatus(s: Session, ctx: Context, footer: string, message: string, level: "info" | "warning") {

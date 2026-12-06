@@ -6,7 +6,7 @@ import {
 	type WikiProposalInput,
 	wikiProposalCard,
 } from "./knowledge-interface-shared.js";
-import { appendFooter, requireTurn } from "./knowledge-interface-turn.js";
+import { appendFooter, ensureTurn } from "./knowledge-interface-turn.js";
 import { ARCHIVE_EXPLAINER_SPEC, DELEGATE_SPEC, PROPOSE_WIKI_SPEC } from "./write-tool-specs.js";
 
 /** Tool parameters as Pi validated them against the schemas below. */
@@ -77,7 +77,6 @@ async function delegatedExplainer(
 		answer,
 	});
 	s.explainerArchived = archived.knowledge_status === "written";
-	if (s.explainerArchived) await s.publication.recordDelivery(ctx, archived.note);
 	s.api.noteKnowledgeOperation(ctx, {
 		toolName: "research_archive_explainer",
 		toolCallId: id,
@@ -92,7 +91,7 @@ async function delegatedExplainer(
 }
 
 async function delegateKnowledge(s: Session, id: string, p: DelegateParameters, ctx: Context) {
-	const c = requireTurn(s, ctx);
+	const c = await ensureTurn(s, ctx);
 	if (p.role === "wiki" && !p.target_path) throw new Error("Wiki delegation requires target_path");
 	if (p.role === "explainer" && (!p.run_dir || !p.topic_id))
 		throw new Error("Explainer delegation requires run_dir and topic_id");
@@ -130,7 +129,7 @@ function archiveExplainerTool(s: Session) {
 			_update: unknown,
 			ctx: Context,
 		) => {
-			const c = requireTurn(s, ctx);
+			const c = await ensureTurn(s, ctx);
 			const receipts = await c.service.evidenceReceipts(c.ticket, ctx.cwd, p.source_paths);
 			const data = await s.api.publishExplainer({
 				cwd: ctx.cwd,
@@ -150,7 +149,7 @@ function proposeWikiTool(s: Session) {
 	return {
 		...PROPOSE_WIKI_SPEC,
 		execute: async (_id: string, p: WikiProposalInput, _signal: unknown, _update: unknown, ctx: Context) => {
-			const c = requireTurn(s, ctx);
+			const c = await ensureTurn(s, ctx);
 			const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, p);
 			if (staged.status === "pending") s.api.requestWikiReviewUi(ctx, staged.id);
 			return result(staged);
@@ -166,7 +165,7 @@ function wikiReviewStatusTool(s: Session) {
 			"List or preview staged Wiki updates; this tool cannot approve or publish them. A pending candidate is not searchable knowledge or verified evidence.",
 		parameters: { type: "object", properties: { id: { type: "string" } } },
 		execute: async (_id: string, p: { id?: string }, _s: unknown, _u: unknown, ctx: Context) => {
-			const c = requireTurn(s, ctx);
+			const c = await ensureTurn(s, ctx);
 			return result(
 				p.id
 					? await s.api.previewWikiProposal(c.service, p.id, c.project)

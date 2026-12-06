@@ -27,13 +27,10 @@ off; sources must be reread this turn before claims.
 
 ## Automatic versus strict mode
 
-- **automatic** (default): routine retrieval and answering need no approval. Missing
-  citations, unread sources or incomplete coverage become visible reminders on the answer.
-  Do not repeat tools only to clear reminders; disclose the limitation.
-- **strict**: the final answer is held until the host verifies the current navigation, a
-  successful complete evidence search, current Wiki reads when required, and every cited
-  source version. Preflight the exact draft with `research_check_answer`; it reports the
-  missing path or stale stage, so repair that instead of rerunning everything.
+- **automatic** (default): new or agent-authored Wiki pages save directly with history;
+  human-edited pages stay pending for `/obsidian-review`.
+- **strict**: Wiki proposals stay pending for `/obsidian-review`, and evidence search
+  requires reading a current linked or discovered Wiki page first.
 
 In both modes, a changed binding, invalid scope, cancellation, budget limits and unsafe
 writes are hard stops.
@@ -44,7 +41,5 @@ writes are hard stops.
   paths. Never invent citations.
 - If the last successful search returned zero hits, say the answer is not based on
   matching Vault evidence; that is not proof that none exists.
-- A passed check verifies retrieval and citation paths, not that the claim follows from
+- A read receipt verifies retrieval and citation paths, not that the claim follows from
   the source.
-- `research_task_status` reports observed tool facts, files and failures; it is not
-  scientific validation.

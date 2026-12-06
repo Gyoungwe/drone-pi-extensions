@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkTypeScriptConsumer, withPackedInstall } from "../../../scripts/lib/package-smoke.mjs";
@@ -12,7 +11,6 @@ await withPackedInstall(
 		prefix: "pi-core-smoke-",
 	},
 	async ({ temp, repoRoot, installRoot, packageDir, filename, packageJson, tools }) => {
-		assert((await stat(join(packageDir, "dist/pdf-worker.mjs"))).isFile());
 		assert.equal(packageJson.dependencies, undefined);
 		assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 			"ask_user",

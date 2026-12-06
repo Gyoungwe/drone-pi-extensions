@@ -2,7 +2,6 @@ import { Worker } from "node:worker_threads";
 import { currentProject, result } from "../core/extension-helpers.js";
 import type { KnowledgeRuntime } from "../core/knowledge-runtime.js";
 import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.js";
-import { createKnowledgePublication } from "../core/publication.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
 import { UNCONFIGURED_HINT } from "../core/settings.js";
 import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
@@ -145,7 +144,6 @@ export type KnowledgeSessionOwner = Pick<
 	| "attachSession"
 	| "dispose"
 	| "host"
-	| "reviewPolicy"
 	| "delivery"
 	| "specialistTools"
 	| "topics"
@@ -160,19 +158,12 @@ export type KnowledgeSessionOwner = Pick<
 function composeNativeSession(owner: KnowledgeSessionOwner) {
 	owner.assertActive();
 	const controller = new AbortController();
-	const publication = createKnowledgePublication(
-		owner.ui,
-		owner.reviewPolicy,
-		owner.config as KnowledgeRuntime["config"],
-		controller.signal,
-	);
 	const services = createKnowledgeSessionServices(owner.services, controller.signal);
 	const knowledge = createKnowledgeInterface(
 		{
 			host: owner.host,
 			config: owner.config,
 			services,
-			publication,
 			delivery: owner.delivery,
 			specialists: owner.specialistTools,
 			topics: owner.topics,
@@ -221,7 +212,7 @@ function composeNativeSession(owner: KnowledgeSessionOwner) {
 		if (!found) throw new Error(`Unknown pi-knowledge command: ${name}`);
 		return adapter.wrapCommand(found);
 	};
-	return { ...adapter, publication, services, writeTool, command };
+	return { ...adapter, services, writeTool, command };
 }
 
 /** Official CLI keeps its real SDK context and hooks. */

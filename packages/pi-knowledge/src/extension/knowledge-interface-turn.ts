@@ -76,7 +76,6 @@ export async function probeNamedTopic(
 export function promoteKnowledgeTurn(s: Session, ctx: Context) {
 	if (s.turnKnowledgeRequested || !s.turnBinding || !s.api.knowledgeAvailable()) return;
 	s.turnKnowledgeRequested = true;
-	s.publication.begin(true, false);
 	s.api.beginKnowledgeFlow(ctx, s.turnBinding);
 }
 
@@ -99,7 +98,6 @@ export async function prepare(s: Session, ctx: Context, query = "") {
 	s.bootstrap = null;
 	const binding = await api.readKnowledgeBinding();
 	if (!binding) throw new Error("Run /obsidian-setup to bind the application knowledge Vault");
-	s.publication.begin(true, false);
 	const service = await api.getKnowledgeService(binding),
 		project = await api.currentProject(ctx.cwd, ctx);
 	api.updateKnowledgeFlow(ctx, { phase: "preparing" });
@@ -160,7 +158,7 @@ export async function ensureTurn(s: Session, ctx: Context, query = ""): Promise<
 export async function requireTopicTurn(s: Session, ctx: Context) {
 	if (typeof ctx?.isProjectTrusted === "function" && ctx.isProjectTrusted() !== true)
 		throw new Error("Project trust was revoked; topic memory access is blocked");
-	const c = requireTurn(s, ctx);
+	const c = await ensureTurn(s, ctx);
 	await c.service.check(c.ticket, ctx.cwd);
 	const binding = await s.api.readKnowledgeBinding({ fresh: true });
 	if (!binding || binding.vaultId !== c.binding.vaultId || binding.revision !== c.binding.revision)

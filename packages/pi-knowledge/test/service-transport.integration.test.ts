@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { createKnowledgeReviewPolicy } from "../src/core/review-policy.js";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
 import { createSemanticSettingsApi } from "../src/core/semantic-settings.js";
 import { createKnowledgeServicePool } from "../src/core/service.js";
@@ -51,7 +50,6 @@ it("runs the existing ticket/read/evidence algorithm through an injected real tr
 		domain,
 		config,
 		createSemanticSettingsApi(() => undefined),
-		createKnowledgeReviewPolicy(config),
 		createKnowledgeWorkerTransportFactory(adapter, config, ui.invalidateKnowledgeUi, acquire),
 	);
 	try {
@@ -100,7 +98,6 @@ it("runs the existing ticket/read/evidence algorithm through an injected real tr
 			adapter,
 			config,
 			createSemanticSettingsApi(() => undefined),
-			createKnowledgeReviewPolicy(config),
 			createKnowledgeWorkerTransportFactory(adapter, config, ui.invalidateKnowledgeUi, acquire),
 		);
 		try {

@@ -32,9 +32,6 @@ create a Vault. [references/setup.md](references/setup.md)
   `knowledge_cloud_sync`: only when asked.
 - Saved is not scientifically verified. Never use shell or raw file writes to bypass review.
 
-**Strict mode** (`reviewMode: strict`): the final answer is held until its citations check
-out; preflight the exact draft with `research_check_answer`.
-
-More, read on demand: [evidence and publication](references/evidence.md),
+More, read on demand: [evidence and citations](references/evidence.md),
 [writing and review](references/writing.md),
 [specialists, explainers, Zotero](references/delivery.md).

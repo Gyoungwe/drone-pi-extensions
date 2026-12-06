@@ -1,7 +1,6 @@
 import type { KnowledgeConfigApi } from "../core/config.js";
 import type { currentProject } from "../core/extension-helpers.js";
 import type { KnowledgeExtensionHost } from "../core/knowledge-runtime.js";
-import type { createKnowledgePublication } from "../core/publication.js";
 import type { KnowledgeRuntimeHost } from "../core/runtime-host.js";
 import type { createKnowledgeServicePool } from "../core/service.js";
 import type { createKnowledgeSpecialistTools } from "../core/specialists.js";
@@ -33,7 +32,6 @@ export interface KnowledgeInterfaceDependencies {
 	available?: () => boolean;
 	project?: typeof currentProject;
 	services: Pick<ReturnType<typeof createKnowledgeServicePool>, "getKnowledgeService">;
-	publication: ReturnType<typeof createKnowledgePublication>;
 	delivery: Pick<KnowledgeWritePorts, "saveSpecialistExplainer">;
 	specialists: Pick<ReturnType<typeof createKnowledgeSpecialistTools>, "createKnowledgeSpecialists">;
 	topics: Pick<ReturnType<typeof createTopicMemoryApi>, "createTopicMemory">;
@@ -88,7 +86,6 @@ export function createKnowledgeInterface(
 	return {
 		configureKnowledgeExtensionHost: api.configureKnowledgeExtensionHost,
 		LOCAL_FIRST_GUIDANCE,
-		registerWikiReviewAcceptance: api.registerWikiReviewAcceptance,
 		registerKnowledgeInterface,
 	};
 }

@@ -205,27 +205,3 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 		},
 	};
 }
-
-export function createKnowledgeAnswerCheckTool<C extends KnowledgeReadContext>({
-	ensureTurn,
-	preflight,
-}: {
-	ensureTurn(ctx: C): Promise<unknown>;
-	preflight(ctx: C, draft: string): Promise<unknown>;
-}) {
-	return {
-		name: "research_check_answer",
-		label: "Obsidian · 回答预检与具体原因",
-		description:
-			"Preflight the exact final draft using the same host checks as publication. Returns actual missing paths and observed task outcomes. Does not publish, create read receipts, call a model or bypass the final check.",
-		parameters: {
-			type: "object",
-			properties: { draft: { type: "string", maxLength: 100000 } },
-			required: ["draft"],
-		},
-		execute: async (_id: string, p: { draft: string }, _s: AbortSignal | undefined, _u: unknown, ctx: C) => {
-			await ensureTurn(ctx);
-			return result(await preflight(ctx, p.draft));
-		},
-	};
-}

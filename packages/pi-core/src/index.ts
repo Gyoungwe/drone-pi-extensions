@@ -6,8 +6,6 @@ import { migrateLegacyMemory } from "./memory/migrate.js";
 import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
 import { makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
-import { useLanguageSettings } from "./task-runtime/host-language.js";
-import { createTaskApplication } from "./task-runtime/owner.js";
 import { makeTodoTool } from "./tools/todo.js";
 import { registerTodoReminder } from "./tools/todo-reminder.js";
 
@@ -23,17 +21,9 @@ function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
 
 /**
  * Full entry (`dist/index.mjs`): `todo`, `memory_save` and the `/pi-core-*` commands.
- * The legacy `task_plan` workbench gate is off by default and only attached when
- * `PI_CORE_TASK_WORKBENCH=on` is explicitly set. Read-only tools live in `dist/index.readonly.mjs`.
+ * Read-only tools live in `dist/index.readonly.mjs`.
  */
 export default function piCore(pi: ExtensionAPI) {
-	useLanguageSettings(() => pi.getSettings());
-	// Settings are read when used: Pi does not allow action methods while the extension loads.
-	if (readCoreSettings(undefined).taskWorkbench) {
-		createTaskApplication([], {
-			localReadCheck: () => readCoreSettings(pi.getSettings()).taskWorkbench,
-		}).attach(pi);
-	}
 	registerCoreCommands(pi);
 	pi.registerTool(makeTodoTool(pi));
 	registerTodoReminder(pi);

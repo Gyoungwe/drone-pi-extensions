@@ -250,7 +250,7 @@ export async function searchKnowledgeNotes(
 ): Promise<KnowledgeSearchResponse> {
 	const state = await service.check(ticket, cwd);
 	if (!wikiOnly && !explainerOnly) state.answerSearch = null; // a newer failed evidence attempt cannot reuse old success
-	if (!wikiOnly && !explainerOnly && (await deps.reviewPolicy.readReviewMode()) === "strict") {
+	if (!wikiOnly && !explainerOnly && deps.config.settings().reviewMode === "strict") {
 		if (!(await service.ensureCurrentWikiRead(ticket, cwd, state, query)))
 			throw new Error(
 				"Read a current linked or discovered Wiki page with research_read_knowledge before searching evidence. Wiki discovery search is still allowed.",

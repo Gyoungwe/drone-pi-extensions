@@ -5,7 +5,6 @@ import {
 	type KnowledgeRecoveryCheckpoint,
 	parseKnowledgeRecoveryCheckpoint,
 } from "../core/recovery-checkpoint.js";
-import { createTaskFeedback, type TaskFeedback } from "../core/task-feedback.js";
 import { createToolBudget, type ToolBudget } from "../core/tool-budget.js";
 import type { KnowledgeSessionHandle } from "./knowledge-interface-lifecycle.js";
 import type {
@@ -20,20 +19,7 @@ import type {
 import { requireTurn } from "./knowledge-interface-turn.js";
 
 const RECOVERY_TYPE = "drone-knowledge-recovery-v1";
-
-/** Same-session Pi event-bus payloads, as the Drone host emits them. */
-type VersionedPayload = { version?: number } | null | undefined;
-type TaskRuntimePayload =
-	| { version?: number; registry?: { journal?: KnowledgeTaskRuntime } }
-	| null
-	| undefined;
-
-/** The borrowed task journal, read structurally (the session port types it `unknown`). */
-export interface KnowledgeTaskRuntime {
-	configure?(ports: { readKnowledgeBinding: unknown }): void;
-	isAutoContinuation?(message: unknown): boolean;
-	snapshot(): { id?: string | null; goal: string };
-}
+export const CONTEXT_EVICTED_EVENT = "pi-knowledge:host.context-evicted";
 
 /** A recorded read before persistence; the checkpoint parser rejects a missing session id. */
 export type KnowledgeRecoveryRecord = Omit<KnowledgeRecoveryCheckpoint["records"][number], "sessionId"> & {
@@ -41,11 +27,9 @@ export type KnowledgeRecoveryRecord = Omit<KnowledgeRecoveryCheckpoint["records"
 };
 
 export interface KnowledgeSessionBase {
-	removeAcceptance: (() => void) | undefined;
-	getTaskRuntime: () => KnowledgeTaskRuntime | null;
+	removeRecovery: (() => void) | undefined;
 	recovery: Map<string, KnowledgeRecoveryRecord>;
 	recoveryScope: string | null;
-	/** Only the legacy eviction bus saves without a context; it never has session ports. */
 	saveRecovery(ctx?: KnowledgeHookContext): Promise<void>;
 	attachRecovery(ctx: KnowledgeHookContext): Promise<void>;
 }
@@ -95,45 +79,6 @@ export interface KnowledgeSessionState extends Omit<KnowledgeSessionBase, "recov
 	explainerArchived: boolean;
 	specialists: KnowledgeSpecialists;
 	toolBudget: ToolBudget;
-	feedback: TaskFeedback;
-	publication: ReturnType<KnowledgeInterfaceApi["registerAnswerPublication"]>;
-}
-
-/** The full native/legacy interface requires the official same-session Pi bus. */
-function registerAcceptance(api: KnowledgeInterfaceApi, pi: KnowledgePi) {
-	let removeAcceptance: (() => void) | undefined;
-	const declaration = { version: 1, kind: "wiki_review", definition: api.registerWikiReviewAcceptance() };
-	const publishAcceptance = () => pi.events.emit("drone:acceptance-verifier/v1", declaration);
-	removeAcceptance = pi.events.on("drone:acceptance-verifier/request/v1", (payload: VersionedPayload) => {
-		if (payload?.version === 1) publishAcceptance();
-	});
-	publishAcceptance();
-	pi.on("session_shutdown", () => removeAcceptance?.());
-	return removeAcceptance;
-}
-
-/** A read-only session (no writer attached) never borrows the task journal's write side. */
-function createTaskRuntimeReader(
-	api: KnowledgeInterfaceApi,
-	pi: KnowledgePi,
-	readOnly: () => boolean,
-): () => KnowledgeTaskRuntime | null {
-	return () => {
-		if (readOnly() || !pi.events) return null;
-		// Asserted so control flow keeps the type the synchronous emit below may assign.
-		let taskRuntime = null as KnowledgeTaskRuntime | null;
-		// Consume only a task owner already registered on this session's official Pi event bus.
-		const unsubscribe = pi.events.on("drone:task-runtime/v1", (payload: TaskRuntimePayload) => {
-			if (payload?.version === 1 && payload.registry?.journal) taskRuntime = payload.registry.journal;
-		});
-		try {
-			pi.events.emit("drone:task-runtime/request/v1", { version: 1 });
-		} finally {
-			unsubscribe();
-		}
-		taskRuntime?.configure?.({ readKnowledgeBinding: api.readKnowledgeBinding });
-		return taskRuntime;
-	};
 }
 
 async function saveRecovery(
@@ -180,52 +125,49 @@ async function attachRecovery(
 	base.recoveryScope = scope;
 }
 
-function registerRecovery(api: KnowledgeInterfaceApi, pi: KnowledgePi, base: KnowledgeSessionBase) {
-	pi.events.on("drone:context-evicted", async (e: { sessionId?: string; toolCallIds?: string[] }) => {
-		let changed = false;
-		for (const r of base.recovery.values())
-			if (r.sessionId === e.sessionId && e.toolCallIds?.includes(r.id)) {
-				r.evicted = true;
-				changed = true;
-			}
-		if (changed) await base.saveRecovery();
-	});
+function registerRecovery(pi: KnowledgePi, base: KnowledgeSessionBase) {
+	const unsubscribe = pi.events?.on?.(
+		CONTEXT_EVICTED_EVENT,
+		async (e: { sessionId?: string; toolCallIds?: string[] }) => {
+			let changed = false;
+			for (const r of base.recovery.values())
+				if (r.sessionId === e.sessionId && e.toolCallIds?.includes(r.id)) {
+					r.evicted = true;
+					changed = true;
+				}
+			if (changed) await base.saveRecovery();
+		},
+	);
 	pi.on("session_tree", async (_e: unknown, ctx: KnowledgeHookContext) => {
 		base.recoveryScope = null;
 		await base.attachRecovery(ctx);
 	});
+	pi.on("session_shutdown", () => unsubscribe?.());
+	return unsubscribe;
 }
 
-/** Session wiring that exists even when no Vault is available: acceptance, task runtime and recovery. */
-export function registerSessionBase(api: KnowledgeInterfaceApi, host: unknown, readOnly: () => boolean) {
+/** Session wiring that exists even when no Vault is available: evidence recovery. */
+export function registerSessionBase(api: KnowledgeInterfaceApi, host: unknown, _readOnly: () => boolean) {
 	const pi = host as KnowledgePi;
-	const removeAcceptance = registerAcceptance(api, pi);
-	const getTaskRuntime = createTaskRuntimeReader(api, pi, readOnly);
-	getTaskRuntime();
-	pi.on("session_start", () => {
-		getTaskRuntime();
-	});
-	pi.on("session_tree", getTaskRuntime);
 	const base: KnowledgeSessionBase = {
-		removeAcceptance,
-		getTaskRuntime,
+		removeRecovery: undefined,
 		recovery: new Map(),
 		recoveryScope: null,
 		saveRecovery: (ctx) => saveRecovery(api, pi, base, ctx),
 		attachRecovery: (ctx) => attachRecovery(api, base, ctx),
 	};
-	registerRecovery(api, pi, base);
+	base.removeRecovery = registerRecovery(pi, base);
 	return base;
 }
 
-/** Without a Vault the interface keeps only the acceptance lifecycle. */
+/** Without a Vault the interface keeps only the recovery lifecycle. */
 export function unavailableSession(base: KnowledgeSessionBase): KnowledgeSessionHandle {
 	return {
 		setupCompleted: () => undefined,
 		beforeStart: async () => ({}),
 		withTurnBinding: async (_ctx, operation) => operation(),
 		dispose: async () => {
-			base.removeAcceptance?.();
+			base.removeRecovery?.();
 		},
 	};
 }
@@ -238,7 +180,7 @@ export function createSessionState(
 	readOnly: () => boolean,
 ): KnowledgeSessionState {
 	const pi = host as KnowledgePi;
-	// The four owner ports below close over `s`, so they are attached right after it exists.
+	// The owner ports below close over `s`, so they are attached right after it exists.
 	const s = {
 		api,
 		pi,
@@ -246,8 +188,7 @@ export function createSessionState(
 			return readOnly();
 		},
 		// recoveryScope stays on base: only its own save/attach closures read it.
-		removeAcceptance: base.removeAcceptance,
-		getTaskRuntime: base.getTaskRuntime,
+		removeRecovery: base.removeRecovery,
 		recovery: base.recovery,
 		saveRecovery: base.saveRecovery,
 		attachRecovery: base.attachRecovery,
@@ -271,17 +212,5 @@ export function createSessionState(
 		readOnly,
 	});
 	s.toolBudget = createToolBudget();
-	s.feedback = createTaskFeedback();
-	s.publication = api.registerAnswerPublication(pi, {
-		getCurrent: (ctx) => requireTurn(s, ctx),
-		evidenceOnly: readOnly,
-		getDeliveryFooter: () => s.deliveryFooter,
-		getTaskFeedback: () => s.feedback,
-		getTaskRuntime: base.getTaskRuntime,
-		// The backend may inject a bounded, host-observed metacognitive snapshot
-		// on the current turn. Missing snapshots keep legacy operational turns
-		// compatible; when supplied, the publication gate fails closed.
-		getMetacognition: (_ctx, turn) => turn?.metacognition ?? null,
-	});
 	return s;
 }

@@ -22,6 +22,7 @@ async function fixture(before: string | null = null, depositMode: KnowledgeDepos
 	const vault = join(root, "Vault");
 	await mkdir(join(vault, "Wiki"), { recursive: true });
 	const config = settingsConfig(join(root, "state"));
+	config.own.reviewMode = "strict";
 	const binding = await config.saveKnowledgeBinding({
 		vault,
 		profile: "hybrid",
@@ -30,13 +31,7 @@ async function fixture(before: string | null = null, depositMode: KnowledgeDepos
 	});
 	const io = createLocalWikiReviewPorts(config);
 	const host = createKnowledgeRuntimeHost();
-	const wiki = createKnowledgeWikiReview(
-		host,
-		config,
-		{ readReviewMode: async () => "strict" },
-		{ invalidateKnowledgeUi() {} },
-		io,
-	);
+	const wiki = createKnowledgeWikiReview(host, config, { invalidateKnowledgeUi() {} }, io);
 	const path = "Wiki/Owner.md";
 	const after =
 		"# Owner\n\n<!-- pi-agent:managed:start -->\nNew evidence summary.\n<!-- pi-agent:managed:end -->\n";

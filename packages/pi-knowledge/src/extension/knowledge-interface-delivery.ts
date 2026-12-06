@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { summaryDeliveryClaims } from "../core/delivery-claims.js";
 import { explainerTopicId } from "../core/extension-helpers.js";
-import { guardResearchToolResult, type TaskFeedbackEvent } from "../core/task-feedback.js";
+import { guardResearchToolResult, type ResearchToolResultEvent } from "../core/tool-result-guard.js";
 import { autoTopicCandidate } from "../core/topic-candidate.js";
 import { legacyTopicRunHash, topicRunHash } from "../core/topic-memory.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
@@ -51,11 +51,7 @@ const EVIDENCE_SCOPE_FOOTER =
 /** Tool observers: result guard, execution start bookkeeping and summary delivery. */
 export function registerTurnObservers(s: Session) {
 	const { pi } = s;
-	pi.on("tool_result", async (event: TaskFeedbackEvent, ctx: Context) => {
-		const guarded = guardResearchToolResult(event);
-		await s.feedback.observe({ ...event, ...guarded }, ctx);
-		return guarded;
-	});
+	pi.on("tool_result", (event: ResearchToolResultEvent) => guardResearchToolResult(event));
 	pi.on("tool_execution_start", (event: KnowledgeToolEvent, ctx: Context) => {
 		if (knowledgeTool(event.toolName)) promoteKnowledgeTurn(s, ctx);
 		if (event.toolName === "research_summarize_run" || event.toolName === "research_propose_wiki_update")
@@ -63,23 +59,6 @@ export function registerTurnObservers(s: Session) {
 		if (event.toolName === "research_propose_wiki_update") s.explicitTopicProposal = true; // avoid a duplicate auto candidate in the same parallel batch
 	});
 	pi.on("tool_execution_end", (event: KnowledgeToolEvent, ctx: Context) => onToolExecutionEnd(s, event, ctx));
-}
-
-async function recordDeliveredArtifact(s: Session, event: KnowledgeToolEvent, ctx: Context) {
-	if (event.isError || !s.current) return;
-	const d = event.result?.details;
-	const delivered =
-		event.toolName === "research_summarize_run" && d?.summary_saved
-			? d.obsidian_note
-			: event.toolName === "research_archive_explainer" && d?.knowledge_status === "written"
-				? d.note
-				: null;
-	if (!delivered) return;
-	try {
-		await s.publication.recordDelivery(ctx, delivered);
-	} catch {
-		/* failing receipt is not a false success or evidence bypass */
-	}
 }
 
 function summaryDeliverable(s: Session, event: KnowledgeToolEvent, ctx: Context): event is SavedSummaryEvent {
@@ -109,7 +88,6 @@ async function onToolExecutionEnd(s: Session, event: KnowledgeToolEvent, ctx: Co
 	)
 		appendFooter(s, EVIDENCE_SCOPE_FOOTER);
 	s.api.noteKnowledgeOperation(ctx, event);
-	await recordDeliveredArtifact(s, event, ctx);
 	const args = s.toolInputs.get(event.toolCallId) || {};
 	s.toolInputs.delete(event.toolCallId);
 	if (event.toolName === "research_archive_explainer") {
@@ -277,7 +255,6 @@ async function archiveAutoExplainer(
 			answer,
 		});
 		s.explainerArchived = archived.knowledge_status === "written";
-		if (s.explainerArchived) await s.publication.recordDelivery(ctx, archived.note);
 		await observeOperation(s, ctx, "research_archive_explainer", `specialist:${answer.id}`, archived);
 		appendFooter(s, `Show Me：讲解员已生成并归档到 ${archived.note}；展示层，不是科学证据。`);
 	} catch (error) {
