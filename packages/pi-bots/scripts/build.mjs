@@ -12,7 +12,12 @@ await buildPackageEntries({
 	forbidPiEntries: new Set(["dist/lib.mjs", "dist/store.mjs"]),
 	readOnlyOptions: {
 		// Only the atomic handoff/run store writer modules may import fs write APIs in the read-only entry.
-		allowWriters: new Set(["src/store/atomic.ts", "src/store/handoffs.ts", "src/store/runs.ts"]),
+		allowWriters: new Set([
+			"src/store/atomic.ts",
+			"src/store/handoffs.ts",
+			"src/store/runs.ts",
+			"../node-runtime/src/fs-atomic.ts",
+		]),
 		skipNodeModules: true,
 	},
 });

@@ -1,5 +1,6 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { resolveSafeRelativeFile } from "@gyoungwe/node-runtime/path-safety";
 
 export const EXPERIMENT_LEDGER_REL_PATH = ".pi/drone/inquiry/experiment-ledger.jsonl";
 export const MAX_LEDGER_BYTES = 8 * 1024 * 1024;
@@ -107,40 +108,12 @@ export function resolveExperimentLedgerPath(cwd: string): string {
 	return join(cwd, EXPERIMENT_LEDGER_REL_PATH);
 }
 
-async function resolveSafeReadPath(cwd: string, relPath: string): Promise<string | null> {
-	const trustedCwd = await realpath(cwd);
-	const segments = relPath.split("/").filter(Boolean);
-	let cursor = trustedCwd;
-	for (let i = 0; i < segments.length; i += 1) {
-		cursor = join(cursor, segments[i] as string);
-		let info: Awaited<ReturnType<typeof lstat>>;
-		try {
-			info = await lstat(cursor);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-			throw error;
-		}
-		if (info.isSymbolicLink()) throw new Error(`Refusing to read symlink in inquiry ledger path: ${cursor}`);
-		const isLeaf = i === segments.length - 1;
-		if (isLeaf) {
-			if (!info.isFile()) throw new Error(`Experiment ledger path must be a regular file: ${cursor}`);
-			if (info.size > MAX_LEDGER_BYTES)
-				throw new Error(`Experiment ledger exceeds maximum size (${MAX_LEDGER_BYTES} bytes)`);
-		} else if (!info.isDirectory()) {
-			throw new Error(`Experiment ledger parent must be a directory: ${cursor}`);
-		}
-	}
-	const realTarget = await realpath(cursor);
-	const rel = relative(trustedCwd, realTarget);
-	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-		throw new Error("Experiment ledger path escapes trusted workspace");
-	}
-	return realTarget;
-}
-
 /** Read-only loader for the workspace experiment ledger JSONL. Never creates directories or files. */
 export async function readExperimentLedger(cwd: string): Promise<readonly ExperimentLedgerEntry[]> {
-	const safePath = await resolveSafeReadPath(cwd, EXPERIMENT_LEDGER_REL_PATH);
+	const safePath = await resolveSafeRelativeFile(cwd, EXPERIMENT_LEDGER_REL_PATH, {
+		label: "Experiment ledger",
+		maxBytes: MAX_LEDGER_BYTES,
+	});
 	if (!safePath) return [];
 	const raw = await readFile(safePath, "utf8");
 	if (Buffer.byteLength(raw, "utf8") > MAX_LEDGER_BYTES) {

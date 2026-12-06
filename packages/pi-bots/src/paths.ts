@@ -1,12 +1,9 @@
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import type { PiBotsStorePaths } from "./types.js";
 
 export function resolveAgentDir(override?: string): string {
-	if (override && override.trim().length > 0) return resolve(override);
-	const fromEnv = process.env.PI_CODING_AGENT_DIR;
-	if (fromEnv && fromEnv.trim().length > 0) return resolve(fromEnv);
-	return join(homedir(), ".pi", "agent");
+	return resolvePiAgentDir(process.env, override);
 }
 
 export function getPiBotsPaths(agentDirOverride?: string): PiBotsStorePaths {

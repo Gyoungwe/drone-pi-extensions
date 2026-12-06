@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { expandHomePath, parseReplyLanguage, resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 
 /** Top-level Pi settings key owned by this package (conventions §1). */
 export const SETTINGS_KEY = "pi-core";
@@ -30,23 +29,14 @@ function text(value: unknown): string | null {
 }
 
 /** `~` expansion and absolute resolution; relative settings are relative to the home directory. */
-export function expandPath(value: string): string {
-	if (value === "~") return homedir();
-	if (value.startsWith("~/")) return join(homedir(), value.slice(2));
-	return isAbsolute(value) ? resolve(value) : resolve(homedir(), value);
-}
+export const expandPath = expandHomePath;
 
 /** Pi's agent directory as `getAgentDir()` resolves it, for modules that cannot import the Pi peer. */
 export function defaultAgentDirectory(env: NodeJS.ProcessEnv = process.env): string {
-	const configured = text(env.PI_CODING_AGENT_DIR);
-	return configured ? expandPath(configured) : join(homedir(), ".pi", "agent");
+	return resolvePiAgentDir(env);
 }
 
-function language(value: string | null): ReplyLanguage | null {
-	if (value?.toLowerCase().startsWith("zh")) return "zh";
-	if (value?.toLowerCase().startsWith("en")) return "en";
-	return null;
-}
+const language = parseReplyLanguage;
 
 /** Environment > merged Pi settings > default; legacy `DRONE_*` names only when the new ones are unset. */
 export function readCoreSettings(settings: unknown, env: NodeJS.ProcessEnv = process.env): CoreSettings {

@@ -1,6 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { lstat, mkdir } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { KernelExecution, KernelLanguage } from "./domain/kernel-types.js";
 import { assertLockedRunDirectorySafe } from "./stateful-repl-runner.js";
 
@@ -15,16 +16,8 @@ async function assertNotSymlinkFile(filePath: string): Promise<void> {
 }
 
 async function atomicWriteText(filePath: string, content: string): Promise<void> {
-	await mkdir(dirname(filePath), { recursive: true });
 	await assertNotSymlinkFile(filePath);
-	const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-	try {
-		await writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
-		await rename(tmp, filePath);
-	} catch (error) {
-		await unlink(tmp).catch(() => undefined);
-		throw error;
-	}
+	await writeFileAtomic(filePath, content, { mkdir: true });
 }
 
 export type ExportableExecutionCell = Pick<
@@ -80,7 +73,7 @@ export interface ScriptExportResult {
 }
 
 function sha256(content: string): string {
-	return createHash("sha256").update(content, "utf8").digest("hex");
+	return sha256Hex(content);
 }
 
 /**

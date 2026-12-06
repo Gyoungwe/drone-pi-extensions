@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { digestInputFiles, sha256, syncBuildManifest } from "../../../scripts/lib/package-build.mjs";
 
@@ -31,20 +33,47 @@ const READONLY_FORBIDDEN = [
 if (!check) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
-	const buildResult = await build({
-		entryPoints: ["index", "index.readonly", "extension"].map((entry) =>
-			join(packageRoot, `src/${entry}.ts`),
-		),
+	const sharedResult = await build({
+		entryPoints: {
+			index: join(packageRoot, "src/index.ts"),
+			extension: join(packageRoot, "src/extension.ts"),
+		},
 		outdir: distRoot,
 		bundle: true,
+		splitting: true,
+		chunkNames: "chunks/[name]-[hash]",
 		format: "esm",
 		platform: "node",
 		packages: "bundle",
+		minify: true,
+		keepNames: true,
 		outExtension: { ".js": ".mjs" },
 		metafile: true,
 		sourcemap: false,
 		logLevel: "silent",
 	});
+	const readonlyResult = await build({
+		entryPoints: [join(packageRoot, "src/index.readonly.ts")],
+		outfile: join(distRoot, "index.readonly.mjs"),
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		packages: "bundle",
+		minify: true,
+		keepNames: true,
+		metafile: true,
+		sourcemap: false,
+		logLevel: "silent",
+	});
+	const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+	execFileSync(process.execPath, [tsc, "-p", join(packageRoot, "tsconfig.build.json")], {
+		cwd: packageRoot,
+		stdio: "inherit",
+	});
+	const allInputs = [
+		...Object.keys(sharedResult.metafile?.inputs || {}),
+		...Object.keys(readonlyResult.metafile?.inputs || {}),
+	];
 	for (const outputFile of OUTPUTS) {
 		const text = await readFile(join(distRoot, outputFile), "utf8");
 		if (!text.startsWith("// @ts-nocheck"))
@@ -55,7 +84,7 @@ if (!check) {
 		{
 			version: 1,
 			generator: "packages/pi-evidence/scripts/build.mjs",
-			inputsSha256: await digestInputFiles(root, Object.keys(buildResult.metafile?.inputs || {})),
+			inputsSha256: await digestInputFiles(root, allInputs),
 			outputs: Object.fromEntries(
 				await Promise.all(
 					OUTPUTS.map(async (file) => [`dist/${file}`, sha256(await readFile(join(distRoot, file)))]),
@@ -71,6 +100,15 @@ for (const file of OUTPUTS)
 const [output, readonlyOutput, extensionOutput] = await Promise.all(
 	OUTPUTS.map((file) => readFile(join(distRoot, file), "utf8")),
 );
+const chunkDir = join(distRoot, "chunks");
+const chunkFiles = existsSync(chunkDir)
+	? await import("node:fs/promises").then((fs) => fs.readdir(chunkDir))
+	: [];
+const sharedChunkText = (
+	await Promise.all(
+		chunkFiles.filter((f) => f.endsWith(".mjs")).map((f) => readFile(join(chunkDir, f), "utf8")),
+	)
+).join("\n");
 for (const pattern of LIBRARY_FORBIDDEN)
 	if (pattern.test(output))
 		throw new Error(`pi-evidence library bundle contains forbidden import: ${pattern}`);
@@ -78,7 +116,7 @@ for (const pattern of READONLY_FORBIDDEN)
 	if (pattern.test(readonlyOutput))
 		throw new Error(`pi-evidence read-only bundle contains forbidden import or write API: ${pattern}`);
 for (const pattern of COMMON_FORBIDDEN)
-	if (pattern.test(extensionOutput))
+	if (pattern.test(extensionOutput) || pattern.test(sharedChunkText))
 		throw new Error(`pi-evidence extension bundle contains forbidden import: ${pattern}`);
 for (const name of [
 	"evidence_validate_analysis_plan",
@@ -93,10 +131,10 @@ if (readonlyOutput.includes(JSON.stringify("evidence_capture")))
 	throw new Error("pi-evidence read-only bundle must not register evidence_capture");
 if (readonlyOutput.includes(JSON.stringify("evidence_freeze_plan")))
 	throw new Error("pi-evidence read-only bundle must not register evidence_freeze_plan");
-if (!extensionOutput.includes(JSON.stringify("evidence_capture")))
+if (!`${extensionOutput}\n${sharedChunkText}`.includes(JSON.stringify("evidence_capture")))
 	throw new Error("pi-evidence extension bundle is missing evidence_capture");
-if (!extensionOutput.includes(JSON.stringify("evidence_freeze_plan")))
+if (!`${extensionOutput}\n${sharedChunkText}`.includes(JSON.stringify("evidence_freeze_plan")))
 	throw new Error("pi-evidence extension bundle is missing evidence_freeze_plan");
-if (!output.includes(JSON.stringify("drone-evidence-capsule")))
+if (!`${output}\n${sharedChunkText}`.includes(JSON.stringify("drone-evidence-capsule")))
 	throw new Error("pi-evidence library bundle is missing the capsule format");
 console.log(`pi-evidence package artifacts ${check ? "are up to date" : "built"}`);

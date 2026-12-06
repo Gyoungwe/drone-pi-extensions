@@ -2,8 +2,6 @@
  * 知识入库标准（docs/knowledge-ingest-standard.md）的标识符规范化：DOI / PMID / PMCID / arXiv / ISBN /
  * Zotero key / URL，以及去重键、内容哈希与结论（claim）哈希。纯函数，不读写文件、不联网。
  */
-import { createHash } from "node:crypto";
-
 /** 去重用的外部标识。字段名与 frontmatter `identity` 一致（snake_case）。 */
 export interface KnowledgeIdentity {
 	doi?: string;
@@ -24,58 +22,12 @@ function clean(value: unknown, max = 2048): string {
 	return text.length > max ? "" : text;
 }
 
-function safeDecode(text: string): string {
-	try {
-		return decodeURIComponent(text);
-	} catch {
-		return text;
-	}
-}
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { normalizeDoi, normalizePmcid, normalizePmid } from "@gyoungwe/node-runtime/identifiers";
+
+export { normalizeDoi, normalizePmcid, normalizePmid };
 
 const TRAILING_PUNCTUATION = /[.,;:)\]}>"'。，；：）】」』]+$/u;
-
-/**
- * DOI → 小写裸 DOI（`10.xxxx/...`）。接受 `doi:` 前缀、doi.org / dx.doi.org 链接与 URL 编码；
- * 去掉句末标点。无法识别时返回 null。
- */
-export function normalizeDoi(input: unknown): string | null {
-	let text = clean(input);
-	if (!text) return null;
-	text = text.replace(/^doi\s*:\s*/i, "");
-	text = text.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "");
-	text = safeDecode(text).trim();
-	text = text.replace(TRAILING_PUNCTUATION, "");
-	if (!/^10\.\d{4,9}\/\S+$/.test(text)) return null;
-	return text.toLowerCase();
-}
-
-/** PMID → 纯数字字符串。接受 `PMID: 123`、`pmid:123`、PubMed 链接。 */
-export function normalizePmid(input: unknown): string | null {
-	let text = clean(input, 256);
-	if (!text) return null;
-	const url = text.match(
-		/^https?:\/\/(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/pubmed)\/(\d+)\/?$/i,
-	);
-	if (url) text = url[1] ?? "";
-	text = text.replace(/^pmid\s*:?\s*/i, "");
-	if (!/^\d{1,9}$/.test(text)) return null;
-	const digits = text.replace(/^0+/, "");
-	return digits ? digits : null;
-}
-
-/** PMCID → `PMC` + 数字（大写）。 */
-export function normalizePmcid(input: unknown): string | null {
-	let text = clean(input, 256);
-	if (!text) return null;
-	const url =
-		text.match(/\/pmc\/articles\/(PMC\d+)\/?/i) ??
-		text.match(/^https?:\/\/pmc\.ncbi\.nlm\.nih\.gov\/articles\/(PMC\d+)\/?$/i);
-	if (url) text = url[1] ?? "";
-	text = text.replace(/^pmcid\s*:?\s*/i, "");
-	const match = text.match(/^(?:PMC)?(\d{1,10})$/i);
-	if (!match || !/^pmc/i.test(text)) return null;
-	return `PMC${match[1]}`;
-}
 
 /**
  * arXiv → 不带版本号的标识：新式 `2401.01234`，旧式 `hep-th/9901001`。
@@ -305,7 +257,7 @@ export function sameIdentity(
 	return identityKeys(b.identity ?? {}, b).some((key) => left.has(key));
 }
 
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+const sha256 = sha256Hex;
 
 /** 去掉开头 frontmatter 块（`---` … `---`/`...`），返回正文。 */
 export function stripFrontmatter(text: string): string {

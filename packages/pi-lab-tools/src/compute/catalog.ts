@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestJson } from "@gyoungwe/node-runtime/digest";
 import type { ExecutionRoute, ResourceRequest } from "../contracts.js";
 
 export const RNASEQ_PIPELINE = "nf-core/rnaseq";
@@ -226,15 +226,6 @@ export function createRnaseqWorkflowSpec(config: RnaseqRunConfig): ComputeWorkfl
 	};
 }
 
-function canonicalJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value);
-	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-	const keys = Object.keys(value as Record<string, unknown>).sort();
-	return `{${keys
-		.map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`)
-		.join(",")}}`;
-}
-
 /** Create a declarative workflow spec for any supported bioinformatics pipeline. */
 export function createPipelineWorkflowSpec(
 	pipelineId: ComputePipelineId,
@@ -337,5 +328,5 @@ export function buildComputeBindingAndJob(args: {
 }
 
 export function hashWorkflowSpec(spec: ComputeWorkflowSpec): string {
-	return createHash("sha256").update(canonicalJson(spec)).digest("hex");
+	return digestJson(spec);
 }

@@ -1,6 +1,5 @@
 import { posix } from "node:path";
-import { type Static, Type } from "typebox";
-import { Check } from "typebox/value";
+import { Check, type Static, Type } from "@gyoungwe/node-runtime/schema";
 
 const text = Type.String({ minLength: 1, maxLength: 512 });
 const record = Type.Object({

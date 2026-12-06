@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
 import {
 	approveRemoteCommand,

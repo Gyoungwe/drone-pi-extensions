@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { assertNoSymlinkEscapeSync } from "@gyoungwe/node-runtime/path-safety";
 import type { InquiryLedgerOwner } from "./ledger-owner.js";
 import type { RootDescription, RuntimePorts } from "./ports.js";
 import type { ReadInput, WriteInput } from "./runtime-schema.js";
@@ -50,14 +51,17 @@ export function selectPromotionRoot(roots: readonly RootDescription[], handle?: 
 }
 
 function relativePath(root: string, path: string): string {
-	const candidate = relative(resolve(root), resolve(path));
+	const resolvedRoot = resolve(root);
+	const resolvedPath = resolve(path);
+	const candidate = relative(resolvedRoot, resolvedPath);
 	if (!candidate || isAbsolute(candidate) || candidate.startsWith(".."))
 		throw new Error("Inquiry promotion path escapes the granted files root");
+	assertNoSymlinkEscapeSync(resolvedPath, resolvedRoot, "Inquiry promotion path", "granted files root");
 	return candidate.split(sep).join("/");
 }
 
 function digest(plan: WorkspacePromotionPlan): string {
-	return createHash("sha256").update(JSON.stringify(plan)).digest("hex");
+	return sha256Hex(JSON.stringify(plan));
 }
 
 async function planFor(

@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import type { TidyEdit } from "./kb-tidy-catalog.js";
 
-export const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+export const sha256 = sha256Hex;
 
 /** The file's dominant line ending; ties and single-line files use LF. */
 export function lineEnding(text: string): "\n" | "\r\n" {

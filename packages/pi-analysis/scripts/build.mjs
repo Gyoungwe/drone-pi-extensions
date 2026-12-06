@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { build } from "esbuild";
@@ -66,21 +66,39 @@ const outputs = ["index.mjs", "index.readonly.mjs", "extension.mjs"];
 if (!checkOnly) {
 	await rm(distRoot, { recursive: true, force: true });
 	await mkdir(distRoot, { recursive: true });
-	const results = await Promise.all(
-		["index", "index.readonly", "extension"].map((entry) =>
-			build({
-				entryPoints: [join(sourceRoot, `${entry}.ts`)],
-				outfile: join(distRoot, `${entry}.mjs`),
-				bundle: true,
-				format: "esm",
-				platform: "node",
-				packages: "bundle",
-				metafile: true,
-				sourcemap: false,
-				logLevel: "silent",
-			}),
-		),
-	);
+	const sharedResult = await build({
+		entryPoints: {
+			index: join(sourceRoot, "index.ts"),
+			extension: join(sourceRoot, "extension.ts"),
+		},
+		outdir: distRoot,
+		bundle: true,
+		splitting: true,
+		chunkNames: "chunks/[name]-[hash]",
+		outExtension: { ".js": ".mjs" },
+		format: "esm",
+		platform: "node",
+		packages: "bundle",
+		minify: true,
+		keepNames: true,
+		metafile: true,
+		sourcemap: false,
+		logLevel: "silent",
+	});
+	const readonlyResult = await build({
+		entryPoints: [join(sourceRoot, "index.readonly.ts")],
+		outfile: join(distRoot, "index.readonly.mjs"),
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		packages: "bundle",
+		minify: true,
+		keepNames: true,
+		metafile: true,
+		sourcemap: false,
+		logLevel: "silent",
+	});
+	const results = [sharedResult, readonlyResult];
 	await execFileAsync("tsc", ["-p", join(packageRoot, "tsconfig.build.json")], {
 		cwd: workspaceRoot,
 		maxBuffer: 8 * 1024 * 1024,
@@ -123,13 +141,24 @@ for (const file of [
 ]) {
 	if (!existsSync(join(distRoot, file))) throw new Error(`declaration output is missing: dist/${file}`);
 }
+const chunkDir = join(distRoot, "chunks");
+const chunkFiles = existsSync(chunkDir) ? await readdir(chunkDir) : [];
+const sharedChunkText = (
+	await Promise.all(
+		chunkFiles.filter((f) => f.endsWith(".mjs")).map((f) => readFile(join(chunkDir, f), "utf8")),
+	)
+).join("\n");
 validateBundle(await readFile(join(distRoot, "index.readonly.mjs"), "utf8"), "extension", [
 	"analysis_list_adapters",
 	"analysis_assess_readiness",
 	"analysis_prepare_evidence",
 ]);
-validateBundle(await readFile(join(distRoot, "extension.mjs"), "utf8"), "full-extension", ["analysis_run"]);
-validateBundle(await readFile(join(distRoot, "index.mjs"), "utf8"), "library", [
+validateBundle(
+	`${await readFile(join(distRoot, "extension.mjs"), "utf8")}\n${sharedChunkText}`,
+	"full-extension",
+	["analysis_run"],
+);
+validateBundle(`${await readFile(join(distRoot, "index.mjs"), "utf8")}\n${sharedChunkText}`, "library", [
 	"createAnalysisAdapterRegistry",
 	"bulk-rnaseq",
 	"assembly",

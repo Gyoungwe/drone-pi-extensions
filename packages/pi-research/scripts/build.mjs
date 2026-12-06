@@ -28,9 +28,28 @@ if (
 if (packageJson.exports?.["."]?.import !== "./dist/lib.mjs") fail("the library export must be dist/lib.mjs");
 
 // pdf.js stays a runtime dependency instead of being copied into each entry.
-const compiled = await build({
+const sharedCompiled = await build({
 	absWorkingDir: packageRoot,
-	entryPoints: { index: "src/index.ts", "index.readonly": "src/index.readonly.ts", lib: "src/lib.ts" },
+	entryPoints: { index: "src/index.ts", lib: "src/lib.ts" },
+	bundle: true,
+	splitting: true,
+	chunkNames: "chunks/[name]-[hash]",
+	format: "esm",
+	platform: "node",
+	target: "node20",
+	outdir: "dist",
+	outExtension: { ".js": ".mjs" },
+	sourcemap: false,
+	minify: true,
+	keepNames: true,
+	preserveSymlinks: true,
+	external: ["node:*", "pdfjs-dist", "pdfjs-dist/*", "@earendil-works/*"],
+	metafile: true,
+	write: false,
+});
+const readonlyCompiled = await build({
+	absWorkingDir: packageRoot,
+	entryPoints: { "index.readonly": "src/index.readonly.ts" },
 	bundle: true,
 	format: "esm",
 	platform: "node",
@@ -38,15 +57,19 @@ const compiled = await build({
 	outdir: "dist",
 	outExtension: { ".js": ".mjs" },
 	sourcemap: false,
-	minifyIdentifiers: true,
-	minifySyntax: true,
-	minifyWhitespace: true,
+	minify: true,
 	keepNames: true,
 	preserveSymlinks: true,
 	external: ["node:*", "pdfjs-dist", "pdfjs-dist/*", "@earendil-works/*"],
 	metafile: true,
 	write: false,
 });
+const compiled = {
+	metafile: {
+		inputs: { ...sharedCompiled.metafile.inputs, ...readonlyCompiled.metafile.inputs },
+	},
+	outputFiles: [...sharedCompiled.outputFiles, ...readonlyCompiled.outputFiles],
+};
 
 // Source may import internal @gyoungwe/node-runtime/* (inlined by esbuild) and brand symbols,
 // but output bundles must NEVER reference @gyoungwe/, @drone/, electron, or drone:.
@@ -73,8 +96,15 @@ const artifacts = new Map(
 	compiled.outputFiles.map((file) => [relative(packageRoot, file.path), Buffer.from(file.contents)]),
 );
 const bundle = (file) => artifacts.get(file).toString("utf8");
-for (const file of ["dist/index.mjs", "dist/index.readonly.mjs", "dist/lib.mjs"]) {
-	if (/(?:from|import\s*\(|require\s*\()\s*["'](?:@drone\/|@gyoungwe\/|electron)/u.test(bundle(file)))
+const sharedChunkText = [...artifacts.entries()]
+	.filter(([file]) => file.startsWith("dist/chunks/"))
+	.map(([, buf]) => buf.toString("utf8"))
+	.join("\n");
+for (const [file] of artifacts) {
+	if (
+		file.endsWith(".mjs") &&
+		/(?:from|import\s*\(|require\s*\()\s*["'](?:@drone\/|@gyoungwe\/|electron)/u.test(bundle(file))
+	)
 		fail(`${file} contains a forbidden runtime import`);
 }
 const TOOLS = {
@@ -99,9 +129,10 @@ const TOOLS = {
 		"citation_verify",
 	],
 };
-for (const [file, names] of Object.entries(TOOLS))
-	for (const name of names)
-		if (!bundle(file).includes(JSON.stringify(name))) fail(`${file} is missing ${name}`);
+for (const [file, names] of Object.entries(TOOLS)) {
+	const haystack = file === "dist/index.readonly.mjs" ? bundle(file) : `${bundle(file)}\n${sharedChunkText}`;
+	for (const name of names) if (!haystack.includes(JSON.stringify(name))) fail(`${file} is missing ${name}`);
+}
 await assertReadOnlyBundle({
 	name: "dist/index.readonly.mjs",
 	text: bundle("dist/index.readonly.mjs"),
@@ -110,7 +141,8 @@ await assertReadOnlyBundle({
 	forbidOpen: true,
 });
 for (const marker of ["drone-connector-receipt/v1", "browser-navigation"])
-	if (!bundle("dist/lib.mjs").includes(JSON.stringify(marker))) fail(`dist/lib.mjs is missing ${marker}`);
+	if (!`${bundle("dist/lib.mjs")}\n${sharedChunkText}`.includes(JSON.stringify(marker)))
+		fail(`dist/lib.mjs is missing ${marker}`);
 
 const temporary = await mkdtemp(join(tmpdir(), "pi-research-types-"));
 try {

@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { writeFileAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
 import {
 	indexLine,
 	isEntryFile,
@@ -12,10 +12,10 @@ import {
 
 /** Writes to a memory directory; kept apart so the read-only entry never bundles a write API. */
 export function atomicWrite(path: string, text: string): void {
-	const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-	writeFileSync(tmp, text, "utf8");
-	renameSync(tmp, path);
-	if (readFileSync(path, "utf8") !== text) throw new Error(`memory write did not read back: ${path}`);
+	writeFileAtomicSync(path, text, {
+		verify: true,
+		verifyError: `memory write did not read back: ${path}`,
+	});
 }
 
 export function rebuildMemoryIndex(dir: string): void {

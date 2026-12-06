@@ -1,5 +1,5 @@
 import type { AgentToolResult, ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { formatStudioCheckSummary, runStudioCheck, type StudioCheckOptions } from "./check.js";
 import {
 	STUDIO_NAMESPACE,

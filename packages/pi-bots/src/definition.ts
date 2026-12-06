@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
 import { parseFrontmatterYaml } from "./frontmatter.js";
 import type {
 	BotDefinition,
@@ -37,19 +38,12 @@ const VALID_LAYERS = new Set<MemoryLayer>(["project", "global"]);
 const VALID_ACCESS = new Set<MemoryAccess>(["off", "read", "readwrite"]);
 
 export function sha256Text(text: string): string {
-	return createHash("sha256").update(text, "utf8").digest("hex");
+	return sha256Hex(text);
 }
 
 function splitFrontmatter(raw: string): { meta: Record<string, unknown>; body: string } {
-	const normalized = raw.replaceAll("\r\n", "\n");
-	if (!normalized.startsWith("---\n")) return { meta: {}, body: normalized.trim() };
-	const endIdx = normalized.indexOf("\n---", 4);
-	if (endIdx < 0) return { meta: {}, body: normalized.trim() };
-	const yamlBlock = normalized.slice(4, endIdx);
-	const afterEnd = normalized.slice(endIdx + 4);
-	const body = afterEnd.startsWith("\n") ? afterEnd.slice(1).trim() : afterEnd.trim();
-	const meta = parseFrontmatterYaml(yamlBlock);
-	return { meta, body };
+	const { hasFrontmatter, frontmatter, body } = splitFrontmatterBlock(raw);
+	return hasFrontmatter ? { meta: parseFrontmatterYaml(frontmatter), body } : { meta: {}, body };
 }
 
 function parseStringList(value: unknown, fallback: string[]): string[] {

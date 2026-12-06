@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
 import { isRecord } from "@gyoungwe/node-runtime/json-guard";
+import { canonicalizePath } from "@gyoungwe/node-runtime/path-safety";
 import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
 import type { RootDescription, RuntimePorts } from "./ports.js";
 
@@ -123,7 +124,7 @@ export async function rootPath(root: Root, value: string): Promise<string> {
 			break;
 		}
 	}
-	const actual = complete ? await realpath(target) : target;
+	const actual = complete ? await realpath(target) : await canonicalizePath(target);
 	const suffix = relative(root.path, actual);
 	if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`))
 		throw new Error("Native Inquiry path escaped its root");

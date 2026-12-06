@@ -1,4 +1,5 @@
 import { relative, resolve, sep } from "node:path";
+import { assertNoSymlinkEscapeSync } from "@gyoungwe/node-runtime/path-safety";
 import { type CleanupCandidate, cleanupCandidates, isSafeArtifactPath } from "./lineage.js";
 import type { ArtifactRecord, AttemptRecord, FindingRecord, QuestionRecord } from "./models.js";
 import type { InquiryStorage } from "./storage.js";
@@ -75,6 +76,7 @@ function assertWithin(root: string, path: string): void {
 	const rel = relative(root, resolved);
 	if (!rel || rel === ".." || rel.startsWith(`..${sep}`))
 		throw new Error("Workspace path escapes project root");
+	assertNoSymlinkEscapeSync(resolved, root, "Workspace path", "project root");
 }
 
 /** Build a move-only plan. It never touches the file system. */

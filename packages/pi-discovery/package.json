@@ -20,14 +20,13 @@
 	},
 	"exports": {
 		".": {
-			"types": "./src/lib.ts",
+			"types": "./dist/lib.d.ts",
 			"import": "./dist/lib.mjs",
 			"default": "./dist/lib.mjs"
 		}
 	},
 	"files": [
 		"dist",
-		"src",
 		"package.json",
 		"README.md",
 		"CHANGELOG.md",

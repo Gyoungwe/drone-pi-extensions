@@ -12,7 +12,7 @@ await withPackedInstall(
 	},
 	async ({ repoRoot, installRoot, packageDir, filename, packageJson, tools }) => {
 		assert((await stat(join(packageDir, "dist/sql-wasm.wasm"))).isFile());
-		assert.deepEqual(Object.keys(packageJson.dependencies).sort(), ["sql.js", "typebox"]);
+		assert.deepEqual(Object.keys(packageJson.dependencies ?? {}), []);
 		assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 			"experiment_ledger_read",
 			"experiment_ledger_record",

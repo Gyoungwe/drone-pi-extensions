@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
+import { assertNoSymlinkEscapeSync } from "@gyoungwe/node-runtime/path-safety";
 import {
 	type ControlledKernelRunner,
 	type KernelLanguage,
@@ -38,6 +39,12 @@ function safeRunDirectory(projectRoot: string, value: string): string {
 	const rel = relative(resolve(projectRoot), candidate).replaceAll("\\", "/");
 	if (!rel.startsWith("runs/") || rel.includes("../") || rel === "runs")
 		throw new Error("Discovery runs are restricted to project runs");
+	assertNoSymlinkEscapeSync(
+		candidate,
+		resolve(projectRoot, "runs"),
+		"Discovery run directory",
+		"project runs",
+	);
 	return normalized;
 }
 function toCapabilities(value: KernelRunnerCapabilities): DiscoveryCapabilities {

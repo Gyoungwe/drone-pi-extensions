@@ -14,8 +14,7 @@ export const BOT_EVENTS = Object.freeze({
 	eventEmit: "pi-bots:event.emit/v1",
 });
 
-export const MEMORY_CONTEXT_TOPIC = "pi-core:memory.context";
-export const MEMORY_CONTEXT_BRAND = Symbol.for("@gyoungwe/pi-core/memory-context@1");
+export { MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "@gyoungwe/node-runtime/bus-protocol";
 
 export interface EventBusLike {
 	emit(topic: string, payload: unknown): void;

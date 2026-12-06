@@ -1,7 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { assertNoSymlinkEscape } from "@gyoungwe/node-runtime/path-safety";
 import type {
 	ControlledKernelRunner,
 	KernelLanguage,
@@ -41,38 +42,24 @@ export function resolveLockedRunDirectory(projectRoot: string, runDirectory: str
 	return target;
 }
 
-async function assertNoSymlinkDir(segment: string, expectedBase: string): Promise<void> {
-	let info: Awaited<ReturnType<typeof lstat>>;
-	try {
-		info = await lstat(segment);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw error;
-	}
-	if (info.isSymbolicLink()) throw new Error(`Refusing to follow symlink in run directory: ${segment}`);
-	if (!info.isDirectory()) throw new Error(`Run directory path segment must be a directory: ${segment}`);
-	const real = await realpath(segment);
-	const rel = relative(expectedBase, real);
-	if (rel.startsWith("..") || isAbsolute(rel)) {
-		throw new Error(`Run directory escapes project runs root via symlink: ${segment}`);
-	}
-}
-
 /** Verify `runDirectory` stays inside `<projectRoot>/runs/` with zero symlink traversal. */
 export async function assertLockedRunDirectorySafe(
 	projectRoot: string,
 	runDirectory: string,
 ): Promise<string> {
 	const target = resolveLockedRunDirectory(projectRoot, runDirectory);
-	const canonicalProject = await realpath(resolve(projectRoot));
 	const runsRoot = resolve(projectRoot, "runs");
-	await assertNoSymlinkDir(runsRoot, canonicalProject);
-	const canonicalRuns = await realpath(runsRoot).catch(() => join(canonicalProject, "runs"));
-	const parts = relative(runsRoot, target).split(sep).filter(Boolean);
+	await assertNoSymlinkEscape(runsRoot, projectRoot, "Run directory", "project root");
+	await assertNoSymlinkEscape(target, runsRoot, "Run directory", "project runs root");
 	let cursor = runsRoot;
-	for (const part of parts) {
-		cursor = join(cursor, part);
-		await assertNoSymlinkDir(cursor, canonicalRuns);
+	for (const part of ["", ...relative(runsRoot, target).split(sep).filter(Boolean)]) {
+		if (part) cursor = join(cursor, part);
+		const info = await lstat(cursor).catch((e: NodeJS.ErrnoException) =>
+			e.code === "ENOENT" ? null : Promise.reject(e),
+		);
+		if (!info) break;
+		if (info.isSymbolicLink()) throw new Error(`Refusing to follow symlink in run directory: ${cursor}`);
+		if (!info.isDirectory()) throw new Error(`Run directory path segment must be a directory: ${cursor}`);
 	}
 	return target;
 }

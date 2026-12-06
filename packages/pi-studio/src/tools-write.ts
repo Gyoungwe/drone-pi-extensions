@@ -1,5 +1,5 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { STUDIO_NAMESPACE, type StudioImportDetails } from "./contracts.js";
 import {
 	type DistillSkillDetails,
