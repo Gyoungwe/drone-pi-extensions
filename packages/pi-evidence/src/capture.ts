@@ -1,21 +1,23 @@
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { realpath } from "node:fs/promises";
 import { asRecord, readBoundedText } from "@gyoungwe/node-runtime/json-guard";
-import { isPathWithin, resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import { type AnalysisEvidencePlan, validateAnalysisEvidencePlan } from "./analysis-plan.js";
 import {
-	EVIDENCE_CAPSULE_LIMIT,
 	type EvidenceAccessLevel,
 	type EvidenceArtifact,
 	type EvidenceArtifactManifest,
 	type EvidenceArtifactRole,
-	isSafeEvidencePath,
 	validateArtifactManifest,
 } from "./artifacts.js";
-import { createEvidenceCapsule, serializeCapsule, validateCapsuleImport } from "./capsule.js";
+import { createEvidenceCapsule, validateCapsuleImport } from "./capsule.js";
+import {
+	collectArtifacts,
+	readTrustedPlanJson,
+	resolveTrustedRunDir,
+	writeCaptureBundle,
+	writeExecutionReceiptFile,
+} from "./capture-files.js";
 import { createCheckpoint, type EvidenceAnalysisSnapshot, type FrozenEvidenceFile } from "./checkpoints.js";
-import { isSha256, sha256Hex } from "./digest.js";
+import { isSha256 } from "./digest.js";
 import { createEvidenceProvenance } from "./provenance.js";
 import {
 	isFrozenAnalysisPlanInput,
@@ -24,7 +26,6 @@ import {
 	validateLiteratureRefs,
 } from "./study-plan.js";
 
-const VALID_ROLES = new Set<EvidenceArtifactRole>(["input", "output", "code", "environment", "review"]);
 const VALID_DISCLOSURES = new Set<EvidenceAccessLevel>(["public", "restricted", "private"]);
 
 export interface EvidenceCaptureOutputInput {
@@ -65,7 +66,10 @@ export interface EvidenceCapsuleSummary {
 
 export interface EvidenceCaptureResult {
 	readonly manifestPath: string;
+	readonly checkpointPath: string;
 	readonly capsulePath: string;
+	readonly capsuleSha256: string;
+	readonly executionReceiptPath?: string;
 	readonly checkpointId: string;
 	readonly manifest: EvidenceArtifactManifest;
 	readonly capsuleSummary: EvidenceCapsuleSummary;
@@ -75,57 +79,11 @@ function readRequiredText(value: unknown, label: string, maxLength = 256): strin
 	return readBoundedText(value, label, { maxLength, requireString: true });
 }
 
-async function resolveTrustedRunDir(trustedCwd: string, rawRunDir: string): Promise<string> {
-	const candidate = await resolveTrustedPath(trustedCwd, rawRunDir, "runDir", "trusted working directory");
-	await mkdir(candidate, { recursive: true });
-	return resolveTrustedDir(trustedCwd, candidate, "runDir", "trusted working directory");
-}
-
-async function resolveTrustedFile(
-	rawPath: string,
-	trustedCwd: string,
-	trustedRunDir: string,
-): Promise<{ readonly realPath: string; readonly evidencePath: string }> {
-	if (!rawPath || rawPath.includes("\u0000")) throw new Error("Output path must be a non-empty string");
-	const candidates = isAbsolute(rawPath)
-		? [rawPath]
-		: [resolve(trustedRunDir, rawPath), resolve(trustedCwd, rawPath)];
-	let realPath: string | undefined;
-	for (const candidate of candidates) {
-		try {
-			realPath = await realpath(candidate);
-			break;
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (code !== "ENOENT") throw error;
-		}
-	}
-	if (!realPath) throw new Error(`Output file does not exist: ${rawPath}`);
-	if (!isPathWithin(realPath, trustedRunDir) && !isPathWithin(realPath, trustedCwd))
-		throw new Error(`Output path escapes trusted workspace or run directory: ${rawPath}`);
-	const info = await stat(realPath);
-	if (!info.isFile()) throw new Error(`Output path must be a regular file: ${rawPath}`);
-	const rel = isPathWithin(realPath, trustedRunDir)
-		? relative(trustedRunDir, realPath)
-		: relative(trustedCwd, realPath);
-	const evidencePath = rel.split(sep).join("/");
-	if (!isSafeEvidencePath(evidencePath))
-		throw new Error(`Output path is not a safe portable evidence path: ${evidencePath}`);
-	return { realPath, evidencePath };
-}
-
 function parseDisclosure(value: unknown): EvidenceAccessLevel {
 	if (value === undefined) return "restricted";
 	if (typeof value !== "string" || !VALID_DISCLOSURES.has(value as EvidenceAccessLevel))
 		throw new Error("disclosure must be public, restricted, or private");
 	return value as EvidenceAccessLevel;
-}
-
-function parseRole(value: unknown): EvidenceArtifactRole {
-	if (value === undefined) return "output";
-	if (typeof value !== "string" || !VALID_ROLES.has(value as EvidenceArtifactRole))
-		throw new Error("output role must be input, output, code, environment, or review");
-	return value as EvidenceArtifactRole;
 }
 
 function extractJobId(receipt: Record<string, unknown> | undefined): string | undefined {
@@ -149,48 +107,6 @@ function extractEnvironmentFingerprint(
 		}
 	}
 	return "captured-host";
-}
-
-async function collectArtifacts(
-	analysisId: string,
-	rawOutputs: readonly unknown[],
-	disclosure: EvidenceAccessLevel,
-	jobId: string | undefined,
-	trustedCwd: string,
-	trustedRunDir: string,
-): Promise<{
-	readonly entries: readonly EvidenceArtifact[];
-	readonly blobs: Readonly<Record<string, string>>;
-	readonly totalBytes: number;
-}> {
-	const entries: EvidenceArtifact[] = [];
-	const blobs: Record<string, string> = {};
-	let totalBytes = 0;
-	for (const rawItem of rawOutputs) {
-		const item = asRecord(rawItem, "outputs[]");
-		const rawPath = readRequiredText(item.path, "outputs[].path", 1024);
-		const role = parseRole(item.role);
-		const { realPath, evidencePath } = await resolveTrustedFile(rawPath, trustedCwd, trustedRunDir);
-		const bytes = await readFile(realPath);
-		const digest = sha256Hex(bytes);
-		totalBytes += bytes.byteLength;
-		if (totalBytes > EVIDENCE_CAPSULE_LIMIT)
-			throw new Error("Captured outputs exceed EVIDENCE_CAPSULE_LIMIT (64 MiB)");
-		entries.push({
-			artifactId: `artifact-${sha256Hex(`${analysisId}:${evidencePath}`).slice(0, 16)}`,
-			versionId: `ver-${sha256Hex(`${analysisId}:${evidencePath}:${digest}`).slice(0, 16)}`,
-			path: evidencePath,
-			sha256: digest,
-			bytes: bytes.byteLength,
-			role,
-			accessLevel: disclosure,
-			parentVersionIds: [],
-			...(jobId ? { producedByJobId: jobId } : {}),
-		});
-		blobs[digest] = bytes.toString("base64");
-	}
-	entries.sort((left, right) => left.path.localeCompare(right.path));
-	return { entries, blobs, totalBytes };
 }
 
 interface PlanBinding {
@@ -227,22 +143,19 @@ async function resolvePlanBinding(
 	}
 	if (input.frozenPlanPath !== undefined) {
 		const rawPlanPath = readRequiredText(input.frozenPlanPath, "frozenPlanPath", 1024);
-		const { realPath } = await resolveTrustedFile(rawPlanPath, trustedCwd, trustedRunDir);
-		const frozen = validateFrozenAnalysisPlan(JSON.parse(await readFile(realPath, "utf8")), planSha256);
+		const parsed = await readTrustedPlanJson(trustedCwd, trustedRunDir, rawPlanPath, false);
+		const frozen = validateFrozenAnalysisPlan(parsed, planSha256);
 		planSha256 = frozen.planSha256;
 		if (hypothesisId && hypothesisId !== frozen.hypothesisId)
 			throw new Error("hypothesisId does not match frozenPlanPath");
 		hypothesisId = hypothesisId ?? frozen.hypothesisId;
 	} else if (planSha256) {
-		const candidate = join(trustedRunDir, "analysis-plan.json");
-		try {
-			const persisted = JSON.parse(await readFile(candidate, "utf8")) as unknown;
+		const persisted = await readTrustedPlanJson(trustedCwd, trustedRunDir, "analysis-plan.json", true);
+		if (persisted !== undefined) {
 			const frozen = validateFrozenAnalysisPlan(persisted, planSha256);
 			if (hypothesisId && hypothesisId !== frozen.hypothesisId)
 				throw new Error("hypothesisId does not match runDir analysis-plan.json");
 			hypothesisId = hypothesisId ?? frozen.hypothesisId;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
 	return {
@@ -286,7 +199,7 @@ function buildSnapshot(
 	};
 }
 
-/** Hash verified workspace outputs, validate manifest and capsule, and write both atomically. */
+/** Hash verified workspace outputs, validate manifest and capsule, and write artifacts atomically. */
 export async function captureEvidence(rawInput: unknown, cwd: string): Promise<EvidenceCaptureResult> {
 	const input = asRecord(rawInput, "params");
 	const analysisId = readRequiredText(input.analysisId, "analysisId", 128);
@@ -302,6 +215,7 @@ export async function captureEvidence(rawInput: unknown, cwd: string): Promise<E
 	const trustedCwd = await realpath(cwd);
 	const trustedRunDir = await resolveTrustedRunDir(trustedCwd, rawRunDir);
 	const { analysisPlan: validatedPlan, binding } = await resolvePlanBinding(input, trustedCwd, trustedRunDir);
+	const executionReceiptPath = receipt ? await writeExecutionReceiptFile(trustedRunDir, receipt) : undefined;
 	const { entries, blobs, totalBytes } = await collectArtifacts(
 		analysisId,
 		input.outputs,
@@ -309,6 +223,7 @@ export async function captureEvidence(rawInput: unknown, cwd: string): Promise<E
 		extractJobId(receipt),
 		trustedCwd,
 		trustedRunDir,
+		executionReceiptPath,
 	);
 	const manifest: EvidenceArtifactManifest = { version: 1, entries, totalBytes };
 	const manifestCheck = validateArtifactManifest(manifest, { requireIdentity: true });
@@ -327,28 +242,26 @@ export async function captureEvidence(rawInput: unknown, cwd: string): Promise<E
 	});
 	const capsule = createEvidenceCapsule(checkpoint, blobs, "private");
 	validateCapsuleImport(capsule);
-	const manifestPath = join(trustedRunDir, "evidence-manifest.json");
-	const capsulePath = join(trustedRunDir, "evidence-capsule.json");
-	await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
-	await writeFileAtomic(capsulePath, serializeCapsule(capsule));
+	const written = await writeCaptureBundle(trustedRunDir, manifest, checkpoint, capsule);
+	const capsuleSummary: EvidenceCapsuleSummary = {
+		format: capsule.format,
+		version: capsule.version,
+		checkpointId: checkpoint.id,
+		analysisId,
+		disclosure,
+		fileCount: entries.length,
+		blobCount: Object.keys(blobs).length,
+		totalBytes,
+		environmentFingerprint,
+		...(binding.planSha256 ? { planSha256: binding.planSha256 } : {}),
+		...(binding.hypothesisId ? { hypothesisId: binding.hypothesisId } : {}),
+		...(binding.literatureRefs ? { literatureRefCount: binding.literatureRefs.length } : {}),
+	};
 	return {
-		manifestPath,
-		capsulePath,
+		...written,
+		...(executionReceiptPath ? { executionReceiptPath } : {}),
 		checkpointId: checkpoint.id,
 		manifest,
-		capsuleSummary: {
-			format: capsule.format,
-			version: capsule.version,
-			checkpointId: checkpoint.id,
-			analysisId,
-			disclosure,
-			fileCount: entries.length,
-			blobCount: Object.keys(blobs).length,
-			totalBytes,
-			environmentFingerprint,
-			...(binding.planSha256 ? { planSha256: binding.planSha256 } : {}),
-			...(binding.hypothesisId ? { hypothesisId: binding.hypothesisId } : {}),
-			...(binding.literatureRefs ? { literatureRefCount: binding.literatureRefs.length } : {}),
-		},
+		capsuleSummary,
 	};
 }

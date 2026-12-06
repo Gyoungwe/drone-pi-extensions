@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+- `evidence_capture` now atomically persists optional `executionReceipt` to `evidence-execution-receipt.json` (included as a hashed `role: "environment"` artifact), writes lightweight `evidence-checkpoint.json` alongside `evidence-manifest.json` and `evidence-capsule.json`, and returns `checkpointPath`, `executionReceiptPath`, and `capsuleSha256` (T834).
+- All four read-only validation tools (`evidence_validate_analysis_plan`, `evidence_validate_manifest`, `evidence_validate_capsule`, `evidence_verify_replay`) now support reading trusted workspace file paths (`planPath`, `manifestPath`/`runDir`/`verifyDiskFiles`, `capsulePath`, `checkpointPath`/`replayDir`) with real on-disk byte SHA-256 verification and symlink/traversal protection while remaining strictly read-only and backwards-compatible with inline JSON inputs (T834).
+
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `namespace: { name: "domain.writing-review" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.

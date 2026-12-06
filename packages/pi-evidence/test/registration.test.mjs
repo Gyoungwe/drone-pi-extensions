@@ -99,8 +99,12 @@ for (const file of ["dist/index.mjs", "dist/index.readonly.mjs"]) {
 	const dist = await readFile(join(root, file), "utf8");
 	assert(!dist.includes("@drone/backend"));
 	assert(!dist.includes("electron"));
-	assert(!dist.includes("node:fs"));
 	assert(!dist.includes("../../"));
 	assert(!dist.includes("@gyoungwe/"));
+	if (file === "dist/index.mjs") {
+		assert(!dist.includes("node:fs"));
+	} else {
+		assert(!/\b(?:writeFile|writeFileSync|mkdir|unlink|rename)\b/.test(dist));
+	}
 }
 console.log("pi-evidence registration and read-only boundary smoke passed");
