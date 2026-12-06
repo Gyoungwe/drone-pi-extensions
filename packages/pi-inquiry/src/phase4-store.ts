@@ -1,7 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
-import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
+import {
+	assertNoSymlinkSegments,
+	resolveTrustedDir,
+	resolveTrustedPath,
+} from "@gyoungwe/node-runtime/path-safety";
 import {
 	EXPERIMENT_LEDGER_REL_PATH,
 	type ExperimentLedgerEntry,
@@ -23,6 +27,7 @@ import {
 } from "./provenance-graph.js";
 
 async function resolveTrustedTarget(cwd: string, relPath: string): Promise<string> {
+	await assertNoSymlinkSegments(cwd, relPath, "inquiry storage");
 	const target = await resolveTrustedPath(cwd, relPath, "storagePath", "trusted workspace");
 	await mkdir(dirname(target), { recursive: true });
 	await resolveTrustedDir(cwd, dirname(target), "storagePath", "trusted workspace");

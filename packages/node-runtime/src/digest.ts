@@ -14,15 +14,22 @@ export function canonicalJson(value: unknown, options: CanonicalJsonOptions = {}
 		const encoded = JSON.stringify(value);
 		return encoded === undefined ? "null" : encoded;
 	}
+	const toJson = (value as { toJSON?: unknown }).toJSON;
+	if (typeof toJson === "function") {
+		const converted = toJson.call(value);
+		if (converted !== value) return canonicalJson(converted, options);
+	}
 	if (Array.isArray(value)) {
-		return `[${value.map((item) => canonicalJson(item, options)).join(",")}]`;
+		return `[${Array.from(value, (item) => canonicalJson(item, options)).join(",")}]`;
 	}
 	const record = value as Record<string, unknown>;
 	const omitUndefined = options.undefinedInObject !== "null";
 	const pairs: string[] = [];
 	for (const key of Object.keys(record).sort()) {
 		const entry = record[key];
-		if (omitUndefined && entry === undefined) continue;
+		if (omitUndefined && (entry === undefined || typeof entry === "function" || typeof entry === "symbol")) {
+			continue;
+		}
 		pairs.push(`${JSON.stringify(key)}:${canonicalJson(entry, options)}`);
 	}
 	return `{${pairs.join(",")}}`;

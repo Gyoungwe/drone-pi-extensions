@@ -2,14 +2,14 @@ import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import {
-	isPrivateOrReservedIp,
 	normalizeHostname,
 	requestPinnedHttps,
 	resolvePinnedAddress,
+	isPrivateOrReservedIp as runtimeIsPrivateOrReservedIp,
 } from "@gyoungwe/node-runtime/url-guard";
 
 export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
-export { isPrivateOrReservedIp };
+export const isPrivateOrReservedIp: (rawIp: string) => boolean = runtimeIsPrivateOrReservedIp;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;

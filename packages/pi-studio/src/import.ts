@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { assertNoSymlinkEscape, assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
 import type {
 	StudioImportDetails,
 	StudioImportMode,
@@ -62,30 +63,13 @@ function computeTargetPath(
 	return { baseRoot, allowedRoot, targetPath };
 }
 
-async function assertNoSymlinkEscape(baseRoot: string, targetPath: string): Promise<void> {
-	const realBase = await realpath(baseRoot);
+async function assertSafeTargetPath(baseRoot: string, targetPath: string): Promise<void> {
 	const rel = relative(resolve(baseRoot), resolve(targetPath));
-	if (!rel || rel.startsWith("..") || rel.startsWith(sep)) {
+	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep)) {
 		throw new Error(`Target path escapes allowed base root: ${targetPath}`);
 	}
-	let cursor = resolve(baseRoot);
-	for (const part of rel.split(sep).filter(Boolean)) {
-		cursor = join(cursor, part);
-		let entryStat: Awaited<ReturnType<typeof lstat>>;
-		try {
-			entryStat = await lstat(cursor);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-			throw error;
-		}
-		if (entryStat.isSymbolicLink()) {
-			throw new Error(`Refused symlink along target path: ${cursor}`);
-		}
-		const realCursor = await realpath(cursor);
-		if (!isPathInside(realBase, realCursor)) {
-			throw new Error(`Target path resolves outside allowed root: ${cursor}`);
-		}
-	}
+	await assertNoSymlinkSegments(baseRoot, rel.replaceAll("\\", "/"), "target");
+	await assertNoSymlinkEscape(targetPath, baseRoot, "Target path", "allowed root");
 }
 
 async function atomicWriteAndVerify(
@@ -95,20 +79,11 @@ async function atomicWriteAndVerify(
 	expectedSha256: string,
 ): Promise<void> {
 	await mkdir(baseRoot, { recursive: true });
-	await assertNoSymlinkEscape(baseRoot, targetPath);
-	const dir = dirname(targetPath);
-	await mkdir(dir, { recursive: true });
-	await assertNoSymlinkEscape(baseRoot, targetPath);
-	const tempPath = join(dir, `.pi-studio-tmp-${randomUUID()}`);
-	try {
-		await writeFile(tempPath, content, "utf8");
-		await rename(tempPath, targetPath);
-	} catch (error) {
-		await unlink(tempPath).catch(() => undefined);
-		throw error;
-	}
-	const readBack = await readFile(targetPath, "utf8");
-	const actualSha = sha256Text(readBack);
+	await assertSafeTargetPath(baseRoot, targetPath);
+	await mkdir(dirname(targetPath), { recursive: true });
+	await assertSafeTargetPath(baseRoot, targetPath);
+	await writeFileAtomic(targetPath, content);
+	const actualSha = sha256Text(await readFile(targetPath, "utf8"));
 	if (actualSha !== expectedSha256) {
 		throw new Error(`Readback SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha}`);
 	}

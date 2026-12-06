@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { normalizeDoi } from "@gyoungwe/node-runtime/identifiers";
+import { normalizeDoi as runtimeNormalizeDoi } from "@gyoungwe/node-runtime/identifiers";
 
-export { normalizeDoi };
+export const normalizeDoi: (input: unknown) => string | null = runtimeNormalizeDoi;
 
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";

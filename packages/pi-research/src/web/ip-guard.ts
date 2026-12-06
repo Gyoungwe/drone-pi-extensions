@@ -1,20 +1,31 @@
-import dns from "node:dns";
+import dns, { type LookupAddress } from "node:dns";
 import { isIP } from "node:net";
 import {
-	FAKE_IP_CIDR,
-	guardedLookup,
-	ipInCidr,
 	isAllowedIp,
-	isPublicIp,
 	normalizeHostname,
-	parseCidr,
+	FAKE_IP_CIDR as RUNTIME_FAKE_IP_CIDR,
+	guardedLookup as runtimeGuardedLookup,
+	ipInCidr as runtimeIpInCidr,
+	isPublicIp as runtimeIsPublicIp,
+	parseCidr as runtimeParseCidr,
 } from "@gyoungwe/node-runtime/url-guard";
 
 export interface Cidr {
 	readonly base: bigint;
 	readonly bits: number;
 }
-export { FAKE_IP_CIDR, guardedLookup, ipInCidr, isPublicIp, parseCidr };
+type LookupCallback = (error: Error | null, address: string | LookupAddress[], family?: number) => void;
+export const FAKE_IP_CIDR: Cidr = RUNTIME_FAKE_IP_CIDR;
+export const isPublicIp: (rawIp: string) => boolean = runtimeIsPublicIp;
+export const parseCidr: (cidr: string) => Cidr = runtimeParseCidr;
+export const ipInCidr: (rawIp: string, cidr: Cidr) => boolean = runtimeIpInCidr;
+export function guardedLookup(allowRanges: readonly Cidr[] = []) {
+	return runtimeGuardedLookup(allowRanges) as (
+		hostname: string,
+		options: dns.LookupOptions | number | LookupCallback,
+		callback?: LookupCallback,
+	) => void;
+}
 
 /**
  * Accepts only public http(s) URLs: the host and every address it resolves to must be public or

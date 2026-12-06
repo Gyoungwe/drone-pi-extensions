@@ -115,14 +115,46 @@ export async function resolveTrustedDir(
 	return realDir;
 }
 
+function parseConfinedRelativeSegments(relPath: string, label: string): string[] {
+	if (!relPath || relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\u0000")) {
+		throw new Error(`${label} path escapes trusted workspace`);
+	}
+	const segments = relPath.split("/").filter(Boolean);
+	if (segments.length === 0 || segments.some((seg) => seg === "." || seg === "..")) {
+		throw new Error(`${label} path escapes trusted workspace`);
+	}
+	return segments;
+}
+
+/** Reject any existing symlink segment along a confined relative path under `rootDir`. */
+export async function assertNoSymlinkSegments(
+	rootDir: string,
+	relPath: string,
+	label = "path",
+): Promise<void> {
+	const trustedRoot = await realpath(rootDir);
+	let cursor = trustedRoot;
+	for (const seg of parseConfinedRelativeSegments(relPath, label)) {
+		cursor = join(cursor, seg);
+		try {
+			if ((await lstat(cursor)).isSymbolicLink()) {
+				throw new Error(`Refusing to traverse symlink in ${label} path: ${cursor}`);
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw error;
+		}
+	}
+}
+
 /** Resolve an existing relative file without following any symlink segment, enforcing optional maxBytes. */
 export async function resolveSafeRelativeFile(
 	rootDir: string,
 	relPath: string,
 	options: { readonly label: string; readonly maxBytes?: number },
 ): Promise<string | null> {
+	const segments = parseConfinedRelativeSegments(relPath, options.label);
 	const trustedRoot = await realpath(rootDir);
-	const segments = relPath.split("/").filter(Boolean);
 	let cursor = trustedRoot;
 	for (let i = 0; i < segments.length; i += 1) {
 		cursor = join(cursor, segments[i] as string);

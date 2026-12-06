@@ -54,4 +54,36 @@ describe("pi-discovery symlink escape protection", () => {
 			}),
 		).rejects.toThrow(/symlink|escape|runs/i);
 	});
+
+	it("rejects runDirectory when project runs/ itself is a symlink outside project root", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pi-disc-runs-sym-root-"));
+		const outside = mkdtempSync(join(tmpdir(), "pi-disc-runs-sym-out-"));
+		tempDirs.push(root, outside);
+		symlinkSync(outside, join(root, "runs"));
+
+		const service = new DiscoveryService({
+			projectId: "proj-2",
+			projectRoot: root,
+			services: { journal: mockJournal } as never,
+			kernelRunner: {
+				capabilities: () => ({
+					kind: "fake",
+					languages: ["python"],
+					networkDisabled: true,
+					writesOnlyToRunDirectory: true,
+				}),
+				createSession: async () => {
+					throw new Error("should not create session");
+				},
+			},
+		});
+
+		await expect(
+			service.createKernelSession({
+				sessionId: "sess-2",
+				language: "python",
+				runDirectory: "runs/r1",
+			}),
+		).rejects.toThrow(/symlink|escape|runs/i);
+	});
 });

@@ -29,7 +29,7 @@ function text(value: unknown): string | null {
 }
 
 /** `~` expansion and absolute resolution; relative settings are relative to the home directory. */
-export const expandPath = expandHomePath;
+export const expandPath: (value: string) => string = expandHomePath;
 
 /** Pi's agent directory as `getAgentDir()` resolves it, for modules that cannot import the Pi peer. */
 export function defaultAgentDirectory(env: NodeJS.ProcessEnv = process.env): string {

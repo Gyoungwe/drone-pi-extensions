@@ -1,4 +1,7 @@
-import { MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "@gyoungwe/node-runtime/bus-protocol";
+import {
+	MEMORY_CONTEXT_BRAND as RUNTIME_MEMORY_CONTEXT_BRAND,
+	MEMORY_CONTEXT_TOPIC as RUNTIME_MEMORY_CONTEXT_TOPIC,
+} from "@gyoungwe/node-runtime/bus-protocol";
 import type { MemoryLayer } from "./locations.js";
 import type { MemoryChange } from "./store.js";
 
@@ -9,7 +12,8 @@ import type { MemoryChange } from "./store.js";
  * extension cannot impersonate a bot to change that bot's entries. Authors never come from tool
  * parameters.
  */
-export { MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC };
+export const MEMORY_CONTEXT_TOPIC: "pi-core:memory.context" = RUNTIME_MEMORY_CONTEXT_TOPIC;
+export const MEMORY_CONTEXT_BRAND: symbol = RUNTIME_MEMORY_CONTEXT_BRAND;
 export const MEMORY_CHANGED_TOPIC = "pi-core:memory.changed";
 
 export type MemoryAccess = "off" | "read" | "readwrite";

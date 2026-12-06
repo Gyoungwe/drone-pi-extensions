@@ -5,22 +5,22 @@
 import type { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import {
-	type DnsLookupFn,
 	isPublicIp,
 	normalizeHostname,
-	requestPinnedHttps,
+	requestPinnedHttpsStream,
 	resolvePinnedAddress,
 } from "@gyoungwe/node-runtime/url-guard";
 import type { TextFetcher } from "./omics-manifest.js";
 
 export type OmicsAssertUrl = (rawUrl: string) => Promise<URL>;
+export type OmicsDnsLookupFn = (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
 
 export const ALLOWED_OMICS_DOMAINS = ["ebi.ac.uk", "ncbi.nlm.nih.gov", "ddbj.nig.ac.jp"] as const;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const STRIP_ON_CROSS_ORIGIN = new Set(["authorization", "cookie", "proxy-authorization", "x-api-key"]);
 
-export const isPublicOmicsIp = isPublicIp;
+export const isPublicOmicsIp: (rawIp: string) => boolean = isPublicIp;
 
 function hostMatchesAllowed(host: string, allowed: readonly string[]): boolean {
 	return allowed.some((domain) => host === domain || host.endsWith(`.${domain}`));
@@ -57,7 +57,7 @@ export async function assertSafeOmicsUrl(
 	options: {
 		allowedHosts?: readonly string[];
 		requireAllowedDomain?: boolean;
-		lookupImpl?: DnsLookupFn;
+		lookupImpl?: OmicsDnsLookupFn;
 	} = {},
 ): Promise<URL> {
 	const { url, host } = validateOmicsUrlSyntax(rawUrl, options);
@@ -78,13 +78,6 @@ export async function assertSafeOmicsUrl(
 const stripCrossOriginHeaders = (headers: Record<string, string>): Record<string, string> =>
 	Object.fromEntries(Object.entries(headers).filter(([k]) => !STRIP_ON_CROSS_ORIGIN.has(k.toLowerCase())));
 
-function headersFromIncoming(raw: Record<string, string | string[] | undefined>): Headers {
-	const out = new Headers();
-	for (const [k, v] of Object.entries(raw))
-		if (v !== undefined) out.set(k, Array.isArray(v) ? v.join(", ") : v);
-	return out;
-}
-
 export async function fetchOmicsGuarded(options: {
 	url: string;
 	headers: Record<string, string>;
@@ -92,7 +85,7 @@ export async function fetchOmicsGuarded(options: {
 	assertUrl?: OmicsAssertUrl;
 	allowedHosts?: readonly string[];
 	signal?: AbortSignal;
-	lookupImpl?: DnsLookupFn;
+	lookupImpl?: OmicsDnsLookupFn;
 	requestImpl?: typeof httpsRequest;
 }): Promise<Response> {
 	const { fetchFn, signal, allowedHosts, lookupImpl, requestImpl } = options;
@@ -108,17 +101,12 @@ export async function fetchOmicsGuarded(options: {
 	for (let hop = 0; ; hop++) {
 		let location: string | null | undefined;
 		if (usePinned && pinned && current.protocol === "https:") {
-			const outcome = await requestPinnedHttps(current, pinned, {
+			const outcome = await requestPinnedHttpsStream(current, pinned, {
 				headers: currentHeaders,
 				signal,
 				requestImpl,
 			});
-			if (outcome.kind === "ok") {
-				return new Response(new Uint8Array(outcome.body), {
-					status: outcome.status,
-					headers: headersFromIncoming(outcome.headers),
-				});
-			}
+			if (outcome.kind === "ok") return outcome.response;
 			location = outcome.location;
 		} else {
 			const res = await fetchFn(current.href, {

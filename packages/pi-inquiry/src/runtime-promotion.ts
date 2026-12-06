@@ -54,7 +54,7 @@ function relativePath(root: string, path: string): string {
 	const resolvedRoot = resolve(root);
 	const resolvedPath = resolve(path);
 	const candidate = relative(resolvedRoot, resolvedPath);
-	if (!candidate || isAbsolute(candidate) || candidate.startsWith(".."))
+	if (!candidate || isAbsolute(candidate) || candidate === ".." || candidate.startsWith(`..${sep}`))
 		throw new Error("Inquiry promotion path escapes the granted files root");
 	assertNoSymlinkEscapeSync(resolvedPath, resolvedRoot, "Inquiry promotion path", "granted files root");
 	return candidate.split(sep).join("/");

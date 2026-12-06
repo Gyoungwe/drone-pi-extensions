@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
 import {
@@ -103,23 +103,6 @@ function expandHome(rawPath: string, home = homedir()): string {
 	return rawPath;
 }
 
-function canonicalizePath(targetPath: string): string {
-	const resolved = resolve(targetPath);
-	const suffix: string[] = [];
-	let current = resolved;
-	for (;;) {
-		try {
-			const real = realpathSync(current);
-			return suffix.length > 0 ? resolve(real, ...suffix.reverse()) : real;
-		} catch {
-			const parent = dirname(current);
-			if (parent === current) return resolved;
-			suffix.push(relative(parent, current));
-			current = parent;
-		}
-	}
-}
-
 /** Resolve and constrain an identity path to the user's .ssh directory (including symlinks). */
 export function resolveSshKeyPath(rawPath: string, home = homedir()): string {
 	if (rawPath.includes("\0")) throw new Error("ssh: keyPath contains an invalid null byte");
@@ -129,8 +112,8 @@ export function resolveSshKeyPath(rawPath: string, home = homedir()): string {
 	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
-	const realRoot = canonicalizePath(sshRoot);
-	const realTarget = canonicalizePath(absolute);
+	const realRoot = canonicalizePathSync(sshRoot);
+	const realTarget = canonicalizePathSync(absolute);
 	const realRel = relative(realRoot, realTarget);
 	if (realRel === "" || realRel.startsWith("..") || isAbsolute(realRel)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
