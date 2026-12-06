@@ -1,12 +1,12 @@
 {
   "version": 1,
   "generator": "packages/pi-inquiry/scripts/build.mjs",
-  "inputsSha256": "a5ef6446330ad63d0e3a0e4857e3a30bc4dee8bae3503c003f116bdc95d70291",
+  "inputsSha256": "b848445e67e05957b10c7fc13e70ad99ff8ca40bf67c22415d7e9012f61d9065",
   "outputs": {
-    "dist/chunks/chunk-PGQFOK3A.mjs": "e98fb18b01dd35ad5ea330a44616c53d85eab90102691ce8bb90ca2382d5a90d",
-    "dist/index.mjs": "0bb50db93b12f1c46c84fe58ed0f0313bbdef55cd84cde21631864ec20dfcc7b",
-    "dist/index.readonly.mjs": "a6249fbf29e23227650b4d78226d55e351dda930552e656ba7083c1d0421f780",
-    "dist/lib.mjs": "79eb86033a293283e65e0fa433a0622dab0e543348a90878f9e059da7ae80ab5",
+    "dist/chunks/chunk-RVYRB5SV.mjs": "f543dd62a6b4bacb1ba24b69581a40d633bbacbf2e2230535cdd7561ab00a90a",
+    "dist/index.mjs": "1a25db68bc8abfcb3d63c45c2c3d856a13cd778c663a873513a08defb4dc7aed",
+    "dist/index.readonly.mjs": "c256eec3244cef6a516546171e9af1b7da11cf84f21e21b965253d0ed5dd9baf",
+    "dist/lib.mjs": "11e212ba5ae12520b82b1f04ef53b61c0e4bf95161ec17feab94cbf440f20fce",
     "dist/sql-wasm.cjs": "b46d4bddfdde8a787fc4764bd0a405cdfdf96fbd77e6a4e95446106826ecfa47",
     "dist/sql-wasm.wasm": "0dfeecda2070b36da0cd4f6afa250af9453de528a983770f85b13d5d6b667572",
     "dist/SQLJS-LICENSE": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be"
