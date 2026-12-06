@@ -14,7 +14,13 @@
 		"./path-safety": "./src/path-safety.ts",
 		"./json-guard": "./src/json-guard.ts",
 		"./pi-settings": "./src/pi-settings.ts",
-		"./error-message": "./src/error-message.ts"
+		"./error-message": "./src/error-message.ts",
+		"./digest": "./src/digest.ts",
+		"./url-guard": "./src/url-guard.ts",
+		"./bus-protocol": "./src/bus-protocol.ts",
+		"./identifiers": "./src/identifiers.ts",
+		"./frontmatter": "./src/frontmatter.ts",
+		"./schema": "./src/schema.ts"
 	},
 	"scripts": {
 		"test": "vitest run",

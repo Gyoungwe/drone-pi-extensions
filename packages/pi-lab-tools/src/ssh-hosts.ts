@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import {
 	DATA_COMPUTE_NAMESPACE,
 	type EventBusLike,

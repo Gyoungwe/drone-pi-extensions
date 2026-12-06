@@ -1,3 +1,7 @@
+import {
+	normalizePmcid as runtimeNormalizePmcid,
+	normalizePmid as runtimeNormalizePmid,
+} from "@gyoungwe/node-runtime/identifiers";
 import { normalizeDoi } from "./literature-receipt.js";
 
 /**
@@ -73,17 +77,8 @@ export interface OpenAccessOptions {
 type FetchImpl = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 type JsonResponse = { ok: boolean; status: number; detail?: string; body?: any };
 
-export function normalizePmcid(value: unknown): string | null {
-	const raw = String(value || "")
-		.trim()
-		.toUpperCase();
-	const match = raw.match(/^(?:PMC)?(\d{1,9})$/);
-	return match ? `PMC${match[1]}` : null;
-}
-export function normalizePmid(value: unknown): string | null {
-	const raw = String(value || "").trim();
-	return /^\d{1,9}$/.test(raw) ? raw : null;
-}
+export const normalizePmcid = (value: unknown): string | null => runtimeNormalizePmcid(value, true);
+export const normalizePmid = (value: unknown): string | null => runtimeNormalizePmid(value);
 /** 联系邮箱：参数 → 环境变量；Unpaywall 要求提供，OpenAlex 用它进入礼貌池。 */
 export function contactEmail(
 	explicit: unknown,

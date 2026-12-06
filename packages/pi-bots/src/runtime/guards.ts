@@ -1,6 +1,6 @@
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
+import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
 import type { BotDefinition, BotPermission, HandoffBrief, RunBudget } from "../types.js";
@@ -164,26 +164,8 @@ function expandHomePath(rawPath: string): string {
 	return rawPath;
 }
 
-function canonicalizePath(targetPath: string): string {
-	const resolved = resolve(targetPath);
-	const suffix: string[] = [];
-	let current = resolved;
-	for (;;) {
-		try {
-			const real = realpathSync(current);
-			return suffix.length > 0 ? resolve(real, ...suffix.reverse()) : real;
-		} catch {
-			const parent = dirname(current);
-			if (parent === current) return resolved;
-			suffix.push(relative(parent, current));
-			current = parent;
-		}
-	}
-}
-
 function isInsideDir(targetPath: string, rootDir: string): boolean {
-	const rel = relative(canonicalizePath(rootDir), canonicalizePath(targetPath));
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+	return isPathWithin(canonicalizePathSync(targetPath), canonicalizePathSync(rootDir));
 }
 
 function extractTargetPath(input: unknown): string | undefined {

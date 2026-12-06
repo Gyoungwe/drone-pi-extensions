@@ -1,5 +1,5 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { INQUIRY_SCHEMA_VERSION, type InquirySnapshot, LEGACY_INQUIRY_SCHEMA_VERSION } from "./models.js";
 
 interface PersistedDocument extends InquirySnapshot {
@@ -78,18 +78,5 @@ export async function readDocument(path: string, projectId: string): Promise<Per
 }
 
 export async function writeDocument(path: string, document: PersistedDocument): Promise<void> {
-	await mkdir(dirname(path), { recursive: true });
-	const temporary = `${path}.${process.pid}.tmp`;
-	try {
-		await writeFile(temporary, `${JSON.stringify(stableDocument(document), null, 2)}\n`, {
-			encoding: "utf8",
-			mode: 0o600,
-		});
-		await rename(temporary, path);
-	} catch (error) {
-		const [cleanup] = await Promise.allSettled([rm(temporary, { force: true })]);
-		if (cleanup.status === "rejected")
-			throw new AggregateError([error, cleanup.reason], "Inquiry file write and cleanup failed");
-		throw error;
-	}
+	await writeJsonAtomic(path, stableDocument(document), { mkdir: true, mode: 0o600 });
 }

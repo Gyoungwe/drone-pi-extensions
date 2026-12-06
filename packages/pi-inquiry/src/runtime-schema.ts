@@ -1,4 +1,4 @@
-import { type Static, Type } from "typebox";
+import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 
 const name = Type.String({ minLength: 1, maxLength: 128 });
 const promotionText = Type.String({ minLength: 1 });

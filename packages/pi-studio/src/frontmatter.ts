@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { splitFrontmatterBlock, unquoteYamlScalar } from "@gyoungwe/node-runtime/frontmatter";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 
 export interface ParsedSkillDocument {
 	hasFrontmatter: boolean;
@@ -14,42 +15,24 @@ export interface ParsedSkillDocument {
 const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 
 export function sha256Text(content: string | Buffer): string {
-	return createHash("sha256").update(content).digest("hex");
+	return sha256Hex(content);
 }
 
 export function resolveAgentDir(override?: string): string {
-	if (override && override.trim().length > 0) return resolve(override);
-	const envDir = process.env.PI_CODING_AGENT_DIR;
-	if (envDir && envDir.trim().length > 0) return resolve(envDir);
-	return join(homedir(), ".pi", "agent");
+	return resolvePiAgentDir(process.env, override);
 }
 
 export function isPathInside(root: string, candidate: string): boolean {
-	const resolvedRoot = resolve(root);
-	const resolvedCandidate = resolve(candidate);
-	const rel = relative(resolvedRoot, resolvedCandidate);
-	return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && !isAbsolute(rel));
+	return isPathWithin(candidate, root);
 }
 
 export function isValidSlug(value: string): boolean {
 	return SAFE_SLUG_RE.test(value) && !value.includes("..");
 }
 
-function unquoteYamlScalar(raw: string): string {
-	const trimmed = raw.trim();
-	if (
-		(trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-		(trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
-	) {
-		return trimmed.slice(1, -1).trim();
-	}
-	return trimmed;
-}
-
 export function parseSkillDocument(raw: string): ParsedSkillDocument {
-	const normalized = raw.replaceAll("\r\n", "\n");
-	if (!normalized.startsWith("---\n")) {
-		const body = normalized.trim();
+	const { hasFrontmatter, frontmatter, body } = splitFrontmatterBlock(raw);
+	if (!hasFrontmatter) {
 		return {
 			hasFrontmatter: false,
 			name: "",
@@ -59,26 +42,11 @@ export function parseSkillDocument(raw: string): ParsedSkillDocument {
 			bodyBytes: Buffer.byteLength(body, "utf8"),
 		};
 	}
-	const closingIdx = normalized.indexOf("\n---", 4);
-	if (closingIdx < 0) {
-		const body = normalized.trim();
-		return {
-			hasFrontmatter: false,
-			name: "",
-			description: "",
-			metadata: {},
-			body,
-			bodyBytes: Buffer.byteLength(body, "utf8"),
-		};
-	}
-	const fmBlock = normalized.slice(4, closingIdx);
-	const afterClose = normalized.slice(closingIdx + 4);
-	const body = afterClose.startsWith("\n") ? afterClose.slice(1).trim() : afterClose.trim();
 	let name = "";
 	let description = "";
 	const metadata: Record<string, string> = {};
 	let inMetadata = false;
-	for (const line of fmBlock.split("\n")) {
+	for (const line of frontmatter.split("\n")) {
 		if (!line.trim() || line.trim().startsWith("#")) continue;
 		if (inMetadata && /^\s{2,}[A-Za-z0-9_-]+\s*:/u.test(line)) {
 			const idx = line.indexOf(":");

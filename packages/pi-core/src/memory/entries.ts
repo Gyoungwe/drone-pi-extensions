@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
 
 /**
  * Long-term memory files: one Markdown entry per file with a small frontmatter, plus a generated
@@ -69,7 +70,7 @@ export function normalizeMemorySources(raw: unknown): MemorySource[] {
 export type MemoryFile = MemoryEntry & { file: string; text: string };
 
 export const isClaim = (value: unknown): value is MemoryClaim => value === "fact" || value === "judgment";
-export const contentHash = (text: string) => createHash("sha256").update(text).digest("hex");
+export const contentHash = (text: string) => sha256Hex(text);
 export const isEntryFile = (file: string) => /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
 
 export function memorySlug(name: string): string {
@@ -105,10 +106,10 @@ function parseSourcesField(raw: string | undefined): MemorySource[] {
 }
 
 export function parseMemory(text: string): MemoryEntry | null {
-	const m = text.replaceAll("\r\n", "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-	if (!m) return null;
+	const { hasFrontmatter, frontmatter, body } = splitFrontmatterBlock(text);
+	if (!hasFrontmatter) return null;
 	const fields: Record<string, string> = {};
-	for (const line of (m[1] ?? "").split("\n")) {
+	for (const line of frontmatter.split("\n")) {
 		const i = line.indexOf(":");
 		if (i > 0) fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
 	}
@@ -119,7 +120,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 		name: fields.name,
 		description: fields.description ?? "",
 		type,
-		body: (m[2] ?? "").trim(),
+		body,
 		...(fields.author ? { author: fields.author } : {}),
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),

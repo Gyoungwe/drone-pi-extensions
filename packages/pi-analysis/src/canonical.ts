@@ -1,14 +1,9 @@
-import { createHash } from "node:crypto";
+import { canonicalJson, digestJson } from "@gyoungwe/node-runtime/digest";
 
 export function canonicalPlanJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value);
-	if (Array.isArray(value)) return `[${value.map(canonicalPlanJson).join(",")}]`;
-	const record = value as Record<string, unknown>;
-	return `{${Object.keys(record)
-		.sort()
-		.map((key) => `${JSON.stringify(key)}:${canonicalPlanJson(record[key])}`)
-		.join(",")}}`;
+	return canonicalJson(value);
 }
+
 export function scientificPlanHash(content: Readonly<Record<string, unknown>>): string {
-	return createHash("sha256").update(canonicalPlanJson(content)).digest("hex");
+	return digestJson(content);
 }

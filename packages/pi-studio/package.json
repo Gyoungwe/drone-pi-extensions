@@ -16,9 +16,8 @@
 	},
 	"type": "module",
 	"main": "./dist/lib.mjs",
-	"types": "./src/lib.ts",
+	"types": "./dist/lib.d.ts",
 	"files": [
-		"src",
 		"dist",
 		"skills",
 		"build-manifest.json",
@@ -36,7 +35,7 @@
 	},
 	"exports": {
 		".": {
-			"types": "./src/lib.ts",
+			"types": "./dist/lib.d.ts",
 			"import": "./dist/lib.mjs",
 			"default": "./dist/lib.mjs"
 		}

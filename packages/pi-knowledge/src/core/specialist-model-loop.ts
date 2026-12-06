@@ -1,6 +1,5 @@
 import type { AssistantMessage, Message, Tool as ModelTool } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
-import { Check } from "typebox/value";
+import { Check, Type } from "@gyoungwe/node-runtime/schema";
 import { specialistContract } from "./specialist-contract.js";
 import { type KnowledgeSpecialistRole, PROTECTED_KNOWLEDGE_AGENTS } from "./specialist-profiles.js";
 

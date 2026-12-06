@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import {
 	ASK_TOPIC,
 	type AskAnswerInput,

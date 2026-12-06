@@ -16,9 +16,8 @@
 	},
 	"type": "module",
 	"main": "./dist/lib.mjs",
-	"types": "./src/lib.ts",
+	"types": "./dist/lib.d.ts",
 	"files": [
-		"src",
 		"dist",
 		"build-manifest.json",
 		"README.md",
@@ -32,12 +31,12 @@
 	},
 	"exports": {
 		".": {
-			"types": "./src/lib.ts",
+			"types": "./dist/lib.d.ts",
 			"import": "./dist/lib.mjs",
 			"default": "./dist/lib.mjs"
 		},
 		"./store": {
-			"types": "./src/store.ts",
+			"types": "./dist/store.d.ts",
 			"import": "./dist/store.mjs",
 			"default": "./dist/store.mjs"
 		}

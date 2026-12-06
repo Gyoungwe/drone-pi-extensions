@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { createServer, type Server } from "node:http";
+import type { RequestOptions } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeOmicsFetchTool } from "../src/bio/omics-fetch.js";
 import { assertSafeOmicsUrl } from "../src/bio/omics-fetch-io.js";
+import { fetchOmicsGuarded } from "../src/bio/omics-url-guard.js";
 
 const tempDirs: string[] = [];
 const servers: Server[] = [];
@@ -314,5 +318,47 @@ describe("omics_fetch filename and symlink file guards", () => {
 			),
 		).rejects.toThrow(/Refusing to read or write symlink path/u);
 		expect(await readFile(secretFile, "utf8")).toBe("untouched");
+	});
+});
+
+describe("omics_fetch DNS rebinding TOCTOU pinning", () => {
+	it("pins resolved public IP on HTTPS requests to prevent DNS rebinding TOCTOU", async () => {
+		let lookupCalls = 0;
+		const lookupImpl = async () => {
+			lookupCalls += 1;
+			return lookupCalls === 1
+				? [{ address: "93.184.216.34", family: 4 }]
+				: [{ address: "127.0.0.1", family: 4 }];
+		};
+		let pinnedSeen: string | undefined;
+		const requestImpl = ((opts: RequestOptions, cb: (res: IncomingMessage) => void) => {
+			const customLookup = opts.lookup as
+				| ((h: string, o: unknown, done: (e: Error | null, addr: string, fam: number) => void) => void)
+				| undefined;
+			customLookup?.("www.ebi.ac.uk", {}, (_err, addr) => {
+				pinnedSeen = addr;
+			});
+			const req = new PassThrough() as unknown as ReturnType<typeof import("node:https").request>;
+			req.destroy = (() => req) as typeof req.destroy;
+			queueMicrotask(() => {
+				const res = new PassThrough() as unknown as IncomingMessage;
+				res.statusCode = 200;
+				res.headers = { "content-type": "text/plain" };
+				cb(res);
+				res.end("pinned-ok");
+			});
+			return req;
+		}) as unknown as typeof import("node:https").request;
+
+		const res = await fetchOmicsGuarded({
+			url: "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=SRR1",
+			headers: { accept: "text/plain" },
+			fetchFn: globalThis.fetch,
+			lookupImpl,
+			requestImpl,
+		});
+		expect(await res.text()).toBe("pinned-ok");
+		expect(lookupCalls).toBe(1);
+		expect(pinnedSeen).toBe("93.184.216.34");
 	});
 });

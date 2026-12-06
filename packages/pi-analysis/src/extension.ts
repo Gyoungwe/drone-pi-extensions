@@ -1,9 +1,13 @@
-import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
-import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
+import {
+	assertNoSymlinkSegments,
+	resolveTrustedDir,
+	resolveTrustedPath,
+} from "@gyoungwe/node-runtime/path-safety";
 import { executeAnalysisRun } from "./analysis-run.js";
 import {
 	createAnalysisAdapterRegistry,
@@ -89,21 +93,6 @@ export function registerPiAnalysisRun(pi: ExtensionAPI, options: PiAnalysisRegis
 	pi.registerTool(tool);
 }
 
-async function assertNoSymlinkSegments(trustedRoot: string, relPath: string): Promise<void> {
-	let cursor = trustedRoot;
-	for (const segment of relPath.replaceAll("\\", "/").split("/").filter(Boolean)) {
-		cursor = join(cursor, segment);
-		try {
-			if ((await lstat(cursor)).isSymbolicLink()) {
-				throw new Error(`Artifact path traverses symlink inside results directory: ${relPath}`);
-			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			break;
-		}
-	}
-}
-
 /** Atomically write `<resultsDir>/reproducibility/*` with symlink isolation and read-back SHA-256 verification. */
 export async function generateReproducibilityBundle(
 	input: ReproducibilityBundleInput & {
@@ -119,23 +108,20 @@ export async function generateReproducibilityBundle(
 		if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
 			throw new Error(`Artifact path escapes results directory: ${relPath}`);
 		}
-		await assertNoSymlinkSegments(root, rel);
+		await assertNoSymlinkSegments(root, rel.replaceAll("\\", "/"), "artifact");
 		const trustedPath = await resolveTrustedPath(root, relPath, "artifact", "results directory");
 		const realArtifact = await realpath(trustedPath);
 		const realRel = relative(root, realArtifact);
 		if (!realRel || realRel.startsWith("..") || isAbsolute(realRel)) {
 			throw new Error(`Artifact path escapes results directory: ${relPath}`);
 		}
-		const digest = createHash("sha256")
-			.update(await readFile(realArtifact))
-			.digest("hex");
-		extraArtifactDigests[realRel.replaceAll("\\", "/")] = digest;
+		extraArtifactDigests[realRel.replaceAll("\\", "/")] = sha256Hex(await readFile(realArtifact));
 	}
 	const bundle = await writeReproducibilityBundle(
 		{ ...input, extraArtifactDigests },
 		{
 			write: async (relPath, content) => {
-				await assertNoSymlinkSegments(root, relPath);
+				await assertNoSymlinkSegments(root, relPath.replaceAll("\\", "/"), "bundleFile");
 				const target = await resolveTrustedPath(root, relPath, "bundleFile", "results directory");
 				await writeFileAtomic(target, content, { mkdir: true });
 				await resolveTrustedDir(root, dirname(target), "bundleDir", "results directory");
@@ -144,10 +130,7 @@ export async function generateReproducibilityBundle(
 	);
 	for (const [relPath, expectedContent] of Object.entries(bundle.files)) {
 		const target = await resolveTrustedPath(root, relPath, "bundleFile", "results directory");
-		const persisted = await readFile(target, "utf8");
-		const actualHash = createHash("sha256").update(persisted, "utf8").digest("hex");
-		const expectedHash = createHash("sha256").update(expectedContent, "utf8").digest("hex");
-		if (actualHash !== expectedHash) {
+		if (sha256Hex(await readFile(target, "utf8")) !== sha256Hex(expectedContent)) {
 			throw new Error(`Reproducibility bundle read-back verification failed for ${relPath}`);
 		}
 	}

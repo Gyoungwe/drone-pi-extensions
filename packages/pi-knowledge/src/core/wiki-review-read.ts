@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import type { KnowledgeConfigApi } from "./config.js";
 import { readNoteFile } from "./files.js";
 import { containedVaultFile } from "./vault-paths.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 
-export const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
+export const digest = sha256Hex;
 
 /** The read half of the local review store; the read-only entry uses only this. */
 export interface WikiReviewReader {

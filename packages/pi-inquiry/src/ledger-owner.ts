@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Static, Type } from "typebox";
-import { Check } from "typebox/value";
+import { Check, type Static, Type } from "@gyoungwe/node-runtime/schema";
 import type { BinaryStateReadResult, RootDescription, RuntimePorts, StateReadResult } from "./ports.js";
 import { InquiryService } from "./service.js";
 import type { createInquiryWasmEngine, WasmInquiryStorage } from "./wasm-storage.js";

@@ -32,7 +32,7 @@ export function canonicalizePathSync(targetPath: string, depth = 0): string {
 	}
 }
 
-async function canonicalizePath(targetPath: string, depth = 0): Promise<string> {
+export async function canonicalizePath(targetPath: string, depth = 0): Promise<string> {
 	if (depth > MAX_SYMLINK_DEPTH) throw new Error(`Too many symlink levels: ${targetPath}`);
 	const resolved = resolve(targetPath);
 	try {
@@ -49,6 +49,31 @@ async function canonicalizePath(targetPath: string, depth = 0): Promise<string> 
 		}
 		return join(parent, basename(resolved));
 	}
+}
+
+export function assertNoSymlinkEscapeSync(
+	candidate: string,
+	trustedRoot: string,
+	label = "path",
+	rootLabel = "trusted directory",
+): void {
+	if (!isPathWithin(candidate, trustedRoot)) throw new Error(`${label} must stay within the ${rootLabel}`);
+	const canonicalRoot = canonicalizePathSync(trustedRoot);
+	const canonicalCandidate = canonicalizePathSync(candidate);
+	if (!isPathWithin(canonicalCandidate, canonicalRoot))
+		throw new Error(`${label} traverses a symlink outside the ${rootLabel}`);
+}
+
+export function resolveTrustedPathSync(
+	trustedRoot: string,
+	rawPath: string,
+	label = "path",
+	rootLabel = "trusted directory",
+): string {
+	if (!rawPath || rawPath.includes("\u0000")) throw new Error(`${label} must be a non-empty string`);
+	const candidate = resolve(trustedRoot, rawPath);
+	assertNoSymlinkEscapeSync(candidate, trustedRoot, label, rootLabel);
+	return candidate;
 }
 
 export async function assertNoSymlinkEscape(
@@ -88,4 +113,72 @@ export async function resolveTrustedDir(
 	if (!isPathWithin(realDir, canonicalRoot)) throw new Error(`${label} resolved outside the ${rootLabel}`);
 	if (!(await stat(realDir)).isDirectory()) throw new Error(`${label} must be a directory`);
 	return realDir;
+}
+
+function parseConfinedRelativeSegments(relPath: string, label: string): string[] {
+	if (!relPath || relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\u0000")) {
+		throw new Error(`${label} path escapes trusted workspace`);
+	}
+	const segments = relPath.split("/").filter(Boolean);
+	if (segments.length === 0 || segments.some((seg) => seg === "." || seg === "..")) {
+		throw new Error(`${label} path escapes trusted workspace`);
+	}
+	return segments;
+}
+
+/** Reject any existing symlink segment along a confined relative path under `rootDir`. */
+export async function assertNoSymlinkSegments(
+	rootDir: string,
+	relPath: string,
+	label = "path",
+): Promise<void> {
+	const trustedRoot = await realpath(rootDir);
+	let cursor = trustedRoot;
+	for (const seg of parseConfinedRelativeSegments(relPath, label)) {
+		cursor = join(cursor, seg);
+		try {
+			if ((await lstat(cursor)).isSymbolicLink()) {
+				throw new Error(`Refusing to traverse symlink in ${label} path: ${cursor}`);
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw error;
+		}
+	}
+}
+
+/** Resolve an existing relative file without following any symlink segment, enforcing optional maxBytes. */
+export async function resolveSafeRelativeFile(
+	rootDir: string,
+	relPath: string,
+	options: { readonly label: string; readonly maxBytes?: number },
+): Promise<string | null> {
+	const segments = parseConfinedRelativeSegments(relPath, options.label);
+	const trustedRoot = await realpath(rootDir);
+	let cursor = trustedRoot;
+	for (let i = 0; i < segments.length; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		let info: Awaited<ReturnType<typeof lstat>>;
+		try {
+			info = await lstat(cursor);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw error;
+		}
+		if (info.isSymbolicLink())
+			throw new Error(`Refusing to read symlink in ${options.label} path: ${cursor}`);
+		if (i === segments.length - 1) {
+			if (!info.isFile()) throw new Error(`${options.label} path must be a regular file: ${cursor}`);
+			if (options.maxBytes !== undefined && info.size > options.maxBytes) {
+				throw new Error(`${options.label} exceeds maximum size (${options.maxBytes} bytes)`);
+			}
+		} else if (!info.isDirectory()) {
+			throw new Error(`${options.label} parent must be a directory: ${cursor}`);
+		}
+	}
+	const realTarget = await realpath(cursor);
+	if (!isPathWithin(realTarget, trustedRoot) || realTarget === trustedRoot) {
+		throw new Error(`${options.label} path escapes trusted workspace`);
+	}
+	return realTarget;
 }

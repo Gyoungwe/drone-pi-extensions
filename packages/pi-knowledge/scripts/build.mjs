@@ -47,7 +47,10 @@ if (!checkOnly) {
 	await rm(join(packageRoot, "lib"), { recursive: true, force: true });
 	await mkdir(join(packageRoot, "dist"), { recursive: true });
 	await mkdir(join(packageRoot, "lib/knowledge/runtime"), { recursive: true });
-	for (const [entry, output] of ENTRIES) {
+	for (const [entry, output] of [
+		["src/index.readonly.ts", "dist/index.readonly.mjs"],
+		["src/extension/knowledge-worker.ts", "lib/knowledge/runtime/worker.mjs"],
+	]) {
 		await build({
 			entryPoints: [join(packageRoot, entry)],
 			bundle: true,
@@ -55,13 +58,32 @@ if (!checkOnly) {
 			platform: "node",
 			target: "node20",
 			outfile: join(packageRoot, output),
-			minifySyntax: output !== "lib/knowledge/runtime/worker.mjs",
-			minifyWhitespace: output !== "lib/knowledge/runtime/worker.mjs",
+			minify: true,
+			keepNames: true,
 			sourcemap: false,
 			banner: { js: `// @ts-nocheck\n${NODE_REQUIRE}` },
 			external: ["node:*"],
 		});
 	}
+	await build({
+		entryPoints: {
+			index: join(packageRoot, "src/index.ts"),
+			lib: join(packageRoot, "src/lib.ts"),
+		},
+		outdir: join(packageRoot, "dist"),
+		bundle: true,
+		splitting: true,
+		chunkNames: "chunks/[name]-[hash]",
+		outExtension: { ".js": ".mjs" },
+		format: "esm",
+		platform: "node",
+		target: "node20",
+		minify: true,
+		keepNames: true,
+		sourcemap: false,
+		banner: { js: `// @ts-nocheck\n${NODE_REQUIRE}` },
+		external: ["node:*"],
+	});
 	execFileSync(
 		join(workspaceRoot, "node_modules/.bin/tsc"),
 		["-p", join(packageRoot, "tsconfig.build.json")],
@@ -95,12 +117,10 @@ for (const name of expectedSkills) {
 }
 
 const sourceFiles = (await collectFiles(join(packageRoot, "src"))).filter((path) => path.endsWith(".ts"));
-const sourceHashes = {};
 const sourceDigest = createHash("sha256");
 for (const path of sourceFiles) {
 	const name = relative(packageRoot, path).replaceAll("\\", "/");
 	const bytes = await readFile(path);
-	sourceHashes[name] = sha256(bytes);
 	sourceDigest.update(name).update("\0").update(bytes).update("\0");
 }
 const knowledgeSourceSha256 = sourceDigest.digest("hex");
@@ -131,7 +151,7 @@ await syncBuildManifest(
 		version: 1,
 		generator: "packages/pi-knowledge/scripts/build.mjs",
 		artifactSource: "source",
-		sourceHashes,
+		inputsSha256: knowledgeSourceSha256,
 		outputs: outputHashes,
 		skills,
 	},

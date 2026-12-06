@@ -1,20 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { lstat, mkdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, mkdir, realpath, rm, unlink } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { VerifyCheckItem } from "./contracts.js";
 import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
 import { verifySkillStatic } from "./verify-static.js";
 
 async function atomicWriteText(filePath: string, content: string): Promise<void> {
-	await mkdir(dirname(filePath), { recursive: true });
-	const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-	try {
-		await writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
-		await rename(tmp, filePath);
-	} catch (error) {
-		await unlink(tmp).catch(() => undefined);
-		throw error;
-	}
+	await writeFileAtomic(filePath, content, { mkdir: true });
 }
 
 export const MAX_DISTILLED_DESCRIPTION_CHARS = 350;

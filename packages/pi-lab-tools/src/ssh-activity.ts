@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { writeJsonAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
-import { type Static, Type } from "typebox";
+import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import {
 	DATA_COMPUTE_NAMESPACE,
 	type EventBusLike,

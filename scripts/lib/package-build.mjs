@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -151,6 +153,36 @@ export async function syncBuildManifest(manifestPath, manifestObj, { check, inde
 	await writeFile(manifestPath, serialized);
 }
 
+async function compileEntryGroups({ root, splitting, sharedItems, roItems, baseBuildOpts, onFile }) {
+	const allInputs = new Set();
+	const runSingle = async (item) => {
+		const result = await build({ ...baseBuildOpts, entryPoints: [item.entry] });
+		const metaInputs = Object.keys(result.metafile.inputs).sort();
+		for (const input of metaInputs) allInputs.add(input);
+		await onFile(item.out, result.outputFiles[0], metaInputs);
+	};
+	if (splitting && sharedItems.length > 1 && sharedItems.every((i) => i.out.startsWith("dist/"))) {
+		const entryPoints = Object.fromEntries(sharedItems.map((i) => [basename(i.out, ".mjs"), i.entry]));
+		const result = await build({
+			...baseBuildOpts,
+			entryPoints,
+			outdir: "dist",
+			splitting: true,
+			chunkNames: "chunks/[name]-[hash]",
+			outExtension: { ".js": ".mjs" },
+		});
+		const metaInputs = Object.keys(result.metafile.inputs).sort();
+		for (const input of metaInputs) allInputs.add(input);
+		for (const file of result.outputFiles) {
+			await onFile(relative(root, file.path).replaceAll("\\", "/"), file, metaInputs);
+		}
+	} else {
+		for (const item of sharedItems) await runSingle(item);
+	}
+	for (const item of roItems) await runSingle(item);
+	return allInputs;
+}
+
 /** Shared esbuild + guard + build-manifest runner for single-package pure Pi extensions. */
 export async function buildPackageEntries({
 	root,
@@ -159,8 +191,8 @@ export async function buildPackageEntries({
 	generator,
 	entries,
 	esbuildOptions = {},
+	splitting = true,
 	prefixTsNoCheck = false,
-	normalizeNodeModulesInputs = false,
 	forbidPiEntries = new Set(),
 	forbiddenPattern,
 	readOnlyEntry = "dist/index.readonly.mjs",
@@ -170,16 +202,13 @@ export async function buildPackageEntries({
 	staleMessage = `${label} generated artifacts are stale; run npm run build`,
 	checkOutputMatch = false,
 }) {
-	const inputs = {};
 	const outputs = {};
 	const writeArtifact = async (name, bytes) => {
 		outputs[name] = sha256(bytes);
 		const fullPath = join(root, name);
 		if (check) {
-			if (checkOutputMatch) {
-				const actual = await readFile(fullPath);
-				const expected = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
-				if (!actual.equals(expected)) throw new Error(`${label} ${name} is stale; run npm run build`);
+			if (checkOutputMatch && !(await readFile(fullPath)).equals(Buffer.from(bytes))) {
+				throw new Error(`${label} ${name} is stale; run npm run build`);
 			}
 			return;
 		}
@@ -187,48 +216,66 @@ export async function buildPackageEntries({
 		await writeFile(fullPath, bytes);
 	};
 
-	for (const item of entries) {
-		const entryPath = typeof item === "string" ? `src/${item}.ts` : item.entry;
-		const outName = typeof item === "string" ? `dist/${item}.mjs` : item.out;
-		const result = await build({
+	const normalized = entries.map((item) => ({
+		entry: typeof item === "string" ? `src/${item}.ts` : item.entry,
+		out: typeof item === "string" ? `dist/${item}.mjs` : item.out,
+	}));
+	if (!check) await rm(join(root, "dist/chunks"), { recursive: true, force: true });
+
+	const allInputs = await compileEntryGroups({
+		root,
+		splitting,
+		sharedItems: normalized.filter((item) => item.out !== readOnlyEntry),
+		roItems: normalized.filter((item) => item.out === readOnlyEntry),
+		baseBuildOpts: {
 			absWorkingDir: root,
-			entryPoints: [entryPath],
 			bundle: true,
 			platform: "node",
 			format: "esm",
+			minify: true,
+			keepNames: true,
 			write: false,
 			metafile: true,
 			logLevel: "silent",
 			...esbuildOptions,
-		});
-		const rawText = result.outputFiles[0].text;
-		const text =
-			prefixTsNoCheck && !rawText.startsWith("// @ts-nocheck") ? `// @ts-nocheck\n${rawText}` : rawText;
-		const bytes = prefixTsNoCheck ? Buffer.from(text, "utf8") : result.outputFiles[0].contents;
-		assertBundleImports(outName, text, {
-			forbidPi: forbidPiEntries.has(outName),
-			...(forbiddenPattern ? { forbiddenPattern } : {}),
-		});
-		const metaInputs = Object.keys(result.metafile.inputs).sort();
-		if (outName === readOnlyEntry) {
-			await assertReadOnlyBundle({ name: outName, text, root, metaInputs, ...readOnlyOptions });
-		}
-		for (const input of metaInputs) {
-			const key = normalizeNodeModulesInputs ? input.replace(/^.*node_modules\//u, "node_modules/") : input;
-			inputs[key] = sha256(await readFile(resolve(root, input)));
-		}
-		await writeArtifact(outName, bytes);
-	}
+		},
+		onFile: async (outName, rawFile, metaInputs) => {
+			const text =
+				prefixTsNoCheck && !rawFile.text.startsWith("// @ts-nocheck")
+					? `// @ts-nocheck\n${rawFile.text}`
+					: rawFile.text;
+			const bytes = prefixTsNoCheck ? Buffer.from(text, "utf8") : rawFile.contents;
+			assertBundleImports(outName, text, {
+				forbidPi: forbidPiEntries.has(outName),
+				...(forbiddenPattern ? { forbiddenPattern } : {}),
+			});
+			if (outName === readOnlyEntry) {
+				await assertReadOnlyBundle({ name: outName, text, root, metaInputs, ...readOnlyOptions });
+			}
+			await writeArtifact(outName, bytes);
+		},
+	});
 
 	for (const extra of extraArtifacts) {
-		const bytes = await readFile(extra.sourcePath);
-		inputs[extra.inputKey] = sha256(bytes);
-		await writeArtifact(extra.out, bytes);
+		allInputs.add(relative(root, extra.sourcePath));
+		await writeArtifact(extra.out, await readFile(extra.sourcePath));
 	}
-
+	if (!check && existsSync(join(root, "tsconfig.build.json"))) {
+		const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+		execFileSync(process.execPath, [tsc, "-p", join(root, "tsconfig.build.json")], {
+			cwd: root,
+			stdio: "inherit",
+		});
+	}
+	const sortedOutputs = Object.fromEntries(Object.entries(outputs).sort(([a], [b]) => a.localeCompare(b)));
 	await syncBuildManifest(
 		join(root, "build-manifest.json"),
-		{ version: 1, generator, inputs, outputs },
+		{
+			version: 1,
+			generator,
+			inputsSha256: await digestInputFiles(root, [...allInputs]),
+			outputs: sortedOutputs,
+		},
 		{ check, indent: manifestIndent, staleMessage },
 	);
 	console.log(`${label} artifacts ${check ? "are up to date" : "built"}`);

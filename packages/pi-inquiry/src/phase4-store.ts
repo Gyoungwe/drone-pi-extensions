@@ -1,7 +1,11 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
-import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
+import {
+	assertNoSymlinkSegments,
+	resolveTrustedDir,
+	resolveTrustedPath,
+} from "@gyoungwe/node-runtime/path-safety";
 import {
 	EXPERIMENT_LEDGER_REL_PATH,
 	type ExperimentLedgerEntry,
@@ -23,22 +27,10 @@ import {
 } from "./provenance-graph.js";
 
 async function resolveTrustedTarget(cwd: string, relPath: string): Promise<string> {
-	const trustedCwd = await realpath(cwd);
-	let cursor = trustedCwd;
-	for (const seg of relPath.split("/").filter(Boolean)) {
-		cursor = join(cursor, seg);
-		try {
-			if ((await lstat(cursor)).isSymbolicLink()) {
-				throw new Error(`Refusing to write through symlink in inquiry storage path: ${cursor}`);
-			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			break;
-		}
-	}
-	const target = await resolveTrustedPath(trustedCwd, relPath, "storagePath", "trusted workspace");
+	await assertNoSymlinkSegments(cwd, relPath, "inquiry storage");
+	const target = await resolveTrustedPath(cwd, relPath, "storagePath", "trusted workspace");
 	await mkdir(dirname(target), { recursive: true });
-	await resolveTrustedDir(trustedCwd, dirname(target), "storagePath", "trusted workspace");
+	await resolveTrustedDir(cwd, dirname(target), "storagePath", "trusted workspace");
 	return target;
 }
 

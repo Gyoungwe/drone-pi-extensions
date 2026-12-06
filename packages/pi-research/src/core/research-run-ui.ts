@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { isRecord } from "@gyoungwe/node-runtime/json-guard";
-import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { assertNoSymlinkEscape, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 export interface ResearchRunUiListInput {
 	resultsRoot: string;
 	project?: string | null;
@@ -136,10 +136,11 @@ function timeline(metadata: Json): any[] {
 			: undefined,
 	}));
 }
-async function hashFile(path: string): Promise<{ hash: string | null; size: number | null }> {
+async function hashFile(path: string, root?: string): Promise<{ hash: string | null; size: number | null }> {
 	try {
+		if (root) await assertNoSymlinkEscape(path, root);
 		const bytes = await readFile(path);
-		return { hash: createHash("sha256").update(bytes).digest("hex"), size: bytes.byteLength };
+		return { hash: sha256Hex(bytes), size: bytes.byteLength };
 	} catch {
 		return { hash: null, size: null };
 	}
@@ -152,31 +153,25 @@ async function sourceManifest(
 	const manifest = await readJson(join(runDir, "sources", "download-manifest.json"));
 	const items = Array.isArray(manifest?.items) ? manifest.items : [];
 	const byPath = new Map<string, any>();
-	let checked = 0,
-		verified = 0,
-		changed = 0,
-		missing = 0;
+	const stats = { checked: 0, verified: 0, changed: 0, missing: 0 };
 	for (const item of items) {
 		const path = text(item?.path || item?.local_path || item?.file, 480).replaceAll("\\", "/");
 		if (!path) continue;
 		const declared = validHash(item?.sha256);
-		let currentHash: string | null = null,
-			size: number | null = Number.isFinite(Number(item?.size_bytes)) ? Number(item.size_bytes) : null;
 		const candidate = path.startsWith("/") ? path : join(runDir, path);
-		if (isPathWithin(resolve(candidate), resolve(runDir))) {
-			const current = await hashFile(candidate);
-			currentHash = current.hash;
-			size = current.size ?? size;
-		} else if (vaultRoot && isPathWithin(resolve(join(vaultRoot, path)), resolve(vaultRoot))) {
-			const current = await hashFile(join(vaultRoot, path));
-			currentHash = current.hash;
-			size = current.size ?? size;
-		}
+		const target = isPathWithin(resolve(candidate), resolve(runDir))
+			? [candidate, runDir]
+			: vaultRoot && isPathWithin(resolve(join(vaultRoot, path)), resolve(vaultRoot))
+				? [join(vaultRoot, path), vaultRoot]
+				: null;
+		const current = target ? await hashFile(target[0], target[1]) : { hash: null, size: null };
+		const currentHash = current.hash;
+		const size = current.size ?? (Number.isFinite(Number(item?.size_bytes)) ? Number(item.size_bytes) : null);
 		if (declared) {
-			checked++;
-			if (!currentHash) missing++;
-			else if (currentHash === declared) verified++;
-			else changed++;
+			stats.checked++;
+			if (!currentHash) stats.missing++;
+			else if (currentHash === declared) stats.verified++;
+			else stats.changed++;
 		}
 		byPath.set(path, {
 			path,
@@ -214,7 +209,7 @@ async function sourceManifest(
 				metadata: null,
 			});
 	}
-	return { items: [...byPath.values()].slice(0, 64), integrity: { checked, verified, changed, missing } };
+	return { items: [...byPath.values()].slice(0, 64), integrity: stats };
 }
 function claims(gate: Json): any[] {
 	return gate.claimBindings

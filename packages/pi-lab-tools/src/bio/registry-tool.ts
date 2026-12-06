@@ -1,7 +1,7 @@
 import { access, constants } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { DATA_COMPUTE_NAMESPACE, type EnvRecord, type EnvRegistry, type SshHostEntry } from "../contracts.js";
 import {
 	approveRemoteCommand,

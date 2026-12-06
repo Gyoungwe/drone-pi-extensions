@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import { readCoreSettings } from "../settings.js";
 import { toolMeta, versioned } from "../tools/shared.js";
 import { addWorkbenchMemory, readWorkbench, WORKBENCH_ENTRY } from "../workbench.js";

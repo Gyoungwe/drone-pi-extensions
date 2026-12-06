@@ -7,7 +7,7 @@
  */
 
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { DATA_COMPUTE_NAMESPACE } from "../contracts.js";
 import {
 	type OmicsFetchContextLike,

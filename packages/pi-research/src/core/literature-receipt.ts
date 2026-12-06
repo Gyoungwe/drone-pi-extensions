@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import { normalizeDoi as runtimeNormalizeDoi } from "@gyoungwe/node-runtime/identifiers";
+
+export const normalizeDoi: (input: unknown) => string | null = runtimeNormalizeDoi;
+
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -44,14 +48,6 @@ export interface LiteratureReceipt {
 	};
 	scientificallyVerified: false;
 	status?: "both-verified" | "partial";
-}
-
-export function normalizeDoi(value: unknown): string | null {
-	const doi = String(value || "")
-		.trim()
-		.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "")
-		.toLowerCase();
-	return /^10\.\d{4,9}\/\S+$/.test(doi) ? doi : null;
 }
 
 export function exactDoiItems(items: readonly LiteratureItem[], doi: unknown): LiteratureItem[] {

@@ -3,10 +3,12 @@
  * streaming file hashing, and HTTP Range resumable file download with MD5 check.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve, sep } from "node:path";
+import { lstat, mkdir, rename, rm } from "node:fs/promises";
+import { basename } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import { fetchOmicsGuarded, type OmicsAssertUrl } from "./omics-url-guard.js";
 
 export type { OmicsAssertUrl } from "./omics-url-guard.js";
@@ -24,10 +26,6 @@ export interface OmicsFetchContextLike {
 }
 
 export const DEFAULT_MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB
-
-function isInsideRoot(rootReal: string, candidate: string): boolean {
-	return candidate === rootReal || candidate.startsWith(`${rootReal}${sep}`);
-}
 
 export function assertTrustedWorkspace(ctx: OmicsFetchContextLike | undefined): string {
 	if (ctx?.isProjectTrusted?.() !== true) {
@@ -52,50 +50,26 @@ export async function resolveSafeOutputDir(cwd: string, outputDir: string): Prom
 	if (!trimmed || /[\0\r\n]/u.test(trimmed)) {
 		throw new Error("Invalid outputDir: must be a non-empty relative or workspace path");
 	}
-	const rootReal = await realpath(cwd);
-	const target = resolve(rootReal, trimmed);
-	if (!isInsideRoot(rootReal, target)) {
-		throw new Error(`outputDir escapes trusted workspace: ${outputDir}`);
+	try {
+		const target = await resolveTrustedPath(cwd, trimmed, "outputDir", "trusted workspace");
+		await mkdir(target, { recursive: true });
+		return await resolveTrustedDir(cwd, trimmed, "outputDir", "trusted workspace");
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error);
+		if (msg.includes("symlink"))
+			throw new Error(`outputDir resolves outside trusted workspace via symlink: ${outputDir}`);
+		if (msg.includes("within") || msg.includes("outside"))
+			throw new Error(`outputDir escapes trusted workspace: ${outputDir}`);
+		throw error;
 	}
-	let cursor = target;
-	while (true) {
-		try {
-			const existingReal = await realpath(cursor);
-			if (!isInsideRoot(rootReal, existingReal)) {
-				throw new Error(`outputDir resolves outside trusted workspace via symlink: ${outputDir}`);
-			}
-			break;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			const linkInfo = await lstat(cursor).catch(() => null);
-			if (linkInfo?.isSymbolicLink()) {
-				throw new Error(`outputDir resolves outside trusted workspace via symlink: ${outputDir}`);
-			}
-			const parent = dirname(cursor);
-			if (parent === cursor) break;
-			cursor = parent;
-		}
-	}
-	await mkdir(target, { recursive: true });
-	const finalReal = await realpath(target);
-	if (!isInsideRoot(rootReal, finalReal)) {
-		throw new Error(`outputDir escaped trusted workspace after creation: ${outputDir}`);
-	}
-	return finalReal;
 }
 
 export async function atomicWriteVerified(filePath: string, content: string): Promise<void> {
 	await assertNoSymlinkPath(filePath);
-	const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
-	try {
-		await writeFile(tmpPath, content, "utf8");
-		await rename(tmpPath, filePath);
-	} catch (error) {
-		await rm(tmpPath, { force: true }).catch(() => undefined);
-		throw error;
-	}
-	const readBack = await readFile(filePath, "utf8");
-	if (readBack !== content) throw new Error(`Read-back verification failed for ${filePath}`);
+	await writeFileAtomic(filePath, content, {
+		verify: true,
+		verifyError: `Read-back verification failed for ${filePath}`,
+	});
 }
 
 export async function hashFile(

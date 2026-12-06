@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { formatTodoList, readWorkbench, type TodoItem, WORKBENCH_ENTRY } from "../workbench.js";
 import { toolMeta } from "./shared.js";
 

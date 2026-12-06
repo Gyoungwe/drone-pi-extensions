@@ -1,4 +1,4 @@
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 
 const text = Type.String({ minLength: 1, maxLength: 4096 });
 const timestamp = Type.Union([Type.Number(), text]);

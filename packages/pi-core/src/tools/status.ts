@@ -1,5 +1,5 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { toolMeta, versioned } from "./shared.js";
 import { STATUS_PHASES, type StatusPhase, type StatusToolDetails } from "./status-contract.js";
 

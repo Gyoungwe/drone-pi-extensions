@@ -1,5 +1,5 @@
 import { isRecord } from "@gyoungwe/node-runtime/json-guard";
-import { Parse } from "typebox/value";
+import { Parse } from "@gyoungwe/node-runtime/schema";
 import {
 	type InquiryComputeEvent,
 	type InquiryDecisionEvent,
