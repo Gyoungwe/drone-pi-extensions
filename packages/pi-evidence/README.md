@@ -4,8 +4,8 @@
 
 Portable evidence contracts and capture for Pi. The package splits into two `pi.extensions` entries:
 
-- **Full entry (`dist/extension.mjs`)**: registers `evidence_capture` and subscribes to `pi-evidence:capture/v1`, hashing verified analysis outputs inside a trusted workspace `runDir`, self-validating the resulting manifest and capsule, and atomically writing `evidence-manifest.json` and `evidence-capsule.json`.
-- **Read-only boundary sub-entry (`dist/index.readonly.mjs`)**: validates content-addressed artifact manifests, provenance and digest declarations, immutable checkpoint and branch metadata, evidence capsules, and replay/import proofs with zero filesystem write or process imports. In this boundary, the caller supplies bytes (capsule blobs as base64 strings or `Uint8Array` values) and persists validated records.
+- **Full entry (`dist/extension.mjs`)**: registers `evidence_capture` and `evidence_freeze_plan` and subscribes to `pi-evidence:capture/v1`, hashing verified analysis outputs inside a trusted workspace `runDir`, persisting optional `executionReceipt` to `evidence-execution-receipt.json`, self-validating the resulting manifest and capsule, and atomically writing `evidence-manifest.json`, `evidence-checkpoint.json`, and `evidence-capsule.json`.
+- **Read-only boundary sub-entry (`dist/index.readonly.mjs`)**: validates content-addressed artifact manifests, provenance and digest declarations, immutable checkpoint and branch metadata, evidence capsules, and replay/import proofs with zero filesystem write or process imports. Tools accept inline JSON payloads or trusted workspace paths (`planPath`, `manifestPath`/`runDir`, `capsulePath`, `checkpointPath`/`replayDir`) to verify real on-disk bytes and SHA-256 digests without writing state.
 
 Across both entries and the library, absolute paths, traversal, credential names, `.pi`/`.drone` state and other private state labels are rejected at the contract boundary.
 
@@ -47,11 +47,11 @@ All tools set `namespace: { name: "domain.writing-review" }` and `exposure: "def
 
 - **Tool results (`details`, `v: 1`).** Every result's `details` is an object whose first key
   is `v: 1`; the text content is the same object as JSON.
-  - `evidence_capture`: `{ v, manifestPath, capsulePath, checkpointId, manifest, capsuleSummary }`.
-  - `evidence_validate_analysis_plan`: `{ v, valid: true, plan }`.
-  - `evidence_validate_manifest`: `{ v, valid, errors, entries, totalBytes, verifications }`.
+  - `evidence_capture`: `{ v, manifestPath, checkpointPath, capsulePath, capsuleSha256, executionReceiptPath?, checkpointId, manifest, capsuleSummary }`.
+  - `evidence_validate_analysis_plan`: `{ v, valid: true, plan, planSha256?, fileSha256?, planPath? }`.
+  - `evidence_validate_manifest`: `{ v, valid, errors, entries, totalBytes, verifications, diskVerified?, diskMismatches?, manifestPath? }`.
     (0.x returned the verification array with extra properties; `verifications` now holds it.)
-  - `evidence_validate_capsule`: `{ v, valid: true, checkpointId, analysisId }`.
+  - `evidence_validate_capsule`: `{ v, valid: true, checkpointId, analysisId, capsuleSha256?, capsulePath?, blobCount, fileCount }`.
   - `evidence_verify_replay`: `{ v, status, detail, outputChecks, environmentMatched }`.
   - Invalid input throws, so Pi returns the tool result with `isError: true`.
 - **Events.** The full entry (`dist/extension.mjs`) listens on `pi-evidence:capture/v1` (synchronous

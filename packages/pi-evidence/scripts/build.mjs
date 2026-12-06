@@ -19,9 +19,13 @@ const COMMON_FORBIDDEN = [
 	/(?:from|import\s*\(|require\s*\()["'](?:node:)?child_process["']/u,
 	/(?:from|import\s*\(|require\s*\()["']\.\.\/\.\./u,
 ];
-const READONLY_FORBIDDEN = [
+const LIBRARY_FORBIDDEN = [
 	...COMMON_FORBIDDEN,
 	/(?:from|import\s*\(|require\s*\()["'](?:node:)?fs(?:\/promises)?["']/u,
+];
+const READONLY_FORBIDDEN = [
+	...COMMON_FORBIDDEN,
+	/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|unlink|unlinkSync|rename|renameSync|rm|rmSync)\b/u,
 ];
 
 if (!check) {
@@ -67,9 +71,12 @@ for (const file of OUTPUTS)
 const [output, readonlyOutput, extensionOutput] = await Promise.all(
 	OUTPUTS.map((file) => readFile(join(distRoot, file), "utf8")),
 );
+for (const pattern of LIBRARY_FORBIDDEN)
+	if (pattern.test(output))
+		throw new Error(`pi-evidence library bundle contains forbidden import: ${pattern}`);
 for (const pattern of READONLY_FORBIDDEN)
-	if (pattern.test(output) || pattern.test(readonlyOutput))
-		throw new Error(`pi-evidence read-only/library bundle contains forbidden import: ${pattern}`);
+	if (pattern.test(readonlyOutput))
+		throw new Error(`pi-evidence read-only bundle contains forbidden import or write API: ${pattern}`);
 for (const pattern of COMMON_FORBIDDEN)
 	if (pattern.test(extensionOutput))
 		throw new Error(`pi-evidence extension bundle contains forbidden import: ${pattern}`);

@@ -114,7 +114,7 @@ const captureTool: ToolDefinition = {
 	name: "evidence_capture",
 	label: "Evidence · capture",
 	description:
-		"Hash verified analysis outputs inside the trusted workspace, validate the manifest and capsule, and atomically write evidence-manifest.json and evidence-capsule.json.",
+		"Hash verified analysis outputs inside the trusted workspace, persist optional executionReceipt, validate the manifest and capsule, and atomically write evidence-manifest.json, evidence-checkpoint.json, and evidence-capsule.json.",
 	annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 	namespace: {
 		name: "domain.writing-review",

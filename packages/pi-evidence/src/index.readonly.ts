@@ -1,14 +1,14 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { validateAnalysisEvidencePlan } from "./analysis-plan.js";
-import { validateArtifactManifest } from "./artifacts.js";
-import { validateCapsuleImport } from "./capsule.js";
-import { verifyReplay } from "./replay.js";
-import { isFrozenAnalysisPlanInput, validateFrozenAnalysisPlan } from "./study-plan.js";
+import {
+	validateAnalysisPlanFromInput,
+	validateCapsuleFromInput,
+	validateManifestFromInput,
+	verifyReplayFromInput,
+} from "./file-validators.js";
 
 /**
- * Pi extension entry (`pi.extensions`). Every tool only validates its call parameters, so
- * the package ships just this read-only entry (docs/PI-EXTENSION-CONVENTIONS.md §5).
- * Bytes, persistence and execution stay with the caller.
+ * Read-only Pi extension entry (`pi.extensions`). Tools validate inline JSON inputs or
+ * read workspace evidence files inside the trusted working directory without writing state.
  */
 export const EVIDENCE_TOOLS = [
 	"evidence_validate_analysis_plan",
@@ -44,48 +44,49 @@ function readObject(value: unknown, label: string): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
+function resolveCwd(ctx: unknown): string {
+	const record = ctx as { cwd?: unknown } | undefined;
+	return typeof record?.cwd === "string" && record.cwd.trim() ? record.cwd : process.cwd();
+}
+
 const tools: readonly ToolDefinition[] = [
 	{
 		...shared,
 		name: "evidence_validate_analysis_plan",
 		label: "Evidence · validate analysis plan",
 		description:
-			"Validate a read-only analysis handoff or verify a frozen bio study analysis-plan.json SHA-256 integrity without execution or persistence.",
+			"Validate an inline analysis plan or read analysis-plan.json from a trusted workspace path, returning SHA-256 digests without execution or writes.",
 		parameters: {
 			type: "object",
 			properties: {
 				plan: { type: "object" },
+				planPath: { type: "string", minLength: 1, maxLength: 1024 },
 				expectedPlanSha256: { type: "string" },
 			},
-			required: ["plan"],
 		},
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			if (isFrozenAnalysisPlanInput(input.plan)) {
-				const expected =
-					input.expectedPlanSha256 === undefined ? undefined : String(input.expectedPlanSha256);
-				const frozen = validateFrozenAnalysisPlan(input.plan, expected);
-				return result({
-					valid: true,
-					kind: "frozen-study-plan",
-					planSha256: frozen.planSha256,
-					plan: frozen,
-				});
-			}
-			return result({ valid: true, plan: validateAnalysisEvidencePlan(input.plan) });
+			return result(await validateAnalysisPlanFromInput(input, resolveCwd(ctx)));
 		},
 	},
 	{
 		...shared,
 		name: "evidence_validate_manifest",
 		label: "Evidence · validate manifest",
-		description: "Validate content-addressed artifact metadata without reading files or writing state.",
-		parameters: { type: "object", properties: { manifest: { type: "object" } }, required: ["manifest"] },
-		async execute(_id, params) {
+		description:
+			"Validate content-addressed artifact metadata and optionally verify real on-disk file bytes and SHA-256 digests inside the trusted workspace.",
+		parameters: {
+			type: "object",
+			properties: {
+				manifest: { type: "object" },
+				manifestPath: { type: "string", minLength: 1, maxLength: 1024 },
+				runDir: { type: "string", minLength: 1, maxLength: 1024 },
+				verifyDiskFiles: { type: "boolean" },
+			},
+		},
+		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			const checked = validateArtifactManifest(input.manifest as never, { requireIdentity: true });
-			const { valid, errors, entries, totalBytes } = checked;
-			return result({ valid, errors, entries, totalBytes, verifications: [...checked] });
+			return result(await validateManifestFromInput(input, resolveCwd(ctx)));
 		},
 	},
 	{
@@ -93,17 +94,18 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_validate_capsule",
 		label: "Evidence · validate capsule",
 		description:
-			"Validate an imported evidence capsule, omission list and every blob digest without importing it.",
+			"Validate an inline, serialized, or workspace-file evidence capsule (up to 64 MiB), checking checkpoint hashes and every decoded blob SHA-256.",
 		parameters: {
 			type: "object",
-			properties: { capsule: { type: "object" }, serialized: { type: "string" } },
+			properties: {
+				capsule: { type: "object" },
+				serialized: { type: "string" },
+				capsulePath: { type: "string", minLength: 1, maxLength: 1024 },
+			},
 		},
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			const checkpoint = validateCapsuleImport(
-				input.serialized !== undefined ? String(input.serialized) : (input.capsule as never),
-			);
-			return result({ valid: true, checkpointId: checkpoint.id, analysisId: checkpoint.analysis.id });
+			return result(await validateCapsuleFromInput(input, resolveCwd(ctx)));
 		},
 	},
 	{
@@ -111,25 +113,20 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_verify_replay",
 		label: "Evidence · verify replay",
 		description:
-			"Compare caller-provided output metadata and environment fingerprint with a frozen checkpoint.",
+			"Compare caller-provided output metadata or real on-disk replayDir output bytes and environment fingerprint against a frozen checkpoint or checkpointPath.",
 		parameters: {
 			type: "object",
 			properties: {
 				checkpoint: { type: "object" },
+				checkpointPath: { type: "string", minLength: 1, maxLength: 1024 },
+				replayDir: { type: "string", minLength: 1, maxLength: 1024 },
 				environmentFingerprint: { type: "string" },
 				outputs: { type: "array" },
 			},
-			required: ["checkpoint", "outputs"],
 		},
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			return result(
-				verifyReplay(input.checkpoint as never, {
-					environmentFingerprint:
-						input.environmentFingerprint === undefined ? undefined : String(input.environmentFingerprint),
-					outputs: Array.isArray(input.outputs) ? (input.outputs as never) : [],
-				}),
-			);
+			return result(await verifyReplayFromInput(input, resolveCwd(ctx)));
 		},
 	},
 ];

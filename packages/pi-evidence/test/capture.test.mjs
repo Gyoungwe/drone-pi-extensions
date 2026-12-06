@@ -54,23 +54,34 @@ const samplePlan = {
 
 async function verifyCapturedArtifacts(tools, captured, tsvContent) {
 	assert.equal(captured.details.v, 1);
-	assert.equal(captured.details.manifest.entries.length, 1);
-	assert.equal(captured.details.manifest.entries[0].path, "differential-results.tsv");
-	assert.equal(captured.details.manifest.entries[0].bytes, Buffer.byteLength(tsvContent));
-	assert.equal(captured.details.manifest.entries[0].accessLevel, "restricted");
-	assert.equal(captured.details.manifest.entries[0].producedByJobId, "req-42");
+	assert.equal(captured.details.manifest.entries.length, 2);
+	const outputEntry = captured.details.manifest.entries.find((e) => e.path === "differential-results.tsv");
+	const receiptEntry = captured.details.manifest.entries.find(
+		(e) => e.path === "evidence-execution-receipt.json",
+	);
+	assert.ok(outputEntry);
+	assert.ok(receiptEntry);
+	assert.equal(outputEntry.bytes, Buffer.byteLength(tsvContent));
+	assert.equal(outputEntry.accessLevel, "restricted");
+	assert.equal(outputEntry.producedByJobId, "req-42");
+	assert.equal(receiptEntry.role, "environment");
+	assert.ok(captured.details.checkpointPath);
+	assert.ok(captured.details.executionReceiptPath);
+	assert.match(captured.details.capsuleSha256, /^[a-f0-9]{64}$/);
 	assert.equal(captured.details.capsuleSummary.disclosure, "restricted");
-	assert.equal(captured.details.capsuleSummary.fileCount, 1);
+	assert.equal(captured.details.capsuleSummary.fileCount, 2);
 
 	const manifestDisk = JSON.parse(await readFile(captured.details.manifestPath, "utf8"));
+	const checkpointDisk = JSON.parse(await readFile(captured.details.checkpointPath, "utf8"));
 	const capsuleRaw = await readFile(captured.details.capsulePath, "utf8");
 	const capsuleDisk = JSON.parse(capsuleRaw);
+	assert.deepEqual(checkpointDisk, capsuleDisk.checkpoint);
 
 	const manifestChecked = await tools
 		.get("evidence_validate_manifest")
 		.execute("val-m", { manifest: manifestDisk });
 	assert.equal(manifestChecked.details.valid, true);
-	assert.equal(manifestChecked.details.entries.length, 1);
+	assert.equal(manifestChecked.details.entries.length, 2);
 
 	const capsuleChecked = await tools
 		.get("evidence_validate_capsule")
@@ -85,8 +96,8 @@ async function verifyCapturedArtifacts(tools, captured, tsvContent) {
 		outputs: [
 			{
 				path: "differential-results.tsv",
-				bytes: manifestDisk.entries[0].bytes,
-				sha256: manifestDisk.entries[0].sha256,
+				bytes: outputEntry.bytes,
+				sha256: outputEntry.sha256,
 			},
 		],
 	});
