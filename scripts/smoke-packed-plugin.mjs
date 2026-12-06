@@ -56,7 +56,7 @@ async function smokePiCli(directory, prefix) {
 		PI_SKIP_VERSION_CHECK: "1",
 		NO_COLOR: "1",
 	};
-	for (const command of ["/task-status", "/drone-doctor", "/drone-example"]) {
+	for (const command of ["/pi-core-doctor", "/drone-doctor", "/drone-example"]) {
 		const invocation = run(
 			join(root, "node_modules/.bin/pi"),
 			["--no-extensions", "-e", directory, "-p", "--no-session", command],
