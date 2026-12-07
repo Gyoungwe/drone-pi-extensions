@@ -66,8 +66,14 @@ it.each([
 	["Library/Papers/tool-protocol.md", "paper", "paper"],
 	["Library/Methods/mapping-tools.md", "", "method"],
 	["Library/Software/paper-protocol.md", "", "software"],
-	["Inbox/mapping-tools.md", "", "software"],
-	["Library/Concepts/mapping-tools.md", "concept", "other"],
+	["Notes/mapping-tools.md", "", "software"],
+	["Inbox/unsorted.md", "", "inbox"],
+	["Library/Concepts/mapping-tools.md", "concept", "wiki"],
+	["Wiki/species.md", "entity", "wiki"],
+	["Library/Datasets/genomes.md", "dataset", "dataset"],
+	["Projects/alpha/Runs/run5.md", "run", "run"],
+	["Journal/2026-06-01.md", "", "journal"],
+	["Projects/alpha/finding.md", "claim", "project"],
 ])("classifies %s with type %s as %s", (path, type, category) => {
 	const rows = [
 		{

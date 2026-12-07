@@ -1,7 +1,7 @@
 import { analyse } from "chardet";
 import type { TidyCategory, TidyEdit, TidyNotice } from "./kb-tidy-catalog.js";
 import { tidyFormat } from "./kb-tidy-format.js";
-import { tidyFrontmatter } from "./kb-tidy-frontmatter.js";
+import { frontmatterBlock, tidyFrontmatter } from "./kb-tidy-frontmatter.js";
 import { linkRewrites, type VaultNotes } from "./kb-tidy-links.js";
 import { tidyLogseqProperties } from "./kb-tidy-logseq.js";
 import { applyEdits, sha256, unifyMixedLineEndings } from "./kb-tidy-text.js";
@@ -59,6 +59,13 @@ export interface TidyStage {
 	run(path: string, text: string, notes: VaultNotes): StageOutput;
 }
 
+/** True when the note is an Obsidian Excalidraw markdown file whose body must never be reformatted. */
+export function isExcalidrawNote(text: string): boolean {
+	const block = frontmatterBlock(text);
+	if (!block || block === "unclosed") return false;
+	return /^[ \t]*excalidraw-plugin[ \t]*:/mu.test(block.raw);
+}
+
 export const TIDY_STAGES: readonly TidyStage[] = [
 	{ category: "frontmatter", run: (path, text) => tidyFrontmatter(path, text) },
 	{ category: "logseq", run: (path, text) => tidyLogseqProperties(path, text) },
@@ -69,7 +76,10 @@ export const TIDY_STAGES: readonly TidyStage[] = [
 			return { text: applyEdits(text, edits), notices, edits };
 		},
 	},
-	{ category: "format", run: (_path, text) => ({ text: tidyFormat(text), notices: [] }) },
+	{
+		category: "format",
+		run: (_path, text) => ({ text: isExcalidrawNote(text) ? text : tidyFormat(text), notices: [] }),
+	},
 ];
 
 /**

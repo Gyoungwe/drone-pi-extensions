@@ -9,6 +9,64 @@ export {
 	type CredentialReply,
 	type CredentialRequest,
 } from "./cloud/cloud-config.js";
+export {
+	type CanvasNodeStatus,
+	type CanvasRelinkEntry,
+	type CanvasRelinkOptions,
+	type CanvasRelinkResult,
+	type CanvasRelinkStats,
+	relinkCanvas,
+} from "./core/kb-tidy-canvas-relink.js";
+export {
+	type AiClassifyCandidate,
+	type AiClassifySuggestion,
+	buildAiClassifyCandidate,
+	classifyNoteForModeB,
+	enrichFrontmatterGentle,
+	type GentleFrontmatterPatch,
+	type ModeBClassification,
+	type ModeBNoteType,
+} from "./core/kb-tidy-classify.js";
+export {
+	type DataviewDqlRewrite,
+	type DataviewManualReviewItem,
+	type DataviewRewriteKind,
+	type DataviewRewriteResult,
+	rewriteDataviewBlocks,
+} from "./core/kb-tidy-dataview.js";
+export {
+	applyAiSuggestionsToPlan,
+	DEFAULT_MAX_NON_MD_PER_DIR,
+	DEFAULT_MAX_PDF_BYTES,
+	DEFAULT_MAX_TABLE_BYTES,
+	MODE_B_SCHEMA,
+	type ModeBItemKind,
+	type ModeBMigrationItem,
+	type ModeBMigrationPlan,
+	type ModeBPlanOptions,
+	planModeBMigration,
+} from "./core/kb-tidy-mode-b.js";
+export {
+	applyModeBMigration,
+	type ModeBApplyOptions,
+	type ModeBMigrationResult,
+	renameCaseSafe,
+	rollbackModeBMigration,
+} from "./core/kb-tidy-mode-b-apply.js";
+export type {
+	ComputeRunEntry,
+	ExternalSourceEntry,
+	IndexNoteItem,
+} from "./core/kb-tidy-runs-index.js";
+export { allocateProjectSlugs, slugifyProjectName } from "./core/kb-tidy-slug.js";
+export {
+	categoryForType,
+	KNOWLEDGE_CATEGORIES,
+	KNOWLEDGE_CATEGORY_DESCRIPTORS,
+	type KnowledgeCategoryDescriptor,
+	type NoteCategory,
+	noteCategory,
+} from "./core/note-category.js";
 export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
 export { READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC, type TopicRequest } from "./extension/topic-request.js";
 export type * from "./read/contract.js";

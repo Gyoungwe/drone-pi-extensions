@@ -1,8 +1,13 @@
 import { canRead } from "./files.js";
 import { createRevisionCache } from "./graph-cache.js";
-import { type KnowledgeCategory, noteCategory } from "./note-category.js";
+import {
+	KNOWLEDGE_CATEGORIES,
+	type KnowledgeCategory,
+	type NoteCategory,
+	noteCategory,
+} from "./note-category.js";
 
-export type KnowledgeCategoryCounts = Record<KnowledgeCategory | "other", number>;
+export type KnowledgeCategoryCounts = Record<NoteCategory, number>;
 
 interface CountableNote {
 	path: string;
@@ -29,7 +34,9 @@ export interface CategorizedNote {
 }
 
 function emptyCounts(): KnowledgeCategoryCounts {
-	return { paper: 0, software: 0, method: 0, idea: 0, other: 0 };
+	const counts = { other: 0 } as KnowledgeCategoryCounts;
+	for (const category of KNOWLEDGE_CATEGORIES) counts[category] = 0;
+	return counts;
 }
 
 /**
