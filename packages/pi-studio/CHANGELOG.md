@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Slimmed build artifacts with shared esbuild/JSON Schema helpers and unified URL SSRF/frontmatter/symlink hardening via node-runtime (T841, #150).
+
 ## 0.1.0
 
 - Initial pure Pi extension release of `@gyoungwe/pi-studio`.

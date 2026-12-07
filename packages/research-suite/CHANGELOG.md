@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Bumped bundled `@gyoungwe/pi-core` to `1.2.1`, `@gyoungwe/pi-knowledge` to `1.2.1` (C-2 + #216 Mode B), and `@gyoungwe/pi-research` to `1.1.2` (T865).
+
 ## 1.0.2 (unreleased)
 
 - Bumped bundled `@gyoungwe/pi-core` to `1.1.2`, `@gyoungwe/pi-knowledge` to `1.0.3`, and `@gyoungwe/pi-research` to `1.1.0` (Phase 2 literature search, OA JATS fulltext reader, and `citation_verify`; T811).

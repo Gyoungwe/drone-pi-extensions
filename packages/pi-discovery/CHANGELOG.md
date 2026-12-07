@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Slimmed build artifacts and hardened script exporter and stateful REPL symlink escape guards (T841, #150).
+
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `namespace: { name: "domain.data-compute" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.

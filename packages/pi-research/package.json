@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-research",
-	"version": "1.1.1",
+	"version": "1.1.2",
 	"description": "Evidence-gated research retrieval, reading, research runs and Zotero tools as a pure Pi extension",
 	"keywords": [
 		"pi-package",

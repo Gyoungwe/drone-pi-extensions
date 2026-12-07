@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened atomic store writes, path safety, and guard checks (T841, #150).
+
 ## 0.1.1
 
 - Forward child session token/cost usage to parent `pi.appendUsage({ kind: "subagent", ..., note })` when available on Pi 1.8.0+ while remaining backward-compatible with Pi 1.7.0 (T795).

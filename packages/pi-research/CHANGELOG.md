@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Slimmed build artifacts with shared esbuild/digest helpers and hardened IP/SSRF and run-UI symlink escape guards (T841, #150).
+
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `exposure: "deferred"` with capability-domain namespaces (T768e / T774): local research, connector, web and literature tools use `domain.literature-web`; Zotero tools (`research_zotero_*`) use `domain.knowledge-base`. Plain Pi users enable `+tool_search` or pair with `drone-harness`.
