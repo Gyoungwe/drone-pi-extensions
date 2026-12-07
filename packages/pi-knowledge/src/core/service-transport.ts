@@ -21,4 +21,6 @@ export interface KnowledgeServiceTransportFactory {
 	/** Stable identity of the real execution resource, not a guessed filesystem path. */
 	resourceKey(binding: KnowledgeBinding): string;
 	create(input: { binding: KnowledgeBinding; workerVersion?: string }): KnowledgeServiceTransport;
+	/** Resolves once a previous owner of this resource has fully exited (its lease is released). */
+	settle?(binding: KnowledgeBinding): Promise<void>;
 }

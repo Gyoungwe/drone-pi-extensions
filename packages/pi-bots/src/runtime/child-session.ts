@@ -36,7 +36,7 @@ export interface ChildSessionHandle {
 	prompt: (text: string) => Promise<void>;
 	subscribe?: (listener: (event: unknown) => void) => () => void;
 	abort?: () => Promise<void>;
-	dispose?: () => void;
+	dispose?: () => void | Promise<void>;
 	getLastAssistantText?: () => string | undefined;
 	getLastStopReason?: () => string | undefined;
 	getLastErrorMessage?: () => string | undefined;
@@ -259,6 +259,45 @@ function buildNativeUsageRecord(session: {
 	});
 }
 
+export async function cleanupChildDispatch(
+	childHandle: ChildSessionHandle | undefined,
+	runCtx: RunContext,
+	actualSessionId: string,
+	counters: { activeByParent: Map<string, number> },
+	releaseSlot: () => Promise<void>,
+): Promise<void> {
+	const state = getRuntimeState();
+	try {
+		await childHandle?.dispose?.();
+	} finally {
+		state.runContexts.delete(runCtx.sessionId);
+		state.runContexts.delete(actualSessionId);
+		state.parentBridges.delete(runCtx.sessionId);
+		state.parentBridges.delete(actualSessionId);
+		const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
+		state.activeByParent.set(runCtx.parentSessionId, remaining);
+		counters.activeByParent.set(runCtx.parentSessionId, remaining);
+		await releaseSlot();
+	}
+}
+
+export async function disposeChildSession(
+	session: {
+		extensionRunner?: {
+			emit: (event: { type: "session_shutdown"; reason: "quit" }) => Promise<unknown>;
+		};
+		dispose: () => void;
+	},
+	unsub?: () => void,
+): Promise<void> {
+	unsub?.();
+	try {
+		await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+	} finally {
+		session.dispose();
+	}
+}
+
 async function createNativeChildSession(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -303,10 +342,7 @@ async function createNativeChildSession(options: {
 		prompt: (text) => session.prompt(text),
 		subscribe: (listener) => session.subscribe(listener),
 		abort: () => session.abort(),
-		dispose: () => {
-			tracker.unsub();
-			session.dispose();
-		},
+		dispose: () => disposeChildSession(session, tracker.unsub),
 		getLastAssistantText: tracker.getLastAssistantText,
 		getLastStopReason: tracker.getLastStopReason,
 		getLastErrorMessage: tracker.getLastErrorMessage,

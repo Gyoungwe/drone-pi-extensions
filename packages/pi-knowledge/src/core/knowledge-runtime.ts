@@ -7,6 +7,7 @@ import { createKnowledgeOwnerLifecycle } from "./owner-lifecycle.js";
 import type { KnowledgeRuntimeHost } from "./runtime-host.js";
 import { createSemanticSettingsApi } from "./semantic-settings.js";
 import { createKnowledgeServicePool } from "./service.js";
+import { createSharedKnowledgeWorkerTransportFactory } from "./shared-worker-pool.js";
 import type {
 	ArchivedExplainer,
 	ExplainerAnswer,
@@ -79,6 +80,40 @@ function createRuntimeStores(
 	return { wiki, topics, delivery, reviewState: ports.state };
 }
 
+function createRuntimeTransport(
+	config: KnowledgeConfigApi,
+	host: KnowledgeRuntimeHost,
+	invalidateKnowledgeUi: () => void,
+	acquireWriterLease?: (input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease,
+) {
+	if (acquireWriterLease) {
+		const writerReservations = createKnowledgeWriterLeaseGroup(acquireWriterLease);
+		return {
+			writerReservations,
+			transportFactory: createKnowledgeWorkerTransportFactory(
+				host,
+				config,
+				invalidateKnowledgeUi,
+				writerReservations.acquireWorker,
+			),
+		};
+	}
+	return {
+		writerReservations: null,
+		transportFactory: createSharedKnowledgeWorkerTransportFactory(
+			host,
+			config,
+			invalidateKnowledgeUi,
+			(input) =>
+				acquireKnowledgeWriterLease(
+					input,
+					join(requireDirectory(config), "leases"),
+					requireDirectory(config),
+				),
+		),
+	};
+}
+
 /**
  * The read-only entry's resources. Reads are local; every write goes through `writer`, which the
  * full entry attaches. Publication identities live in session adapters.
@@ -88,8 +123,7 @@ export function createKnowledgeRuntime(
 	host: KnowledgeRuntimeHost,
 	writer: WriterSlot,
 	extensionHost: KnowledgeExtensionHost = {},
-	acquireWriterLease: (input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease = (input) =>
-		acquireKnowledgeWriterLease(input, join(requireDirectory(config), "leases"), requireDirectory(config)),
+	acquireWriterLease?: (input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease,
 ) {
 	const directory = config.knowledgeDirectory();
 	// Answer counts persist only while the full entry's writer is attached; bot sessions do not count.
@@ -98,18 +132,13 @@ export function createKnowledgeRuntime(
 		write: async (value, version) => writer.current()?.writeAnswerMetrics(value, version),
 	});
 	const semantic = createSemanticSettingsApi(() => config.settings().semantic);
-	const writerReservations = createKnowledgeWriterLeaseGroup(acquireWriterLease);
-	const services = createKnowledgeServicePool(
-		host,
+	const { writerReservations, transportFactory } = createRuntimeTransport(
 		config,
-		semantic,
-		createKnowledgeWorkerTransportFactory(
-			host,
-			config,
-			ui.invalidateKnowledgeUi,
-			writerReservations.acquireWorker,
-		),
+		host,
+		ui.invalidateKnowledgeUi,
+		acquireWriterLease,
 	);
+	const services = createKnowledgeServicePool(host, config, semantic, transportFactory);
 	const specialists = createKnowledgeSpecialistHost(host, config, ui);
 	const specialistTools = createKnowledgeSpecialistTools(host, config, specialists, ui);
 	const { wiki, topics, delivery, reviewState } = createRuntimeStores(config, host, writer, ui);
@@ -117,9 +146,9 @@ export function createKnowledgeRuntime(
 		beforeDrain: () => specialists.dispose(),
 		async dispose() {
 			const serviceResults = await Promise.allSettled([services.dispose()]);
-			const reservationResults = await Promise.allSettled([
-				Promise.resolve().then(() => writerReservations.dispose()),
-			]);
+			const reservationResults = writerReservations
+				? await Promise.allSettled([Promise.resolve().then(() => writerReservations.dispose())])
+				: [];
 			ui.dispose();
 			const failures = [...serviceResults, ...reservationResults].filter(
 				(result): result is PromiseRejectedResult => result.status === "rejected",

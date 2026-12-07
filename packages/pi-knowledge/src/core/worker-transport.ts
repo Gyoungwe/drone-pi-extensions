@@ -17,8 +17,10 @@ export function createKnowledgeWorkerTransportFactory(
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
 	invalidateKnowledgeUi: () => void,
 	acquireWriterLease: ((input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease) | null,
+	options: { onClosed?: () => void } = {},
 ): KnowledgeServiceTransportFactory {
 	const { createKnowledgeWorker, knowledgeWorkerMetadata, emitKnowledgeWorkerLifecycle } = runtime;
+	const onClosed = options.onClosed;
 	class KnowledgeWorkerTransport implements KnowledgeServiceTransport {
 		private pending: Map<
 			number,
@@ -162,6 +164,7 @@ export function createKnowledgeWorkerTransportFactory(
 				}
 				if (code !== 0 || (!this.closed && !this.closing))
 					fail(new Error(`Knowledge worker exited (${code})`));
+				onClosed?.();
 			});
 			emitKnowledgeWorkerLifecycle("staged", {
 				version: this.version,

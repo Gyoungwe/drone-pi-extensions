@@ -90,6 +90,8 @@ async function transitionPooledService<T extends KnowledgePooledService>(
 			await service.drain();
 			pool.delete(key);
 		}
+		// Another in-process owner may still be closing this worker; its lease frees on exit.
+		await deps.transportFactory.settle?.(binding);
 		candidate = createService(binding);
 		await candidate.healthCheck();
 		candidate.lifecycle = "enabled";

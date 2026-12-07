@@ -3,7 +3,7 @@ import { currentProject, result } from "../core/extension-helpers.js";
 import type { KnowledgeRuntime } from "../core/knowledge-runtime.js";
 import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.js";
 import { createKnowledgeSessionServices } from "../core/session-services.js";
-import { UNCONFIGURED_HINT } from "../core/settings.js";
+import { unconfiguredHint } from "../core/settings.js";
 import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
 import {
 	getWorkspaceFallbackStatus,
@@ -43,13 +43,13 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 			if (!binding) {
 				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
 				if (fallback) return result(fallback);
-				return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: 0 });
+				return result({ status: "unconfigured", hint: unconfiguredHint(), revision: 0 });
 			}
 			const local = await localService(owner, ctx, "", projectFor);
 			if (!local) {
 				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
 				if (fallback) return result(fallback);
-				return result({ status: "unconfigured", hint: UNCONFIGURED_HINT, revision: binding.revision });
+				return result({ status: "unconfigured", hint: unconfiguredHint(), revision: binding.revision });
 			}
 			const index = await local.service.request("status");
 			return result({
@@ -109,7 +109,7 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 
 	registerHealthTool(pi, async (input, ctx) => {
 		const local = await localService(owner, ctx, "", projectFor);
-		if (!local) return { status: "unconfigured", hint: UNCONFIGURED_HINT };
+		if (!local) return { status: "unconfigured", hint: unconfiguredHint() };
 		await local.service.request("reconcile");
 		const { op, args } = healthRequest(input, local.project);
 		return local.service.request(op, args);
@@ -119,7 +119,7 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 		description: "Show how to configure the pi-knowledge Vault directory",
 		handler: async (_args: unknown, ctx: any) => {
 			const binding = await readKnowledgeBinding({ fresh: true });
-			const text = binding ? `Knowledge Vault: ${binding.vault}` : UNCONFIGURED_HINT;
+			const text = binding ? `Knowledge Vault: ${binding.vault}` : unconfiguredHint();
 			// Pi's notify is synchronous; awaiting keeps an async test notifier inside the command.
 			await ctx?.ui?.notify?.(text, binding ? "info" : "warning");
 		},
@@ -130,7 +130,7 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 function tidyTool(owner: KnowledgeSessionOwner) {
 	return tidyPlanTool(async (input, ctx) => {
 		const local = await localService(owner, ctx);
-		if (!local) return { status: "unconfigured", hint: UNCONFIGURED_HINT };
+		if (!local) return { status: "unconfigured", hint: unconfiguredHint() };
 		await local.service.request("reconcile");
 		const plan = await local.service.request("tidyPlan", { project: local.project, ...input });
 		return owner.writer.require().stageTidyPlan(local.binding.vaultId, plan);
