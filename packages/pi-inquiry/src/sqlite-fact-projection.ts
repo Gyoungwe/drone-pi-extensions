@@ -15,6 +15,7 @@ type ProjectionTable = "artifacts" | "attempts" | "decisions";
 export interface SqliteFactProjectionPort {
 	readonly projectId: string;
 	readonly database: InquirySqliteConnection;
+	readonly readOnly?: boolean;
 	/** Read the current rows inside the open transaction. */
 	snapshotSync(): InquirySnapshot;
 	/** Validate one row against the current rows. */
@@ -66,6 +67,7 @@ export class SqliteFactProjection implements FactProjectionStore {
 	}
 
 	async commit(input: Parameters<FactProjectionStore["commit"]>[0]): Promise<void> {
+		if (this.port.readOnly) throw new Error("Inquiry SQLite storage is read-only");
 		return this.port.database.serialize(async () => {
 			this.port.database.exec("BEGIN IMMEDIATE");
 			try {

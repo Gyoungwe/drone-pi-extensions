@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
 import type { BufferedEvent, HostEventFact, InquiryHostEventBuffer } from "./host-topics.js";
-import { type InquiryWasmEngine, inquiryBindingPath, parseInquiryBinding } from "./ledger-owner.js";
+import { type InquirySqliteEngine, inquiryBindingPath, parseInquiryBinding } from "./ledger-owner.js";
 import type {
 	ArtifactRecord,
 	AttemptRecord,
@@ -15,7 +14,6 @@ import { createRuntimeRead } from "./runtime-read.js";
 import * as runtimeRerun from "./runtime-rerun.js";
 import type { ReadInput, WriteInput } from "./runtime-schema.js";
 import type { InquiryService } from "./service.js";
-import { createInquiryWasmEngine } from "./wasm-storage.js";
 
 export type { RerunExecutorPort } from "./runtime-rerun.js";
 
@@ -104,7 +102,7 @@ function createSerializer(context: InquiryRuntimeContext, stopped: () => boolean
 /** Ledger runtime over storage ports; all data/root/session authority stays in the Node adapter. */
 export async function createInquiryRuntimeWithEngine(
 	context: InquiryRuntimeContext,
-	engine: InquiryWasmEngine,
+	engine: InquirySqliteEngine,
 ): Promise<InquiryRuntime> {
 	const { capabilities } = context,
 		owners = new Map<string, RuntimeOwner>();
@@ -258,11 +256,4 @@ function createBind({
 		if (!parseInquiryBinding(stored, scope.workspaceId)) throw new Error("Inquiry binding did not read back");
 		return { bound: true, projectId: value.projectId, existingData: raw.kind === "value" };
 	};
-}
-
-export async function createInquiryRuntime(context: InquiryRuntimeContext): Promise<InquiryRuntime> {
-	return createInquiryRuntimeWithEngine(
-		context,
-		await createInquiryWasmEngine(await readFile(new URL("./sql-wasm.wasm", import.meta.url))),
-	);
 }

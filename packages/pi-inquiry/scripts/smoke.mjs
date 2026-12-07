@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { checkTypeScriptConsumer, withPackedInstall } from "../../../scripts/lib/package-smoke.mjs";
 
@@ -11,7 +11,11 @@ await withPackedInstall(
 		prefix: "pi-inquiry-smoke-",
 	},
 	async ({ repoRoot, installRoot, packageDir, filename, packageJson, tools }) => {
-		assert((await stat(join(packageDir, "dist/sql-wasm.wasm"))).isFile());
+		const distEntries = await readdir(join(packageDir, "dist"));
+		assert.deepEqual(
+			distEntries.filter((entry) => entry.includes("sql-wasm") || entry === "SQLJS-LICENSE"),
+			[],
+		);
 		assert.deepEqual(Object.keys(packageJson.dependencies ?? {}), []);
 		assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 			"experiment_ledger_read",

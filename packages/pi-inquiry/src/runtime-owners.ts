@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import {
 	type InquiryBindingState,
 	InquiryLedgerOwner,
-	type InquiryWasmEngine,
+	type InquirySqliteEngine,
 	inquiryBindingPath,
 	parseInquiryBinding,
 } from "./ledger-owner.js";
@@ -19,7 +20,7 @@ export interface RuntimeOwner {
 	metadataRoot: string;
 }
 
-function createBindingReaders(capabilities: RuntimePorts, engine: InquiryWasmEngine) {
+function createBindingReaders(capabilities: RuntimePorts, engine: InquirySqliteEngine) {
 	const lookup = async (
 		scope: Exclude<CallerScope, { kind: "application" }>,
 		available: readonly RootDescription[],
@@ -57,7 +58,12 @@ function createBindingReaders(capabilities: RuntimePorts, engine: InquiryWasmEng
 		return {
 			raw,
 			metadata:
-				raw.kind === "value" ? engine.inspect(new Uint8Array(Buffer.from(raw.base64, "base64"))) : null,
+				raw.kind === "value"
+					? engine.inspect({
+							bytes: new Uint8Array(Buffer.from(raw.base64, "base64")),
+							filePath: join(root.path, "ledger.sqlite"),
+						})
+					: null,
 		};
 	};
 	return { lookup, inspect };
@@ -71,7 +77,7 @@ export function createRuntimeOwners({
 }: {
 	capabilities: RuntimePorts;
 	owners: Map<string, RuntimeOwner>;
-	engine: InquiryWasmEngine;
+	engine: InquirySqliteEngine;
 	/** The read-only entry never writes, so it simply reopens after the full entry changed the binding. */
 	followBinding?: boolean;
 }) {

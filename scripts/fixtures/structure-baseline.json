@@ -1,6 +1,5 @@
 {
 	"class-extends\tpackages/pi-inquiry/src/storage.ts": 1,
-	"class-extends\tpackages/pi-inquiry/src/wasm-storage.ts": 1,
 	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 933,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-frontmatter.ts": 752,
 	"file-lines\tpackages/pi-knowledge/src/core/semantic-model.ts": 461,
@@ -16,8 +15,6 @@
 	"file-lines\tpackages/pi-research/src/research-host.ts": 475,
 	"file-lines\tpackages/pi-research/test/core/research-loop.test.mjs": 811,
 	"file-lines\tpackages/pi-research/test/core/source-archive-open-access.test.mjs": 664,
-	"module-let\tpackages/pi-inquiry/test/event-projection.test.ts": 1,
-	"module-let\tpackages/pi-inquiry/test/wasm-storage.test.ts": 1,
 	"module-let\tpackages/pi-knowledge/test/category.integration.test.ts": 1,
 	"module-let\tpackages/pi-knowledge/test/config.test.ts": 2,
 	"module-let\tpackages/pi-knowledge/test/files.test.ts": 1,

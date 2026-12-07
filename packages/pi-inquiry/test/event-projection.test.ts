@@ -1,19 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { beforeAll, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { InquiryEventProjector } from "../src/event-projection.js";
 import { InquiryService } from "../src/service.js";
+import { createInquirySqliteEngine } from "../src/sqlite-engine.js";
 import { MemoryInquiryStorage } from "../src/storage.js";
-import { createInquiryWasmEngine } from "../src/wasm-storage.js";
 
-const require = createRequire(import.meta.url),
-	date = "2026-10-28T00:00:00.000Z",
+const date = "2026-10-28T00:00:00.000Z",
 	digest = "a".repeat(64),
 	projectId = "original-project";
-let engine: Awaited<ReturnType<typeof createInquiryWasmEngine>>;
-beforeAll(async () => {
-	engine = await createInquiryWasmEngine(await readFile(require.resolve("sql.js/dist/sql-wasm.wasm")));
-});
+const engine = createInquirySqliteEngine();
 it("projects the same submitted compute receipt, terminal artifacts, attempts and decision associations into memory and canonical SQLite", async () => {
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date(date));

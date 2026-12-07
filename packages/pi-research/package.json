@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-research",
-	"version": "1.1.2",
+	"version": "1.1.3",
 	"description": "Evidence-gated research retrieval, reading, research runs and Zotero tools as a pure Pi extension",
 	"keywords": [
 		"pi-package",
@@ -52,7 +52,7 @@
 		"smoke": "node scripts/smoke.mjs"
 	},
 	"dependencies": {
-		"pdfjs-dist": "6.3.289"
+		"pdfjs-dist": "6.5.438"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0"

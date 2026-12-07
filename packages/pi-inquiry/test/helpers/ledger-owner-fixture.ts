@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginResourceReservations } from "@gyoungwe/node-runtime/reservations";
@@ -7,18 +6,17 @@ import { it as base } from "vitest";
 import {
 	type InquiryBindingState,
 	InquiryLedgerOwner,
-	type InquiryWasmEngine,
+	type InquirySqliteEngine,
 	inquiryBindingPath,
 	parseInquiryBinding,
 } from "../../src/ledger-owner.js";
 import { InquiryService } from "../../src/service.js";
+import { createInquirySqliteEngine } from "../../src/sqlite-engine.js";
 import { SqliteInquiryStorage } from "../../src/storage.js";
-import { createInquiryWasmEngine } from "../../src/wasm-storage.js";
 import { createLedgerOwnerPorts, hash, readJson } from "./ledger-owner-ports.js";
 
 export { hash } from "./ledger-owner-ports.js";
 
-const require = createRequire(import.meta.url);
 export const projectId = "original-project",
 	workspaceId = "actual-workspace";
 const date = "2026-10-28T00:00:00.000Z";
@@ -38,7 +36,7 @@ export const question = (id: string) => ({
 	updatedAt: date,
 });
 
-async function createLedgerOwnerState(engine: InquiryWasmEngine) {
+async function createLedgerOwnerState(engine: InquirySqliteEngine) {
 	const directory = await realpath(await mkdtemp(join(tmpdir(), "inquiry-owner-")));
 	const binary = join(directory, "ledger");
 	const json = binary;
@@ -70,7 +68,7 @@ async function createLedgerOwnerState(engine: InquiryWasmEngine) {
 	};
 }
 
-async function createLedgerOwnerFixture(engine: InquiryWasmEngine) {
+async function createLedgerOwnerFixture(engine: InquirySqliteEngine) {
 	const fixture = await createLedgerOwnerState(engine);
 	const ports = createLedgerOwnerPorts(fixture);
 	const state = async (): Promise<InquiryBindingState> => {
@@ -111,13 +109,13 @@ async function createLedgerOwnerFixture(engine: InquiryWasmEngine) {
 }
 
 export const it = base.extend<{
-	engine: InquiryWasmEngine;
+	engine: InquirySqliteEngine;
 	ledger: Awaited<ReturnType<typeof createLedgerOwnerFixture>>;
 }>({
 	engine: [
 		// biome-ignore lint/correctness/noEmptyPattern: Vitest requires destructuring for fixtures without dependencies.
 		async ({}, use) => {
-			await use(await createInquiryWasmEngine(await readFile(require.resolve("sql.js/dist/sql-wasm.wasm"))));
+			await use(createInquirySqliteEngine());
 		},
 		{ scope: "file" },
 	],
