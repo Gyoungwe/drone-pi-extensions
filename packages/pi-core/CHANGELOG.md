@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Slimmed build artifacts with shared esbuild/JSON Schema helpers, hardened atomic memory writes and symlink/path safety (T841, #150).
+
 ## 1.1.1
 
 - Allow read-only tools and read-only `bot_wait` / `bio_env_registry` actions before `task_plan` and after `task_reconcile`, while blocking `matchToolFamily` parameter spoofing and `readOnlyHint: false` overrides (T790d).

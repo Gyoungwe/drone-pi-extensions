@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Slimmed build artifacts with shared esbuild/digest helpers and hardened canonical-JSON/digest consistency (T841, #150).
+
 ## 1.2.0 (unreleased)
 
 - `evidence_capture` now atomically persists optional `executionReceipt` to `evidence-execution-receipt.json` (included as a hashed `role: "environment"` artifact), writes lightweight `evidence-checkpoint.json` alongside `evidence-manifest.json` and `evidence-capsule.json`, and returns `checkpointPath`, `executionReceiptPath`, and `capsuleSha256` (T834).

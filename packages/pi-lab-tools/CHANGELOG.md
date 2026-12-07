@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened pinned-DNS streaming SSRF, symlink, and canonical JSON/digest guards (T841, #150).
+
 ## 0.2.0
 
 - Upgraded read-only `bio_db` with evolutionary/comparative genomics and taxonomy sources (`datasets` NCBI Datasets v2 genomes, `taxonomy` NCBI Taxonomy v2, `gbif` GBIF Species v1, `bold` BOLD v5 Portal API) and GEO/SRA -> ENA `action: "samplesheet"` (`nf-core/rnaseq` v3.14+ `samplesheet.csv` preview).

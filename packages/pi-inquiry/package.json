@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-inquiry",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "Workspace Inquiry ledger (questions, attempts, artifacts, findings, decisions, reruns) as a pure Pi extension",
 	"type": "module",
 	"main": "./dist/lib.mjs",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened ledger/provenance symlink and atomic-write guards (T841, #150).
+
 ## 1.0.1 (unreleased)
 
 - Switched all tools to `namespace: { name: "domain.research-planning" }` and `exposure: "deferred"` (T768e / T774); plain Pi users enable `+tool_search` or pair with `drone-harness`.

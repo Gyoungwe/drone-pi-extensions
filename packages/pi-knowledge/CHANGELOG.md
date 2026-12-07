@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Added Mode B pure-knowledge copy-migration engine (`tidy.modeBPlan`, `tidy.modeBApply`, `tidy.modeBUndo`), unified `drone-note/1` taxonomy, Dataview/Canvas relinking, and rollback safety (#216, #151).
+- Slimmed build artifacts and hardened symlink/atomic-write/digest safety (T841, #150).
+
 ## 1.0.2
 
 - Added `pi-knowledge.enabled` / `PI_KNOWLEDGE_ENABLED` toggle and bypassed strict publication/not-prepared warnings when Vault is unconfigured/disabled or on unprimed non-Vault/custom turns (T790b).
