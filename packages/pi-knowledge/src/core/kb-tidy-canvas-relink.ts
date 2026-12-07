@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createTwoFilesPatch } from "diff";
+import { assertSafeRelativePath, isPathSameOrInside } from "./kb-tidy-mode-b-paths.js";
 
 export type CanvasNodeStatus = "relinked" | "unchanged" | "external-link" | "unresolved";
 
@@ -91,6 +92,18 @@ function emptyStats(): CanvasRelinkStats {
 	};
 }
 
+function safeExternalFileUrl(sourceVaultRoot: string, normalized: string): string | null {
+	try {
+		const safeRel = assertSafeRelativePath(normalized, "canvasFile");
+		const rootAbs = resolve(sourceVaultRoot);
+		const targetAbs = resolve(rootAbs, safeRel);
+		if (!isPathSameOrInside(rootAbs, targetAbs)) return null;
+		return pathToFileURL(targetAbs).href;
+	} catch {
+		return null;
+	}
+}
+
 function relinkCanvasNode(
 	node: CanvasNodeRecord,
 	stats: CanvasRelinkStats,
@@ -125,17 +138,19 @@ function relinkCanvasNode(
 	}
 
 	if (options.sourceVaultRoot && options.isExternalFile?.(normalized)) {
-		const fileUrl = pathToFileURL(resolve(options.sourceVaultRoot, normalized)).href;
-		node.file = fileUrl;
-		stats.externalLink++;
-		entries.push({
-			nodeId,
-			before,
-			after: fileUrl,
-			...(subpath ? { subpath } : {}),
-			status: "external-link",
-		});
-		return true;
+		const fileUrl = safeExternalFileUrl(options.sourceVaultRoot, normalized);
+		if (fileUrl) {
+			node.file = fileUrl;
+			stats.externalLink++;
+			entries.push({
+				nodeId,
+				before,
+				after: fileUrl,
+				...(subpath ? { subpath } : {}),
+				status: "external-link",
+			});
+			return true;
+		}
 	}
 
 	stats.unresolved++;

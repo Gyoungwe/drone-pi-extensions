@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { copyFile, mkdir, readFile, realpath } from "node:fs/promises";
+import { dirname } from "node:path";
 import { atomicReplace } from "./atomic-replace.js";
-import type { TidyBatch } from "./kb-tidy-apply.js";
 import { type CanvasRelinkResult, relinkCanvas } from "./kb-tidy-canvas-relink.js";
 import type { TidyMove } from "./kb-tidy-catalog.js";
 import { enrichFrontmatterGentle } from "./kb-tidy-classify.js";
@@ -14,27 +13,18 @@ import {
 import { vaultNotes } from "./kb-tidy-links.js";
 import type { ModeBMigrationPlan } from "./kb-tidy-mode-b.js";
 import { writeGeneratedIndexes } from "./kb-tidy-mode-b-indexes.js";
+import {
+	assertContainedTargetPath,
+	canonicalizeNearestExisting,
+	resolveContainedSourcePath,
+	validateModeBPaths,
+} from "./kb-tidy-mode-b-paths.js";
+import { recordModeBBatch, renameCaseSafe, rollbackModeBMigration } from "./kb-tidy-mode-b-rollback.js";
 import { createRelinker } from "./kb-tidy-relink.js";
 import type { TidyStore } from "./kb-tidy-store.js";
-import { applyEdits, sha256 } from "./kb-tidy-text.js";
+import { applyEdits } from "./kb-tidy-text.js";
 
-/**
- * macOS APFS/HFS+ case-only rename helper (`wiki/` -> `Wiki/`).
- * Performs a 2-step temporary rename when source and destination differ only in letter case.
- */
-export async function renameCaseSafe(fromAbs: string, toAbs: string): Promise<void> {
-	const src = resolve(fromAbs);
-	const dst = resolve(toAbs);
-	if (src === dst) return;
-	if (src.toLowerCase() === dst.toLowerCase()) {
-		const tmp = `${src}.__tmp__${randomUUID().slice(0, 8)}`;
-		await rename(src, tmp);
-		await rename(tmp, dst);
-		return;
-	}
-	await mkdir(dirname(dst), { recursive: true });
-	await rename(src, dst);
-}
+export { renameCaseSafe, rollbackModeBMigration };
 
 export interface ModeBApplyOptions {
 	store?: TidyStore;
@@ -63,35 +53,16 @@ export interface ModeBMigrationResult {
 	errors: Array<{ path: string; error: string }>;
 }
 
-interface ModeBRollbackRecord {
-	batchId: string;
-	planId: string;
-	targetVaultRoot: string;
-	createdFiles: string[];
-	createdAt: number;
-	rolledBackAt?: number;
-}
-
-function assertSeparateTarget(sourceRoot: string, targetRoot: string): void {
-	const src = resolve(sourceRoot);
-	const dst = resolve(targetRoot);
-	const rel = relative(src, dst);
-	if (src === dst || (rel !== "" && !rel.startsWith("..") && rel !== "..")) {
-		throw new Error("Mode B targetVaultRoot must be outside sourceVaultRoot (source is strictly read-only)");
-	}
-}
-
-async function writeTargetFile(targetRoot: string, relPath: string, content: string): Promise<number> {
-	const abs = join(targetRoot, relPath);
+async function writeTargetFile(targetRootReal: string, relPath: string, content: string): Promise<number> {
+	const abs = await assertContainedTargetPath(targetRootReal, relPath);
 	await mkdir(dirname(abs), { recursive: true });
 	await atomicReplace(abs, content);
 	return Buffer.byteLength(content, "utf8");
 }
 
-async function existsInSource(sourceRoot: string, relPath: string): Promise<boolean> {
+async function existsInSource(sourceRootReal: string, relPath: string): Promise<boolean> {
 	try {
-		await stat(join(sourceRoot, relPath));
-		return true;
+		return (await resolveContainedSourcePath(sourceRootReal, relPath)) !== null;
 	} catch {
 		return false;
 	}
@@ -111,6 +82,8 @@ function extractCanvasFileCandidates(rawJson: string): string[] {
 
 interface ApplyAccum {
 	plan: ModeBMigrationPlan;
+	sourceRootReal: string;
+	targetRootReal: string;
 	pathMap: Map<string, string>;
 	dirMap: Map<string, readonly string[]>;
 	relinker: ReturnType<typeof createRelinker>;
@@ -128,8 +101,13 @@ interface ApplyAccum {
 }
 
 async function applySingleItem(acc: ApplyAccum, item: ModeBMigrationPlan["items"][number]): Promise<void> {
-	const srcAbs = join(acc.plan.sourceVaultRoot, item.sourceRelPath);
-	const dstAbs = join(acc.plan.targetVaultRoot, item.targetRelPath);
+	const srcAbs = await resolveContainedSourcePath(acc.sourceRootReal, item.sourceRelPath, {
+		expectFile: true,
+	});
+	if (!srcAbs) {
+		throw new Error(`Refusing to read symlink or out-of-vault source path: ${item.sourceRelPath}`);
+	}
+	const dstAbs = await assertContainedTargetPath(acc.targetRootReal, item.targetRelPath);
 	if (item.kind === "attachment") {
 		await mkdir(dirname(dstAbs), { recursive: true });
 		await copyFile(srcAbs, dstAbs);
@@ -142,7 +120,7 @@ async function applySingleItem(acc: ApplyAccum, item: ModeBMigrationPlan["items"
 	if (item.kind === "canvas") {
 		const externalChecks = new Set<string>();
 		for (const candidate of extractCanvasFileCandidates(raw)) {
-			if (!acc.pathMap.has(candidate) && (await existsInSource(acc.plan.sourceVaultRoot, candidate)))
+			if (!acc.pathMap.has(candidate) && (await existsInSource(acc.sourceRootReal, candidate)))
 				externalChecks.add(candidate);
 		}
 		const relinked = relinkCanvas(item.sourceRelPath, raw, acc.pathMap, {
@@ -150,11 +128,7 @@ async function applySingleItem(acc: ApplyAccum, item: ModeBMigrationPlan["items"
 			isExternalFile: (rel) => externalChecks.has(rel),
 		});
 		acc.canvasResults.push(relinked);
-		acc.totalOutputBytes += await writeTargetFile(
-			acc.plan.targetVaultRoot,
-			item.targetRelPath,
-			relinked.text,
-		);
+		acc.totalOutputBytes += await writeTargetFile(acc.targetRootReal, item.targetRelPath, relinked.text);
 		acc.copiedCanvas++;
 		acc.createdFiles.push(item.targetRelPath);
 		return;
@@ -172,70 +146,35 @@ async function applySingleItem(acc: ApplyAccum, item: ModeBMigrationPlan["items"
 	}
 	const linkEdits = acc.relinker(item.sourceRelPath, nextText).edits;
 	if (linkEdits.length > 0) nextText = applyEdits(nextText, linkEdits);
-	const dv = rewriteDataviewBlocks(item.targetRelPath, nextText, acc.dirMap, acc.pathMap);
-	acc.dqlBlocks += dv.dqlBlocks;
-	acc.dataviewJsBlocks += dv.dataviewJsBlocks;
-	acc.dqlRewrites.push(...dv.rewrites);
-	acc.manualReviewItems.push(...dv.manualReviewItems);
-	acc.totalOutputBytes += await writeTargetFile(acc.plan.targetVaultRoot, item.targetRelPath, dv.text);
+	if (!cls?.isExcalidraw) {
+		const dv = rewriteDataviewBlocks(item.targetRelPath, nextText, acc.dirMap, acc.pathMap);
+		acc.dqlBlocks += dv.dqlBlocks;
+		acc.dataviewJsBlocks += dv.dataviewJsBlocks;
+		acc.dqlRewrites.push(...dv.rewrites);
+		acc.manualReviewItems.push(...dv.manualReviewItems);
+		nextText = dv.text;
+	}
+	acc.totalOutputBytes += await writeTargetFile(acc.targetRootReal, item.targetRelPath, nextText);
 	acc.copiedMarkdown++;
 	acc.createdFiles.push(item.targetRelPath);
 }
 
-async function recordModeBBatch(
-	store: TidyStore,
-	batchId: string,
+function createApplyAccum(
 	plan: ModeBMigrationPlan,
-	project: string | null,
-	uniqueFiles: string[],
-	createdAt: number,
-): Promise<void> {
-	const batch: TidyBatch = {
-		id: batchId,
-		kind: "text",
-		planId: plan.planId,
-		project,
-		createdAt,
-		items: uniqueFiles.map((file) => ({
-			path: file,
-			status: "applied",
-			beforeHash: "",
-			afterHash: sha256(file),
-		})),
-	};
-	const record: ModeBRollbackRecord = {
-		batchId,
-		planId: plan.planId,
-		targetVaultRoot: plan.targetVaultRoot,
-		createdFiles: uniqueFiles,
-		createdAt,
-	};
-	await store.write(`batches/${batchId}`, batch);
-	await store.write(`mode-b/${batchId}`, record);
-}
-
-/**
- * Executes a Mode B copy-migration plan strictly read-only against `sourceVaultRoot`.
- * Writes all migrated notes, relinked canvases, whitelisted attachments, compute run indexes,
- * and managed navigation pages into `targetVaultRoot`, and records a rollbackable batch if `store` is given.
- */
-export async function applyModeBMigration(
-	plan: ModeBMigrationPlan,
-	options: ModeBApplyOptions = {},
-): Promise<ModeBMigrationResult> {
-	assertSeparateTarget(plan.sourceVaultRoot, plan.targetVaultRoot);
-	const now = options.now ?? Date.now;
-	const batchId = randomUUID();
-	const activeItems = plan.items.filter((item) => !item.excluded);
+	sourceRootReal: string,
+	targetRootReal: string,
+	activeItems: readonly ModeBMigrationPlan["items"][number][],
+): ApplyAccum {
 	const moves: TidyMove[] = activeItems
 		.filter((item) => item.sourceRelPath !== item.targetRelPath)
 		.map((item) => ({ from: item.sourceRelPath, to: item.targetRelPath, reason: "project-folder" }));
-
-	const acc: ApplyAccum = {
+	return {
 		plan,
-		pathMap: new Map(activeItems.map((item) => [item.sourceRelPath, item.targetRelPath])),
+		sourceRootReal,
+		targetRootReal,
+		pathMap: new Map(activeItems.map((i) => [i.sourceRelPath, i.targetRelPath])),
 		dirMap: new Map(Object.entries(plan.dirMap)),
-		relinker: createRelinker(vaultNotes(activeItems.map((item) => item.sourceRelPath)), moves),
+		relinker: createRelinker(vaultNotes(activeItems.map((i) => i.sourceRelPath)), moves),
 		createdFiles: [],
 		canvasResults: [],
 		dqlRewrites: [],
@@ -248,22 +187,15 @@ export async function applyModeBMigration(
 		copiedAttachments: 0,
 		totalOutputBytes: 0,
 	};
+}
 
-	await mkdir(plan.targetVaultRoot, { recursive: true });
-	for (const item of activeItems) {
-		try {
-			await applySingleItem(acc, item);
-		} catch (error) {
-			acc.errors.push({ path: item.sourceRelPath, error: (error as Error).message });
-		}
-	}
-
-	const generated = await writeGeneratedIndexes(plan, activeItems, acc.createdFiles);
-	acc.totalOutputBytes += generated.bytes;
-	const uniqueFiles = [...new Set(acc.createdFiles)];
-	if (options.store)
-		await recordModeBBatch(options.store, batchId, plan, options.project ?? null, uniqueFiles, now());
-
+function buildApplyResult(
+	batchId: string,
+	plan: ModeBMigrationPlan,
+	acc: ApplyAccum,
+	generated: { generatedRuns: number; generatedIndexes: number },
+	uniqueFiles: string[],
+): ModeBMigrationResult {
 	return {
 		batchId,
 		planId: plan.planId,
@@ -286,35 +218,57 @@ export async function applyModeBMigration(
 	};
 }
 
-/** Rolls back a Mode B copy-migration batch recorded in `TidyStore`, removing created target files. */
-export async function rollbackModeBMigration(
-	batchId: string,
-	store: TidyStore,
-	now: () => number = Date.now,
-): Promise<{ batchId: string; removed: number; missing: number }> {
-	const record = await store.read<ModeBRollbackRecord>(`mode-b/${batchId}`);
-	if (!record) throw new Error(`Unknown Mode B migration batch: ${batchId}`);
-	if (record.rolledBackAt) throw new Error(`Mode B batch already rolled back: ${batchId}`);
-
-	let removed = 0;
-	let missing = 0;
-	for (const rel of record.createdFiles) {
+/**
+ * Executes a Mode B copy-migration plan strictly read-only against `sourceVaultRoot`.
+ * Writes all migrated notes, relinked canvases, whitelisted attachments, compute run indexes,
+ * and managed navigation pages into `targetVaultRoot`, and records a rollbackable batch if `store` is given.
+ */
+export async function applyModeBMigration(
+	plan: ModeBMigrationPlan,
+	options: ModeBApplyOptions = {},
+): Promise<ModeBMigrationResult> {
+	const { source: sourceRoot, target: targetRoot } = validateModeBPaths(
+		plan.sourceVaultRoot,
+		plan.targetVaultRoot,
+	);
+	const normalizedPlan: ModeBMigrationPlan = {
+		...plan,
+		sourceVaultRoot: sourceRoot,
+		targetVaultRoot: targetRoot,
+	};
+	const batchId = randomUUID();
+	const activeItems = normalizedPlan.items.filter((item) => !item.excluded);
+	await mkdir(targetRoot, { recursive: true });
+	const acc = createApplyAccum(
+		normalizedPlan,
+		canonicalizeNearestExisting(sourceRoot),
+		await realpath(targetRoot),
+		activeItems,
+	);
+	for (const item of activeItems) {
 		try {
-			await rm(join(record.targetVaultRoot, rel), { force: false });
-			removed++;
+			await applySingleItem(acc, item);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") missing++;
-			else throw error;
+			acc.errors.push({ path: item.sourceRelPath, error: (error as Error).message });
 		}
 	}
-
-	record.rolledBackAt = now();
-	await store.write(`mode-b/${batchId}`, record);
-	const batch = await store.read<TidyBatch>(`batches/${batchId}`);
-	if (batch) {
-		for (const item of batch.items) item.status = "undone";
-		batch.undoneAt = record.rolledBackAt;
-		await store.write(`batches/${batchId}`, batch);
+	const generated = await writeGeneratedIndexes(
+		normalizedPlan,
+		activeItems,
+		acc.createdFiles,
+		acc.targetRootReal,
+	);
+	acc.totalOutputBytes += generated.bytes;
+	const uniqueFiles = [...new Set(acc.createdFiles)];
+	if (options.store) {
+		await recordModeBBatch(
+			options.store,
+			batchId,
+			normalizedPlan,
+			options.project ?? null,
+			uniqueFiles,
+			(options.now ?? Date.now)(),
+		);
 	}
-	return { batchId, removed, missing };
+	return buildApplyResult(batchId, normalizedPlan, acc, generated, uniqueFiles);
 }

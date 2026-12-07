@@ -1,7 +1,8 @@
-import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, realpath } from "node:fs/promises";
+import { dirname } from "node:path";
 import { atomicReplace } from "./atomic-replace.js";
 import type { ModeBMigrationItem, ModeBMigrationPlan } from "./kb-tidy-mode-b.js";
+import { assertContainedTargetPath } from "./kb-tidy-mode-b-paths.js";
 import {
 	type ComputeRunEntry,
 	type ExternalSourceEntry,
@@ -12,10 +13,11 @@ import {
 	MANAGED_START,
 	renderRunIndexNote,
 } from "./kb-tidy-runs-index.js";
+import { frontmatterEnd } from "./kb-tidy-text.js";
 
 /**
  * Replaces or inserts the `<!-- pi-agent:managed:start/end -->` block while strictly preserving
- * everything outside it (especially `## Human review` below).
+ * everything outside it (especially `## Human review` below, and existing body text on first wrap).
  */
 export function renderManagedDocument(
 	frontmatter: string,
@@ -28,6 +30,10 @@ export function renderManagedDocument(
 		const endIdx = existingText.indexOf(MANAGED_END);
 		if (startIdx >= 0 && endIdx > startIdx) {
 			return existingText.slice(0, startIdx) + managedBlock + existingText.slice(endIdx + MANAGED_END.length);
+		}
+		const existingBody = existingText.slice(frontmatterEnd(existingText)).trim();
+		if (existingBody) {
+			return `${frontmatter.trim()}\n\n${managedBlock}\n\n${HUMAN_REVIEW_HEADING}\n\n${existingBody}\n`;
 		}
 	}
 	return `${frontmatter.trim()}\n\n${managedBlock}\n\n${HUMAN_REVIEW_HEADING}\n\n`;
@@ -191,8 +197,13 @@ function buildIndexItems(items: readonly ModeBMigrationItem[]): IndexNoteItem[] 
 		.sort((a, b) => a.targetPath.localeCompare(b.targetPath));
 }
 
-async function writeTargetFile(targetRoot: string, relPath: string, content: string): Promise<number> {
-	const abs = join(targetRoot, relPath);
+async function readExistingTarget(targetRootReal: string, relPath: string): Promise<string | undefined> {
+	const abs = await assertContainedTargetPath(targetRootReal, relPath);
+	return readFile(abs, "utf8").catch(() => undefined);
+}
+
+async function writeTargetFile(targetRootReal: string, relPath: string, content: string): Promise<number> {
+	const abs = await assertContainedTargetPath(targetRootReal, relPath);
 	await mkdir(dirname(abs), { recursive: true });
 	await atomicReplace(abs, content);
 	return Buffer.byteLength(content, "utf8");
@@ -200,6 +211,7 @@ async function writeTargetFile(targetRoot: string, relPath: string, content: str
 
 async function writeProjectReadmes(
 	plan: ModeBMigrationPlan,
+	targetRootReal: string,
 	indexItems: readonly IndexNoteItem[],
 	write: (rel: string, content: string) => Promise<void>,
 ) {
@@ -213,48 +225,43 @@ async function writeProjectReadmes(
 		const projRuns = plan.computeRuns.filter((run) => run.projectSlug === slug);
 		if (projNotes.length === 0 && projRuns.length === 0) continue;
 		const displayName = plan.projectDisplayNames[slug] ?? slug;
-		await write(`Projects/${slug}/README.md`, renderProjectReadme(slug, displayName, projNotes, projRuns));
+		const rel = `Projects/${slug}/README.md`;
+		const existing = await readExistingTarget(targetRootReal, rel);
+		await write(rel, renderProjectReadme(slug, displayName, projNotes, projRuns, existing));
 		summaries.push({ slug, displayName, noteCount: projNotes.length, runCount: projRuns.length });
 	}
 	return summaries;
 }
 
-/** Writes all generated Run indexes, Project READMEs, Indexes/*, and Home.md into targetVaultRoot. */
-export async function writeGeneratedIndexes(
+async function writeCategoryIndexes(
+	rootReal: string,
 	plan: ModeBMigrationPlan,
-	activeItems: readonly ModeBMigrationItem[],
-	createdFiles: string[],
-): Promise<{ generatedRuns: number; generatedIndexes: number; bytes: number }> {
-	let bytes = 0;
-	const write = async (rel: string, content: string) => {
-		bytes += await writeTargetFile(plan.targetVaultRoot, rel, content);
-		createdFiles.push(rel);
-	};
-	for (const run of plan.computeRuns) await write(run.targetNotePath, renderRunIndexNote(run));
-
-	const indexItems = buildIndexItems(activeItems);
-	const projectSummaries = await writeProjectReadmes(plan, indexItems, write);
-
-	await write("Indexes/External-Sources.md", renderExternalSourcesIndex(plan.externalSources));
+	indexItems: readonly IndexNoteItem[],
+	projectSummaries: ReadonlyArray<{ slug: string; displayName: string; noteCount: number; runCount: number }>,
+	write: (rel: string, content: string) => Promise<void>,
+): Promise<void> {
 	await write(
-		"Indexes/Wiki.md",
-		renderCategoryIndexNote(
+		"Indexes/External-Sources.md",
+		renderExternalSourcesIndex(
+			plan.externalSources,
+			await readExistingTarget(rootReal, "Indexes/External-Sources.md"),
+		),
+	);
+	const pages: Array<[string, string, string, readonly IndexNoteItem[]]> = [
+		[
+			"Indexes/Wiki.md",
 			"Wiki & Concepts",
 			"Evergreen concepts and overviews",
 			indexItems.filter((i) => i.targetPath.startsWith("Wiki/")),
-		),
-	);
-	await write(
-		"Indexes/Library.md",
-		renderCategoryIndexNote(
+		],
+		[
+			"Indexes/Library.md",
 			"Library",
 			"Papers, methods, tools, and datasets",
 			indexItems.filter((i) => i.targetPath.startsWith("Library/")),
-		),
-	);
-	await write(
-		"Indexes/Projects.md",
-		renderCategoryIndexNote(
+		],
+		[
+			"Indexes/Projects.md",
 			"Projects",
 			"Research projects and compute run indexes",
 			projectSummaries.map((p) => ({
@@ -263,15 +270,36 @@ export async function writeGeneratedIndexes(
 				type: "project",
 				summary: `${p.noteCount} notes, ${p.runCount} compute runs`,
 			})),
-		),
-	);
+		],
+	];
+	for (const [rel, title, summary, items] of pages) {
+		const existing = await readExistingTarget(rootReal, rel);
+		await write(rel, renderCategoryIndexNote(title, summary, items, existing));
+	}
+}
+
+/** Writes all generated Run indexes, Project READMEs, Indexes/*, and Home.md into targetVaultRoot. */
+export async function writeGeneratedIndexes(
+	plan: ModeBMigrationPlan,
+	activeItems: readonly ModeBMigrationItem[],
+	createdFiles: string[],
+	targetRootReal?: string,
+): Promise<{ generatedRuns: number; generatedIndexes: number; bytes: number }> {
+	const rootReal = targetRootReal ?? (await realpath(plan.targetVaultRoot));
+	let bytes = 0;
+	const write = async (rel: string, content: string) => {
+		bytes += await writeTargetFile(rootReal, rel, content);
+		createdFiles.push(rel);
+	};
+	for (const run of plan.computeRuns) await write(run.targetNotePath, renderRunIndexNote(run));
+
+	const indexItems = buildIndexItems(activeItems);
+	const projectSummaries = await writeProjectReadmes(plan, rootReal, indexItems, write);
+	await writeCategoryIndexes(rootReal, plan, indexItems, projectSummaries, write);
 
 	const counts: Record<string, number> = {};
 	for (const item of indexItems) counts[item.type] = (counts[item.type] ?? 0) + 1;
-	const existingHome = activeItems.find((item) => item.targetRelPath.toLowerCase() === "home.md");
-	const existingHomeText = existingHome
-		? await readFile(join(plan.targetVaultRoot, existingHome.targetRelPath), "utf8").catch(() => undefined)
-		: undefined;
+	const existingHomeText = await readExistingTarget(rootReal, "Home.md");
 	await write("Home.md", renderHomeNote(counts, projectSummaries, existingHomeText));
 	return { generatedRuns: plan.computeRuns.length, generatedIndexes: projectSummaries.length + 5, bytes };
 }

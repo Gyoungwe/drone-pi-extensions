@@ -35,30 +35,59 @@ interface FenceMatch {
 	lang: string;
 }
 
-const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})[ \t]*([^\s`~]*)/u;
-const DQL_FROM_TOKEN = /\bFROM\b/iu;
+const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})[ \t]*([^\s`~]*)(.*)$/u;
+const DQL_FROM_TOKEN = /(?<![\w-])FROM(?![\w-])/iu;
 const DQL_CLAUSE_START = /^[ \t]*(?:WHERE|SORT|GROUP\s+BY|FLATTEN|LIMIT)\b/iu;
-const DQL_INLINE_CLAUSE = /\b(?:WHERE|SORT|GROUP\s+BY|FLATTEN|LIMIT)\b/iu;
-const QUOTED_LITERAL = /"([^"\r\n]+)"/gu;
+const DQL_INLINE_CLAUSE = /(?<![\w-])(?:WHERE|SORT|GROUP\s+BY|FLATTEN|LIMIT)(?![\w-])/iu;
+const QUOTED_LITERAL = /"((?:[^"\\\r\n]|\\.)+)"/gu;
 const JS_QUOTED_PATH = /(["'`])((?:[^"'`\\\r\n]|\\.)+)\1/gu;
 
 function normalizeFolder(raw: string): string {
 	return raw.replaceAll("\\", "/").replaceAll(/^\/+|\/+$/gu, "");
 }
 
+function unescapeDqlQuoted(raw: string): string {
+	return raw.replaceAll(/\\(["\\])/gu, "$1");
+}
+
 function matchFenceOpen(line: string): FenceMatch | null {
 	const match = FENCE_OPEN.exec(line);
 	if (!match?.[1]) return null;
-	return {
-		char: match[1][0] as "`" | "~",
-		length: match[1].length,
-		lang: (match[2] ?? "").trim().toLowerCase(),
-	};
+	const char = match[1][0] as "`" | "~";
+	const rest = (match[2] ?? "") + (match[3] ?? "");
+	// CommonMark: backtick fence info strings cannot contain backticks (prevents matching inline ```code```).
+	if (char === "`" && rest.includes("`")) return null;
+	return { char, length: match[1].length, lang: (match[2] ?? "").trim().toLowerCase() };
 }
 
 function isFenceClose(line: string, fence: FenceMatch): boolean {
 	const pattern = new RegExp(`^[ \\t]*${fence.char}{${fence.length},}[ \\t]*$`, "u");
 	return pattern.test(line);
+}
+
+/** Finds the first match of `pattern` occurring strictly outside double-quoted string literals. */
+function findOutsideQuotes(text: string, pattern: RegExp): { index: number; length: number } | null {
+	let inQuote = false;
+	let segStart = 0;
+	for (let i = 0; i <= text.length; i++) {
+		const ch = i < text.length ? text[i] : '"';
+		if (inQuote) {
+			if (ch === "\\" && i + 1 < text.length) {
+				i++;
+			} else if (ch === '"') {
+				inQuote = false;
+				segStart = i + 1;
+			}
+			continue;
+		}
+		if (ch === '"' || i === text.length) {
+			const segment = text.slice(segStart, i);
+			const match = pattern.exec(segment);
+			if (match) return { index: segStart + match.index, length: match[0].length };
+			inQuote = true;
+		}
+	}
+	return null;
 }
 
 function buildLookup(
@@ -94,66 +123,82 @@ function lookupTargets(
 	return lookup.exact.get(norm) ?? lookup.lower.get(norm.toLowerCase()) ?? null;
 }
 
-function rewriteFromLine(
-	notePath: string,
-	lineNo: number,
+interface RewriteLineContext {
+	notePath: string;
+	lineNo: number;
+	lookup: { exact: Map<string, string[]>; lower: Map<string, string[]> };
+	validTargets: ReadonlySet<string>;
+	state: DataviewScanState;
+}
+
+function rewriteFromLiteral(
+	ctx: RewriteLineContext,
+	full: string,
+	rawInner: string,
 	lineText: string,
-	lookup: { exact: Map<string, string[]>; lower: Map<string, string[]> },
-	validTargets: ReadonlySet<string>,
-	rewrites: DataviewDqlRewrite[],
-	manualReviewItems: DataviewManualReviewItem[],
 ): string {
-	return lineText.replaceAll(QUOTED_LITERAL, (full, inner: string) => {
-		const norm = normalizeFolder(inner);
-		const mapped = lookupTargets(inner, lookup);
-		if (!mapped) {
-			if (norm && !validTargets.has(norm.toLowerCase())) {
-				manualReviewItems.push({
-					path: notePath,
-					line: lineNo,
-					kind: "dql-unresolved",
-					snippet: lineText.trim(),
-					oldPaths: [inner],
-				});
-			}
-			return full;
+	const inner = unescapeDqlQuoted(rawInner);
+	const norm = normalizeFolder(inner);
+	const mapped = lookupTargets(inner, ctx.lookup);
+	if (!mapped) {
+		if (norm && !ctx.validTargets.has(norm.toLowerCase())) {
+			ctx.state.manualReviewItems.push({
+				path: ctx.notePath,
+				line: ctx.lineNo,
+				kind: "dql-unresolved",
+				snippet: lineText.trim(),
+				oldPaths: [inner],
+			});
 		}
-		if (mapped.length === 1) {
-			const target = mapped[0] ?? inner;
-			const replacement = `"${target}"`;
-			if (replacement !== full) {
-				rewrites.push({
-					path: notePath,
-					line: lineNo,
-					oldPath: inner,
-					newTargets: [target],
-					replacement,
-					kind: "dql-1to1",
-					needsReview: false,
-				});
-			}
-			return replacement;
+		return full;
+	}
+	if (mapped.length === 1) {
+		const target = mapped[0] ?? inner;
+		const replacement = JSON.stringify(target);
+		if (replacement !== full) {
+			ctx.state.rewrites.push({
+				path: ctx.notePath,
+				line: ctx.lineNo,
+				oldPath: inner,
+				newTargets: [target],
+				replacement,
+				kind: "dql-1to1",
+				needsReview: false,
+			});
 		}
-		const replacement = `(${mapped.map((target) => `"${target}"`).join(" OR ")})`;
-		rewrites.push({
-			path: notePath,
-			line: lineNo,
-			oldPath: inner,
-			newTargets: mapped,
-			replacement,
-			kind: "dql-1toN",
-			needsReview: true,
-		});
-		manualReviewItems.push({
-			path: notePath,
-			line: lineNo,
-			kind: "dql-1toN",
-			snippet: lineText.trim(),
-			oldPaths: [inner],
-			suggestion: replacement,
-		});
 		return replacement;
+	}
+	const replacement = `(${mapped.map((target) => JSON.stringify(target)).join(" OR ")})`;
+	ctx.state.rewrites.push({
+		path: ctx.notePath,
+		line: ctx.lineNo,
+		oldPath: inner,
+		newTargets: mapped,
+		replacement,
+		kind: "dql-1toN",
+		needsReview: true,
 	});
+	ctx.state.manualReviewItems.push({
+		path: ctx.notePath,
+		line: ctx.lineNo,
+		kind: "dql-1toN",
+		snippet: lineText.trim(),
+		oldPaths: [inner],
+		suggestion: replacement,
+	});
+	return replacement;
+}
+
+function rewriteFromSegment(ctx: RewriteLineContext, segment: string, fullLine: string): string {
+	const nextClause = findOutsideQuotes(segment, DQL_INLINE_CLAUSE);
+	ctx.state.inFromClause = !nextClause;
+	const fromPart = nextClause ? segment.slice(0, nextClause.index) : segment;
+	const afterPart = nextClause ? segment.slice(nextClause.index) : "";
+	const updatedFrom = fromPart.replaceAll(QUOTED_LITERAL, (full, rawInner: string) =>
+		rewriteFromLiteral(ctx, full, rawInner, fullLine),
+	);
+	if (updatedFrom !== fromPart) ctx.state.changed = true;
+	return updatedFrom + afterPart;
 }
 
 function inspectDataviewJsLine(
@@ -166,11 +211,12 @@ function inspectDataviewJsLine(
 	const oldPaths: string[] = [];
 	for (const match of lineText.matchAll(JS_QUOTED_PATH)) {
 		const literal = match[2] ?? "";
-		const norm = normalizeFolder(literal);
+		const unquoted = unescapeDqlQuoted(literal).replace(/^["']|["']$/gu, "");
+		const norm = normalizeFolder(unquoted);
 		if (!norm) continue;
 		const hitsMap = lookup.exact.has(norm) || lookup.lower.has(norm.toLowerCase());
 		const looksLikeFolderRef =
-			/dv\.pages?\s*\(/u.test(lineText) && (literal.includes("/") || /^\d{2}-/u.test(literal));
+			/dv\.pages?\s*\(/u.test(lineText) && (unquoted.includes("/") || /^\d{2}-/u.test(unquoted));
 		if (hitsMap || looksLikeFolderRef) oldPaths.push(literal);
 	}
 	if (oldPaths.length > 0) {
@@ -218,39 +264,18 @@ function processDataviewLine(
 		return line;
 	}
 	if (state.activeFence.lang === "dataview") {
-		const fromMatch = DQL_FROM_TOKEN.exec(line);
-		if (fromMatch) {
-			const splitAt = fromMatch.index + fromMatch[0].length;
-			const rest = line.slice(splitAt);
-			const nextClause = DQL_INLINE_CLAUSE.exec(rest);
-			state.inFromClause = !nextClause;
-			const fromPart = nextClause ? rest.slice(0, nextClause.index) : rest;
-			const afterPart = nextClause ? rest.slice(nextClause.index) : "";
-			const updatedFrom = rewriteFromLine(
-				notePath,
-				lineNo,
-				fromPart,
-				lookup,
-				validTargets,
-				state.rewrites,
-				state.manualReviewItems,
-			);
-			if (updatedFrom !== fromPart) state.changed = true;
-			return line.slice(0, splitAt) + updatedFrom + afterPart;
+		if (DQL_CLAUSE_START.test(line) || line.trim() === "") {
+			state.inFromClause = false;
+			return line;
 		}
-		if (DQL_CLAUSE_START.test(line) || line.trim() === "") state.inFromClause = false;
+		const ctx: RewriteLineContext = { notePath, lineNo, lookup, validTargets, state };
+		const fromMatch = findOutsideQuotes(line, DQL_FROM_TOKEN);
+		if (fromMatch) {
+			const splitAt = fromMatch.index + fromMatch.length;
+			return line.slice(0, splitAt) + rewriteFromSegment(ctx, line.slice(splitAt), line);
+		}
 		if (!state.inFromClause) return line;
-		const updated = rewriteFromLine(
-			notePath,
-			lineNo,
-			line,
-			lookup,
-			validTargets,
-			state.rewrites,
-			state.manualReviewItems,
-		);
-		if (updated !== line) state.changed = true;
-		return updated;
+		return rewriteFromSegment(ctx, line, line);
 	}
 	if (state.activeFence.lang === "dataviewjs")
 		inspectDataviewJsLine(notePath, lineNo, line, lookup, state.manualReviewItems);

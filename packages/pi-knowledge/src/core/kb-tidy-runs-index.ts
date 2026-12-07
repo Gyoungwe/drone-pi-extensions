@@ -133,7 +133,7 @@ export interface IndexNoteItem {
 }
 
 export function toFileUrl(absPath: string): string {
-	return pathToFileURL(resolve(absPath)).href;
+	return pathToFileURL(resolve(absPath)).href.replaceAll("(", "%28").replaceAll(")", "%29");
 }
 
 export function formatExtSummary(counts: Record<string, number>): string {

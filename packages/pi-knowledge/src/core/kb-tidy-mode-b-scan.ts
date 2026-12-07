@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import {
 	type AiClassifyCandidate,
@@ -7,6 +7,7 @@ import {
 	classifyNoteForModeB,
 } from "./kb-tidy-classify.js";
 import type { ModeBMigrationItem, ModeBMigrationPlan } from "./kb-tidy-mode-b.js";
+import { resolveContainedSourcePath } from "./kb-tidy-mode-b-paths.js";
 import {
 	type ComputeRunEntry,
 	type ExternalSourceEntry,
@@ -24,6 +25,8 @@ const KEY_RESULT_EXTS = new Set([".pdf", ".png", ".svg", ".csv", ".tsv", ".md", 
 
 export interface ModeBScanContext {
 	sourceRoot: string;
+	sourceRootReal: string;
+	visitedDirs: Set<string>;
 	maxNonMdPerDir: number;
 	maxTableBytes: number;
 	maxPdfBytes: number;
@@ -81,7 +84,7 @@ async function summarizeComputeDir(absDir: string, maxSampledEntries = 2000) {
 		if (!current) break;
 		const entries = await readdir(current.abs, { withFileTypes: true }).catch(() => [] as Dirent[]);
 		for (const entry of entries) {
-			if (isHiddenOrSystemDir(entry.name)) continue;
+			if (isHiddenOrSystemDir(entry.name) || entry.isSymbolicLink()) continue;
 			const nextRel = joinRel(current.rel, entry.name);
 			if (entry.isDirectory()) {
 				if (current.depth < 2 && queue.length < 64)
@@ -94,8 +97,8 @@ async function summarizeComputeDir(absDir: string, maxSampledEntries = 2000) {
 			extensionCounts[ext] = (extensionCounts[ext] ?? 0) + 1;
 			if (keyResults.length < 8 && KEY_RESULT_EXTS.has(ext)) keyResults.push(nextRel);
 			if (totalFiles <= 80) {
-				const info = await stat(join(current.abs, entry.name)).catch(() => null);
-				if (info) {
+				const info = await lstat(join(current.abs, entry.name)).catch(() => null);
+				if (info && !info.isSymbolicLink()) {
 					if (info.mtimeMs < oldestMs) oldestMs = info.mtimeMs;
 					if (info.mtimeMs > newestMs) newestMs = info.mtimeMs;
 				}
@@ -119,8 +122,10 @@ async function recordComputeRun(
 	reason: ComputeRunEntry["reason"],
 	proj: { slug: string; displayName: string },
 ): Promise<void> {
+	const realDir = await resolveContainedSourcePath(ctx.sourceRootReal, relDir, { expectDir: true });
+	if (!realDir) return;
 	const absDir = join(ctx.sourceRoot, relDir);
-	const summary = await summarizeComputeDir(absDir);
+	const summary = await summarizeComputeDir(realDir);
 	const parts = relDir.split("/");
 	const runId = parts.slice(2).join("/") || parts.at(-1) || "run";
 	const runSlug = slugifyProjectName(runId.replaceAll("/", "-")) || "run";
@@ -150,36 +155,88 @@ function targetForAttachment(
 	return dedupeTargetPath(ctx.usedTargets, `${baseDir}/${name}`);
 }
 
+async function handleMarkdownFile(
+	ctx: ModeBScanContext,
+	relPath: string,
+	absPath: string,
+	sizeBytes: number,
+): Promise<void> {
+	const text = await readFile(absPath, "utf8").catch(() => null);
+	if (text === null) return;
+	const classification = classifyNoteForModeB(relPath, text, ctx.projectSlugs);
+	const fileName = relPath.split("/").at(-1) ?? relPath;
+	const desired = classification.targetDir ? `${classification.targetDir}/${fileName}` : fileName;
+	ctx.items.push({
+		sourceRelPath: relPath,
+		targetRelPath: dedupeTargetPath(ctx.usedTargets, desired),
+		kind: "markdown",
+		sizeBytes,
+		classification,
+	});
+	if (classification.source === "fallback-inbox")
+		ctx.aiCandidates.push(buildAiClassifyCandidate(relPath, text));
+}
+
+function handleWhitelistedAsset(
+	ctx: ModeBScanContext,
+	relPath: string,
+	ext: string,
+	sizeBytes: number,
+	proj: { slug: string; displayName: string } | null,
+): boolean {
+	if (IMAGE_EXTS.has(ext)) {
+		ctx.items.push({
+			sourceRelPath: relPath,
+			targetRelPath: targetForAttachment(relPath, proj, ctx),
+			kind: "attachment",
+			sizeBytes,
+		});
+		return true;
+	}
+	if (TABLE_EXTS.has(ext)) {
+		if (sizeBytes > ctx.maxTableBytes) ctx.skipped.oversizedTables++;
+		else {
+			ctx.items.push({
+				sourceRelPath: relPath,
+				targetRelPath: targetForAttachment(relPath, proj, ctx),
+				kind: "attachment",
+				sizeBytes,
+			});
+		}
+		return true;
+	}
+	if (ext === ".pdf") {
+		if (sizeBytes > ctx.maxPdfBytes) ctx.skipped.oversizedPdfs++;
+		else {
+			ctx.items.push({
+				sourceRelPath: relPath,
+				targetRelPath: targetForAttachment(relPath, proj, ctx),
+				kind: "attachment",
+				sizeBytes,
+			});
+		}
+		return true;
+	}
+	return false;
+}
+
 async function handleFile(
 	ctx: ModeBScanContext,
 	relPath: string,
 	proj: { slug: string; displayName: string } | null,
 ): Promise<void> {
-	const absPath = join(ctx.sourceRoot, relPath);
 	const ext = extname(relPath).toLowerCase();
 	if (isComputeExtension(relPath)) {
 		ctx.skipped.nonWhitelistedFiles++;
 		return;
 	}
-	const info = await stat(absPath).catch(() => null);
-	if (!info?.isFile()) return;
+	const safeAbs = await resolveContainedSourcePath(ctx.sourceRootReal, relPath, { expectFile: true });
+	if (!safeAbs) return;
+	const info = await lstat(safeAbs).catch(() => null);
+	if (!info || info.isSymbolicLink() || !info.isFile()) return;
 
 	if (ext === ".md") {
-		const text = await readFile(absPath, "utf8").catch(() => null);
-		if (text === null) return;
-		const classification = classifyNoteForModeB(relPath, text, ctx.projectSlugs);
-		const fileName = relPath.split("/").at(-1) ?? relPath;
-		const desired = classification.targetDir ? `${classification.targetDir}/${fileName}` : fileName;
-		const targetRelPath = dedupeTargetPath(ctx.usedTargets, desired);
-		ctx.items.push({
-			sourceRelPath: relPath,
-			targetRelPath,
-			kind: "markdown",
-			sizeBytes: info.size,
-			classification,
-		});
-		if (classification.source === "fallback-inbox")
-			ctx.aiCandidates.push(buildAiClassifyCandidate(relPath, text));
+		await handleMarkdownFile(ctx, relPath, safeAbs, info.size);
 		return;
 	}
 	if (ext === ".canvas") {
@@ -193,95 +250,76 @@ async function handleFile(
 		});
 		return;
 	}
-	if (IMAGE_EXTS.has(ext)) {
-		ctx.items.push({
-			sourceRelPath: relPath,
-			targetRelPath: targetForAttachment(relPath, proj, ctx),
-			kind: "attachment",
-			sizeBytes: info.size,
-		});
-		return;
-	}
-	if (TABLE_EXTS.has(ext)) {
-		if (info.size > ctx.maxTableBytes) {
-			ctx.skipped.oversizedTables++;
-			return;
-		}
-		ctx.items.push({
-			sourceRelPath: relPath,
-			targetRelPath: targetForAttachment(relPath, proj, ctx),
-			kind: "attachment",
-			sizeBytes: info.size,
-		});
-		return;
-	}
-	if (ext === ".pdf") {
-		if (info.size > ctx.maxPdfBytes) {
-			ctx.skipped.oversizedPdfs++;
-			return;
-		}
-		ctx.items.push({
-			sourceRelPath: relPath,
-			targetRelPath: targetForAttachment(relPath, proj, ctx),
-			kind: "attachment",
-			sizeBytes: info.size,
-		});
-		return;
-	}
-	ctx.skipped.nonWhitelistedFiles++;
+	if (!handleWhitelistedAsset(ctx, relPath, ext, info.size, proj)) ctx.skipped.nonWhitelistedFiles++;
 }
 
-/** Recursively scans a vault subtree strictly read-only, skipping compute and external tool dirs. */
+async function tryRecordComputeSubtree(
+	ctx: ModeBScanContext,
+	relDir: string,
+	files: readonly Dirent[],
+	dirs: readonly Dirent[],
+	proj: { slug: string; displayName: string; depthInProject: number } | null,
+): Promise<boolean> {
+	const nonMdFiles = files.filter((entry) => extname(entry.name).toLowerCase() !== ".md");
+	const bioinfoFiles = files.filter((entry) => isComputeExtension(entry.name));
+	const dirName = relDir.split("/").at(-1) ?? "";
+	const isProjectRoot = proj !== null && proj.depthInProject === 0;
+	const highDensity = nonMdFiles.length > ctx.maxNonMdPerDir;
+	const highDirFanout = !isProjectRoot && dirs.length > 50;
+	const bioinfoHeavy =
+		!isProjectRoot &&
+		(bioinfoFiles.length >= 3 ||
+			(isRunBatchDirName(dirName) && (bioinfoFiles.length >= 1 || dirName.toLowerCase() === "zenodo_data")));
+
+	if (
+		!(highDensity || highDirFanout || bioinfoHeavy) ||
+		(isProjectRoot && files.length !== nonMdFiles.length)
+	) {
+		return false;
+	}
+	const batchSubdirs = highDirFanout ? [] : dirs.filter((entry) => isRunBatchDirName(entry.name));
+	const runProj = proj ?? { slug: "external-compute", displayName: relDir.split("/")[0] ?? "Compute" };
+	if (batchSubdirs.length > 0 && batchSubdirs.length <= 30) {
+		for (const sub of batchSubdirs) {
+			await recordComputeRun(ctx, joinRel(relDir, sub.name), "batch-subdir", runProj);
+		}
+	} else {
+		await recordComputeRun(
+			ctx,
+			relDir,
+			highDensity || highDirFanout ? "high-density" : "bioinfo-ext",
+			runProj,
+		);
+	}
+	return true;
+}
+
+/** Recursively scans a vault subtree strictly read-only, skipping symlinks, compute, and external tool dirs. */
 export async function scanModeBDirectory(ctx: ModeBScanContext, relDir: string): Promise<void> {
-	const absDir = relDir ? join(ctx.sourceRoot, relDir) : ctx.sourceRoot;
-	const entries = await readdir(absDir, { withFileTypes: true }).catch(() => [] as Dirent[]);
+	const realDir = await resolveContainedSourcePath(ctx.sourceRootReal, relDir, { expectDir: true });
+	if (!realDir || ctx.visitedDirs.has(realDir)) return;
+	ctx.visitedDirs.add(realDir);
+
+	const entries = await readdir(realDir, { withFileTypes: true }).catch(() => [] as Dirent[]);
 	entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 	const proj = projectContextOf(relDir, ctx.projectSlugs);
-	const files = entries.filter((entry) => entry.isFile() && !isHiddenOrSystemDir(entry.name));
-	const dirs = entries.filter((entry) => entry.isDirectory() && !isHiddenOrSystemDir(entry.name));
+	const files = entries.filter(
+		(entry) => !entry.isSymbolicLink() && entry.isFile() && !isHiddenOrSystemDir(entry.name),
+	);
+	const dirs = entries.filter(
+		(entry) => !entry.isSymbolicLink() && entry.isDirectory() && !isHiddenOrSystemDir(entry.name),
+	);
 
-	if (relDir) {
-		const nonMdFiles = files.filter((entry) => extname(entry.name).toLowerCase() !== ".md");
-		const bioinfoFiles = files.filter((entry) => isComputeExtension(entry.name));
-		const dirName = relDir.split("/").at(-1) ?? "";
-		const isProjectRoot = proj !== null && proj.depthInProject === 0;
-		const highDensity = nonMdFiles.length > ctx.maxNonMdPerDir;
-		const highDirFanout = !isProjectRoot && dirs.length > 50;
-		const bioinfoHeavy =
-			!isProjectRoot &&
-			(bioinfoFiles.length >= 3 ||
-				(isRunBatchDirName(dirName) &&
-					(bioinfoFiles.length >= 1 || dirName.toLowerCase() === "zenodo_data")));
-
-		if (
-			(highDensity || highDirFanout || bioinfoHeavy) &&
-			!(isProjectRoot && files.length !== nonMdFiles.length)
-		) {
-			const batchSubdirs = highDirFanout ? [] : dirs.filter((entry) => isRunBatchDirName(entry.name));
-			const runProj = proj ?? { slug: "external-compute", displayName: relDir.split("/")[0] ?? "Compute" };
-			if (batchSubdirs.length > 0 && batchSubdirs.length <= 30) {
-				for (const sub of batchSubdirs) {
-					await recordComputeRun(ctx, joinRel(relDir, sub.name), "batch-subdir", runProj);
-				}
-			} else {
-				await recordComputeRun(
-					ctx,
-					relDir,
-					highDensity || highDirFanout ? "high-density" : "bioinfo-ext",
-					runProj,
-				);
-			}
-			return;
-		}
-	}
-
+	if (relDir && (await tryRecordComputeSubtree(ctx, relDir, files, dirs, proj))) return;
 	for (const file of files) await handleFile(ctx, joinRel(relDir, file.name), proj);
 
 	for (const dir of dirs) {
 		const childRel = joinRel(relDir, dir.name);
 		if (isExternalToolDir(dir.name)) {
-			const childEntries = await readdir(join(ctx.sourceRoot, childRel)).catch(() => [] as string[]);
+			const childReal = await resolveContainedSourcePath(ctx.sourceRootReal, childRel, { expectDir: true });
+			if (!childReal) continue;
+			const childEntries = await readdir(childReal).catch(() => [] as string[]);
 			ctx.externalSources.push({
 				name: dir.name,
 				sourceRelPath: childRel,

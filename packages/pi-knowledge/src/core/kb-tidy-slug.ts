@@ -1,4 +1,8 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { assertSafeSlugValue } from "./kb-tidy-mode-b-paths.js";
+
+/** Max slug length (leaves headroom for `-2` collision suffixes and `drone-note/1`'s 96-char project limit). */
+export const MAX_SLUG_LENGTH = 80;
 
 /**
  * Deterministic Chinese/mixed project-name to ASCII slug converter.
@@ -81,16 +85,25 @@ function transliterateCjk(input: string): { text: string; hasUnmappedCjk: boolea
 	return { text, hasUnmappedCjk: CJK_CHAR.test(text) };
 }
 
+function capSlugLength(slug: string, seed: string): string {
+	if (slug.length <= MAX_SLUG_LENGTH) return slug;
+	const hash = sha256Hex(seed.normalize("NFC")).slice(0, 6);
+	const prefix = slug.slice(0, MAX_SLUG_LENGTH - 7).replace(/-+$/u, "");
+	return prefix ? `${prefix}-${hash}` : `proj-${hash}`;
+}
+
 /**
  * Converts a project folder name (ASCII, Chinese, Johnny.Decimal, or mixed) into a deterministic,
- * human-readable ASCII slug. Explicit `overrides` win when provided.
+ * human-readable ASCII slug. Explicit `overrides` win when provided and are strictly validated.
  */
 export function slugifyProjectName(raw: string, overrides?: Readonly<Record<string, string>>): string {
 	const trimmed = raw.trim();
 	const override = overrides?.[raw] ?? overrides?.[trimmed];
-	if (override) {
-		const cleaned = cleanAsciiSlug(override);
-		if (cleaned) return cleaned;
+	if (override !== undefined) {
+		const safe = assertSafeSlugValue(override, `slugOverrides[${raw}]`);
+		const cleaned = cleanAsciiSlug(safe);
+		if (!cleaned) throw new Error(`slugOverrides[${raw}] must produce a non-empty ASCII slug`);
+		return capSlugLength(cleaned, safe);
 	}
 	if (!trimmed) return "";
 
@@ -98,19 +111,25 @@ export function slugifyProjectName(raw: string, overrides?: Readonly<Record<stri
 	const { text, hasUnmappedCjk } = transliterateCjk(stripped);
 	const base = cleanAsciiSlug(text);
 
-	if (!hasUnmappedCjk && base) return base;
+	if (!hasUnmappedCjk && base) return capSlugLength(base, trimmed);
 	const hash = sha256Hex(trimmed.normalize("NFC")).slice(0, 6);
-	return base ? `${base}-${hash}` : `proj-${hash}`;
+	return capSlugLength(base ? `${base}-${hash}` : `proj-${hash}`, trimmed);
 }
 
 /**
  * Allocates unique deterministic slugs for a list of raw project names, resolving collisions
- * with `-2`, `-3`, ... suffixes in sorted order.
+ * (case-insensitively for macOS safety) with `-2`, `-3`, ... suffixes in sorted order.
  */
 export function allocateProjectSlugs(
 	names: readonly string[],
 	overrides?: Readonly<Record<string, string>>,
 ): Map<string, string> {
+	if (overrides) {
+		for (const [key, value] of Object.entries(overrides)) {
+			const safe = assertSafeSlugValue(value, `slugOverrides[${key}]`);
+			if (!cleanAsciiSlug(safe)) throw new Error(`slugOverrides[${key}] must produce a non-empty ASCII slug`);
+		}
+	}
 	const result = new Map<string, string>();
 	const used = new Set<string>();
 	const sorted = [...new Set(names)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -119,11 +138,11 @@ export function allocateProjectSlugs(
 		const candidate = slugifyProjectName(name, overrides) || "project";
 		let finalSlug = candidate;
 		let suffix = 2;
-		while (used.has(finalSlug)) {
+		while (used.has(finalSlug.toLowerCase())) {
 			finalSlug = `${candidate}-${suffix}`;
 			suffix++;
 		}
-		used.add(finalSlug);
+		used.add(finalSlug.toLowerCase());
 		result.set(name, finalSlug);
 	}
 	return result;

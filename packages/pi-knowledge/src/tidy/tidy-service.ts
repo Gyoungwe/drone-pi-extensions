@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import type { KnowledgeBinding } from "../core/config.js";
 import { createTidyApplier, type TidyApplyInput, type TidyVaultPorts } from "../core/kb-tidy-apply.js";
@@ -12,9 +12,16 @@ import {
 	planModeBMigration,
 } from "../core/kb-tidy-mode-b.js";
 import type { applyModeBMigration, rollbackModeBMigration } from "../core/kb-tidy-mode-b-apply.js";
-import { createTidyStore, type TidyStore } from "../core/kb-tidy-store.js";
+import {
+	assertAbsolutePath,
+	assertSafeIdentifier,
+	validateModeBPaths,
+} from "../core/kb-tidy-mode-b-paths.js";
+import { checkPlanId, createTidyStore, type TidyStore } from "../core/kb-tidy-store.js";
 import type { WikiReviewPorts } from "../core/wiki-review-ports.js";
 import type { KnowledgeReadOwner } from "../read/read-model.js";
+
+export { validateModeBPaths };
 
 export interface ModeBPlanInput extends ModeBPlanOptions {
 	revision?: number;
@@ -39,35 +46,6 @@ export interface ModeBUndoInput {
 	batchId: string;
 	targetVaultRoot?: string;
 	revision?: number;
-}
-
-function assertAbsolutePath(value: unknown, field: string): string {
-	if (typeof value !== "string" || value.trim() === "" || !isAbsolute(value)) {
-		throw new Error(`${field} must be a non-empty absolute path`);
-	}
-	return resolve(value);
-}
-
-/** Validates Mode B source & target vault roots: both non-empty absolute paths, disjoint and non-nested. */
-export function validateModeBPaths(
-	sourceVaultRoot: unknown,
-	targetVaultRoot: unknown,
-): {
-	source: string;
-	target: string;
-} {
-	const source = assertAbsolutePath(sourceVaultRoot, "sourceVaultRoot");
-	const target = assertAbsolutePath(targetVaultRoot, "targetVaultRoot");
-	const relTarget = relative(source, target);
-	const relSource = relative(target, source);
-	const targetInsideSource = relTarget === "" || (!relTarget.startsWith("..") && relTarget !== "..");
-	const sourceInsideTarget = relSource === "" || (!relSource.startsWith("..") && relSource !== "..");
-	if (source === target || targetInsideSource || sourceInsideTarget) {
-		throw new Error(
-			"Mode B targetVaultRoot must be distinct from and outside sourceVaultRoot (source is strictly read-only)",
-		);
-	}
-	return { source, target };
 }
 
 function modeBStoreIdForTarget(targetVaultRoot: string): string {
@@ -111,6 +89,7 @@ async function resolveModeBPlanForApply(
 		return { ...input.plan, sourceVaultRoot: source, targetVaultRoot: target };
 	}
 	if (input.planId) {
+		checkPlanId(input.planId);
 		const target = input.targetVaultRoot
 			? assertAbsolutePath(input.targetVaultRoot, "targetVaultRoot")
 			: null;
@@ -177,8 +156,7 @@ function createModeBActions(
 		modeBUndo: (input: ModeBUndoInput, _project: string | null) =>
 			owner.run(() =>
 				exclusive(async () => {
-					if (typeof input.batchId !== "string" || input.batchId.trim() === "")
-						throw new Error("batchId must be a non-empty string");
+					const batchId = assertSafeIdentifier(input.batchId, "batchId");
 					const binding = await owner.config.readKnowledgeBinding({ fresh: true });
 					if (binding && input.revision !== undefined && binding.revision !== input.revision)
 						throw new Error("Knowledge binding changed; refresh before tidying");
@@ -191,9 +169,9 @@ function createModeBActions(
 					if (stores.length === 0)
 						throw new Error("No bound Vault or targetVaultRoot provided to locate Mode B batch");
 					for (const store of stores) {
-						if (await store.read(`mode-b/${input.batchId}`)) return requirePorts().undo(input.batchId, store);
+						if (await store.read(`mode-b/${batchId}`)) return requirePorts().undo(batchId, store);
 					}
-					throw new Error(`Unknown Mode B migration batch: ${input.batchId}`);
+					throw new Error(`Unknown Mode B migration batch: ${batchId}`);
 				}),
 			),
 	};

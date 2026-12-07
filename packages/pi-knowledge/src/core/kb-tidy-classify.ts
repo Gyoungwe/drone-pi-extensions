@@ -151,70 +151,68 @@ function targetDirForType(type: ModeBNoteType, project: string): string {
 	return "Inbox";
 }
 
+function classifyProjectDirectory(
+	parts: readonly string[],
+	projectSlugMap: ReadonlyMap<string, string>,
+): { type: ModeBNoteType; project: string; targetDir: string; source: "rule" } {
+	const rawProj = parts[1] ?? "";
+	const slug = projectSlugMap.get(rawProj) ?? "misc";
+	const subLower = (parts[2] ?? "").toLowerCase();
+	const type: ModeBNoteType =
+		subLower === "runs" ? "run" : /script|tool/u.test(subLower) ? "software" : "artifact";
+	return {
+		type,
+		project: slug,
+		targetDir: type === "run" ? `Projects/${slug}/Runs` : `Projects/${slug}`,
+		source: "rule",
+	};
+}
+
+function classifyResourceDirectory(joinedLower: string): {
+	type: ModeBNoteType;
+	project: string;
+	targetDir: string;
+	source: "rule";
+} {
+	if (/tool|software|script|module/u.test(joinedLower))
+		return { type: "software", project: "shared", targetDir: "Library/Tools", source: "rule" };
+	if (/dataset|data/u.test(joinedLower))
+		return { type: "dataset", project: "shared", targetDir: "Library/Datasets", source: "rule" };
+	if (/method|protocol/u.test(joinedLower))
+		return { type: "method", project: "shared", targetDir: "Library/Methods", source: "rule" };
+	return { type: "paper", project: "shared", targetDir: "Library/Papers", source: "rule" };
+}
+
 function classifyByDirectory(
 	relPath: string,
 	projectSlugMap: ReadonlyMap<string, string>,
 ): { type: ModeBNoteType; project: string; targetDir: string; source: "rule" | "fallback-inbox" } {
 	const parts = relPath.split("/");
-	const top = parts[0] ?? "";
-	const topLower = top.toLowerCase();
+	const topLower = (parts[0] ?? "").toLowerCase();
 	const joinedLower = relPath.toLowerCase();
 
-	if (parts.length === 1 && topLower === "home.md") {
+	if (parts.length === 1 && topLower === "home.md")
 		return { type: "wiki", project: "shared", targetDir: "", source: "rule" };
-	}
-	if (topLower === "10-projects" || topLower === "projects") {
-		const rawProj = parts[1] ?? "";
-		const slug = projectSlugMap.get(rawProj) ?? "misc";
-		const subLower = (parts[2] ?? "").toLowerCase();
-		const type: ModeBNoteType =
-			subLower === "runs"
-				? "run"
-				: /script|tool/u.test(subLower)
-					? "software"
-					: /result|figure/u.test(subLower)
-						? "artifact"
-						: "artifact";
-		return {
-			type,
-			project: slug,
-			targetDir: type === "run" ? `Projects/${slug}/Runs` : `Projects/${slug}`,
-			source: "rule",
-		};
-	}
-	if (topLower === "40-journal" || topLower === "journal") {
+	if (topLower === "10-projects" || topLower === "projects")
+		return classifyProjectDirectory(parts, projectSlugMap);
+	if (topLower === "40-journal" || topLower === "journal")
 		return { type: "journal", project: "shared", targetDir: "Journal", source: "rule" };
-	}
-	if (topLower === "wiki" || topLower === "concepts" || topLower === "entities") {
+	if (topLower === "wiki" || topLower === "concepts" || topLower === "entities")
 		return { type: "wiki", project: "shared", targetDir: "Wiki", source: "rule" };
-	}
-	if (topLower === "references" || /30-resources\/literature|library\/papers/u.test(joinedLower)) {
+	if (topLower === "references" || /30-resources\/literature|library\/papers/u.test(joinedLower))
 		return { type: "paper", project: "shared", targetDir: "Library/Papers", source: "rule" };
-	}
 	if (topLower === "20-areas" || /library\/methods|lab protocols?|protocols?/u.test(joinedLower)) {
 		const isMethod = /protocol|method|pipeline|workflow|实验|流程|方法/u.test(joinedLower);
 		return isMethod
 			? { type: "method", project: "shared", targetDir: "Library/Methods", source: "rule" }
 			: { type: "wiki", project: "shared", targetDir: "Wiki", source: "rule" };
 	}
-	if (topLower === "30-resources" || topLower === "library") {
-		if (/tool|software|script|module/u.test(joinedLower))
-			return { type: "software", project: "shared", targetDir: "Library/Tools", source: "rule" };
-		if (/dataset|data/u.test(joinedLower))
-			return { type: "dataset", project: "shared", targetDir: "Library/Datasets", source: "rule" };
-		if (/method|protocol/u.test(joinedLower))
-			return { type: "method", project: "shared", targetDir: "Library/Methods", source: "rule" };
-		return { type: "paper", project: "shared", targetDir: "Library/Papers", source: "rule" };
-	}
-	if (topLower === "50-writing") {
+	if (topLower === "30-resources" || topLower === "library") return classifyResourceDirectory(joinedLower);
+	if (topLower === "50-writing")
 		return { type: "artifact", project: "writing", targetDir: "Projects/writing", source: "rule" };
-	}
-	if (topLower === "indexes") {
+	if (topLower === "indexes")
 		return { type: "wiki", project: "shared", targetDir: "Indexes", source: "rule" };
-	}
-	if (topLower === "inbox") {
-		return { type: "inbox", project: "shared", targetDir: "Inbox", source: "rule" };
-	}
+	if (topLower === "inbox") return { type: "inbox", project: "shared", targetDir: "Inbox", source: "rule" };
 	return { type: "inbox", project: "shared", targetDir: "Inbox", source: "fallback-inbox" };
 }
 
