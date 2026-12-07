@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Added process-local ref-counted shared SQLite worker & writer-lease coordinator across concurrent sessions/read hosts while preserving strict cross-process fail-closed lock exclusion, plus dynamic `PI_CODING_AGENT_DIR`-aware `unconfiguredHint()` (T881a-ext, #154).
+
 ## 1.2.1
 
 - Added Mode B pure-knowledge copy-migration engine (`tidy.modeBPlan`, `tidy.modeBApply`, `tidy.modeBUndo`), unified `drone-note/1` taxonomy, Dataview/Canvas relinking, and rollback safety (#216, #151).

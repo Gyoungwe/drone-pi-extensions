@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+
+- Bumped bundled `@gyoungwe/pi-knowledge` to `1.2.2` (shared in-process writer-lease coordinator, T881a-ext / #154).
+
 ## 1.2.2
 
 - Bumped bundled `@gyoungwe/pi-research` to `1.1.3` (`pdfjs-dist@6.5.438`, Wave U1 / #249).

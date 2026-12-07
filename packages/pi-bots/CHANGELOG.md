@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Awaited `session_shutdown` before child `session.dispose()` to prevent lease leaks and forwarded `pi-*` extension settings namespaces (such as `pi-knowledge` / `pi-research`) into child sessions (T881a-ext, #154).
+
 ## 0.1.3
 
 - Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened atomic store writes, path safety, and guard checks (T841, #150).
