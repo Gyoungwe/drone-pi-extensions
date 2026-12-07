@@ -37,8 +37,16 @@ export interface KnowledgeSettingsSource {
 	env?: NodeJS.ProcessEnv;
 }
 
-export const UNCONFIGURED_HINT =
-	'Knowledge Vault is not configured. Add { "pi-knowledge": { "dir": "~/Vault" } } to ~/.pi/agent/settings.json (or .pi/settings.json), or set PI_KNOWLEDGE_DIR.';
+/** Build the unconfigured-Vault guidance using the active Pi agent directory when isolated. */
+export function unconfiguredHint(env: NodeJS.ProcessEnv = process.env): string {
+	const settingsPath = env.PI_CODING_AGENT_DIR?.trim()
+		? join(resolvePiAgentDir(env), "settings.json")
+		: "~/.pi/agent/settings.json";
+	return `Knowledge Vault is not configured. Add { "pi-knowledge": { "dir": "~/Vault" } } to ${settingsPath} (or .pi/settings.json), or set PI_KNOWLEDGE_DIR.`;
+}
+
+/** @deprecated Snapshot at module load; call `unconfiguredHint()` to honour a later `PI_CODING_AGENT_DIR`. */
+export const UNCONFIGURED_HINT = unconfiguredHint();
 
 /** Legacy names are honoured until pi-knowledge 2.0; README lists the renames. */
 const LEGACY = {

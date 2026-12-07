@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
-import { UNCONFIGURED_HINT } from "./settings.js";
+import { unconfiguredHint } from "./settings.js";
 
 const EXPLICIT_KNOWLEDGE_DIRS = [".drone/knowledge", ".pi/drone/knowledge"] as const;
 const IMPLICIT_KNOWLEDGE_DIRS = ["notes", ".pi/drone/inquiry/cards"] as const;
@@ -208,7 +208,7 @@ export async function getWorkspaceFallbackStatus(
 		roots: discovered.roots,
 		noteCount: discovered.notes.length,
 		revision: 0,
-		hint: UNCONFIGURED_HINT,
+		hint: unconfiguredHint(),
 	};
 }
 
@@ -238,7 +238,7 @@ export async function searchWorkspaceFallbackKnowledge(
 			scannedNotes: discovered.notes.length,
 			roots: discovered.roots,
 		},
-		hint: UNCONFIGURED_HINT,
+		hint: unconfiguredHint(),
 		remoteFallback: { status: hits.length < limit ? "prompt" : "not-needed" },
 	};
 }

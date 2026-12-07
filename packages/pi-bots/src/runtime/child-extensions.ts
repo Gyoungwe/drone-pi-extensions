@@ -8,6 +8,7 @@ const READONLY_EXTENSION_RE = /\.readonly\.[^/\\]+$/u;
 /** Write tools for review-bot stripping that are already provided (identity-gated) by `*.readonly.*` entries. */
 const READONLY_ENTRY_WRITE_TOOLS = new Set(["memory_save"]);
 const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const EXTENSION_SETTINGS_KEY_RE = /^pi-[a-z0-9][a-z0-9-]*$/u;
 
 export function needsWritableChildExtensions(bot: Pick<BotDefinition, "id" | "tools">): boolean {
 	if (bot.id.trim().toLowerCase() === "review") return false;
@@ -60,13 +61,29 @@ export function pickChildMcpServers(
 	return Object.keys(picked).length > 0 ? picked : undefined;
 }
 
+export function pickChildExtensionSettings(parentSettings: unknown): Record<string, unknown> {
+	if (!parentSettings || typeof parentSettings !== "object" || Array.isArray(parentSettings)) {
+		return {};
+	}
+	const source = parentSettings as Record<string, unknown>;
+	const picked: Record<string, unknown> = {};
+	for (const key of Object.keys(source)) {
+		if (!FORBIDDEN_RECORD_KEYS.has(key) && EXTENSION_SETTINGS_KEY_RE.test(key)) {
+			picked[key] = source[key];
+		}
+	}
+	return picked;
+}
+
 export function buildChildSettingsInit(
 	bot: Pick<BotDefinition, "id" | "tools" | "extensions" | "mcpServers">,
 	parentSettings: unknown,
-): InMemorySettingsArg & { mcpServers?: Record<string, unknown> } {
+): InMemorySettingsArg & Record<string, unknown> {
 	const packages = buildChildPackageSpecs(bot);
 	const mcpServers = pickChildMcpServers(parentSettings, bot.mcpServers);
+	const extensionSettings = pickChildExtensionSettings(parentSettings);
 	return {
+		...extensionSettings,
 		...(packages.length > 0 ? { packages } : {}),
 		...(mcpServers ? { mcpServers } : {}),
 	};

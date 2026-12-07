@@ -19,6 +19,7 @@ import {
 	acquireSlot,
 	buildChildPrompt,
 	type ChildSessionHandle,
+	cleanupChildDispatch,
 	forwardChildUsageToParent,
 	spawnChildSession,
 } from "./child-session.js";
@@ -379,16 +380,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		input.onUpdate?.({ ...baseDetails, status }, message);
 		throw error;
 	} finally {
-		const state = getRuntimeState();
 		input.signal?.removeEventListener("abort", onAbort);
-		childHandle?.dispose?.();
-		state.runContexts.delete(runCtx.sessionId);
-		state.runContexts.delete(actualSessionId);
-		state.parentBridges.delete(runCtx.sessionId);
-		state.parentBridges.delete(actualSessionId);
-		const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
-		state.activeByParent.set(runCtx.parentSessionId, remaining);
-		counters.activeByParent.set(runCtx.parentSessionId, remaining);
-		await slot.release();
+		await cleanupChildDispatch(childHandle, runCtx, actualSessionId, counters, slot.release);
 	}
 }
