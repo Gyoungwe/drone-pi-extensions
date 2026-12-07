@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Upgraded `pdfjs-dist` from `6.3.289` to `6.5.438` to align with Drone Wave U1 (#249).
+
 ## 1.1.2
 
 - Slimmed build artifacts with shared esbuild/digest helpers and hardened IP/SSRF and run-UI symlink escape guards (T841, #150).

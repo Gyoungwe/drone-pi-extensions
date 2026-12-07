@@ -5,7 +5,8 @@ import { createNativeWrites } from "./native-writes.js";
 import { phase4WriteTools } from "./phase4-write-tools.js";
 import { answerRecordRequests } from "./record-topic.js";
 import { computeRerunExecutor } from "./rerun-tool.js";
-import { createInquiryRuntime } from "./runtime.js";
+import { createInquiryRuntimeWithEngine } from "./runtime.js";
+import { createInquirySqliteEngine } from "./sqlite-engine.js";
 import { writeTools } from "./tools.js";
 
 export type { NativeInquiryOptions } from "./native-root.js";
@@ -26,17 +27,20 @@ export default async function inquiryExtension(
 		writes.migrate,
 	);
 	const hostEvents = new InquiryHostEventBuffer();
-	const runtime = await createInquiryRuntime({
-		signal: host.signal,
-		capabilities: host.capabilities,
-		hostEvents,
-		onHostFacts: (projectId, events) =>
-			pi.appendEntry("pi-inquiry.fact", { v: 1, kind: "host-events", projectId, events }),
-		rerunExecutor: () => {
-			const caller = host.current();
-			return caller ? computeRerunExecutor(caller.context) : undefined;
+	const runtime = await createInquiryRuntimeWithEngine(
+		{
+			signal: host.signal,
+			capabilities: host.capabilities,
+			hostEvents,
+			onHostFacts: (projectId, events) =>
+				pi.appendEntry("pi-inquiry.fact", { v: 1, kind: "host-events", projectId, events }),
+			rerunExecutor: () => {
+				const caller = host.current();
+				return caller ? computeRerunExecutor(caller.context) : undefined;
+			},
 		},
-	});
+		createInquirySqliteEngine(),
+	);
 	for (const tool of writeTools(runtime, host.run)) pi.registerTool(tool);
 	for (const tool of phase4WriteTools()) pi.registerTool(tool);
 	const subscriptions: Array<() => void> = [];

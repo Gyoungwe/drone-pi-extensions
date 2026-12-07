@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Check } from "typebox/value";
 import { expect, vi } from "vitest";
 import { InquiryHostEventBuffer } from "../src/host-topics.js";
-import type { InquiryWasmEngine } from "../src/ledger-owner.js";
+import type { InquirySqliteEngine } from "../src/ledger-owner.js";
 import type { ArtifactRecord } from "../src/models.js";
 import type { RuntimePorts } from "../src/ports.js";
 import { createInquiryRuntimeWithEngine } from "../src/runtime.js";
@@ -19,7 +19,7 @@ type Files = Awaited<ReturnType<typeof createPromotionFiles>>;
 type StartOptions = Parameters<typeof createPromotionFiles>[0];
 
 async function startRuntime(
-	engine: InquiryWasmEngine,
+	engine: InquirySqliteEngine,
 	base: RuntimePorts,
 	signal: AbortSignal,
 	files: Files,

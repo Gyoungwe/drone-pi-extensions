@@ -1,7 +1,7 @@
 # @gyoungwe/pi-inquiry
 
 The workspace Inquiry ledger for Pi: questions, attempts, artifacts, findings, decisions and
-artifact reruns in one SQLite file (sql.js/WASM), with byte-level CAS, readback and an original
+artifact reruns in one SQLite file (Node 22+ `node:sqlite`), with byte-level CAS, readback and an original
 backup.
 
 **1.0.1** (released alongside `Drone v0.35.0`, tag [`pi-inquiry-v1.0.1`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-inquiry-v1.0.1)) is a pure Pi extension: no plugin manifest, Desktop runtime, UI or Plugin API dependency. See [CHANGELOG](CHANGELOG.md).

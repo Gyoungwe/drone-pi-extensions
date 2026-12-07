@@ -1,5 +1,5 @@
 import { expect, vi } from "vitest";
-import type { InquiryWasmEngine } from "../src/ledger-owner.js";
+import type { InquirySqliteEngine } from "../src/ledger-owner.js";
 import type { ArtifactRecord, ArtifactRerunRecord, AttemptRecord } from "../src/models.js";
 import type { RuntimePorts } from "../src/ports.js";
 import { createInquiryRuntimeWithEngine } from "../src/runtime.js";
@@ -46,7 +46,7 @@ const replacement: ArtifactRecord = {
 const { sha256: _sha256, ...withoutDigest } = replacement;
 
 async function startRuntime(
-	engine: InquiryWasmEngine,
+	engine: InquirySqliteEngine,
 	ports: RuntimePorts,
 	signal: AbortSignal,
 	rerunExecutor?: RerunExecutorPort,

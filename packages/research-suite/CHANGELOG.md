@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Bumped bundled `@gyoungwe/pi-research` to `1.1.3` (`pdfjs-dist@6.5.438`, Wave U1 / #249).
+
 ## 1.2.1
 
 - Bumped bundled `@gyoungwe/pi-core` to `1.2.1`, `@gyoungwe/pi-knowledge` to `1.2.1` (C-2 + #216 Mode B), and `@gyoungwe/pi-research` to `1.1.2` (T865).

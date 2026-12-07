@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { Check, type Static, Type } from "@gyoungwe/node-runtime/schema";
 import type { BinaryStateReadResult, RootDescription, RuntimePorts, StateReadResult } from "./ports.js";
 import { InquiryService } from "./service.js";
-import type { createInquiryWasmEngine, WasmInquiryStorage } from "./wasm-storage.js";
-export type InquiryWasmEngine = Awaited<ReturnType<typeof createInquiryWasmEngine>>;
+import type { InquirySqliteEngine, InquirySqliteManagedStorage } from "./sqlite-connection.js";
+
+export type { InquirySqliteEngine };
+
 const sha = Type.String({ pattern: "^[a-f0-9]{64}$" }),
 	version = Type.Union([sha, Type.Null()]);
 const intentSchema = Type.Object(
@@ -53,9 +56,9 @@ export class InquiryLedgerOwner {
 	private pending: Promise<void> = Promise.resolve();
 	private stopped = false;
 	private cleanupFailure: unknown;
-	private current: WasmInquiryStorage | undefined;
+	private current: InquirySqliteManagedStorage | undefined;
 	constructor(
-		private readonly engine: InquiryWasmEngine,
+		private readonly engine: InquirySqliteEngine,
 		private readonly capabilities: RuntimePorts,
 		private binding: InquiryBindingState,
 		private readonly root: RootDescription,
@@ -125,7 +128,7 @@ export class InquiryLedgerOwner {
 			path: "",
 		});
 	}
-	private async openCurrent(): Promise<WasmInquiryStorage> {
+	private async openCurrent(): Promise<InquirySqliteManagedStorage> {
 		if (this.binding.value.intent?.status === "pending")
 			throw new InquiryRecoveryRequired("A prior Inquiry write requires explicit SHA reconciliation");
 		const raw = await this.readRaw();
@@ -136,7 +139,9 @@ export class InquiryLedgerOwner {
 		if (!this.current)
 			this.current = this.engine.open(
 				this.binding.value.projectId,
-				raw.kind === "value" ? bytes(raw.base64) : undefined,
+				raw.kind === "value"
+					? { bytes: bytes(raw.base64), filePath: join(this.root.path, "ledger.sqlite") }
+					: undefined,
 			);
 		return this.current;
 	}
@@ -171,7 +176,7 @@ export class InquiryLedgerOwner {
 		if (copied.kind !== "value" || copied.version !== original)
 			throw new Error("Original Inquiry backup did not read back");
 	}
-	private async withStaged<T>(staged: WasmInquiryStorage, operation: () => Promise<T>): Promise<T> {
+	private async withStaged<T>(staged: InquirySqliteManagedStorage, operation: () => Promise<T>): Promise<T> {
 		const [result] = await Promise.allSettled([operation()]);
 		const [closed] = await Promise.allSettled([staged.close()]);
 		if (closed.status === "rejected") {

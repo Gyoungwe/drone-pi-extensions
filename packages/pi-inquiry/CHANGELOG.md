@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Migrated the extension runtime and read-only entry to Node 22+ native `node:sqlite`, retiring `sql.js`, `wasm-storage.ts`, and bundled `sql-wasm.{cjs,wasm}` artifacts (Wave U1, #249).
+
 ## 1.1.1
 
 - Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened ledger/provenance symlink and atomic-write guards (T841, #150).
