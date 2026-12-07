@@ -1,6 +1,7 @@
 import { writeAnswerMetrics } from "../core/answer-metrics-write.js";
 import type { KnowledgeConfigApi } from "../core/config.js";
 import type { TidyPlan } from "../core/kb-tidy-catalog.js";
+import { applyModeBMigration, rollbackModeBMigration } from "../core/kb-tidy-mode-b-apply.js";
 import { createTidyStore } from "../core/kb-tidy-store.js";
 import { runNavigationMaintenance } from "../core/maintenance.js";
 import { createKnowledgeRuntimeHost } from "../core/runtime-host.js";
@@ -27,6 +28,8 @@ export function createKnowledgeWritePorts(config: KnowledgeConfigApi): Knowledge
 		},
 		// Plain Pi has no undoable batch-move port, so moves stay suggestions.
 		tidyVault: (vault) => createNodeTidyVault(vault),
+		modeBApply: applyModeBMigration,
+		modeBUndo: rollbackModeBMigration,
 		async stageTidyPlan(vaultId, plan) {
 			const staged = await createTidyStore(wiki.state, vaultId).stage(plan as TidyPlan, Date.now());
 			return { ...staged.summary, staged: true, alreadyStaged: staged.alreadyStaged };

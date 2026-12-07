@@ -50,7 +50,18 @@ export interface KnowledgeSearchResult {
 	hits: KnowledgeSearchHit[];
 }
 
-export type KnowledgeCategory = "paper" | "software" | "method" | "idea" | "other";
+export type KnowledgeCategory =
+	| "wiki"
+	| "paper"
+	| "method"
+	| "software"
+	| "dataset"
+	| "idea"
+	| "project"
+	| "run"
+	| "journal"
+	| "inbox"
+	| "other";
 export interface KnowledgeReadScope {
 	revision: number;
 	bindingRevision: number;

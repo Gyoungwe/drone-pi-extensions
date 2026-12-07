@@ -1,5 +1,5 @@
 import { type CategorizedNote, createCategoryCountCache } from "./category-count-cache.js";
-import type { KnowledgeCategory } from "./note-category.js";
+import { KNOWLEDGE_CATEGORIES, type KnowledgeCategory } from "./note-category.js";
 
 /**
  * KP5a — the category views.
@@ -56,12 +56,9 @@ export function groupRecentByCategory(
 	notes: readonly CategorizedNote[],
 	limit = 10,
 ): Record<KnowledgeCategory, RecentCategoryEntry[]> {
-	const groups: Record<KnowledgeCategory, RecentCategoryEntry[]> = {
-		paper: [],
-		software: [],
-		method: [],
-		idea: [],
-	};
+	const groups = Object.fromEntries(
+		KNOWLEDGE_CATEGORIES.map((category) => [category, [] as RecentCategoryEntry[]]),
+	) as Record<KnowledgeCategory, RecentCategoryEntry[]>;
 	for (const note of notes) {
 		if (note.category === "other") continue;
 		groups[note.category].push({

@@ -2,6 +2,7 @@ import { RESERVED } from "./files.js";
 import { PROJECT_SLUG } from "./ingest-frontmatter.js";
 import type { HealthFinding } from "./kb-health-catalog.js";
 import { inside, type TidyMove, type TidyNotice } from "./kb-tidy-catalog.js";
+import { allocateProjectSlugs, slugifyProjectName } from "./kb-tidy-slug.js";
 
 const NOTION_ID = /[ _-][0-9a-f]{32}(?=\.[a-z]+$|$)/iu;
 const lower = (value: string) => value.toLowerCase();
@@ -9,13 +10,9 @@ const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
 const nameOf = (path: string) => path.split("/").at(-1) ?? path;
 const sibling = (path: string, name: string) => (parentOf(path) ? `${parentOf(path)}/${name}` : name);
 
-/** The ASCII lower-case hyphen slug a project folder needs; empty when nothing ASCII is left. */
-export const projectSlug = (name: string) =>
-	name
-		.normalize("NFKD")
-		.toLowerCase()
-		.replaceAll(/[^a-z0-9]+/gu, "-")
-		.replaceAll(/^-+|-+$/gu, "");
+/** Deterministic ASCII lower-case hyphen slug for a project folder (supports Chinese/mixed names). */
+export const projectSlug = (name: string, overrides?: Readonly<Record<string, string>>) =>
+	slugifyProjectName(name, overrides);
 
 function proposed(finding: HealthFinding): Omit<TidyMove, "from"> | null {
 	const name = nameOf(finding.path);
@@ -49,15 +46,24 @@ export function planMoves(
 	findings: HealthFinding[],
 	notes: string[],
 	attachments: readonly string[] = [],
+	slugOverrides?: Readonly<Record<string, string>>,
 ): { moves: TidyMove[]; notices: TidyNotice[] } {
 	const candidates: TidyMove[] = [];
 	const notices: TidyNotice[] = [];
 	const notice = (path: string, reason: string, detail?: string) =>
 		notices.push({ path, category: "moves", reason, ...(detail ? { detail } : {}) });
-	for (const finding of [...findings, ...projectFolders(notes)]) {
+	const projectFindings = projectFolders(notes);
+	const allocatedSlugs = allocateProjectSlugs(
+		projectFindings.map((finding) => nameOf(finding.path)),
+		slugOverrides,
+	);
+	for (const finding of [...findings, ...projectFindings]) {
 		const move =
 			finding.reason === "project-folder"
-				? { to: `Projects/${projectSlug(nameOf(finding.path))}`, reason: "project-folder" as const }
+				? {
+						to: `Projects/${allocatedSlugs.get(nameOf(finding.path)) ?? projectSlug(nameOf(finding.path), slugOverrides)}`,
+						reason: "project-folder" as const,
+					}
 				: proposed(finding);
 		if (!move || move.to === finding.path) continue;
 		if (move.to === "Projects/" || nameOf(move.to) === "") notice(finding.path, "no-valid-name");
