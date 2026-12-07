@@ -70,3 +70,9 @@ export {
 export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
 export { READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC, type TopicRequest } from "./extension/topic-request.js";
 export type * from "./read/contract.js";
+export {
+	type ModeBApplyInput,
+	type ModeBPlanInput,
+	type ModeBUndoInput,
+	validateModeBPaths,
+} from "./tidy/tidy-service.js";

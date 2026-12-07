@@ -146,8 +146,14 @@ export function createKnowledgeRuntime(
 		writer,
 		...lifecycle,
 	};
-	const tidy = createKnowledgeTidy(owner, reviewState, (binding, withMoves) =>
-		writer.require().tidyVault(binding.vault, withMoves),
+	const tidy = createKnowledgeTidy(
+		owner,
+		reviewState,
+		(binding, withMoves) => writer.require().tidyVault(binding.vault, withMoves),
+		{
+			apply: (plan, options) => writer.require().modeBApply(plan, options),
+			undo: (batchId, store, now) => writer.require().modeBUndo(batchId, store, now),
+		},
 	);
 	return { ...owner, tidy };
 }

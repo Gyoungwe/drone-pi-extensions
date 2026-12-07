@@ -57,6 +57,12 @@ function hostWrites(owner: Owner): Record<string, Read> {
 		"tidy.apply": (input: Parameters<Owner["tidy"]["apply"]>[0], project) => owner.tidy.apply(input, project),
 		"tidy.moves": (input: Parameters<Owner["tidy"]["moves"]>[0], project) => owner.tidy.moves(input, project),
 		"tidy.undo": (input: Parameters<Owner["tidy"]["undo"]>[0], project) => owner.tidy.undo(input, project),
+		"tidy.modeBPlan": (input: Parameters<Owner["tidy"]["modeBPlan"]>[0], project) =>
+			owner.tidy.modeBPlan(input, project),
+		"tidy.modeBApply": (input: Parameters<Owner["tidy"]["modeBApply"]>[0], project) =>
+			owner.tidy.modeBApply(input, project),
+		"tidy.modeBUndo": (input: Parameters<Owner["tidy"]["modeBUndo"]>[0], project) =>
+			owner.tidy.modeBUndo(input, project),
 	};
 }
 
