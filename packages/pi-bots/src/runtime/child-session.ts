@@ -14,7 +14,7 @@ import {
 	filterChildExtensions,
 	needsWritableChildExtensions,
 } from "./child-extensions.js";
-import { getRuntimeState } from "./state.js";
+import { getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 const LOCAL_MAX_SLOTS = 6;
 
@@ -298,6 +298,19 @@ export async function disposeChildSession(
 	}
 }
 
+export async function bindNativeChildExtensions(
+	session: {
+		sessionId: string;
+		bindExtensions: (options: { uiContext?: ExtensionUIContext }) => Promise<void>;
+	},
+	runCtx: RunContext,
+	parentUi?: ExtensionUIContext,
+): Promise<void> {
+	rekeyChildRuntimeContext(runCtx.sessionId, session.sessionId, runCtx);
+	const uiProxy = proxyChildUi(parentUi);
+	await session.bindExtensions(uiProxy ? { uiContext: uiProxy as ExtensionUIContext } : {});
+}
+
 async function createNativeChildSession(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -332,10 +345,7 @@ async function createNativeChildSession(options: {
 		settingsManager: childSettings,
 		sessionManager: SessionManager.inMemory(),
 	});
-	const uiProxy = proxyChildUi(ctx.hasUI ? ctx.ui : undefined);
-	if (uiProxy) {
-		await session.bindExtensions({ uiContext: uiProxy as ExtensionUIContext });
-	}
+	await bindNativeChildExtensions(session, runCtx, ctx.hasUI ? ctx.ui : undefined);
 	const tracker = trackAssistantMessages(session);
 	return {
 		sessionId: session.sessionId,
