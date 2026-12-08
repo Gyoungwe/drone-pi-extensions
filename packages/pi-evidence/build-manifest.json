@@ -4,7 +4,7 @@
 	"inputsSha256": "794e4ce77253b20e07535e5a43a7021e75ce76ab8f382a769ae40ac2b8993c7b",
 	"outputs": {
 		"dist/index.mjs": "18e1ce44cd282bba6b12e291da0616dabb93bc37e152cfaaf857d76f64df119e",
-		"dist/index.readonly.mjs": "a1b72317ad3b622293014f54558deccbd26e44f1702394969294476dabdd6259",
-		"dist/extension.mjs": "d3df9267378f30938da528d4eb7f613379059eeb2396362befd5f1ba659e182a"
+		"dist/index.readonly.mjs": "d69b7e9572013edb0810a01629a1fcbea77746fc8780a90560ca41098e3ba77e",
+		"dist/extension.mjs": "6ce8b2db411a4a73b909a92192944362b8d67b7949d03843d3cd96c331a0860c"
 	}
 }
