@@ -1,4 +1,5 @@
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { HANDLES } from "./native-root.js";
 import type { InquiryRuntime } from "./runtime.js";
 import type { ReadInput, WriteInput } from "./runtime-schema.js";
@@ -88,6 +89,87 @@ const decisionActions: Record<string, WriteInput["action"]> = {
 type WriteSpec = Omit<ToolDefinition, "execute" | "label" | "namespace" | "exposure"> & {
 	input(params: Record<string, unknown>): WriteInput;
 };
+const inquiryRecordPayloadSchema = Type.Object(
+	{
+		id: Type.Optional(Type.String({ minLength: 1, description: "Stable unique record ID" })),
+		schemaVersion: Type.Optional(
+			Type.Integer({ minimum: 1, description: "Inquiry schema version (1 or 2)" }),
+		),
+		projectId: Type.Optional(Type.String({ minLength: 1, description: "Workspace project identifier" })),
+		statement: Type.Optional(
+			Type.String({ minLength: 1, description: "Claim or question statement (for finding/question)" }),
+		),
+		summary: Type.Optional(Type.String({ minLength: 1, description: "Decision summary (for decision)" })),
+		kind: Type.Optional(
+			Type.String({ description: "Subtype for question (question/hypothesis/anomaly) or decision kind" }),
+		),
+		path: Type.Optional(Type.String({ description: "Artifact file path (for artifact)" })),
+		bytes: Type.Optional(Type.Integer({ minimum: 0, description: "Artifact file size in bytes" })),
+		sha256: Type.Optional(Type.String({ description: "64-hex SHA-256 digest (for artifact)" })),
+		location: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote")])),
+		purpose: Type.Optional(
+			Type.Union([
+				Type.Literal("input"),
+				Type.Literal("draft"),
+				Type.Literal("intermediate"),
+				Type.Literal("deliverable"),
+				Type.Literal("evidence"),
+			]),
+		),
+		status: Type.Optional(Type.String({ description: "Record lifecycle status" })),
+		parentIds: Type.Optional(Type.Array(Type.String(), { description: "Parent artifact IDs for lineage" })),
+		artifactIds: Type.Optional(
+			Type.Array(Type.String(), { description: "Linked evidence artifact IDs (for finding/attempt)" }),
+		),
+		hypothesisIds: Type.Optional(
+			Type.Array(Type.String(), { description: "Linked hypothesis/question IDs (for finding/attempt)" }),
+		),
+		conditions: Type.Optional(Type.Array(Type.String(), { description: "Experimental conditions" })),
+		label: Type.Optional(Type.Union([Type.Literal("exploratory"), Type.Literal("confirmatory")])),
+		reviewStatus: Type.Optional(
+			Type.Union([Type.Literal("unreviewed"), Type.Literal("reviewed"), Type.Literal("rejected")]),
+		),
+		outcome: Type.Optional(
+			Type.Union([
+				Type.Literal("running"),
+				Type.Literal("succeeded"),
+				Type.Literal("failed"),
+				Type.Literal("blocked"),
+				Type.Literal("unknown"),
+			]),
+		),
+		resultSummary: Type.Optional(Type.String({ description: "Brief outcome summary (for attempt)" })),
+		basis: Type.Optional(Type.Array(Type.String(), { description: "Decision basis references" })),
+		affectedArtifactIds: Type.Optional(
+			Type.Array(Type.String(), { description: "Artifact IDs affected by a decision" }),
+		),
+		createdAt: Type.Optional(Type.String({ description: "ISO-8601 creation timestamp" })),
+		updatedAt: Type.Optional(Type.String({ description: "ISO-8601 update timestamp" })),
+	},
+	{
+		additionalProperties: true,
+		description:
+			"Structured ledger record matching the selected kind (artifact, finding, question, attempt, or decision).",
+	},
+);
+
+export const inquiryRecordParameters = Type.Object(
+	{
+		kind: Type.Union(
+			[
+				Type.Literal("artifact"),
+				Type.Literal("finding"),
+				Type.Literal("question"),
+				Type.Literal("attempt"),
+				Type.Literal("decision"),
+			],
+			{ description: "Ledger entry kind to record" },
+		),
+		record: inquiryRecordPayloadSchema,
+	},
+	{ additionalProperties: true },
+);
+
 const specs: WriteSpec[] = [
 	{
 		name: "inquiry_bind",
@@ -110,14 +192,7 @@ const specs: WriteSpec[] = [
 		name: "inquiry_record",
 		description:
 			"Record one ledger entry (artifact, finding, question, attempt or decision; schema in the pi-inquiry README). Asserted data, not host provenance.",
-		parameters: {
-			type: "object",
-			properties: {
-				kind: { enum: ["artifact", "finding", "question", "attempt", "decision"] },
-				record: { type: "object" },
-			},
-			required: ["kind", "record"],
-		},
+		parameters: inquiryRecordParameters,
 		annotations: write,
 		input: (params) =>
 			({

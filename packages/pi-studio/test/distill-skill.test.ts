@@ -1,16 +1,36 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { runStudioCheck } from "../src/check.js";
 import {
+	assertVerifiedTrajectory,
 	MAX_DISTILLED_DESCRIPTION_CHARS,
 	runStudioDistillSkill,
 	verifySkillDirectory,
 } from "../src/distill-skill.js";
+import { sha256Text } from "../src/frontmatter.js";
 import piStudioReadOnly from "../src/index.readonly.js";
 import { makeStudioDistillSkillTool } from "../src/tools-write.js";
 
 const VALID_SHA = "a".repeat(64);
 const tempDirs: string[] = [];
+
+async function seedValidCapsule(
+	cwd: string,
+	relDir = "runs/run-1",
+): Promise<{ path: string; sha256: string }> {
+	const dir = join(cwd, relDir);
+	await mkdir(dir, { recursive: true });
+	const payload = JSON.stringify({
+		format: "drone-evidence-capsule",
+		version: 1,
+		checkpoint: { id: "cp-1", createdAt: "2026-12-08T00:00:00.000Z", artifacts: [] },
+		blobs: {},
+	});
+	const filePath = join(dir, "evidence-capsule.json");
+	await writeFile(filePath, payload, "utf8");
+	return { path: filePath, sha256: sha256Text(payload) };
+}
 
 async function makeTempDir(prefix: string): Promise<string> {
 	await mkdir("/tmp/T814c", { recursive: true });
@@ -64,6 +84,7 @@ it("T814c: rejects unverified, non-passing, or invalid-hash trajectories fail-cl
 
 it("rejects failed review verdict and >350-char descriptions fail-closed", async () => {
 	const cwd = await makeTempDir("reject2-");
+	const capsule = await seedValidCapsule(cwd);
 	const confirm = vi.fn(async () => true);
 
 	await expect(
@@ -71,7 +92,7 @@ it("rejects failed review verdict and >350-char descriptions fail-closed", async
 			{
 				slug: "failed-review",
 				description: "Valid description",
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: capsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "needs-revision",
 				steps: ["Step 1"],
@@ -86,7 +107,7 @@ it("rejects failed review verdict and >350-char descriptions fail-closed", async
 			{
 				slug: "too-long",
 				description: "x".repeat(MAX_DISTILLED_DESCRIPTION_CHARS + 1),
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: capsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "pass",
 				steps: ["Step 1"],
@@ -101,6 +122,7 @@ it("rejects failed review verdict and >350-char descriptions fail-closed", async
 
 it("requires explicit user confirmation and writes statically verified SKILL.md", async () => {
 	const cwd = await makeTempDir("ok-");
+	const capsule = await seedValidCapsule(cwd);
 
 	// Denied by user
 	await expect(
@@ -108,7 +130,7 @@ it("requires explicit user confirmation and writes statically verified SKILL.md"
 			{
 				slug: "scrna-qc-sop",
 				description: "Compact scRNA-seq QC and doublet filtering SOP.",
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: capsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "pass",
 				steps: ["Filter cells with mito_pct >= 20%", "Run Scrublet doublet scoring"],
@@ -126,7 +148,7 @@ it("requires explicit user confirmation and writes statically verified SKILL.md"
 		{
 			slug: "scrna-qc-sop",
 			description: "Compact scRNA-seq QC, doublet filtering, and donor pseudobulk SOP.",
-			capsuleSha256: VALID_SHA,
+			capsuleSha256: capsule.sha256,
 			replayVerified: true,
 			reviewVerdict: "pass",
 			steps: [
@@ -151,7 +173,7 @@ it("requires explicit user confirmation and writes statically verified SKILL.md"
 
 	const skillText = await readFile(res.details.skillPath, "utf8");
 	expect(skillText).toContain("name: scrna-qc-sop");
-	expect(skillText).toContain(VALID_SHA);
+	expect(skillText).toContain(capsule.sha256);
 	const meta = JSON.parse(await readFile(res.details.metadataPath, "utf8"));
 	expect(meta.v).toBe(1);
 	expect(meta.replayVerified).toBe(true);
@@ -159,6 +181,14 @@ it("requires explicit user confirmation and writes statically verified SKILL.md"
 
 	const recheck = await verifySkillDirectory(res.details.skillDir);
 	expect(recheck.ok).toBe(true);
+
+	// P1-8: studio_check discovers skills distilled into .agents/skills/
+	const checkRes = await runStudioCheck(
+		{ query: "scRNA-seq QC doublet filtering", cwd },
+		{ agentDir: join(cwd, "empty-agent"), manifestDir: join(cwd, "no-manifests") },
+	);
+	expect(checkRes.recommendedCarrier).toBe("existing");
+	expect(checkRes.installedMatches.some((m) => m.kind === "skill" && m.name === "scrna-qc-sop")).toBe(true);
 });
 
 it("keeps studio_distill_skill out of the read-only entry", () => {
@@ -176,6 +206,7 @@ it("keeps studio_distill_skill out of the read-only entry", () => {
 it("T814c security: blocks symlinks, rolls back failed static verification with zero residue, and enforces trust", async () => {
 	const cwd = await makeTempDir("sec-cwd-");
 	const outside = await makeTempDir("sec-out-");
+	const capsule = await seedValidCapsule(cwd);
 	const exists = (p: string) =>
 		lstat(p).then(
 			() => true,
@@ -190,7 +221,7 @@ it("T814c security: blocks symlinks, rolls back failed static verification with 
 			{
 				slug: "escaped-sop",
 				description: "Clean description",
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: capsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "pass",
 				steps: ["Step 1"],
@@ -203,12 +234,13 @@ it("T814c security: blocks symlinks, rolls back failed static verification with 
 
 	// Static verification failure must leave zero files behind
 	const cleanCwd = await makeTempDir("sec-clean-");
+	const cleanCapsule = await seedValidCapsule(cleanCwd);
 	await expect(
 		runStudioDistillSkill(
 			{
 				slug: "broken-ref-sop",
 				description: "Line1\nname: injected",
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: cleanCapsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "pass",
 				steps: ["Run `scripts/does-not-exist.py` on counts."],
@@ -227,7 +259,7 @@ it("T814c security: blocks symlinks, rolls back failed static verification with 
 			{
 				slug: "untrusted-sop",
 				description: "Valid description",
-				capsuleSha256: VALID_SHA,
+				capsuleSha256: cleanCapsule.sha256,
 				replayVerified: true,
 				reviewVerdict: "pass",
 				steps: ["Step 1"],
@@ -242,4 +274,62 @@ it("T814c security: blocks symlinks, rolls back failed static verification with 
 			} as never,
 		),
 	).rejects.toThrow(/trust this project/iu);
+});
+
+it("P1-8: assertVerifiedTrajectory rejects forged hashes without on-disk capsule, blocks traversal, and passes for real capsule", async () => {
+	const cwd = await makeTempDir("p1-8-capsule-");
+	const outside = await makeTempDir("p1-8-outside-");
+
+	// Forged 64-hex hash with no capsule on disk must fail
+	await expect(
+		assertVerifiedTrajectory({
+			capsuleSha256: VALID_SHA,
+			replayVerified: true,
+			reviewVerdict: "pass",
+			cwd,
+		}),
+	).rejects.toThrow(/not found on disk/iu);
+
+	// Real capsule placed outside workspace must be rejected via path traversal
+	const outsideCapsule = await seedValidCapsule(outside, "ext");
+	await expect(
+		assertVerifiedTrajectory({
+			capsuleSha256: outsideCapsule.sha256,
+			capsulePath: outsideCapsule.path,
+			replayVerified: true,
+			reviewVerdict: "pass",
+			cwd,
+		}),
+	).rejects.toThrow(/escapes workspace/iu);
+
+	// Real capsule inside workspace passes verification
+	const realCapsule = await seedValidCapsule(cwd, "runs/exp-42");
+	const verifiedPath = await assertVerifiedTrajectory({
+		capsuleSha256: realCapsule.sha256,
+		replayVerified: true,
+		reviewVerdict: "pass",
+		cwd,
+	});
+	expect(verifiedPath.endsWith("evidence-capsule.json")).toBe(true);
+
+	// Bidirectional duplicate check: existing .pi/skills/<slug>/SKILL.md blocks duplicate in .agents/skills/
+	await mkdir(join(cwd, ".pi", "skills", "existing-sop"), { recursive: true });
+	await writeFile(
+		join(cwd, ".pi", "skills", "existing-sop", "SKILL.md"),
+		"---\nname: existing-sop\ndescription: Already installed\n---\n# Existing\n",
+	);
+	await expect(
+		runStudioDistillSkill(
+			{
+				slug: "existing-sop",
+				description: "Duplicate attempt",
+				capsuleSha256: realCapsule.sha256,
+				replayVerified: true,
+				reviewVerdict: "pass",
+				steps: ["Step 1"],
+				cwd,
+			},
+			{ hasUI: true, confirm: async () => true },
+		),
+	).rejects.toThrow(/duplicate skill/iu);
 });

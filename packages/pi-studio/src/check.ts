@@ -158,16 +158,31 @@ export async function runStudioCheck(
 	const queryLower = input.query.trim().toLowerCase();
 	const tokens = tokenizeQuery(input.query);
 
-	const [agentSkills, projectSkills, agentMcp, projectMcp, settingsPkgs, replacements] = await Promise.all([
-		scanSkillsDir(join(agentDir, "skills"), queryLower, tokens),
-		scanSkillsDir(join(cwd, ".pi", "skills"), queryLower, tokens),
-		scanMcpConfig(join(agentDir, "mcp.json"), queryLower, tokens),
-		scanMcpConfig(join(cwd, ".pi", "mcp.json"), queryLower, tokens),
-		scanSettingsPackages(join(agentDir, "settings.json"), queryLower, tokens),
-		findNativeReplacements(input.query, input.packagesToCheck ?? [], options.manifestDir),
-	]);
+	const [agentSkills, projectPiSkills, projectAgentSkills, agentMcp, projectMcp, settingsPkgs, replacements] =
+		await Promise.all([
+			scanSkillsDir(join(agentDir, "skills"), queryLower, tokens),
+			scanSkillsDir(join(cwd, ".pi", "skills"), queryLower, tokens),
+			scanSkillsDir(join(cwd, ".agents", "skills"), queryLower, tokens),
+			scanMcpConfig(join(agentDir, "mcp.json"), queryLower, tokens),
+			scanMcpConfig(join(cwd, ".pi", "mcp.json"), queryLower, tokens),
+			scanSettingsPackages(join(agentDir, "settings.json"), queryLower, tokens),
+			findNativeReplacements(input.query, input.packagesToCheck ?? [], options.manifestDir),
+		]);
 
-	const installedMatches = [...agentSkills, ...projectSkills, ...agentMcp, ...projectMcp, ...settingsPkgs];
+	const seenLocations = new Set<string>();
+	const installedMatches = [
+		...agentSkills,
+		...projectAgentSkills,
+		...projectPiSkills,
+		...agentMcp,
+		...projectMcp,
+		...settingsPkgs,
+	].filter((match) => {
+		const key = `${match.kind}:${match.name}:${resolve(match.location)}`;
+		if (seenLocations.has(key)) return false;
+		seenLocations.add(key);
+		return true;
+	});
 	const { carrier, rationale } = recommendCarrier(input.query, installedMatches);
 
 	return {

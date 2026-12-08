@@ -103,6 +103,14 @@ const studioDistillParams = Type.Object(
 			maxLength: 64,
 			description: "64-hex SHA-256 of the replay-verified evidence capsule.",
 		}),
+		capsulePath: Type.Optional(
+			Type.String({
+				minLength: 1,
+				maxLength: 1024,
+				description:
+					"Optional workspace-relative path to the pi-evidence capsule JSON file (defaults to searching workspace for evidence-capsule.json matching capsuleSha256).",
+			}),
+		),
 		replayVerified: Type.Boolean({
 			description: "Must be true; unverified trajectories are rejected fail-closed.",
 		}),

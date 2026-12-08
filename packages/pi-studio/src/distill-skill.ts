@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { lstat, mkdir, realpath, rm, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { verifyEvidenceCapsuleOnDisk } from "./capsule-verify.js";
 import type { VerifyCheckItem } from "./contracts.js";
 import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
 import { verifySkillStatic } from "./verify-static.js";
@@ -19,6 +21,7 @@ export interface DistillSkillInput {
 	readonly slug: string;
 	readonly description: string;
 	readonly capsuleSha256: string;
+	readonly capsulePath?: string;
 	readonly replayVerified: boolean;
 	readonly reviewVerdict: DistillReviewVerdict;
 	readonly steps: readonly string[];
@@ -61,11 +64,15 @@ function yamlQuoted(value: string): string {
 
 /**
  * Hard pre-condition gate preventing blind self-generated skills from unverified trajectories.
- * Requires a 64-hex `capsuleSha256`, `replayVerified === true`, and `reviewVerdict === "pass"`.
+ * Requires a 64-hex `capsuleSha256`, `replayVerified === true`, `reviewVerdict === "pass"`,
+ * and a real matching `pi-evidence` capsule file on disk inside the workspace.
  */
-export function assertVerifiedTrajectory(
-	input: Pick<DistillSkillInput, "capsuleSha256" | "replayVerified" | "reviewVerdict">,
-): void {
+export async function assertVerifiedTrajectory(
+	input: Pick<
+		DistillSkillInput,
+		"capsuleSha256" | "capsulePath" | "replayVerified" | "reviewVerdict" | "cwd"
+	>,
+): Promise<string> {
 	if (typeof input.capsuleSha256 !== "string" || !SHA256_HEX_RE.test(input.capsuleSha256.trim())) {
 		throw new Error(
 			"studio_distill_skill rejected: capsuleSha256 must be a valid 64-character lowercase SHA-256 hex digest",
@@ -81,6 +88,11 @@ export function assertVerifiedTrajectory(
 			`studio_distill_skill rejected: reviewVerdict must be "pass" (got "${String(input.reviewVerdict)}")`,
 		);
 	}
+	return verifyEvidenceCapsuleOnDisk({
+		workspaceRoot: resolve(input.cwd ?? process.cwd()),
+		capsuleSha256: input.capsuleSha256.trim(),
+		capsulePath: input.capsulePath,
+	});
 }
 
 /** Render a compact, structured SOP `SKILL.md` with frontmatter `description` <= 350 chars. */
@@ -215,12 +227,18 @@ export async function runStudioDistillSkill(
 	approval: DistillSkillApprovalContext,
 	options: DistillSkillOptions = {},
 ): Promise<DistillSkillDetails> {
-	assertVerifiedTrajectory(input);
+	await assertVerifiedTrajectory(input);
 	const rendered = renderDistilledSkillMarkdown(input);
 	const slug = input.slug.trim();
 	const capsuleSha256 = input.capsuleSha256.trim();
 	const workspaceRoot = resolve(input.cwd ?? process.cwd());
 	const canonicalWorkspace = await realpath(workspaceRoot);
+	const legacyPiSkillPath = resolve(workspaceRoot, ".pi", "skills", slug, "SKILL.md");
+	if (existsSync(legacyPiSkillPath)) {
+		throw new Error(
+			`studio_distill_skill rejected: duplicate skill "${slug}" already exists at ${legacyPiSkillPath}`,
+		);
+	}
 	const skillsRoot = resolve(workspaceRoot, ".agents", "skills");
 	const skillDir = resolve(skillsRoot, slug);
 	if (!isPathInside(skillsRoot, skillDir)) {

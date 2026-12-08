@@ -17,6 +17,7 @@ import type {
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
+import { handoffReportParameters } from "./handoff-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 
@@ -329,22 +330,7 @@ export function makeHandoffReportTool(pi: ExtensionAPI): ToolDefinition {
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-		parameters: {
-			type: "object",
-			properties: {
-				verdict: { type: "string", enum: ["pass", "issue", "blocked"] },
-				summary: { type: "string" },
-				evidence: { type: "array", items: { type: "object" } },
-				findings: { type: "array", items: { type: "object" } },
-				candidates: { type: "array", items: { type: "object" } },
-				reviewed_files: { type: "array", items: { type: "string" } },
-				itemId: { type: "string" },
-				steps: { type: "array", items: { type: "object" } },
-				expectedSteps: { type: "integer", minimum: 1 },
-			},
-			required: ["verdict", "summary", "evidence"],
-			additionalProperties: false,
-		},
+		parameters: handoffReportParameters,
 		execute: async (_id, rawParams, _signal, _update, ctx) => executeHandoffReport(pi, rawParams, ctx),
 	};
 }
