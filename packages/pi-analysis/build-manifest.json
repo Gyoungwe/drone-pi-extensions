@@ -5,7 +5,7 @@
 	"outputs": {
 		"dist/index.mjs": "dc02d0af7d1f6ac6ba304439aefd05ebbfc5bfe0f6da98e9772a3e371f307f1f",
 		"dist/index.readonly.mjs": "920b4256abd1d53f18b4113dc3d50534143c820bdceb9b96ffb2830e79bb6636",
-		"dist/extension.mjs": "29c823a35490865372bb3c17677f3faacab2ca693ff0b3e6c052393b7481b22f",
+		"dist/extension.mjs": "d651a9195e6272705e67b33c643c0bf54d0c716dc2d6f9d722476394c60f7249",
 		"dist/index.d.ts": "1afac1ca50dbefd54ec04002c745ad684c79068b5690cdbe7feb5e19015fdf12",
 		"dist/index.readonly.d.ts": "032cea67568b9a3c6ed62fb6dff0ac10304e3fa1220ba98f0d10b1fe03e64289",
 		"dist/extension.d.ts": "5da5e7e026e35224c92cac0cb73a136281ee67a14c12da6764be88cbf720728c"
