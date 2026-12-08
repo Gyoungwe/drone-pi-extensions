@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
+import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
 import {
@@ -97,25 +98,17 @@ export interface SshToolDetails {
 	truncated: boolean;
 }
 
-function expandHome(rawPath: string, home = homedir()): string {
-	if (rawPath === "~") return home;
-	if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return join(home, rawPath.slice(2));
-	return rawPath;
-}
-
 /** Resolve and constrain an identity path to the user's .ssh directory (including symlinks). */
 export function resolveSshKeyPath(rawPath: string, home = homedir()): string {
 	if (rawPath.includes("\0")) throw new Error("ssh: keyPath contains an invalid null byte");
 	const absolute = resolve(expandHome(rawPath, home));
 	const sshRoot = resolve(home, ".ssh");
-	const rel = relative(sshRoot, absolute);
-	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+	if (isPathWithin(sshRoot, absolute) || !isPathWithin(absolute, sshRoot)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
 	const realRoot = canonicalizePathSync(sshRoot);
 	const realTarget = canonicalizePathSync(absolute);
-	const realRel = relative(realRoot, realTarget);
-	if (realRel === "" || realRel.startsWith("..") || isAbsolute(realRel)) {
+	if (isPathWithin(realRoot, realTarget) || !isPathWithin(realTarget, realRoot)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
 	return realTarget;

@@ -19,11 +19,7 @@ import { frontmatterEnd } from "./kb-tidy-text.js";
  * Replaces or inserts the `<!-- pi-agent:managed:start/end -->` block while strictly preserving
  * everything outside it (especially `## Human review` below, and existing body text on first wrap).
  */
-export function renderManagedDocument(
-	frontmatter: string,
-	managedBody: string,
-	existingText?: string,
-): string {
+function renderManagedDocument(frontmatter: string, managedBody: string, existingText?: string): string {
 	const managedBlock = `${MANAGED_START}\n${managedBody.trim()}\n${MANAGED_END}`;
 	if (existingText) {
 		const startIdx = existingText.indexOf(MANAGED_START);
@@ -44,7 +40,7 @@ const formatIndexLine = (item: IndexNoteItem) =>
 	`- [[${wikiLinkTarget(item.targetPath)}|${item.title}]] · [${item.type}] · ${item.summary}`;
 
 /** Renders `Projects/<slug>/README.md` with compute runs table + project notes index. */
-export function renderProjectReadme(
+function renderProjectReadme(
 	projectSlug: string,
 	displayName: string,
 	notes: readonly IndexNoteItem[],
@@ -87,10 +83,7 @@ export function renderProjectReadme(
 }
 
 /** Renders `Indexes/External-Sources.md` registering external tool/script directories. */
-export function renderExternalSourcesIndex(
-	sources: readonly ExternalSourceEntry[],
-	existingText?: string,
-): string {
+function renderExternalSourcesIndex(sources: readonly ExternalSourceEntry[], existingText?: string): string {
 	const fm = [
 		"---",
 		"schema: drone-note/1",
@@ -118,7 +111,7 @@ export function renderExternalSourcesIndex(
 }
 
 /** Renders a category index page under `Indexes/`. */
-export function renderCategoryIndexNote(
+function renderCategoryIndexNote(
 	title: string,
 	summary: string,
 	items: readonly IndexNoteItem[],
@@ -141,7 +134,7 @@ export function renderCategoryIndexNote(
 }
 
 /** Renders top-level `Home.md` navigation map. */
-export function renderHomeNote(
+function renderHomeNote(
 	counts: Record<string, number>,
 	projects: ReadonlyArray<{ slug: string; displayName: string; noteCount: number; runCount: number }>,
 	existingText?: string,

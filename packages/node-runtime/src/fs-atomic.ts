@@ -27,6 +27,34 @@ const checkEqual = (actual: string | Buffer, expected: string | Uint8Array, path
 	if (!ok) throw new Error(err ?? `Atomic write verification failed for ${path}`);
 };
 
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY"]);
+const MAX_RENAME_RETRIES = 3;
+
+async function renameWithRetry(src: string, dst: string): Promise<void> {
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			await rename(src, dst);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= MAX_RENAME_RETRIES) throw error;
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 15 * (attempt + 1)));
+		}
+	}
+}
+
+function renameSyncWithRetry(src: string, dst: string): void {
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			renameSync(src, dst);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= MAX_RENAME_RETRIES) throw error;
+		}
+	}
+}
+
 export async function writeFileAtomic(
 	filePath: string,
 	content: string | Uint8Array,
@@ -36,7 +64,7 @@ export async function writeFileAtomic(
 	const tmp = tempPath(filePath);
 	try {
 		await writeFile(tmp, content, optsFor(content, options));
-		await rename(tmp, filePath);
+		await renameWithRetry(tmp, filePath);
 	} catch (error) {
 		await unlink(tmp).catch(() => undefined);
 		throw error;
@@ -56,7 +84,7 @@ export function writeFileAtomicSync(
 	const tmp = tempPath(filePath);
 	try {
 		writeFileSync(tmp, content, optsFor(content, options));
-		renameSync(tmp, filePath);
+		renameSyncWithRetry(tmp, filePath);
 	} catch (error) {
 		try {
 			rmSync(tmp, { force: true });

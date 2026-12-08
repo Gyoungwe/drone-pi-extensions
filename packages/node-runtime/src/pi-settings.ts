@@ -5,10 +5,17 @@ export type ReplyLanguage = "zh" | "en";
 const trimmed = (v: unknown): string | undefined =>
 	typeof v === "string" && v.trim() ? v.trim() : undefined;
 
+export function expandHome(rawPath: string, home: string = homedir()): string {
+	if (!home) return rawPath;
+	if (rawPath === "~") return home;
+	if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return join(home, rawPath.slice(2));
+	return rawPath;
+}
+
 export function expandHomePath(value: string): string {
 	const clean = value.trim();
-	if (clean === "~") return homedir();
-	if (clean.startsWith("~/")) return join(homedir(), clean.slice(2));
+	const expanded = expandHome(clean);
+	if (expanded !== clean) return expanded;
 	return isAbsolute(clean) ? resolve(clean) : resolve(homedir(), clean);
 }
 

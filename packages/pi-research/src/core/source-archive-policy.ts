@@ -29,7 +29,7 @@ export interface SourceMetadata {
 }
 
 export function isWithin(root: string, child: string): boolean {
-	return isPathWithin(resolve(child), resolve(root));
+	return isPathWithin(child, root);
 }
 
 export function validateRunDir(resultsRoot: string, candidate: string): string {

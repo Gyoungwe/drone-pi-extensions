@@ -7,12 +7,19 @@ import {
 	type AttemptRecord,
 	type DecisionRecord,
 	type FindingRecord,
-	INQUIRY_SCHEMA_VERSION,
-	LEGACY_INQUIRY_SCHEMA_VERSION,
 	type QuestionRecord,
 } from "./models.js";
 import { artifactProvenance } from "./provenance.js";
 import { rerunResult } from "./rerun-result.js";
+import {
+	buildArtifactWithReviews,
+	collectAffectedArtifactIds,
+	createRerunRecord,
+	isValidArtifactId,
+	validateAttemptRecord,
+	validateDecisionRecord,
+	validateQuestionRecord,
+} from "./service-helpers.js";
 import type { InquiryStorage } from "./storage.js";
 import {
 	type CleanupDryRun,
@@ -55,31 +62,9 @@ export class InquiryService {
 		const snapshot = await this.storage.snapshot();
 		const errors = validateArtifactLineage(record, snapshot.artifacts);
 		if (errors.length) throw new Error(`Invalid artifact record: ${errors.join("; ")}`);
-		const existing = snapshot.artifacts.find((item) => item.id === record.id);
-		const parents = snapshot.artifacts.filter((item) => record.parentIds.includes(item.id));
-		const pending = [
-			...new Set([
-				...(existing?.pendingReviewDecisionIds ?? []),
-				...parents.flatMap((item) => item.pendingReviewDecisionIds ?? []),
-				...snapshot.decisions
-					.filter(
-						(item) =>
-							item.status === "revoked" &&
-							item.affectedArtifactIds.includes(record.id) &&
-							!existing?.reviews?.some((review) => review.decisionId === item.id),
-					)
-					.map((item) => item.id),
-			]),
-		];
-		await this.storage.artifacts.put({
-			...record,
-			...(existing?.reviews ? { reviews: existing.reviews } : {}),
-			...(pending.length ? { status: "pending-review", pendingReviewDecisionIds: pending } : {}),
-			...(!pending.length &&
-			(existing?.status === "pending-review" || parents.some((item) => item.status === "pending-review"))
-				? { status: "pending-review" }
-				: {}),
-		});
+		await this.storage.artifacts.put(
+			buildArtifactWithReviews(record, snapshot.artifacts, snapshot.decisions),
+		);
 	}
 
 	async recordFinding(record: FindingRecord): Promise<void> {
@@ -90,36 +75,17 @@ export class InquiryService {
 	}
 
 	async recordQuestion(record: QuestionRecord): Promise<void> {
-		if (
-			(record.schemaVersion !== INQUIRY_SCHEMA_VERSION &&
-				record.schemaVersion !== LEGACY_INQUIRY_SCHEMA_VERSION) ||
-			record.projectId !== this.storage.projectId ||
-			!record.statement.trim()
-		)
-			throw new Error("Invalid question record");
+		validateQuestionRecord(record, this.storage.projectId);
 		await this.storage.questions.put(record);
 	}
 
 	async recordAttempt(record: AttemptRecord): Promise<void> {
-		if (
-			(record.schemaVersion !== INQUIRY_SCHEMA_VERSION &&
-				record.schemaVersion !== LEGACY_INQUIRY_SCHEMA_VERSION) ||
-			record.projectId !== this.storage.projectId
-		)
-			throw new Error("Invalid attempt record");
+		validateAttemptRecord(record, this.storage.projectId);
 		await this.storage.attempts.put(record);
 	}
 
 	async recordDecision(record: DecisionRecord): Promise<void> {
-		if (
-			record.schemaVersion !== INQUIRY_SCHEMA_VERSION ||
-			record.projectId !== this.storage.projectId ||
-			!record.id.trim() ||
-			!record.summary.trim() ||
-			!Array.isArray(record.basis) ||
-			!Array.isArray(record.affectedArtifactIds)
-		)
-			throw new Error("Invalid decision record");
+		validateDecisionRecord(record, this.storage.projectId);
 		const existing = await this.storage.decisions.get(record.id);
 		// Receipt replay cannot reactivate a user's revoked decision.
 		const next = existing
@@ -172,17 +138,7 @@ export class InquiryService {
 
 	private async markPendingReview(decision: DecisionRecord): Promise<void> {
 		const snapshot = await this.storage.snapshot();
-		const affected = new Set(decision.affectedArtifactIds);
-		let changed = true;
-		while (changed) {
-			changed = false;
-			for (const artifact of snapshot.artifacts) {
-				if (!affected.has(artifact.id) && artifact.parentIds.some((parentId) => affected.has(parentId))) {
-					affected.add(artifact.id);
-					changed = true;
-				}
-			}
-		}
+		const affected = collectAffectedArtifactIds(decision, snapshot.artifacts);
 		for (const artifact of snapshot.artifacts) {
 			if (!affected.has(artifact.id) || artifact.reviews?.some((review) => review.decisionId === decision.id))
 				continue;
@@ -256,13 +212,7 @@ export class InquiryService {
 	}
 
 	async artifactProvenance(artifactId: string): Promise<ArtifactProvenance | undefined> {
-		if (
-			typeof artifactId !== "string" ||
-			!artifactId.trim() ||
-			artifactId.length > 512 ||
-			[...artifactId].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
-		)
-			return undefined;
+		if (!isValidArtifactId(artifactId)) return undefined;
 		return artifactProvenance(await this.storage.snapshot(), artifactId);
 	}
 
@@ -279,35 +229,13 @@ export class InquiryService {
 		const submitted = await this.rerunHandler(provenance);
 		const now = new Date().toISOString();
 		if ("id" in submitted && !("jobId" in submitted)) {
-			const rerun: ArtifactRerunRecord = {
-				id: `rerun:${provenance.artifact.id}:${submitted.id}`,
-				schemaVersion: 2,
-				projectId: this.storage.projectId,
-				sourceArtifactId: provenance.artifact.id,
-				artifact: provenance.artifact,
-				jobId: submitted.id,
-				status: "running",
-				previousSha256: provenance.artifact.sha256,
-				submittedAt: now,
-				updatedAt: now,
-			};
+			const rerun = createRerunRecord(this.storage.projectId, provenance, submitted.id, "running", now);
 			await this.storage.reruns.put(rerun);
 			return (await this.completeRerun(rerun.id, { artifact: submitted })) as ArtifactRerunResult;
 		}
 		if (!submitted || typeof submitted.jobId !== "string" || !submitted.jobId.trim())
 			throw new Error("Rerun submission did not return a job id");
-		const rerun: ArtifactRerunRecord = {
-			id: `rerun:${provenance.artifact.id}:${submitted.jobId}`,
-			schemaVersion: 2,
-			projectId: this.storage.projectId,
-			sourceArtifactId: provenance.artifact.id,
-			artifact: provenance.artifact,
-			jobId: submitted.jobId,
-			status: "submitted",
-			previousSha256: provenance.artifact.sha256,
-			submittedAt: now,
-			updatedAt: now,
-		};
+		const rerun = createRerunRecord(this.storage.projectId, provenance, submitted.jobId, "submitted", now);
 		await this.storage.reruns.put(rerun);
 		return this.rerunResult(rerun);
 	}

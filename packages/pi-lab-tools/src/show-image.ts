@@ -1,7 +1,9 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { Type } from "@gyoungwe/node-runtime/schema";
 import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contracts.js";
 
@@ -51,10 +53,7 @@ const showImageParams = Type.Object({
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/gu;
 
 export function resolveShowImagePath(rawPath: string, cwd: string, home: string = homedir()): string {
-	let normalized = rawPath.replaceAll(UNICODE_SPACES, " ");
-	if (normalized === "~") normalized = home;
-	else if (normalized.startsWith("~/") || normalized.startsWith("~\\"))
-		normalized = join(home, normalized.slice(2));
+	const normalized = expandHome(rawPath.replaceAll(UNICODE_SPACES, " "), home);
 	return isAbsolute(normalized) ? normalized : resolve(cwd, normalized);
 }
 
@@ -89,11 +88,6 @@ const SENSITIVE_HOME_REL_PATHS = [
 	join(".pi", "agent", "auth.json"),
 ];
 const WINDOWS_SENSITIVE_ROOT_RE = /^[a-z]:\/(?:windows|programdata)(?:\/|$)/iu;
-
-function isInsideDir(root: string, target: string): boolean {
-	const rel = relative(root, target);
-	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
-}
 
 function isWithinSensitivePrefix(root: string, target: string): boolean {
 	const normRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
@@ -161,7 +155,7 @@ async function resolveVerifiedImageFile(
 	if (isSensitiveImagePath(realPath, canonicalHome)) {
 		throw new Error(`show_image: refusing to read sensitive system or credential path: "${rawPath}"`);
 	}
-	if (isRelativeInput && !isInsideDir(canonicalCwd, realPath)) {
+	if (isRelativeInput && !isPathWithin(realPath, canonicalCwd)) {
 		throw new Error(`show_image: relative path escapes working directory: "${rawPath}"`);
 	}
 	const info = await stat(realPath).catch(() => {

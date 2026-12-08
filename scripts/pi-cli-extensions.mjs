@@ -69,6 +69,12 @@ const probes = [
 		arguments: { id: "zotero" },
 		expect: /"v": 1, "contractVersion": 1/,
 	},
+	{
+		pkg: "pi-studio",
+		name: "studio_check",
+		arguments: { query: "probe" },
+		expect: /Recommended carrier:/,
+	},
 ];
 
 const domainPackages = new Set([
@@ -95,6 +101,13 @@ async function readOnlyToolNames(work, packages) {
 					definition.namespace?.name ?? "",
 					/^domain\./u,
 					`${pkg}:${definition.name} must use domain.<id> namespace`,
+				);
+			} else if (pkg === "pi-studio") {
+				assert.equal(definition.exposure, "deferred", `${pkg}:${definition.name} must be deferred`);
+				assert.equal(
+					definition.namespace?.name ?? "",
+					"pi-studio",
+					`${pkg}:${definition.name} must use pi-studio namespace`,
 				);
 			} else if (pkg === "pi-lab-tools") {
 				const expectedExposure = definition.name === "show_image" ? "direct" : "deferred";

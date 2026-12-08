@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { writeFileAtomic, writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { externalEffectKey } from "./external-effect-key.js";
 import { normalizeDoi } from "./literature-receipt.js";
@@ -107,7 +108,7 @@ async function verifyManifestItems(manifest: any, runDir: string): Promise<Recor
 			const canonical = await realpath(isAbsolute(path) ? path : resolve(runDir, path));
 			if (!isWithin(sourcesRoot, canonical)) throw new Error("path escapes run sources");
 			const bytes = await readFile(canonical);
-			const sha256 = createHash("sha256").update(bytes).digest("hex");
+			const sha256 = sha256Hex(bytes);
 			if (sha256 !== String(item.sha256 || "").toLowerCase()) throw new Error("sha256 mismatch");
 			if (item.size_bytes !== undefined && Number(item.size_bytes) !== bytes.byteLength)
 				throw new Error("size mismatch");
@@ -319,7 +320,7 @@ export async function archiveSource(
 		withRunLock(ports, manifestPath, async () => {
 			const validation = validateContent(category, contentType, outputName, bytes);
 			if (!validation.ok) throw new Error(validation.reason);
-			const sha256 = createHash("sha256").update(bytes).digest("hex");
+			const sha256 = sha256Hex(bytes);
 			const idempotencyKey = externalEffectKey("research.download", {
 				category,
 				identity,
@@ -330,7 +331,7 @@ export async function archiveSource(
 			if (!isWithin(sourcesDir, outputPath)) throw new Error("filename escapes source category directory");
 			try {
 				const existing = new Uint8Array(await readFile(outputPath));
-				const existingHash = createHash("sha256").update(existing).digest("hex");
+				const existingHash = sha256Hex(existing);
 				if (existingHash !== sha256) {
 					const extension = extname(outputName);
 					const stem = outputName.slice(0, outputName.length - extension.length);
@@ -341,13 +342,10 @@ export async function archiveSource(
 			}
 			try {
 				const existing = await readFile(outputPath);
-				if (createHash("sha256").update(existing).digest("hex") !== sha256)
-					throw new Error("Archived version path has different content");
+				if (sha256Hex(existing) !== sha256) throw new Error("Archived version path has different content");
 			} catch (error: any) {
 				if (error.code !== "ENOENT") throw error;
-				const temporary = `${outputPath}.${randomUUID()}.part`;
-				await writeFile(temporary, bytes);
-				await rename(temporary, outputPath);
+				await writeFileAtomic(outputPath, bytes);
 			}
 			const downloadedAt = new Date().toISOString();
 			const entry = {

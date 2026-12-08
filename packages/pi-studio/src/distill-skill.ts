@@ -1,15 +1,12 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, realpath, rm, unlink } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
 import { verifyEvidenceCapsuleOnDisk } from "./capsule-verify.js";
 import type { VerifyCheckItem } from "./contracts.js";
 import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
 import { verifySkillStatic } from "./verify-static.js";
-
-async function atomicWriteText(filePath: string, content: string): Promise<void> {
-	await writeFileAtomic(filePath, content, { mkdir: true });
-}
 
 export const MAX_DISTILLED_DESCRIPTION_CHARS = 350;
 export const MAX_DISTILLED_BODY_BYTES = 2048;
@@ -189,34 +186,6 @@ async function confirmDistillation(
 	throw new Error("Explicit user confirmation is required before writing a distilled skill to disk");
 }
 
-async function assertNoSymlinkPath(
-	canonicalWorkspace: string,
-	segments: readonly string[],
-): Promise<boolean> {
-	let cursor = canonicalWorkspace;
-	let existed = true;
-	for (let i = 0; i < segments.length; i += 1) {
-		cursor = join(cursor, segments[i] as string);
-		try {
-			const info = await lstat(cursor);
-			if (info.isSymbolicLink()) {
-				throw new Error(`Refusing to write distilled skill through symlink: ${cursor}`);
-			}
-			const real = await realpath(cursor);
-			if (!isPathInside(canonicalWorkspace, real)) {
-				throw new Error(`Refusing to write distilled skill outside workspace: ${cursor}`);
-			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				existed = false;
-				break;
-			}
-			throw error;
-		}
-	}
-	return existed;
-}
-
 async function resolveDistillTargets(workspaceRoot: string, slug: string) {
 	const canonicalWorkspace = await realpath(workspaceRoot);
 	const legacyPiSkillPath = resolve(workspaceRoot, ".pi", "skills", slug, "SKILL.md");
@@ -230,9 +199,25 @@ async function resolveDistillTargets(workspaceRoot: string, slug: string) {
 	if (!isPathInside(skillsRoot, skillDir)) {
 		throw new Error(`Refusing to write distilled skill outside ${skillsRoot}`);
 	}
-	const skillDirExisted = await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
-	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "SKILL.md"]);
-	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "distill-meta.json"]);
+	const opts = { verifyRealpath: true } as const;
+	const skillDirExisted = await assertNoSymlinkSegments(
+		canonicalWorkspace,
+		`.agents/skills/${slug}`,
+		"distilled skill",
+		opts,
+	);
+	await assertNoSymlinkSegments(
+		canonicalWorkspace,
+		`.agents/skills/${slug}/SKILL.md`,
+		"distilled skill",
+		opts,
+	);
+	await assertNoSymlinkSegments(
+		canonicalWorkspace,
+		`.agents/skills/${slug}/distill-meta.json`,
+		"distilled skill",
+		opts,
+	);
 	return {
 		canonicalWorkspace,
 		skillDir,
@@ -253,7 +238,7 @@ async function readExistingText(filePath: string): Promise<string | undefined> {
 
 async function restoreOrUnlink(filePath: string, previous: string | undefined): Promise<void> {
 	if (previous !== undefined) {
-		await atomicWriteText(filePath, previous).catch(() => undefined);
+		await writeFileAtomic(filePath, previous, { mkdir: true }).catch(() => undefined);
 		return;
 	}
 	await unlink(filePath).catch(() => undefined);
@@ -318,11 +303,13 @@ export async function runStudioDistillSkill(
 		: {};
 
 	await mkdir(skillDir, { recursive: true });
-	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
+	await assertNoSymlinkSegments(canonicalWorkspace, `.agents/skills/${slug}`, "distilled skill", {
+		verifyRealpath: true,
+	});
 	let verified: Awaited<ReturnType<typeof verifySkillDirectory>>;
 	try {
-		await atomicWriteText(skillPath, rendered.markdown);
-		await atomicWriteText(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
+		await writeFileAtomic(skillPath, rendered.markdown, { mkdir: true });
+		await writeFileAtomic(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, { mkdir: true });
 		verified = await verifySkillDirectory(skillDir);
 	} catch (error) {
 		await rollbackDistilledSkill(skillDir, skillPath, metadataPath, skillDirExisted, previous);

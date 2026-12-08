@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 
 const FIGURE_EXT_RE = /\.(pdf|svg|png|tif|tiff|jpg|jpeg)$/iu;
 const VECTOR_EXT_RE = /\.(pdf|svg)$/iu;
@@ -197,10 +197,6 @@ function sanitizeCommentLine(value: string): string {
 	return out.replaceAll(/\s+/gu, " ").trim();
 }
 
-function sha256Text(text: string): string {
-	return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
 /**
  * Pure FAIR reproducibility bundle builder (zero `node:fs` imports, safe for library & readonly bundles).
  * Generates `reproducibility/{commands.sh,environment.lock.json,ncbi_sra_metadata.tsv,data_code_availability.md,checksums.sha256}`.
@@ -232,7 +228,7 @@ export function buildReproducibilityBundleFiles(
 	const checksums: Record<string, string> = {};
 	const lines: string[] = [];
 	for (const [relPath, content] of Object.entries(baseFiles)) {
-		const digest = sha256Text(content);
+		const digest = sha256Hex(content);
 		checksums[relPath] = digest;
 		lines.push(`${digest}  ${relPath}`);
 	}

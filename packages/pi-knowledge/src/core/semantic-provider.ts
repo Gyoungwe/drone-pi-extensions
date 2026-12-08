@@ -275,5 +275,3 @@ export async function embedTexts(
 		if (signal) signal.removeEventListener("abort", onAbort);
 	}
 }
-
-export const semanticLimits = Object.freeze({ MAX_BATCH, MAX_CHARS, MAX_RESPONSE });

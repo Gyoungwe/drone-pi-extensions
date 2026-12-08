@@ -21,9 +21,6 @@ export const DEFAULT_TIDY_CATEGORIES: readonly TidyCategory[] = TIDY_CATEGORIES.
 export const availableTidyCategories = (logseq: boolean): TidyCategory[] =>
 	TIDY_CATEGORIES.filter((category) => logseq || category !== "logseq");
 
-/** Categories whose output may change note body characters; every other one keeps the body hash. */
-export const BODY_CATEGORIES: readonly TidyCategory[] = ["links", "logseq", "format"];
-
 /** A Vault-relative change the user has to make by hand, or a file the pass left alone. */
 export interface TidyNotice {
 	path: string;

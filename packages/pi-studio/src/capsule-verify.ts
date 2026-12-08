@@ -1,5 +1,7 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { digestJson } from "@gyoungwe/node-runtime/digest";
+import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
 import { isPathInside, sha256Text } from "./frontmatter.js";
 
 export const EVIDENCE_CAPSULE_FILENAME = "evidence-capsule.json";
@@ -16,17 +18,6 @@ function isIsoTimestamp(value: unknown): value is string {
 	return (
 		typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
 	);
-}
-
-function stableJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-	const record = value as Record<string, unknown>;
-	return `{${Object.keys(record)
-		.filter((key) => record[key] !== undefined)
-		.sort()
-		.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
-		.join(",")}}`;
 }
 
 function verifyBlobBase64(encoded: unknown, expectedHash: string, expectedBytes?: number): boolean {
@@ -103,7 +94,7 @@ function isValidAttestationCapsule(parsed: Record<string, unknown>): boolean {
 		if (!Object.hasOwn(parsed.blobs, hash)) return false;
 	}
 	const { digest, ...body } = parsed;
-	return sha256Text(stableJson(body)) === digest;
+	return digestJson(body) === digest;
 }
 
 /** Validate that parsed JSON matches a pi-evidence capsule or attestation structure. */
@@ -114,31 +105,17 @@ export function isValidEvidenceCapsulePayload(parsed: unknown): boolean {
 	return false;
 }
 
-async function assertNoSymlinkSegments(canonicalRoot: string, candidatePath: string): Promise<string> {
+async function resolveCapsuleFilePath(canonicalRoot: string, candidatePath: string): Promise<string> {
 	if (!isPathInside(canonicalRoot, candidatePath)) {
 		throw new Error(
 			`studio_distill_skill rejected: capsulePath escapes workspace boundary (${candidatePath})`,
 		);
 	}
-	const rel = relative(canonicalRoot, candidatePath);
-	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-		throw new Error(
-			`studio_distill_skill rejected: capsulePath escapes workspace boundary (${candidatePath})`,
-		);
-	}
-	let cursor = canonicalRoot;
-	for (const segment of rel.split(sep).filter(Boolean)) {
-		cursor = join(cursor, segment);
-		const info = await lstat(cursor).catch(() => undefined);
-		if (!info) {
-			throw new Error(`studio_distill_skill rejected: evidence capsule file not found (${candidatePath})`);
-		}
-		if (info.isSymbolicLink()) {
-			throw new Error(
-				`studio_distill_skill rejected: refusing to read evidence capsule through symlink (${cursor})`,
-			);
-		}
-	}
+	const rel = relative(canonicalRoot, candidatePath).split(sep).join("/");
+	await assertNoSymlinkSegments(canonicalRoot, rel, "evidence capsule", {
+		mustExist: true,
+		verifyRealpath: true,
+	});
 	const real = await realpath(candidatePath);
 	if (!isPathInside(canonicalRoot, real)) {
 		throw new Error(`studio_distill_skill rejected: evidence capsule resolves outside workspace (${real})`);
@@ -151,7 +128,7 @@ async function verifyCapsuleFile(
 	candidatePath: string,
 	expectedSha256: string,
 ): Promise<string> {
-	const realPath = await assertNoSymlinkSegments(canonicalRoot, candidatePath);
+	const realPath = await resolveCapsuleFilePath(canonicalRoot, candidatePath);
 	const info = await lstat(realPath);
 	if (!info.isFile()) {
 		throw new Error(`studio_distill_skill rejected: capsulePath is not a file (${realPath})`);
