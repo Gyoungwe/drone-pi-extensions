@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3 (2026-12-08)
+
+- Added explicit JSON Schema definitions for `inquiry_record` tool parameters to improve local model tool-calling reliability (T887, #156).
+
 ## 1.1.2
 
 - Migrated the extension runtime and read-only entry to Node 22+ native `node:sqlite`, retiring `sql.js`, `wasm-storage.ts`, and bundled `sql-wasm.{cjs,wasm}` artifacts (Wave U1, #249).

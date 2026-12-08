@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4 (2026-12-08)
+
+- Added visual PDF page reader (`read_pdf_pages`) with host/CLI render fallback, improved PDF layout text slicing, and adapted research-loop breaker quota handling for zero-cost local models while keeping `UNKNOWN_QUOTA` fail-closed when `maxCost` is configured (T887, #156).
+
 ## 1.1.3
 
 - Upgraded `pdfjs-dist` from `6.3.289` to `6.5.438` to align with Drone Wave U1 (#249).

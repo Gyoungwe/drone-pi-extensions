@@ -46,7 +46,7 @@
 		"@biomejs/biome": "2.5.7",
 		"@earendil-works/pi-coding-agent": "1.7.0",
 		"@gyoungwe/pi-core": "1.2.1",
-		"@gyoungwe/pi-research": "1.1.3",
+		"@gyoungwe/pi-research": "1.1.4",
 		"@types/node": "^22.19.19",
 		"esbuild": "0.25.12",
 		"semver": "7.8.5",

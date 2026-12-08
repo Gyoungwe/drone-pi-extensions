@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 (2026-12-08)
+
+- Made `analysis_run` tool parameters explicit JSON Schema with `spec.workflow` accepting `object | string` and optional field compatibility for local models (T887, #156).
+
 ## 1.1.1
 
 - Slimmed build artifacts with shared esbuild/canonical-JSON helpers and hardened extension path/digest guards (T841, #150).
