@@ -5,9 +5,9 @@
 	"outputs": {
 		"dist/index.mjs": "fc58a62860424293dba48a331611aacb8e571ec435fb2e5ed15daaa136e45452",
 		"dist/index.readonly.mjs": "33494d27997e784de4fcdb5782c291bd63262c127211898c2f164251186705ea",
-		"dist/extension.mjs": "b7da3360a9634f9c2cd4a8f82dd0fdc6f51e58f8d6f74308c3afe9bf350dc0b3",
+		"dist/extension.mjs": "617afa7158f74115f111d84d329a078ab0314a632bdebfc4522d2a4d7dace1f0",
 		"dist/index.d.ts": "1afac1ca50dbefd54ec04002c745ad684c79068b5690cdbe7feb5e19015fdf12",
 		"dist/index.readonly.d.ts": "032cea67568b9a3c6ed62fb6dff0ac10304e3fa1220ba98f0d10b1fe03e64289",
-		"dist/extension.d.ts": "0a8476ea5fab8a00a42ae7785430c37fdd3585a9139448e43f9342f50ea8e80f"
+		"dist/extension.d.ts": "5da5e7e026e35224c92cac0cb73a136281ee67a14c12da6764be88cbf720728c"
 	}
 }
