@@ -73,6 +73,13 @@ export function assessBulkRnaseqReadiness(input: BulkRnaseqReadinessInput): Anal
 				`Exploratory output only: ${detail} has fewer than 2 biological replicates; inferential claims are disabled.`,
 			);
 	}
+	const lowPower = counts.filter((item) => item.count === 2);
+	if (lowPower.length) {
+		const detail = lowPower.map((item) => `${item.group} (n=2)`).join(", ");
+		warnings.push(
+			`Low statistical power: ${detail} has only 2 biological replicates per group; dispersion estimates and differential calls have reduced sensitivity (n >= 3 recommended).`,
+		);
+	}
 	return {
 		ok: gates.length === 0,
 		gates,

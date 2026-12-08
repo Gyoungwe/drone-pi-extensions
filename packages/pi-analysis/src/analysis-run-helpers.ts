@@ -3,8 +3,13 @@ import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { asRecord as asRecordImpl, readText as readTextImpl } from "@gyoungwe/node-runtime/json-guard";
 import { isWithin, resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
-import type { AnalysisComputePlanInput, AnalysisIdentity } from "./analysis-contract.js";
+import type {
+	AnalysisComputePlanInput,
+	AnalysisIdentity,
+	AnalysisScientificPlan,
+} from "./analysis-contract.js";
 import { DESEQ2_RESULT_COLUMNS, scanDeseq2Results } from "./bulk-results.js";
+import { DESIGN_COLUMN_PATTERN } from "./bulk-scientific-plan.js";
 
 export const CORE_DE_COLUMNS = ["feature_id", "log2FoldChange", "pvalue", "padj"] as const;
 
@@ -97,7 +102,7 @@ function parseContrast(raw: unknown): AnalysisRunContrast {
 		obj.conditionColumn === undefined
 			? "condition"
 			: readText(obj.conditionColumn, "contrast.conditionColumn", 128);
-	if (!/^[A-Za-z._][A-Za-z0-9._-]{0,127}$/u.test(conditionColumn)) {
+	if (!DESIGN_COLUMN_PATTERN.test(conditionColumn)) {
 		throw new Error("contrast.conditionColumn must be a simple column identifier");
 	}
 	return {
@@ -152,8 +157,72 @@ export async function assertTrustedInputPath(
 	await resolveTrustedPath(trustedCwd, rawPath, label, "trusted project directory");
 }
 
-export function buildBulkRnaseqScript(params: ParsedAnalysisRunParams, relativeRunDir: string): string {
+function parseSafeDesignFormula(formula: string): string[] {
+	const trimmed = formula.trim();
+	if (!trimmed.startsWith("~")) throw new Error("Scientific design formula must start with '~'");
+	const rawTerms = trimmed
+		.slice(1)
+		.split("+")
+		.map((part) => part.trim())
+		.filter(Boolean);
+	if (!rawTerms.length) throw new Error("Scientific design formula must declare at least one column");
+	for (const term of rawTerms) {
+		if (!DESIGN_COLUMN_PATTERN.test(term)) {
+			throw new Error(`Scientific design formula contains an unsafe column identifier: ${term}`);
+		}
+	}
+	if (new Set(rawTerms).size !== rawTerms.length) {
+		throw new Error("Scientific design formula contains duplicate column identifiers");
+	}
+	return rawTerms;
+}
+
+function resolveDesignTerms(
+	params: ParsedAnalysisRunParams,
+	scientificPlan?: AnalysisScientificPlan,
+): string[] {
+	const frozenFormula =
+		typeof scientificPlan?.content?.formula === "string" ? scientificPlan.content.formula : undefined;
+	if (frozenFormula) {
+		const terms = parseSafeDesignFormula(frozenFormula);
+		if (!terms.includes(params.contrast.conditionColumn)) {
+			throw new Error(
+				`Scientific design formula (${frozenFormula}) must include contrast conditionColumn ${params.contrast.conditionColumn}`,
+			);
+		}
+		return terms;
+	}
+	const rawCovariates = params.spec.dataDesign?.analysisPlan?.covariates ?? [];
+	const terms: string[] = [];
+	for (const name of rawCovariates) {
+		if (typeof name !== "string" || !DESIGN_COLUMN_PATTERN.test(name)) {
+			throw new Error(`Invalid design covariate column identifier: ${String(name)}`);
+		}
+		if (name !== params.contrast.conditionColumn && !terms.includes(name)) terms.push(name);
+	}
+	terms.push(params.contrast.conditionColumn);
+	return terms;
+}
+
+function resolveSampleIdColumn(params: ParsedAnalysisRunParams): string | null {
+	const candidate = params.spec.dataDesign?.sampleSheet?.idColumn;
+	if (typeof candidate !== "string" || !candidate.trim()) return null;
+	if (!DESIGN_COLUMN_PATTERN.test(candidate)) {
+		throw new Error(`Invalid sampleSheet.idColumn identifier: ${candidate}`);
+	}
+	return candidate;
+}
+
+export function buildBulkRnaseqScript(
+	params: ParsedAnalysisRunParams,
+	relativeRunDir: string,
+	scientificPlan?: AnalysisScientificPlan,
+): string {
 	const outputPath = `${relativeRunDir}/differential-results.tsv`;
+	const designTerms = resolveDesignTerms(params, scientificPlan);
+	const sampleIdColumn = resolveSampleIdColumn(params);
+	const designTermsR = `c(${designTerms.map((term) => JSON.stringify(term)).join(", ")})`;
+	const sampleColR = sampleIdColumn ? JSON.stringify(sampleIdColumn) : "NULL";
 	return [
 		"# Workflow: drone/deseq2-counts@1.0.0 (adapter: bulk-rnaseq@1.1.0)",
 		"suppressPackageStartupMessages(library(DESeq2))",
@@ -163,10 +232,26 @@ export function buildBulkRnaseqScript(params: ParsedAnalysisRunParams, relativeR
 		`cond_col <- ${JSON.stringify(params.contrast.conditionColumn)}`,
 		`num_level <- ${JSON.stringify(params.contrast.numerator)}`,
 		`den_level <- ${JSON.stringify(params.contrast.denominator)}`,
+		`sample_col <- ${sampleColR}`,
+		`design_terms <- ${designTermsR}`,
 		"counts <- as.matrix(read.delim(count_path, row.names = 1, check.names = FALSE))",
 		"coldata <- read.delim(design_path, check.names = FALSE)",
-		"coldata[[cond_col]] <- factor(coldata[[cond_col]])",
-		'dds <- DESeqDataSetFromMatrix(countData = round(counts), colData = coldata, design = as.formula(paste0("~ `", cond_col, "`")))',
+		"if (!is.null(sample_col) && sample_col %in% colnames(coldata)) {",
+		"  rownames(coldata) <- as.character(coldata[[sample_col]])",
+		"} else if (ncol(coldata) >= 1 && !all(colnames(counts) %in% rownames(coldata))) {",
+		"  rownames(coldata) <- as.character(coldata[[1]])",
+		"}",
+		"missing_samples <- setdiff(rownames(coldata), colnames(counts))",
+		"if (length(missing_samples) > 0) {",
+		'  stop(paste0("Count matrix is missing samples declared in sample design: ", paste(missing_samples, collapse = ", ")))',
+		"}",
+		"counts <- counts[, rownames(coldata), drop = FALSE]",
+		"for (term in design_terms) {",
+		'  if (!(term %in% colnames(coldata))) stop(paste0("Missing design column in sample design: ", term))',
+		"  coldata[[term]] <- factor(coldata[[term]])",
+		"}",
+		'design_formula <- as.formula(paste0("~ ", paste(paste0("`", design_terms, "`"), collapse = " + ")))',
+		"dds <- DESeqDataSetFromMatrix(countData = round(counts), colData = coldata, design = design_formula)",
 		"dds <- DESeq(dds)",
 		"res <- results(dds, contrast = c(cond_col, num_level, den_level))",
 		"out_df <- data.frame(feature_id = rownames(res), as.data.frame(res), check.names = FALSE)",

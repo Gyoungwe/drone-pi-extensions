@@ -598,7 +598,7 @@ export async function createKnowledgeIndexRuntime(
 					),
 			},
 		);
-		return { items: scan.items, partial: scan.partial, nextCursor: null };
+		return { ...scan, nextCursor: null };
 	}
 	function semanticStore(args: IndexRequestArgs) {
 		const fingerprint = String(args.fingerprint || "");

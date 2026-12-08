@@ -1,5 +1,9 @@
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { type AnalysisAdapter, createAnalysisContext } from "./analysis-contract.js";
+import {
+	type AnalysisAdapter,
+	type AnalysisScientificPlan,
+	createAnalysisContext,
+} from "./analysis-contract.js";
 import {
 	assertTrustedInputPath,
 	buildBulkRnaseqScript,
@@ -132,6 +136,7 @@ async function delegateKernelExecution(
 	params: ReturnType<typeof parseAnalysisRunParams>,
 	relativeRunDir: string,
 	adapter: { readonly identity: unknown; readonly contract: { readonly workflow?: unknown } },
+	scientificPlan: AnalysisScientificPlan | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<
 	| { readonly ok: true; readonly sessionId: string; readonly receipt: Record<string, unknown> | undefined }
@@ -155,7 +160,7 @@ async function delegateKernelExecution(
 		};
 	}
 	const sessionId = params.kernelSessionId ?? sanitizeSessionId(`analysis-${params.id}`);
-	const script = buildBulkRnaseqScript(params, relativeRunDir);
+	const script = buildBulkRnaseqScript(params, relativeRunDir, scientificPlan);
 	const kernelOutcome = await ctx.executeTool(
 		DISCOVERY_EXECUTE_TOOL,
 		{ sessionId, code: script },
@@ -232,6 +237,17 @@ async function finalizeAnalysisRun(
 	};
 }
 
+function unsupportedAdapterResponse(adapter: AnalysisAdapter): Record<string, unknown> {
+	const adapterId = `${adapter.identity.id}@${adapter.identity.version}`;
+	return {
+		status: "blocked",
+		reason: "unsupported-adapter",
+		adapter: adapter.identity,
+		supportedRunAdapters: ["bulk-rnaseq@1.1.0"],
+		message: `analysis_run currently supports bulk-rnaseq@1.1.0 only. Registered adapter ${adapterId} supports analysis_assess_readiness, analysis_validate_artifacts, and analysis_review_results, but does not expose a direct analysis_run execution script.`,
+	};
+}
+
 /**
  * Execute the 4-step readiness-gated analysis loop:
  * 1) readiness gate, 2) trust + discovery_execute_kernel delegation,
@@ -247,12 +263,7 @@ export async function executeAnalysisRun(
 	const params = parseAnalysisRunParams(rawParams);
 	const adapter = registry.resolve(params.assay, params.adapter);
 	if (adapter.identity.id !== "bulk-rnaseq" || adapter.identity.version !== "1.1.0") {
-		return {
-			status: "blocked",
-			reason: "unsupported-adapter",
-			adapter: adapter.identity,
-			message: "analysis_run currently supports bulk-rnaseq@1.1.0 only.",
-		};
+		return unsupportedAdapterResponse(adapter);
 	}
 	const context = createAnalysisContext({
 		id: params.id,
@@ -282,7 +293,15 @@ export async function executeAnalysisRun(
 	const { trustedCwd, trustedRunDir, relativeRunDir } = await resolveTrustedRunDir(cwd, params.runDir);
 	await assertTrustedInputPath(trustedCwd, params.inputs.countMatrix, "inputs.countMatrix");
 	await assertTrustedInputPath(trustedCwd, params.inputs.sampleDesign, "inputs.sampleDesign");
-	const delegated = await delegateKernelExecution(pi, ctx, params, relativeRunDir, adapter, signal);
+	const delegated = await delegateKernelExecution(
+		pi,
+		ctx,
+		params,
+		relativeRunDir,
+		adapter,
+		plan.scientificPlan,
+		signal,
+	);
 	if (!delegated.ok) return delegated.response;
 	const validation = await validateDifferentialResults(trustedRunDir);
 	if (!validation.passed) {

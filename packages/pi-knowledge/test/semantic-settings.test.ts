@@ -12,7 +12,16 @@ const INVALID: Array<[string, Partial<SemanticConfig>]> = [
 	["Unknown semantic setting", { provider: "ollama", extra: 1 } as Partial<SemanticConfig>],
 	["enabled must be boolean", { provider: "ollama", enabled: "yes" as never }],
 	["remoteConsent", { provider: "none", remoteConsent: true }],
-	["HTTPS", { provider: "ollama", baseUrl: "http://192.168.1.2", model: "m", remoteConsent: true }],
+	[
+		"HTTPS",
+		{
+			provider: "ollama",
+			baseUrl: "http://example.test",
+			model: "m",
+			remoteConsent: true,
+			credentialEnv: "K",
+		},
+	],
 	[
 		"remoteConsent",
 		{ provider: "openai-compatible", baseUrl: "https://e.test", model: "m", credentialEnv: "K" },
@@ -34,11 +43,19 @@ describe("semantic settings", () => {
 		);
 	});
 
-	it("keeps LAN semantic providers remote while recognizing loopback IP literals", () => {
-		for (const baseUrl of ["http://192.168.1.1", "http://10.0.0.2", "http://172.16.0.2"])
-			expect(() => validateSemanticConfig({ provider: "ollama", baseUrl, model: "m" })).toThrow("HTTPS");
-		for (const baseUrl of ["http://localhost", "http://127.255.255.255", "http://[::1]"])
+	it("allows loopback and LAN HTTP semantic providers while keeping remote providers HTTPS-only", () => {
+		for (const baseUrl of [
+			"http://localhost",
+			"http://127.255.255.255",
+			"http://[::1]",
+			"http://192.168.1.1",
+			"http://10.0.0.2",
+			"http://172.16.0.2",
+		])
 			expect(() => validateSemanticConfig({ provider: "ollama", baseUrl, model: "m" })).not.toThrow();
+		expect(() =>
+			validateSemanticConfig({ provider: "ollama", baseUrl: "http://example.test", model: "m" }),
+		).toThrow("HTTPS");
 	});
 
 	it("reads pi-knowledge.semantic, revision 0 when absent and a stable digest otherwise", async () => {

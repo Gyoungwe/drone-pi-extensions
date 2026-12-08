@@ -40,12 +40,30 @@ export function buildKnowledgeSearchExpression(query: string): string {
 	return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
 }
 
-/** Split note text into bounded chunks for optional semantic indexing. */
-export function splitKnowledgeChunks(text: string, maxChars = 1200): string[] {
+/** Maximum number of semantic chunks indexed per note. */
+export const MAX_KNOWLEDGE_CHUNKS = 64;
+
+export interface KnowledgeChunkSplitResult {
+	readonly chunks: string[];
+	readonly truncated: boolean;
+	readonly totalChunks: number;
+	readonly droppedChars: number;
+}
+
+/** Split note text into bounded chunks and report whether trailing text was truncated. */
+export function splitKnowledgeChunksWithMeta(text: string, maxChars = 1200): KnowledgeChunkSplitResult {
 	if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 8_000)
 		throw new Error("Semantic chunk size must be an integer between 1 and 8000");
 	const chunks: string[] = [];
-	for (let start = 0; start < text.length && chunks.length < 64; start += maxChars)
+	for (let start = 0; start < text.length && chunks.length < MAX_KNOWLEDGE_CHUNKS; start += maxChars)
 		chunks.push(text.slice(start, start + maxChars));
-	return chunks;
+	const totalChunks = text.length === 0 ? 0 : Math.ceil(text.length / maxChars);
+	const indexedChars = chunks.length * maxChars;
+	const droppedChars = Math.max(0, text.length - indexedChars);
+	return { chunks, truncated: droppedChars > 0, totalChunks, droppedChars };
+}
+
+/** Split note text into bounded chunks for optional semantic indexing. */
+export function splitKnowledgeChunks(text: string, maxChars = 1200): string[] {
+	return splitKnowledgeChunksWithMeta(text, maxChars).chunks;
 }
