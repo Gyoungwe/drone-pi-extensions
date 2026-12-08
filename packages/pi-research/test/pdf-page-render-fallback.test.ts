@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -62,6 +62,16 @@ it("falls back safely to explicit path when source_id is not indexed, without fo
 		pi.call("research_read_pdf_pages", {
 			source_id: "nonexistent-id",
 			path: outsidePdf,
+			pages: [1],
+		}),
+	).rejects.toThrow(/must stay inside/i);
+
+	// 2b. Unknown source_id + in-workspace symlink escaping outside -> still blocked by realpath + containment
+	await symlink(outsidePdf, join(cwd, "escape.pdf"));
+	await expect(
+		pi.call("research_read_pdf_pages", {
+			source_id: "nonexistent-id",
+			path: "escape.pdf",
 			pages: [1],
 		}),
 	).rejects.toThrow(/must stay inside/i);

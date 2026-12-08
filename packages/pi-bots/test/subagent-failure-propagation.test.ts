@@ -113,6 +113,79 @@ it("aborts remaining chain steps with isError=true when an earlier step fails", 
 	expect(details.runs[0]?.status).toBe("failed");
 });
 
+it("preserves prior completed steps and skips remaining steps when chain fails at step k", async () => {
+	const spawned: string[] = [];
+	const host = setupHost(["alpha", "beta", "gamma"], (botId, sessionId) => {
+		spawned.push(botId);
+		const failed = botId === "beta";
+		return {
+			sessionId,
+			prompt: async () => undefined,
+			getLastAssistantText: () => (failed ? "" : `${botId} done`),
+			getLastStopReason: () => (failed ? "error" : "stop"),
+			getLastErrorMessage: () => (failed ? "step 2 stream error" : undefined),
+		};
+	});
+
+	const subagent = must(host.tools.get("subagent"), "subagent");
+	const result = await subagent.execute(
+		"chain-fail-step2",
+		{
+			mode: "chain",
+			tasks: [
+				{ bot: "alpha", task: "Step 1", playbook: "result-review" },
+				{ bot: "beta", task: "Step 2", playbook: "result-review" },
+				{ bot: "gamma", task: "Step 3", playbook: "result-review" },
+			],
+		},
+		new AbortController().signal,
+		undefined,
+		host.ctx,
+	);
+	expect(spawned).toEqual(["alpha", "beta"]);
+	expect(result.isError).toBe(true);
+	const details = result.details as { mode: string; runs: Array<{ to: string; status: string }> };
+	expect(details.mode).toBe("chain");
+	expect(details.runs.map((r) => [r.to, r.status])).toEqual([
+		["alpha", "completed"],
+		["beta", "failed"],
+	]);
+});
+
+it("stops chain immediately without running next step or reporting completed when a step is aborted", async () => {
+	const spawned: string[] = [];
+	const host = setupHost(["alpha", "beta"], (botId, sessionId) => {
+		spawned.push(botId);
+		return {
+			sessionId,
+			prompt: async () => undefined,
+			getLastAssistantText: () => "",
+			getLastStopReason: () => "aborted",
+			getLastErrorMessage: () => "Request was aborted",
+		};
+	});
+
+	const subagent = must(host.tools.get("subagent"), "subagent");
+	const result = await subagent.execute(
+		"chain-abort-1",
+		{
+			mode: "chain",
+			tasks: [
+				{ bot: "alpha", task: "Step 1", playbook: "result-review" },
+				{ bot: "beta", task: "Step 2", playbook: "result-review" },
+			],
+		},
+		new AbortController().signal,
+		undefined,
+		host.ctx,
+	);
+	expect(spawned).toEqual(["alpha"]);
+	expect(result.isError).toBeUndefined();
+	expect(result.content[0].type === "text" && result.content[0].text).toBe("Chain aborted.");
+	const details = result.details as { mode: string; runs: Array<{ status: string }> };
+	expect(details.runs.map((r) => r.status)).toEqual(["aborted"]);
+});
+
 it("sets isError=true in parallel mode only when all runs fail", async () => {
 	let failAll = true;
 	const host = setupHost(["alpha", "beta"], (botId, sessionId) => {

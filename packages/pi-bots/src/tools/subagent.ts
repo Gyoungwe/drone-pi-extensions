@@ -194,13 +194,19 @@ async function runChainTasks(options: {
 			chainFailed = true;
 			break;
 		}
+		if (outcome.status !== "completed") {
+			break;
+		}
 		previousOutput = outcome.text;
 	}
 	const last = chainOutcomes.at(-1);
+	const fallbackText = chainFailed
+		? "Chain failed."
+		: last?.status === "aborted"
+			? "Chain aborted."
+			: "Chain completed.";
 	return {
-		content: [
-			{ type: "text" as const, text: last?.text || (chainFailed ? "Chain failed." : "Chain completed.") },
-		],
+		content: [{ type: "text" as const, text: last?.text || fallbackText }],
 		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
 		...(chainFailed ? { isError: true } : {}),
 	};
