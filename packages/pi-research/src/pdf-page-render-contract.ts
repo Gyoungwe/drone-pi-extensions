@@ -4,10 +4,7 @@ export const PDF_RENDER_TOPIC = "pi-research:render-pdf-pages";
 /** Brand of a genuine host render reply (prevents spoofing on the shared event bus). */
 export const PDF_RENDER_BRAND = Symbol.for("@gyoungwe/pi-research/render-pdf-pages@1");
 
-/** Internal fallback topic handled by the full entry when no host answers PDF_RENDER_TOPIC. */
-export const PDF_RENDER_CLI_FALLBACK_TOPIC = "pi-research:render-pdf-pages-cli";
-
-/** Brand of a genuine CLI fallback reply on the internal fallback topic. */
+/** Registry key for the internal WeakMap connecting the full entry's CLI fallback to the read-only tool. */
 export const PDF_RENDER_CLI_BRAND = Symbol.for("@gyoungwe/pi-research/render-pdf-pages-cli@1");
 
 export const PDF_RENDER_LIMITS = Object.freeze({
@@ -54,6 +51,54 @@ export interface PdfPageRenderReply {
 	readonly totalPages?: number;
 	readonly pages?: readonly RenderedPdfPageImage[];
 	readonly error?: string;
+}
+
+export type PdfCliFallbackSpec = Omit<PdfPageRenderRequest, "reply"> & {
+	readonly allowedRoots?: readonly string[];
+};
+
+export type PdfCliFallbackHandler = (
+	spec: PdfCliFallbackSpec,
+) => Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>>;
+
+export interface PdfCliFallbackBridge {
+	readonly register: (events: object, handler: PdfCliFallbackHandler) => boolean;
+	readonly invoke: (
+		events: object,
+		spec: PdfCliFallbackSpec,
+	) => Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>> | undefined;
+}
+
+export function getPdfCliFallbackBridge(): PdfCliFallbackBridge {
+	const holder = globalThis as Record<symbol, unknown>;
+	const existing = holder[PDF_RENDER_CLI_BRAND];
+	if (
+		typeof existing === "object" &&
+		existing !== null &&
+		typeof (existing as PdfCliFallbackBridge).register === "function" &&
+		typeof (existing as PdfCliFallbackBridge).invoke === "function"
+	) {
+		return existing as PdfCliFallbackBridge;
+	}
+	const handlers = new WeakMap<object, PdfCliFallbackHandler>();
+	const created: PdfCliFallbackBridge = Object.freeze({
+		register(events: object, handler: PdfCliFallbackHandler): boolean {
+			if (handlers.has(events)) return false;
+			handlers.set(events, handler);
+			return true;
+		},
+		invoke(events: object, spec: PdfCliFallbackSpec) {
+			const handler = handlers.get(events);
+			return handler ? handler(spec) : undefined;
+		},
+	});
+	Object.defineProperty(holder, PDF_RENDER_CLI_BRAND, {
+		value: created,
+		configurable: false,
+		enumerable: false,
+		writable: false,
+	});
+	return created;
 }
 
 export function isBrandedPdfRenderReply(value: unknown): value is PdfPageRenderReply {

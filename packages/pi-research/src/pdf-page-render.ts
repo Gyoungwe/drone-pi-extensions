@@ -3,10 +3,9 @@ import { extname, resolve } from "node:path";
 import { contained, type SourceRecord } from "./evidence-sources.js";
 import type { Loop, Pi } from "./evidence-tools.js";
 import {
+	getPdfCliFallbackBridge,
 	isBrandedPdfRenderReply,
 	PDF_RENDER_BRAND,
-	PDF_RENDER_CLI_BRAND,
-	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_LIMITS,
 	PDF_RENDER_TOPIC,
 	type PdfPageRenderReply,
@@ -19,7 +18,6 @@ import { READ_ONLY, RESEARCH_DETAILS_VERSION } from "./tool-meta.js";
 
 export {
 	PDF_RENDER_BRAND,
-	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_LIMITS,
 	PDF_RENDER_TOPIC,
 	type PdfPageRenderReply,
@@ -111,7 +109,7 @@ async function resolveSafePdfPath(
 	ctx: Context,
 	sourceIdRaw: unknown,
 	pathRaw: unknown,
-): Promise<{ realPath: string; sourceId?: string }> {
+): Promise<{ realPath: string; sourceId?: string; allowedRoots: readonly string[] }> {
 	const sourceId = typeof sourceIdRaw === "string" && sourceIdRaw.trim() ? sourceIdRaw.trim() : undefined;
 	const explicitPath = typeof pathRaw === "string" && pathRaw.trim() ? pathRaw.trim() : undefined;
 	if (!sourceId && !explicitPath) throw new Error("Provide either source_id or path to a local .pdf file");
@@ -151,7 +149,7 @@ async function resolveSafePdfPath(
 	if (info.size > PDF_RENDER_LIMITS.maxInputPdfBytes) {
 		throw new Error(`PDF file exceeds hard limit of ${PDF_RENDER_LIMITS.maxInputPdfBytes} bytes (100 MiB)`);
 	}
-	return { realPath: resolvedFile, sourceId };
+	return { realPath: resolvedFile, sourceId, allowedRoots: resolvedRoots };
 }
 
 async function requestHostRender(
@@ -177,32 +175,12 @@ async function requestHostRender(
 async function requestCliFallback(
 	pi: PdfRenderPi,
 	spec: Omit<PdfPageRenderRequest, "reply">,
+	allowedRoots: readonly string[],
 	cliFallback?: PdfRenderFallback,
 ): Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND> | undefined> {
 	if (cliFallback) return cliFallback(spec);
-	if (!pi.events) return undefined;
-	const replies: unknown[] = [];
-	const request: PdfPageRenderRequest = Object.freeze({
-		...spec,
-		reply: (result: unknown) => {
-			replies.push(result);
-		},
-	});
-	pi.events.emit(PDF_RENDER_CLI_FALLBACK_TOPIC, request);
-	if (replies.length === 0) return undefined;
-	if (replies.length > 1) {
-		throw new Error("Refused duplicate PDF render reply on pi-research:render-pdf-pages-cli");
-	}
-	const resolved = await replies[0];
-	if (
-		!resolved ||
-		typeof resolved !== "object" ||
-		(resolved as Record<symbol, unknown>)[PDF_RENDER_CLI_BRAND] !== true ||
-		(resolved as { v?: unknown }).v !== 1
-	) {
-		throw new Error("Refused untrusted PDF render reply on pi-research:render-pdf-pages-cli");
-	}
-	return resolved as Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>;
+	if (!pi.events || typeof pi.events !== "object") return undefined;
+	return getPdfCliFallbackBridge().invoke(pi.events, { ...spec, allowedRoots });
 }
 
 function textOnlyResult(text: string, details: Record<string, unknown>) {
@@ -258,7 +236,12 @@ export function registerPdfPageReadTool(
 		parameters: PDF_READ_PARAMETERS,
 		async execute(_id, params, _signal, _update, ctx) {
 			const pages = parsePages(params?.pages);
-			const { realPath, sourceId } = await resolveSafePdfPath(loop, ctx, params?.source_id, params?.path);
+			const { realPath, sourceId, allowedRoots } = await resolveSafePdfPath(
+				loop,
+				ctx,
+				params?.source_id,
+				params?.path,
+			);
 			if (ctx?.model && !ctx.model.input?.includes("image")) {
 				const modelLabel = ctx.model.id ? ` (${ctx.model.id})` : "";
 				return textOnlyResult(
@@ -291,7 +274,9 @@ export function registerPdfPageReadTool(
 			}
 			const renderer: "host" | "cli" = host.status === "accepted" ? "host" : "cli";
 			const reply =
-				host.status === "accepted" ? host.reply : await requestCliFallback(pi, spec, options.cliFallback);
+				host.status === "accepted"
+					? host.reply
+					: await requestCliFallback(pi, spec, allowedRoots, options.cliFallback);
 			if (!reply)
 				return textOnlyResult(NO_RENDERER_MESSAGE, { status: "renderer-unavailable", path: realPath, pages });
 			if (!reply.ok) {

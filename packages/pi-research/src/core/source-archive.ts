@@ -31,7 +31,7 @@ export interface SourceArchivePorts {
 	publishSourceNote(input: Record<string, unknown>): Promise<Record<string, unknown>>;
 	exclusive<T>(key: string, work: () => Promise<T>): Promise<T>;
 	loadInstitutionalConfig?(): Promise<Record<string, unknown> | null>;
-	isElectronAvailable?(): boolean;
+	hasInstitutionalSession?(): boolean;
 	institutionalFetch?(url: string, options?: Record<string, unknown>): Promise<any>;
 	buildProxiedUrl?(url: string, template: string): string;
 	/** One Cloudflare card for this call. Missing means keep today's browser_required result. */
@@ -636,7 +636,7 @@ export async function archiveSource(
 	}
 	const institutionalEnabled =
 		institutionalConfig?.autoDownloadEnabled !== false && institutionalConfig?.configured;
-	if (institutionalEnabled && (ports.isElectronAvailable?.() ?? false) && ports.institutionalFetch) {
+	if (institutionalEnabled && ports.hasInstitutionalSession?.() && ports.institutionalFetch) {
 		// 检查每任务上限
 		const limit = institutionalConfig?.perTaskLimit ?? 20;
 		let used = 0;

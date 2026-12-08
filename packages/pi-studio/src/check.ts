@@ -10,19 +10,80 @@ export interface StudioCheckOptions {
 	manifestDir?: string;
 }
 
+const QUERY_STOPWORDS = new Set([
+	"an",
+	"and",
+	"are",
+	"as",
+	"at",
+	"be",
+	"by",
+	"can",
+	"do",
+	"for",
+	"from",
+	"get",
+	"has",
+	"have",
+	"how",
+	"if",
+	"in",
+	"into",
+	"is",
+	"it",
+	"its",
+	"my",
+	"no",
+	"not",
+	"of",
+	"on",
+	"or",
+	"out",
+	"per",
+	"set",
+	"so",
+	"that",
+	"the",
+	"this",
+	"to",
+	"up",
+	"use",
+	"via",
+	"was",
+	"we",
+	"will",
+	"with",
+]);
+
 function tokenizeQuery(query: string): string[] {
-	return query
+	const parts = query
 		.toLowerCase()
 		.split(/[\s,.;:/\\()[\]{}"'`]+/u)
 		.map((part) => part.trim())
-		.filter((part) => part.length >= 2);
+		.filter((part) => part.length >= 2 && !QUERY_STOPWORDS.has(part));
+	return [...new Set(parts)];
+}
+
+function tokenMatchesText(text: string, token: string): boolean {
+	if (token.length >= 3) return text.includes(token);
+	const escaped = token.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+	return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "u").test(text);
 }
 
 function matchesQuery(haystack: string, queryLower: string, tokens: string[]): boolean {
-	const text = haystack.toLowerCase();
-	if (text.includes(queryLower)) return true;
 	if (tokens.length === 0) return false;
-	return tokens.some((token) => text.includes(token));
+	const text = haystack.toLowerCase();
+	if (queryLower.length >= 3 && text.includes(queryLower)) return true;
+	if (queryLower.length === 2 && tokenMatchesText(text, queryLower)) return true;
+	const required = tokens.length === 1 ? 1 : Math.max(2, Math.ceil(tokens.length * 0.5));
+	let hits = 0;
+	for (const token of tokens) {
+		if (tokenMatchesText(text, token)) {
+			hits += 1;
+			if (hits >= required) return true;
+		}
+	}
+	return false;
 }
 
 async function scanSkillsDir(

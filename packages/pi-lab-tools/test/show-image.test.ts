@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	isSensitiveImagePath,
 	MAX_CONTEXT_IMAGE_BYTES,
 	MAX_TOTAL_CONTEXT_IMAGE_BYTES,
+	MAX_TOTAL_DETAILS_BYTES,
 	makeShowImageTool,
 	VISUAL_UNAVAILABLE_NOTICE,
 } from "../src/show-image.js";
@@ -112,6 +114,7 @@ describe("show_image context guards (P0-3)", () => {
 	it("skips oversized (>4MB) images from LLM context while keeping chat UI details", async () => {
 		const dir = createTempDir();
 		const bigBuf = Buffer.alloc(MAX_CONTEXT_IMAGE_BYTES + 1024, 0x41);
+		TINY_PNG.copy(bigBuf);
 		writeFileSync(join(dir, "huge.png"), bigBuf);
 
 		const tool = makeShowImageTool();
@@ -183,6 +186,7 @@ describe("show_image security and aggregate context cap (P0-3)", () => {
 		const dir = createTempDir();
 		const tool = makeShowImageTool();
 		const chunk = Buffer.alloc(Math.floor(3.5 * 1024 * 1024), 0x42);
+		TINY_PNG.copy(chunk);
 		for (const name of ["a.png", "b.png", "c.png", "d.png"]) {
 			writeFileSync(join(dir, name), chunk);
 		}
@@ -202,5 +206,67 @@ describe("show_image security and aggregate context cap (P0-3)", () => {
 			expect(textBlock.text).toContain("context_image_skipped");
 			expect(textBlock.text).toContain("d.png");
 		}
+	});
+});
+
+describe("show_image T891 magic bytes, sensitive paths, and 16MB details cap", () => {
+	it("rejects spoofed image extensions via magic-byte validation", async () => {
+		const dir = createTempDir();
+		writeFileSync(join(dir, "fake.png"), "not actually a png");
+		writeFileSync(join(dir, "short.png"), Buffer.from([0x89, 0x50, 0x4e]));
+		writeFileSync(join(dir, "bad.gif"), Buffer.from("GIF8xx"));
+		writeFileSync(join(dir, "fake.jpg"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00]));
+		writeFileSync(join(dir, "fake.webp"), Buffer.from("RIFF1234AVI "));
+		const tool = makeShowImageTool();
+
+		for (const name of ["fake.png", "short.png", "bad.gif", "fake.jpg", "fake.webp"]) {
+			await expect(
+				tool.execute("call-magic", { paths: [name] }, undefined, undefined, makeCtx(dir)),
+			).rejects.toThrow(/does not match/i);
+		}
+
+		// Valid JPEG, GIF, WebP, BMP, and uppercase .PNG headers pass
+		writeFileSync(join(dir, "OK.PNG"), TINY_PNG);
+		writeFileSync(join(dir, "ok.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+		writeFileSync(join(dir, "ok.gif"), Buffer.from("GIF89a\x01\x00"));
+		writeFileSync(join(dir, "ok.webp"), Buffer.from("RIFF\x00\x00\x00\x00WEBP"));
+		writeFileSync(join(dir, "ok.bmp"), Buffer.from([0x42, 0x4d, 0x00, 0x00]));
+		const okRes = await tool.execute(
+			"call-valid-magic",
+			{ paths: ["OK.PNG", "ok.jpg", "ok.gif", "ok.webp", "ok.bmp"] },
+			undefined,
+			undefined,
+			makeCtx(dir),
+		);
+		expect(okRes.details?.images).toHaveLength(5);
+	});
+
+	it("enforces aggregate 16MB details.images payload cap", async () => {
+		const dir = createTempDir();
+		const chunk = Buffer.alloc(Math.floor(3.5 * 1024 * 1024), 0x42);
+		TINY_PNG.copy(chunk);
+		const names = ["p1.png", "p2.png", "p3.png", "p4.png", "p5.png"];
+		for (const name of names) writeFileSync(join(dir, name), chunk);
+
+		const tool = makeShowImageTool();
+		expect(MAX_TOTAL_DETAILS_BYTES).toBe(16 * 1024 * 1024);
+		await expect(
+			tool.execute("call-details-cap", { paths: names }, undefined, undefined, makeCtx(dir)),
+		).rejects.toThrow(/total image payload exceeds/i);
+	});
+
+	it("blocks sensitive system and credential paths including uppercase and Windows paths", () => {
+		const fakeHome = "/Users/researcher";
+		expect(isSensitiveImagePath("/etc/passwd.png", fakeHome)).toBe(true);
+		expect(isSensitiveImagePath("/ETC/passwd.png", fakeHome)).toBe(true);
+		expect(isSensitiveImagePath("/private/etc/secret.png", fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.ssh/key.png`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.SSH/key.png`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.aws/creds.png`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.gnupg/pub.png`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.config/app/token.png`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/.pi/agent/auth.json`, fakeHome)).toBe(true);
+		expect(isSensitiveImagePath("C:\\Windows\\System32\\secret.png", fakeHome)).toBe(true);
+		expect(isSensitiveImagePath(`${fakeHome}/Desktop/figure1.png`, fakeHome)).toBe(false);
 	});
 });

@@ -124,6 +124,8 @@ export interface KnowledgeSemanticBatchItem {
 export interface KnowledgeSemanticBatchResponse {
 	items: KnowledgeSemanticBatchItem[];
 	partial: boolean;
+	truncated?: boolean;
+	truncatedNotes?: number;
 }
 
 export interface KnowledgeReadReceipt {

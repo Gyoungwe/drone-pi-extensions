@@ -83,4 +83,37 @@ describe("studio_check", () => {
 		expect(pkgNames).toContain("chalk");
 		expect(pkgNames).toContain("minimist");
 	});
+
+	it("does not false-positive match installed skills on common English stopwords", async () => {
+		const root = await makeTempDir("pi-studio-stopwords-");
+		const agentDir = join(root, "agent");
+		await mkdir(join(agentDir, "skills", "rna-qc"), { recursive: true });
+		await writeFile(
+			join(agentDir, "skills", "rna-qc", "SKILL.md"),
+			"---\nname: rna-qc\ndescription: Quality control for bulk RNA-seq fastq files in the lab\n---\n# RNA QC\n",
+		);
+
+		const res = await runStudioCheck(
+			{ query: "guide to format json in the pipeline for telemetry", cwd: root },
+			{ agentDir, manifestDir: join(root, "no-manifests") },
+		);
+
+		expect(res.installedMatches).toEqual([]);
+		expect(res.recommendedCarrier).not.toBe("existing");
+	});
+});
+
+it("studio_check ignores pure-stopword queries", async () => {
+	const root = await makeTempDir("pi-studio-stopword-only-");
+	const agentDir = join(root, "agent");
+	await mkdir(join(agentDir, "skills", "rna-qc"), { recursive: true });
+	await writeFile(
+		join(agentDir, "skills", "rna-qc", "SKILL.md"),
+		"---\nname: rna-qc\ndescription: Quality control for bulk RNA-seq fastq files in the lab\n---\n# RNA QC\n",
+	);
+	const stopwordOnly = await runStudioCheck(
+		{ query: "for", cwd: root },
+		{ agentDir, manifestDir: join(root, "no-manifests") },
+	);
+	expect(stopwordOnly.installedMatches).toEqual([]);
 });

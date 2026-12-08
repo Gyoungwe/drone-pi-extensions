@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
@@ -9,7 +9,7 @@ import { DEFAULT_RUN_BUDGET } from "../types.js";
 const BRIEF_FIELDS: ReadonlyArray<keyof HandoffBrief> = ["goal", "scope", "acceptance", "verify", "report"];
 
 const AGENT_SHELL_MUTATION_RE =
-	/(?:>|>>|\b(?:tee|rm|mv|cp|ln|install|dd|truncate|touch|mkdir|chmod|chown|sed\s+-i|perl\s+-i|python\d?|node|sh|bash|zsh)\b)/iu;
+	/(?:>|>>|\b(?:tee|rm|mv|cp|ln|install|dd|truncate|touch|mkdir|chmod|chown|sed\s+-i|perl\s+-i|python\d?|ruby|awk|rsync|node|sh|bash|zsh|dash|ksh|pwsh|eval|set-content|out-file|add-content|new-item|remove-item|move-item|copy-item)\b)/iu;
 
 const REVIEW_ALLOWED_TOOLS = new Set([
 	"handoff_report",
@@ -185,6 +185,44 @@ function extractCommand(input: unknown): string | undefined {
 	return undefined;
 }
 
+function deobfuscateShellPath(cmd: string): string {
+	return cmd
+		.replaceAll("\\", "/")
+		.replaceAll(/''|""/gu, "")
+		.replaceAll(/(['"])([a-zA-Z0-9._-]+)\1/gu, "$2");
+}
+
+function commandTouchesAgentsDir(cmd: string, cwd: string, userDir: string, projDir: string): boolean {
+	const rawNorm = cmd.replaceAll("\\", "/");
+	const norm = deobfuscateShellPath(cmd);
+	const normUser = userDir.replaceAll("\\", "/");
+	const normProj = projDir.replaceAll("\\", "/");
+	const normUserParent = dirname(userDir).replaceAll("\\", "/");
+	if (norm.includes(normUser) || norm.includes(normProj) || rawNorm.includes(normUser)) return true;
+	if (/\.pi(?:\/agent)?\/agents(?:\/|\b)/iu.test(norm)) return true;
+	const mentionsAgentsWord = /\bagents(?:\/|\b)/iu.test(norm);
+	if (
+		mentionsAgentsWord &&
+		(/(?:(?:^|[\s/'"`~])\.pi(?:\/|$|[\s;&|])|PI_CODING_AGENT_DIR)/iu.test(norm) ||
+			(normUserParent.length > 1 && norm.includes(normUserParent)))
+	) {
+		return true;
+	}
+	for (const rawToken of norm.split(/[\s;&|<>()]+/u)) {
+		const token = rawToken.replaceAll(/^['"]+|['"]+$/gu, "");
+		if (!token || token.startsWith("-")) continue;
+		const resolved = resolve(cwd, expandHomePath(token));
+		if (
+			isInsideDir(resolved, userDir) ||
+			isInsideDir(resolved, projDir) ||
+			/\.pi(?:\/agent)?\/agents(?:\/|$)/iu.test(resolved.replaceAll("\\", "/"))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * Enforce "only users can create/edit bots": block model writes, edits, or mutating shell commands
  * targeting `<agentDir>/agents` or `<cwd>/.pi/agents`.
@@ -197,7 +235,7 @@ export function isAgentDirWriteBlocked(
 ): string | undefined {
 	const userDir = getPiBotsPaths(agentDir).userAgentsDir;
 	const projDir = projectAgentsDir(cwd);
-	const lowerTool = toolName.toLowerCase();
+	const lowerTool = toolName.trim().toLowerCase();
 
 	if (lowerTool === "write" || lowerTool === "edit" || lowerTool === "notebook_edit") {
 		const rawPath = extractTargetPath(input);
@@ -212,13 +250,7 @@ export function isAgentDirWriteBlocked(
 	if (lowerTool === "bash" || lowerTool === "powershell") {
 		const cmd = extractCommand(input);
 		if (!cmd) return undefined;
-		const touchesAgents =
-			cmd.includes(userDir) ||
-			cmd.includes(projDir) ||
-			/\.pi\/agents(?:\/|\b)/u.test(cmd) ||
-			/\.pi\/agent\/agents(?:\/|\b)/u.test(cmd) ||
-			(/PI_CODING_AGENT_DIR/u.test(cmd) && /\bagents(?:\/|\b)/u.test(cmd));
-		if (touchesAgents && AGENT_SHELL_MUTATION_RE.test(cmd)) {
+		if (commandTouchesAgentsDir(cmd, cwd, userDir, projDir) && AGENT_SHELL_MUTATION_RE.test(cmd)) {
 			return "Blocked: shell commands cannot modify bot definitions under agents/. Only the user may manage bot definitions.";
 		}
 	}
