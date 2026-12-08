@@ -1,6 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "@gyoungwe/node-runtime/schema";
 import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contracts.js";
@@ -9,6 +9,8 @@ import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contrac
 const MAX_BYTES = 10 * 1024 * 1024;
 /** Safe per-image limit for attaching ImageContent directly into the LLM context. */
 export const MAX_CONTEXT_IMAGE_BYTES = 4 * 1024 * 1024;
+/** Safe aggregate limit for attaching multiple ImageContent blocks in one tool call. */
+export const MAX_TOTAL_CONTEXT_IMAGE_BYTES = 12 * 1024 * 1024;
 /** Maximum images per call. */
 const MAX_IMAGES = 9;
 export const VISUAL_UNAVAILABLE_NOTICE =
@@ -61,9 +63,21 @@ interface LoadedImage {
 	readonly size: number;
 }
 
+function isInsideDir(root: string, target: string): boolean {
+	const rel = relative(root, target);
+	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
 async function loadImageFiles(paths: readonly string[], cwd: string): Promise<LoadedImage[]> {
 	const loaded: LoadedImage[] = [];
+	const canonicalCwd = await realpath(resolve(cwd)).catch(() => resolve(cwd));
 	for (const rawPath of paths) {
+		if (rawPath.includes("\0")) {
+			throw new Error("show_image: path must not contain NUL bytes");
+		}
+		const normalized = rawPath.replaceAll(UNICODE_SPACES, " ");
+		const isHomePath = normalized === "~" || normalized.startsWith("~/") || normalized.startsWith("~\\");
+		const isRelativeInput = !isAbsolute(normalized) && !isHomePath;
 		const fullPath = resolveShowImagePath(rawPath, cwd);
 		const mimeType = MIME_BY_EXT[extname(fullPath).toLowerCase()];
 		if (!mimeType) {
@@ -71,7 +85,17 @@ async function loadImageFiles(paths: readonly string[], cwd: string): Promise<Lo
 				`show_image: unsupported image type for "${rawPath}" (supported: png, jpg, jpeg, gif, webp, bmp)`,
 			);
 		}
-		const info = await stat(fullPath).catch(() => {
+		const realPath = await realpath(fullPath).catch(() => {
+			throw new Error(`show_image: file not found: ${fullPath}`);
+		});
+		const resolvedMimeType = MIME_BY_EXT[extname(realPath).toLowerCase()];
+		if (!resolvedMimeType) {
+			throw new Error(`show_image: resolved path is not a supported image type: "${rawPath}"`);
+		}
+		if (isRelativeInput && !isInsideDir(canonicalCwd, realPath)) {
+			throw new Error(`show_image: relative path escapes working directory: "${rawPath}"`);
+		}
+		const info = await stat(realPath).catch(() => {
 			throw new Error(`show_image: file not found: ${fullPath}`);
 		});
 		if (!info.isFile()) throw new Error(`show_image: not a file: ${fullPath}`);
@@ -82,8 +106,8 @@ async function loadImageFiles(paths: readonly string[], cwd: string): Promise<Lo
 		}
 		loaded.push({
 			rawPath,
-			data: (await readFile(fullPath)).toString("base64"),
-			mimeType,
+			data: (await readFile(realPath)).toString("base64"),
+			mimeType: resolvedMimeType,
 			size: info.size,
 		});
 	}
@@ -107,17 +131,22 @@ function buildShowImageContent(
 
 	if (includeInContext !== false) {
 		if (modelSupportsImage) {
-			const oversized: string[] = [];
+			const skipped: string[] = [];
+			let attachedBytes = 0;
 			for (const item of loaded) {
-				if (item.size > MAX_CONTEXT_IMAGE_BYTES) {
-					oversized.push(`${item.rawPath} (${(item.size / (1024 * 1024)).toFixed(1)}MB)`);
+				if (
+					item.size > MAX_CONTEXT_IMAGE_BYTES ||
+					attachedBytes + item.size > MAX_TOTAL_CONTEXT_IMAGE_BYTES
+				) {
+					skipped.push(`${item.rawPath} (${(item.size / (1024 * 1024)).toFixed(1)}MB)`);
 				} else {
+					attachedBytes += item.size;
 					contentImages.push({ type: "image", data: item.data, mimeType: item.mimeType });
 				}
 			}
-			if (oversized.length > 0) {
+			if (skipped.length > 0) {
 				summaryLines.push(
-					`[context_image_skipped: exceeds ${MAX_CONTEXT_IMAGE_BYTES / (1024 * 1024)}MB context limit (displayed in chat UI only): ${oversized.join(", ")}]`,
+					`[context_image_skipped: exceeds ${MAX_CONTEXT_IMAGE_BYTES / (1024 * 1024)}MB per-image or ${MAX_TOTAL_CONTEXT_IMAGE_BYTES / (1024 * 1024)}MB total context limit (displayed in chat UI only): ${skipped.join(", ")}]`,
 				);
 			}
 		} else if (model !== undefined || includeInContext === true) {

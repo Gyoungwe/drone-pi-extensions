@@ -60,9 +60,11 @@ export function formatPdfPageLines(items: readonly unknown[]): string {
 	for (const raw of items) {
 		const item = asPdfTextItem(raw);
 		if (!item) continue;
-		const y = typeof item.transform?.[5] === "number" ? item.transform[5] : undefined;
+		const hasVisibleText = item.str.trim().length > 0;
+		const rawY = item.transform?.[5];
+		const y = typeof rawY === "number" && Number.isFinite(rawY) ? rawY : undefined;
 		const height = itemHeight(item);
-		if (y !== undefined && prevY !== undefined) {
+		if (hasVisibleText && y !== undefined && prevY !== undefined) {
 			const dy = Math.abs(y - prevY);
 			const baseHeight = prevHeight ?? height ?? 10;
 			if (dy > Math.max(2, baseHeight * 0.45)) {
@@ -73,8 +75,8 @@ export function formatPdfPageLines(items: readonly unknown[]): string {
 			}
 		}
 		current = appendToken(current, item.str);
-		if (y !== undefined) prevY = y;
-		if (height !== undefined) prevHeight = height;
+		if (hasVisibleText && y !== undefined) prevY = y;
+		if (hasVisibleText && height !== undefined) prevHeight = height;
 		if (item.hasEOL) flush();
 	}
 	flush();

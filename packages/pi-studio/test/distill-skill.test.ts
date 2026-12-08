@@ -21,11 +21,36 @@ async function seedValidCapsule(
 ): Promise<{ path: string; sha256: string }> {
 	const dir = join(cwd, relDir);
 	await mkdir(dir, { recursive: true });
+	const artifactContent = Buffer.from("gene\tlog2fc\nTP53\t2.1\n", "utf8");
+	const artifactSha = sha256Text(artifactContent);
 	const payload = JSON.stringify({
 		format: "drone-evidence-capsule",
 		version: 1,
-		checkpoint: { id: "cp-1", createdAt: "2026-12-08T00:00:00.000Z", artifacts: [] },
-		blobs: {},
+		checkpoint: {
+			schemaVersion: 1,
+			id: "b".repeat(64),
+			createdAt: "2026-12-08T00:00:00.000Z",
+			analysis: {
+				version: 1,
+				id: "run-1",
+				question: "Compare treated vs control",
+				assay: "bulk-rnaseq",
+				mode: "inferential",
+			},
+			files: [
+				{
+					kind: "result",
+					artifact: {
+						path: "results.tsv",
+						bytes: artifactContent.length,
+						sha256: artifactSha,
+					},
+				},
+			],
+		},
+		blobs: {
+			[artifactSha]: artifactContent.toString("base64"),
+		},
 	});
 	const filePath = join(dir, "evidence-capsule.json");
 	await writeFile(filePath, payload, "utf8");

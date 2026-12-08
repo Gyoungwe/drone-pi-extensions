@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { InstalledCapabilityMatch, StudioCarrier, StudioCheckDetails } from "./contracts.js";
 import { parseSkillDocument, resolveAgentDir } from "./frontmatter.js";
@@ -169,16 +169,20 @@ export async function runStudioCheck(
 			findNativeReplacements(input.query, input.packagesToCheck ?? [], options.manifestDir),
 		]);
 
-	const seenLocations = new Set<string>();
-	const installedMatches = [
+	const rawMatches = [
 		...agentSkills,
 		...projectAgentSkills,
 		...projectPiSkills,
 		...agentMcp,
 		...projectMcp,
 		...settingsPkgs,
-	].filter((match) => {
-		const key = `${match.kind}:${match.name}:${resolve(match.location)}`;
+	];
+	const canonicalLocations = await Promise.all(
+		rawMatches.map((match) => realpath(match.location).catch(() => resolve(match.location))),
+	);
+	const seenLocations = new Set<string>();
+	const installedMatches = rawMatches.filter((match, index) => {
+		const key = `${match.kind}:${match.name}:${canonicalLocations[index]}`;
 		if (seenLocations.has(key)) return false;
 		seenLocations.add(key);
 		return true;

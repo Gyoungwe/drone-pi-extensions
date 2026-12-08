@@ -121,4 +121,57 @@ it("exports explicit TypeBox properties for handoff_report evidence, findings, c
 	);
 
 	expect(Object.keys(steps.items.properties)).toEqual(expect.arrayContaining(["n", "status", "note"]));
+	// Backward compatibility: findings.evidence is optional without minItems so droppedWithoutEvidence callers still pass schema
+	expect(findings.items.required).toEqual(["message"]);
+	expect(findings.items.properties.evidence.minItems).toBeUndefined();
+});
+
+it("cleans up rekeyed RuntimeState and disposes session when bindExtensions throws, and trims whitespace/case on write tools", async () => {
+	expect(isWriteToolName(" OMICS_FETCH ")).toBe(true);
+	expect(isWriteToolName(" Discovery_Execute_Kernel ")).toBe(true);
+	expect(isWriteToolName("provenance_graph_record")).toBe(true);
+	expect(isWriteToolName("inquiry_record")).toBe(true);
+	expect(isReviewWriteBlocked(" OMICS_FETCH ")).toContain(
+		"Blocked: review bot cannot invoke write/exec tool",
+	);
+
+	const state = getRuntimeState();
+	const bot = parseBotMarkdown("---\nid: analysis\nname: Analysis\ntools: read\n---\nPrompt", {
+		sourcePath: "/agents/analysis.md",
+		sourceKind: "bundled",
+	});
+	const runCtx: RunContext = {
+		runId: "run-err",
+		rootRunId: "run-err",
+		botId: "analysis",
+		bot,
+		sessionId: "synthetic-err-id",
+		parentSessionId: "parent-err",
+		cwd: "/tmp",
+		depth: 1,
+		effectivePermission: "ask",
+		budget: { maxDepth: 2, maxRuns: 10, maxConcurrent: 4, maxPairRounds: 4, maxTotalTokens: 100000 },
+	};
+	state.runContexts.set(runCtx.sessionId, runCtx);
+	state.parentBridges.set(runCtx.sessionId, {
+		parentSessionId: "parent-err",
+		hasUI: false,
+		sendSteer: vi.fn(),
+	});
+
+	const dispose = vi.fn();
+	const failingSession = {
+		sessionId: "native-err-real-id",
+		bindExtensions: vi.fn(async () => {
+			throw new Error("bind boom");
+		}),
+		dispose,
+	};
+
+	await expect(bindNativeChildExtensions(failingSession, runCtx, undefined)).rejects.toThrow(/bind boom/);
+	expect(dispose).toHaveBeenCalledTimes(1);
+	expect(state.runContexts.has("synthetic-err-id")).toBe(false);
+	expect(state.runContexts.has("native-err-real-id")).toBe(false);
+	expect(state.parentBridges.has("synthetic-err-id")).toBe(false);
+	expect(state.parentBridges.has("native-err-real-id")).toBe(false);
 });

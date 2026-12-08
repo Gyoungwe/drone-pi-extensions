@@ -1,9 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { MAX_CONTEXT_IMAGE_BYTES, makeShowImageTool, VISUAL_UNAVAILABLE_NOTICE } from "../src/show-image.js";
+import {
+	MAX_CONTEXT_IMAGE_BYTES,
+	MAX_TOTAL_CONTEXT_IMAGE_BYTES,
+	makeShowImageTool,
+	VISUAL_UNAVAILABLE_NOTICE,
+} from "../src/show-image.js";
 
 const TINY_PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
@@ -146,6 +151,56 @@ describe("show_image context guards (P0-3)", () => {
 		expect(first?.type).toBe("text");
 		if (first?.type === "text") {
 			expect(first.text).toContain(VISUAL_UNAVAILABLE_NOTICE);
+		}
+	});
+});
+
+describe("show_image security and aggregate context cap (P0-3)", () => {
+	it("blocks symlink-to-non-image exfiltration, relative ../ traversal, and NUL bytes", async () => {
+		const dir = createTempDir();
+		const outside = createTempDir();
+		writeFileSync(join(outside, "secret.txt"), "top-secret");
+		writeFileSync(join(outside, "outside.png"), TINY_PNG);
+		symlinkSync(join(outside, "secret.txt"), join(dir, "spoofed.png"));
+
+		const tool = makeShowImageTool();
+		await expect(
+			tool.execute("call-spoof", { paths: ["spoofed.png"] }, undefined, undefined, makeCtx(dir)),
+		).rejects.toThrow(/resolved path is not a supported image type/i);
+
+		const nested = createTempDir();
+		const relEscape = join("..", outside.split("/").at(-1) ?? "", "outside.png");
+		await expect(
+			tool.execute("call-escape", { paths: [relEscape] }, undefined, undefined, makeCtx(nested)),
+		).rejects.toThrow(/escapes working directory/i);
+
+		await expect(
+			tool.execute("call-nul", { paths: ["fig.png\0.txt"] }, undefined, undefined, makeCtx(dir)),
+		).rejects.toThrow(/NUL/i);
+	});
+
+	it("enforces 12MB aggregate context cap across multiple images while keeping chat UI details", async () => {
+		const dir = createTempDir();
+		const tool = makeShowImageTool();
+		const chunk = Buffer.alloc(Math.floor(3.5 * 1024 * 1024), 0x42);
+		for (const name of ["a.png", "b.png", "c.png", "d.png"]) {
+			writeFileSync(join(dir, name), chunk);
+		}
+		const res = await tool.execute(
+			"call-total-cap",
+			{ paths: ["a.png", "b.png", "c.png", "d.png"] },
+			undefined,
+			undefined,
+			makeCtx(dir, { input: ["text", "image"] }),
+		);
+		expect(MAX_TOTAL_CONTEXT_IMAGE_BYTES).toBe(12 * 1024 * 1024);
+		expect(res.details?.images).toHaveLength(4);
+		expect(res.content).toHaveLength(4);
+		const textBlock = res.content[0];
+		expect(textBlock?.type).toBe("text");
+		if (textBlock?.type === "text") {
+			expect(textBlock.text).toContain("context_image_skipped");
+			expect(textBlock.text).toContain("d.png");
 		}
 	});
 });

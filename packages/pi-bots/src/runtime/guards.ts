@@ -234,7 +234,7 @@ export function isReviewWriteBlocked(
 	toolName: string,
 	registeredTools?: readonly ReviewToolDescriptor[],
 ): string | undefined {
-	const lower = toolName.toLowerCase();
+	const lower = toolName.trim().toLowerCase();
 	if (REVIEW_ALLOWED_TOOLS.has(lower)) return undefined;
 	if (lower === "subagent") {
 		return 'Blocked: review bot cannot invoke "subagent".';

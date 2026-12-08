@@ -5,6 +5,7 @@ import type { Loop, Pi } from "./evidence-tools.js";
 import {
 	isBrandedPdfRenderReply,
 	PDF_RENDER_BRAND,
+	PDF_RENDER_CLI_BRAND,
 	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_LIMITS,
 	PDF_RENDER_TOPIC,
@@ -76,7 +77,7 @@ const PDF_READ_PARAMETERS = {
 };
 
 const NO_RENDERER_MESSAGE =
-	"No PDF visual renderer is available (host renderer did not respond, and no local CLI renderer was found). Install poppler (`brew install poppler`), MuPDF (`mutool`), or Python `pypdfium2`, or use Drone desktop.";
+	"No PDF visual renderer is available (host renderer did not respond, and no local CLI renderer was found). Install poppler (`brew install poppler`), MuPDF (`mutool`), or Python `pypdfium2` + `pillow`, or run in a host that provides PDF page rendering.";
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
 	const numeric = typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -188,9 +189,19 @@ async function requestCliFallback(
 		},
 	});
 	pi.events.emit(PDF_RENDER_CLI_FALLBACK_TOPIC, request);
-	if (replies.length !== 1) return undefined;
+	if (replies.length === 0) return undefined;
+	if (replies.length > 1) {
+		throw new Error("Refused duplicate PDF render reply on pi-research:render-pdf-pages-cli");
+	}
 	const resolved = await replies[0];
-	if (!resolved || typeof resolved !== "object") return undefined;
+	if (
+		!resolved ||
+		typeof resolved !== "object" ||
+		(resolved as Record<symbol, unknown>)[PDF_RENDER_CLI_BRAND] !== true ||
+		(resolved as { v?: unknown }).v !== 1
+	) {
+		throw new Error("Refused untrusted PDF render reply on pi-research:render-pdf-pages-cli");
+	}
 	return resolved as Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>;
 }
 

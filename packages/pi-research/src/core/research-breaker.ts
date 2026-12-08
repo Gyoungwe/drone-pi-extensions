@@ -178,6 +178,7 @@ export function observeUsage(
 		};
 	}
 	const prior = state.measured;
+	const missingConfiguredCost = budget?.maxCost !== undefined && cost === undefined;
 	const measured = {
 		...prior,
 		inputTokens: prior.inputTokens + input,
@@ -187,13 +188,14 @@ export function observeUsage(
 		billedTokens: prior.billedTokens + input + output + cacheWrite,
 		cost: prior.cost + (cost ?? 0),
 		usageReported: true,
+		unknownUsageSteps: prior.unknownUsageSteps + Number(missingConfiguredCost),
 	};
 	const next = {
 		...state,
 		measured,
 		specialistRuns: state.specialistRuns + (tokens(sample.specialistRuns) ?? 0),
 	};
-	return { state: next, trip: quotaTrip(budget) };
+	return { state: next, trip: missingConfiguredCost ? UNKNOWN_QUOTA : quotaTrip(budget) };
 }
 
 function targetKey({ toolName, args = {} }: ResearchToolStep) {

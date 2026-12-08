@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
+import { extname, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import {
+	PDF_RENDER_CLI_BRAND,
 	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_LIMITS,
 	type PdfPageRenderReply,
@@ -33,6 +35,21 @@ const defaultRunner: CliCommandRunner = async (command, args, options) => {
 
 function isMissingBinary(error: unknown): boolean {
 	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+function errorDetail(error: unknown): string {
+	const rec = error as { stderr?: Buffer | string; message?: string } | undefined;
+	const stderr = Buffer.isBuffer(rec?.stderr)
+		? rec.stderr.toString("utf8")
+		: typeof rec?.stderr === "string"
+			? rec.stderr
+			: "";
+	return stderr ? `${String(error)} ${stderr}` : String(error);
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+	const numeric = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+	return Math.max(min, Math.min(max, numeric));
 }
 
 function pngDimensions(buf: Buffer): { width: number; height: number } {
@@ -83,6 +100,7 @@ async function tryPdftoppm(spec: CliSpec, run: CliCommandRunner): Promise<CliRen
 			"-scale-to",
 			String(spec.maxEdgePx),
 			...formatArgs,
+			"--",
 			spec.path,
 		];
 		try {
@@ -102,7 +120,7 @@ async function tryPdftoppm(spec: CliSpec, run: CliCommandRunner): Promise<CliRen
 async function tryMutool(spec: CliSpec, run: CliCommandRunner): Promise<CliRenderResult | null> {
 	const pages: RenderedPdfPageImage[] = [];
 	for (const page of spec.pages) {
-		const args = ["draw", "-F", "png", "-r", String(spec.dpi), "-o", "-", spec.path, String(page)];
+		const args = ["draw", "-F", "png", "-r", String(spec.dpi), "-o", "-", "--", spec.path, String(page)];
 		try {
 			const { stdout } = await run("mutool", args, { maxBuffer: CLI_MAX_BUFFER, timeout: CLI_TIMEOUT_MS });
 			if (stdout.length === 0)
@@ -171,8 +189,14 @@ async function tryPythonPypdfium2(spec: CliSpec, run: CliCommandRunner): Promise
 		};
 		return { v: 1, ok: true, totalPages: parsed.totalPages, pages: parsed.pages };
 	} catch (error) {
-		const message = String(error);
-		if (isMissingBinary(error) || message.includes("No module named 'pypdfium2'")) return null;
+		const message = errorDetail(error);
+		if (
+			isMissingBinary(error) ||
+			message.includes("No module named 'pypdfium2'") ||
+			message.includes("No module named 'PIL'")
+		) {
+			return null;
+		}
 		return { v: 1, ok: false, error: `python3 pypdfium2 failed: ${message}` };
 	}
 }
@@ -189,8 +213,24 @@ export async function renderPdfPagesWithCli(
 		v: 1,
 		ok: false,
 		error:
-			"No local PDF renderer found (tried pdftoppm, mutool, python3+pypdfium2). Install poppler (`brew install poppler`), MuPDF (`mutool`), or `pip install pypdfium2`, or use Drone desktop.",
+			"No local PDF renderer found (tried pdftoppm, mutool, python3+pypdfium2). Install poppler (`brew install poppler`), MuPDF (`mutool`), or `pip install pypdfium2 pillow`, or run in a host that provides PDF page rendering.",
 	};
+}
+
+function validateCliFallbackPages(raw: unknown): number[] | undefined {
+	if (
+		!Array.isArray(raw) ||
+		raw.length < PDF_RENDER_LIMITS.minPages ||
+		raw.length > PDF_RENDER_LIMITS.maxPages
+	) {
+		return undefined;
+	}
+	const out: number[] = [];
+	for (const entry of raw) {
+		if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 1) return undefined;
+		out.push(entry);
+	}
+	return out;
 }
 
 /** Attach the local CLI fallback listener on the full entry when running in plain Pi without a host renderer. */
@@ -201,11 +241,13 @@ export function registerPdfPageCliFallback(
 	pi.events?.on?.(PDF_RENDER_CLI_FALLBACK_TOPIC, (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
 		const req = raw as Partial<PdfPageRenderRequest>;
+		if (req.v !== 1 || typeof req.path !== "string" || typeof req.reply !== "function") return;
+		const pages = validateCliFallbackPages(req.pages);
 		if (
-			req.v !== 1 ||
-			typeof req.path !== "string" ||
-			!Array.isArray(req.pages) ||
-			typeof req.reply !== "function"
+			!pages ||
+			req.path.includes("\0") ||
+			!isAbsolute(req.path) ||
+			extname(req.path).toLowerCase() !== ".pdf"
 		) {
 			return;
 		}
@@ -214,14 +256,28 @@ export function registerPdfPageCliFallback(
 				{
 					v: 1,
 					path: req.path,
-					pages: req.pages,
-					dpi: typeof req.dpi === "number" ? req.dpi : PDF_RENDER_LIMITS.defaultDpi,
-					maxEdgePx: typeof req.maxEdgePx === "number" ? req.maxEdgePx : PDF_RENDER_LIMITS.defaultMaxEdgePx,
+					pages,
+					dpi: Math.round(
+						clamp(req.dpi, PDF_RENDER_LIMITS.minDpi, PDF_RENDER_LIMITS.maxDpi, PDF_RENDER_LIMITS.defaultDpi),
+					),
+					maxEdgePx: Math.round(
+						clamp(
+							req.maxEdgePx,
+							PDF_RENDER_LIMITS.minMaxEdgePx,
+							PDF_RENDER_LIMITS.maxMaxEdgePx,
+							PDF_RENDER_LIMITS.defaultMaxEdgePx,
+						),
+					),
 					format: req.format === "png" ? "png" : "jpeg",
-					quality: typeof req.quality === "number" ? req.quality : PDF_RENDER_LIMITS.defaultQuality,
+					quality: clamp(
+						req.quality,
+						PDF_RENDER_LIMITS.minQuality,
+						PDF_RENDER_LIMITS.maxQuality,
+						PDF_RENDER_LIMITS.defaultQuality,
+					),
 				},
 				run,
-			),
+			).then((result) => ({ ...result, [PDF_RENDER_CLI_BRAND]: true })),
 		);
 	});
 }

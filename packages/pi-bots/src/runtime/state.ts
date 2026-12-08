@@ -83,6 +83,7 @@ export function rekeyChildRuntimeContext(
 ): void {
 	if (oldSessionId === newSessionId) return;
 	const state = getRuntimeState();
+	if (!state.runContexts.has(oldSessionId) && state.runContexts.has(newSessionId)) return;
 	state.runContexts.delete(oldSessionId);
 	state.runContexts.set(newSessionId, { ...runCtx, sessionId: newSessionId });
 	const bridge = state.parentBridges.get(oldSessionId);
@@ -90,6 +91,12 @@ export function rekeyChildRuntimeContext(
 		state.parentBridges.delete(oldSessionId);
 		state.parentBridges.set(newSessionId, bridge);
 	}
+}
+
+export function deleteChildRuntimeContext(sessionId: string): void {
+	const state = getRuntimeState();
+	state.runContexts.delete(sessionId);
+	state.parentBridges.delete(sessionId);
 }
 
 export function resetRuntimeStateForTests(): void {

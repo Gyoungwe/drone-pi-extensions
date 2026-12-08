@@ -1,14 +1,19 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
 	PDF_RENDER_BRAND,
+	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_TOPIC,
 	type PdfPageRenderReply,
 	type PdfPageRenderRequest,
 } from "../src/pdf-page-render.js";
-import { type CliCommandRunner, renderPdfPagesWithCli } from "../src/pdf-page-render-cli.js";
+import {
+	type CliCommandRunner,
+	registerPdfPageCliFallback,
+	renderPdfPagesWithCli,
+} from "../src/pdf-page-render-cli.js";
 import { fakePi } from "./fake-pi.js";
 
 const dirs: string[] = [];
@@ -303,4 +308,60 @@ it("maps source_id from research_search_sources to local PDF and resolves via ho
 	const visual = await pi.call("research_read_pdf_pages", { source_id: sourceId, pages: [1] });
 	expect(visual.details).toMatchObject({ status: "rendered", source_id: sourceId, renderer: "host" });
 	expect(visual.content[1]).toEqual({ type: "image", mimeType: "image/png", data: TINY_PNG_B64 });
+});
+
+it("blocks path traversal, symlink escapes, CLI event-bus spoofing, and passes -- before dash/space filenames", async () => {
+	const { cwd } = await createTempPdf("-weird name.pdf");
+	const { pdfPath: outsidePdf } = await createTempPdf("secret.pdf");
+	await symlink(outsidePdf, join(cwd, "link.pdf"));
+	const pi = fakePi({ cwd, entries: "readonly" });
+
+	await expect(pi.call("research_read_pdf_pages", { path: outsidePdf, pages: [1] })).rejects.toThrow(
+		/must stay inside/i,
+	);
+
+	await expect(pi.call("research_read_pdf_pages", { path: "link.pdf", pages: [1] })).rejects.toThrow(
+		/must stay inside/i,
+	);
+
+	// Unbranded reply on CLI fallback topic must be rejected
+	pi.events.on(PDF_RENDER_CLI_FALLBACK_TOPIC, (raw: unknown) => {
+		(raw as PdfPageRenderRequest).reply({
+			v: 1,
+			ok: true,
+			pages: [
+				{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 1, height: 1, bytes: TINY_PNG.length },
+			],
+		});
+	});
+	await expect(pi.call("research_read_pdf_pages", { path: "-weird name.pdf", pages: [1] })).rejects.toThrow(
+		/untrusted PDF render reply/i,
+	);
+
+	// Legitimate CLI fallback brands its reply and passes "--" before filename
+	const piCli = fakePi({ cwd, entries: "readonly" });
+	const seenArgs: Array<[string, readonly string[]]> = [];
+	registerPdfPageCliFallback(piCli, async (cmd, args) => {
+		seenArgs.push([cmd, args]);
+		return { stdout: TINY_PNG };
+	});
+	const rendered = await piCli.call("research_read_pdf_pages", { path: "-weird name.pdf", pages: [1] });
+	expect(rendered.details).toMatchObject({ status: "rendered", renderer: "cli" });
+	expect(seenArgs[0]?.[0]).toBe("pdftoppm");
+	expect(seenArgs[0]?.[1]?.slice(-2)).toEqual(["--", expect.stringContaining("-weird name.pdf")]);
+
+	// Missing PIL on python3 falls through cleanly to actionable hint
+	const pilMissingErr = Object.assign(new Error("Command failed"), {
+		stderr: Buffer.from("ModuleNotFoundError: No module named 'PIL'\n"),
+	});
+	const resNoPil = await renderPdfPagesWithCli(
+		{ v: 1, path: "/tmp/a.pdf", pages: [1], dpi: 150, maxEdgePx: 1568, format: "jpeg", quality: 0.85 },
+		async (cmd) => {
+			if (cmd === "python3") throw pilMissingErr;
+			throw enoent(cmd);
+		},
+	);
+	expect(resNoPil.ok).toBe(false);
+	expect(resNoPil.error).toContain("pypdfium2 pillow");
+	expect(resNoPil.error).not.toMatch(/Drone/i);
 });

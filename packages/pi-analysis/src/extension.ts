@@ -30,7 +30,17 @@ const adapterIdentitySchema = Type.Object(
 
 const analysisSpecSchema = Type.Object(
 	{
-		workflow: Type.Optional(Type.String({ description: "Workflow identifier or pipeline name" })),
+		workflow: Type.Optional(
+			Type.Union(
+				[
+					Type.String({ description: "Workflow identifier or pipeline name" }),
+					Type.Record(Type.String(), Type.Unknown(), {
+						description: "Structured workflow descriptor (e.g. { id/name, version })",
+					}),
+				],
+				{ description: "Workflow identifier string or structured workflow object" },
+			),
+		),
 		profile: Type.Optional(
 			Type.String({ description: "Execution profile (e.g. docker, singularity, conda)" }),
 		),
@@ -39,6 +49,29 @@ const analysisSpecSchema = Type.Object(
 		outdir: Type.Optional(Type.String({ description: "Optional workflow output directory" })),
 		designFormula: Type.Optional(
 			Type.String({ description: "Statistical design formula, e.g. ~ condition" }),
+		),
+		outputs: Type.Optional(
+			Type.Array(
+				Type.Union([Type.String(), Type.Object({ path: Type.String() }, { additionalProperties: true })]),
+				{ description: "Expected output artifact paths" },
+			),
+		),
+		dataDesign: Type.Optional(
+			Type.Object(
+				{
+					rows: Type.Optional(
+						Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+							description: "Sample-level design rows with group and biological unit columns",
+						}),
+					),
+					sampleSheet: Type.Optional(
+						Type.Object({ idColumn: Type.String() }, { additionalProperties: true }),
+					),
+					analysisPlan: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+					dataset: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+				},
+				{ additionalProperties: true, description: "Structured sample design and frozen analysis plan" },
+			),
 		),
 		options: Type.Optional(
 			Type.Record(Type.String(), Type.Unknown(), {
@@ -78,6 +111,11 @@ const analysisEvidenceSchema = Type.Object(
 		replicatesPerGroup: Type.Optional(
 			Type.Record(Type.String(), Type.Number(), {
 				description: "Count of independent biological replicates per group",
+			}),
+		),
+		scientificPlan: Type.Optional(
+			Type.Record(Type.String(), Type.Unknown(), {
+				description: "Frozen scientific method plan verified against spec.dataDesign.analysisPlan.methodPlan",
 			}),
 		),
 	},

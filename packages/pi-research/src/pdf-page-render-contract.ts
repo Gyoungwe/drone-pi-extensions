@@ -7,6 +7,9 @@ export const PDF_RENDER_BRAND = Symbol.for("@gyoungwe/pi-research/render-pdf-pag
 /** Internal fallback topic handled by the full entry when no host answers PDF_RENDER_TOPIC. */
 export const PDF_RENDER_CLI_FALLBACK_TOPIC = "pi-research:render-pdf-pages-cli";
 
+/** Brand of a genuine CLI fallback reply on the internal fallback topic. */
+export const PDF_RENDER_CLI_BRAND = Symbol.for("@gyoungwe/pi-research/render-pdf-pages-cli@1");
+
 export const PDF_RENDER_LIMITS = Object.freeze({
 	minPages: 1,
 	maxPages: 4,

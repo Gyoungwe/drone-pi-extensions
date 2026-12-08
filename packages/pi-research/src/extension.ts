@@ -173,14 +173,13 @@ function sdkUsageSample(raw: unknown): ResearchUsageSample {
 		(count) => typeof count === "number" && Number.isSafeInteger(count) && count > 0,
 	);
 	const totalCost = usage.cost?.total;
-	const validCost = typeof totalCost === "number" && Number.isFinite(totalCost) && totalCost >= 0;
 	return {
 		reported: usage.reported === true || (usage.reported === undefined && hasCounts),
 		inputTokens: input,
 		outputTokens: output,
 		cacheReadTokens: cacheRead,
 		cacheWriteTokens: cacheWrite,
-		cost: validCost ? totalCost : undefined,
+		cost: totalCost,
 	};
 }
 

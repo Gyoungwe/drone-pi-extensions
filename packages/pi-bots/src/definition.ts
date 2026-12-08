@@ -34,6 +34,16 @@ const WRITE_TOOL_NAMES = new Set([
 	"evidence_capture",
 	"evidence_freeze_plan",
 	"experiment_ledger_record",
+	"provenance_graph_record",
+	"inquiry_bind",
+	"inquiry_record",
+	"inquiry_decision",
+	"inquiry_rerun",
+	"inquiry_promote_run",
+	"inquiry_recover",
+	"research_deposit_research_note",
+	"research_zotero_save",
+	"research_zotero_update",
 	"analysis_run",
 	"studio_import",
 	"studio_distill_skill",
@@ -181,7 +191,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 }
 
 export function isWriteToolName(toolName: string): boolean {
-	const lower = toolName.toLowerCase();
+	const lower = toolName.trim().toLowerCase();
 	if (WRITE_TOOL_NAMES.has(lower)) return true;
 	if (lower.startsWith("discovery_") && !READONLY_DISCOVERY_TOOLS.has(lower)) return true;
 	return false;

@@ -11,8 +11,23 @@ describe("analysis_run explicit TypeBox schema", () => {
 		expect(props.spec?.type).toBe("object");
 		expect(props.spec?.additionalProperties).toBe(true);
 		expect(Object.keys((props.spec?.properties as Record<string, unknown>) ?? {})).toEqual(
-			expect.arrayContaining(["workflow", "profile", "samplesheet", "genome", "outdir", "options"]),
+			expect.arrayContaining([
+				"workflow",
+				"profile",
+				"samplesheet",
+				"genome",
+				"outdir",
+				"outputs",
+				"dataDesign",
+				"options",
+			]),
 		);
+		const workflowSchema = (props.spec?.properties as Record<string, Record<string, unknown>>)?.workflow;
+		expect(Array.isArray(workflowSchema?.anyOf)).toBe(true);
+		const workflowTypes = ((workflowSchema?.anyOf as Array<{ type?: string }> | undefined) ?? []).map(
+			(branch) => branch.type,
+		);
+		expect(workflowTypes).toEqual(expect.arrayContaining(["string", "object"]));
 
 		expect(props.evidence?.type).toBe("object");
 		expect(props.evidence?.additionalProperties).toBe(true);
@@ -23,6 +38,7 @@ describe("analysis_run explicit TypeBox schema", () => {
 				"biologicalUnitColumn",
 				"contrastResolved",
 				"referenceResolved",
+				"scientificPlan",
 			]),
 		);
 

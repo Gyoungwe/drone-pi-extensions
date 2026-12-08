@@ -12,21 +12,105 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function isIsoTimestamp(value: unknown): value is string {
+	return (
+		typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
+	);
+}
+
+function stableJson(value: unknown): string {
+	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+	const record = value as Record<string, unknown>;
+	return `{${Object.keys(record)
+		.filter((key) => record[key] !== undefined)
+		.sort()
+		.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+		.join(",")}}`;
+}
+
+function verifyBlobBase64(encoded: unknown, expectedHash: string, expectedBytes?: number): boolean {
+	if (typeof encoded !== "string" || encoded.length > MAX_CAPSULE_BYTES * 2) return false;
+	const decoded = Buffer.from(encoded, "base64");
+	if (decoded.toString("base64") !== encoded) return false;
+	if (expectedBytes !== undefined && decoded.length !== expectedBytes) return false;
+	return sha256Text(decoded) === expectedHash;
+}
+
+function isValidPrivateCapsule(parsed: Record<string, unknown>): boolean {
+	if (parsed.version !== 1 || !isPlainObject(parsed.checkpoint) || !isPlainObject(parsed.blobs)) return false;
+	const cp = parsed.checkpoint;
+	if (
+		cp.schemaVersion !== 1 ||
+		typeof cp.id !== "string" ||
+		!SHA256_HEX_RE.test(cp.id) ||
+		!isIsoTimestamp(cp.createdAt) ||
+		!isPlainObject(cp.analysis) ||
+		cp.analysis.version !== 1 ||
+		typeof cp.analysis.id !== "string" ||
+		!cp.analysis.id.trim() ||
+		!Array.isArray(cp.files) ||
+		cp.files.length === 0
+	) {
+		return false;
+	}
+	const expected = new Map<string, number>();
+	for (const entry of cp.files) {
+		if (!isPlainObject(entry) || !isPlainObject(entry.artifact)) return false;
+		const { sha256, bytes } = entry.artifact;
+		if (typeof sha256 !== "string" || !SHA256_HEX_RE.test(sha256)) return false;
+		if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return false;
+		expected.set(sha256, bytes);
+	}
+	const blobs = parsed.blobs;
+	for (const [hash, encoded] of Object.entries(blobs)) {
+		const size = expected.get(hash);
+		if (size === undefined || !verifyBlobBase64(encoded, hash, size)) return false;
+	}
+	for (const hash of expected.keys()) {
+		if (!Object.hasOwn(blobs, hash)) return false;
+	}
+	return true;
+}
+
+function isValidAttestationCapsule(parsed: Record<string, unknown>): boolean {
+	if (
+		parsed.schemaVersion !== 1 ||
+		(parsed.audience !== "public" && parsed.audience !== "restricted") ||
+		typeof parsed.checkpointId !== "string" ||
+		!SHA256_HEX_RE.test(parsed.checkpointId) ||
+		!isIsoTimestamp(parsed.createdAt) ||
+		!isIsoTimestamp(parsed.exportedAt) ||
+		!Array.isArray(parsed.files) ||
+		parsed.files.length === 0 ||
+		!isPlainObject(parsed.blobs) ||
+		typeof parsed.digest !== "string" ||
+		!SHA256_HEX_RE.test(parsed.digest)
+	) {
+		return false;
+	}
+	const included = new Set<string>();
+	for (const entry of parsed.files) {
+		if (!isPlainObject(entry) || typeof entry.sha256 !== "string" || !SHA256_HEX_RE.test(entry.sha256))
+			return false;
+		if (typeof entry.included !== "boolean") return false;
+		if (entry.included) included.add(entry.sha256);
+	}
+	for (const [hash, encoded] of Object.entries(parsed.blobs)) {
+		if (!included.has(hash) || !verifyBlobBase64(encoded, hash)) return false;
+	}
+	for (const hash of included) {
+		if (!Object.hasOwn(parsed.blobs, hash)) return false;
+	}
+	const { digest, ...body } = parsed;
+	return sha256Text(stableJson(body)) === digest;
+}
+
 /** Validate that parsed JSON matches a pi-evidence capsule or attestation structure. */
 export function isValidEvidenceCapsulePayload(parsed: unknown): boolean {
 	if (!isPlainObject(parsed)) return false;
-	if (parsed.format === "drone-evidence-capsule") {
-		return parsed.version === 1 && isPlainObject(parsed.checkpoint) && isPlainObject(parsed.blobs);
-	}
-	if (parsed.format === "drone-evidence-attestation") {
-		return (
-			parsed.schemaVersion === 1 &&
-			Array.isArray(parsed.files) &&
-			isPlainObject(parsed.blobs) &&
-			typeof parsed.digest === "string" &&
-			SHA256_HEX_RE.test(parsed.digest)
-		);
-	}
+	if (parsed.format === "drone-evidence-capsule") return isValidPrivateCapsule(parsed);
+	if (parsed.format === "drone-evidence-attestation") return isValidAttestationCapsule(parsed);
 	return false;
 }
 
@@ -136,6 +220,9 @@ export async function verifyEvidenceCapsuleOnDisk(options: {
 	const expectedSha256 = options.capsuleSha256.trim();
 	if (options.capsulePath !== undefined && options.capsulePath.trim().length > 0) {
 		const rawPath = options.capsulePath.trim();
+		if (rawPath.includes("\0")) {
+			throw new Error("studio_distill_skill rejected: capsulePath must not contain NUL bytes");
+		}
 		const candidate = resolve(canonicalRoot, rawPath);
 		return verifyCapsuleFile(canonicalRoot, candidate, expectedSha256);
 	}

@@ -14,10 +14,11 @@ const evidencePointerSchema = Type.Object(
 const handoffFindingSchema = Type.Object(
 	{
 		message: Type.String({ minLength: 1, description: "Specific finding or issue description" }),
-		evidence: Type.Array(evidencePointerSchema, {
-			minItems: 1,
-			description: "At least one evidence pointer supporting this finding",
-		}),
+		evidence: Type.Optional(
+			Type.Array(evidencePointerSchema, {
+				description: "Evidence pointers supporting this finding (findings without evidence are dropped)",
+			}),
+		),
 	},
 	{ additionalProperties: true, description: "Evidence-backed finding" },
 );

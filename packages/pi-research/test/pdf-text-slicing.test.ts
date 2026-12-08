@@ -97,4 +97,13 @@ describe("P0-2 PDF text layout, safe slicing, and low-density annotation", () =>
 		const next = selectReadLines(body, 2, 400);
 		expect(next.readText).toBe("Next line");
 	});
+
+	it("ignores synthetic empty hasEOL items at y=0 so paragraph breaks are not spuriously inserted", () => {
+		const items = [
+			{ str: "Line one", hasEOL: false, transform: [10, 0, 0, 10, 72, 700], height: 10 },
+			{ str: "", hasEOL: true, transform: [1, 0, 0, 1, 0, 0], height: 0 },
+			{ str: "Line two", hasEOL: false, transform: [10, 0, 0, 10, 72, 688], height: 10 },
+		];
+		expect(formatPdfPageLines(items)).toBe("Line one\nLine two");
+	});
 });
