@@ -10,6 +10,7 @@ export type Context = {
 	cwd: string;
 	sessionId?: string;
 	sessionManager?: { getSessionId?(): string; getBranch?(): unknown; getEntries?(): unknown };
+	model?: { id?: string; input?: readonly string[] };
 };
 type Loop = ReturnType<typeof createResearchLoop>;
 type Journal = ReturnType<typeof createResearchReceiptJournal>;

@@ -28,6 +28,7 @@ import {
 	sourceRoot,
 	walkSources,
 } from "./evidence-sources.js";
+import { registerPdfPageReadTool } from "./pdf-page-render.js";
 import type { Context, Tool } from "./research-loop-tool.js";
 import { READ_ONLY, versionedResult } from "./tool-meta.js";
 
@@ -39,7 +40,10 @@ import { READ_ONLY, versionedResult } from "./tool-meta.js";
 
 const MAX_READ_CHARS = 12_000;
 
-export type Pi = { registerTool(tool: Omit<Tool, "executionMode">): void };
+export type Pi = {
+	registerTool(tool: Omit<Tool, "executionMode">): void;
+	events?: { emit(channel: string, data: unknown): void };
+};
 type ReportFailure = (code: EvidenceLoopFailureCode, receiptId: string) => Promise<void>;
 /** What every evidence tool of one registration shares: per-session receipts, failure reports and file access. */
 export type Loop = {
@@ -148,11 +152,18 @@ function readSourceResult(current: SourceRecord, state: ResearchState, range: Re
 	const sameSource = previous?.hash === current.hash;
 	const ranges = [...(sameSource ? previous.ranges : []), range].slice(-16);
 	state.reads.set(current.id, { ...current, ...range, ranges });
+	const hasVisualHint = range.readText.includes("[visual_recommended:");
 	return result({
 		...publicSource(current),
 		...workspaceLocation(cwd, current),
 		content: range.readText,
 		status: sameSource ? "already-read" : "read",
+		...(hasVisualHint
+			? {
+					visual_hint:
+						"Low-text or figure-heavy PDF pages detected; call research_read_pdf_pages with this source_id and specific page numbers (1-4 pages) to inspect visually.",
+				}
+			: {}),
 		read_receipts: ranges.map((item) => ({
 			receipt_id: item.receiptId,
 			start_line: item.startLine,
@@ -174,7 +185,7 @@ function registerReadTool(pi: Pi, loop: Loop) {
 		name: "research_read_source",
 		label: "Research · read source",
 		description:
-			"Read a bounded source returned by research_search_sources and record its hash, excerpt and citation receipt for this session. PDF-derived text may include [[page:N]] markers; only pages present in this receipt may be cited with #page=N.",
+			"Read a bounded source returned by research_search_sources and record its hash, excerpt and citation receipt for this session. PDF-derived text may include [[page:N]] markers and [visual_recommended: pages ...] notices; only pages present in this receipt may be cited with #page=N, and you can call research_read_pdf_pages to inspect figures, tables, or scanned pages visually.",
 		...READ_ONLY,
 		parameters: {
 			type: "object",
@@ -326,15 +337,17 @@ export function createLoop({ failureCandidateSink, files, sourceDir }: EvidenceT
 export const EVIDENCE_READ_TOOLS = Object.freeze([
 	"research_search_sources",
 	"research_read_source",
+	"research_read_pdf_pages",
 	"research_answer_sources",
 	"research_status",
 ] as const);
 
-/** Registers search, read, answer and status, the read-only entry's evidence tools. */
+/** Registers search, read, PDF visual page read, answer and status, the read-only entry's evidence tools. */
 export function registerEvidenceReadTools(pi: Pi, options: EvidenceToolOptions): void {
 	const loop = createLoop(options);
 	registerSearchTool(pi, loop);
 	registerReadTool(pi, loop);
+	registerPdfPageReadTool(pi, loop);
 	registerAnswerTool(pi, loop);
 	registerStatusTool(pi, loop);
 }

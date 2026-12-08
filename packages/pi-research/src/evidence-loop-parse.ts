@@ -62,6 +62,14 @@ export function selectReadLines(body: string, startLine: unknown, maxChars: numb
 		selected.push(line);
 		chars += width;
 	}
-	if (!selected.length) throw new Error("First requested line exceeds max_chars; no complete line was read");
+	if (!selected.length) {
+		const firstLine = available[startLine - 1] ?? "";
+		const nextLineHint = startLine < available.length ? ` or start_line=${startLine + 1} to continue` : "";
+		const notice = `\n[truncated: line ${startLine} (${firstLine.length} chars) exceeds max_chars=${maxChars}; use higher max_chars${nextLineHint}]`;
+		const budget = Math.max(1, maxChars - notice.length);
+		const readText =
+			budget + notice.length <= maxChars ? `${firstLine.slice(0, budget)}${notice}` : firstLine.slice(0, maxChars);
+		return { readText, startLine, endLine: startLine };
+	}
 	return { readText: selected.join("\n"), startLine, endLine: startLine + selected.length - 1 };
 }
