@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-12-08)
+
+- Added strict `pi-evidence` capsule checkpoint/blob SHA-256 and attestation verification in `capsule-verify`, unified skill directory discovery, and deduped symlinked skill directories via `realpath` (T887, #156).
+
 ## 0.2.1
 
 - Slimmed build artifacts with shared esbuild/JSON Schema helpers and unified URL SSRF/frontmatter/symlink hardening via node-runtime (T841, #150).

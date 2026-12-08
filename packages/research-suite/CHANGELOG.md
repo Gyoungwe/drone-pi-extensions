@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4 (2026-12-08)
+
+- Bumped bundled `@gyoungwe/pi-research` to `1.1.4` (visual PDF page reader, layout slicing, and local model breaker quota adaptation; T887 / #156).
+
 ## 1.2.3
 
 - Bumped bundled `@gyoungwe/pi-knowledge` to `1.2.2` (shared in-process writer-lease coordinator, T881a-ext / #154).

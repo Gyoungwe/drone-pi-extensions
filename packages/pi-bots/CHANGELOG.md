@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (2026-12-08)
+
+- Hardened readonly child-session write-tool blocking, ensured session disposal and map cleanup when `bindExtensions` throws with idempotent rekey, and added explicit `handoff_report` schema with optional `findings[].evidence` compatibility (T887, #156).
+
 ## 0.1.4
 
 - Awaited `session_shutdown` before child `session.dispose()` to prevent lease leaks and forwarded `pi-*` extension settings namespaces (such as `pi-knowledge` / `pi-research`) into child sessions (T881a-ext, #154).

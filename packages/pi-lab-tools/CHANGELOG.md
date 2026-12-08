@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2026-12-08)
+
+- Upgraded `show_image` to return multimodal image content blocks with post-realpath extension verification, cwd-escape / NUL-byte guards, and a 12 MiB aggregate context cap (T887, #156).
+
 ## 0.3.1
 
 - Slimmed build artifacts with shared esbuild/JSON Schema helpers and hardened pinned-DNS streaming SSRF, symlink, and canonical JSON/digest guards (T841, #150).
