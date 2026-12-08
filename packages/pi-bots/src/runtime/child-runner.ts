@@ -335,9 +335,6 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	const { runCtx, runRecord, baseDetails, counters, agentDir, effectiveBrief, previousSummary } = prepared;
 	const slot = await acquireSlotOrRollback(input, prepared);
 
-	upsertRunRecord(runRecord, agentDir);
-	input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
-
 	let childHandle: ChildSessionHandle | undefined;
 	let actualSessionId = runCtx.sessionId;
 	const onAbort = () => {
@@ -346,6 +343,9 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	input.signal?.addEventListener("abort", onAbort, { once: true });
 
 	try {
+		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before spawn.");
+		upsertRunRecord(runRecord, agentDir);
+		input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
 		registerChildContext(input, runCtx);
 		const promptSegments = input.targetBot.prompt ? [input.targetBot.prompt] : [];
 		childHandle = await spawnChildSession({
@@ -358,9 +358,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		});
 		actualSessionId = childHandle.sessionId;
 		rekeyChildRuntimeContext(runCtx.sessionId, actualSessionId, runCtx);
-		if (input.signal?.aborted) {
-			throw new Error("Subagent dispatch aborted before prompt.");
-		}
+		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before prompt.");
 		await childHandle.prompt(
 			buildChildPrompt({
 				bot: input.targetBot,

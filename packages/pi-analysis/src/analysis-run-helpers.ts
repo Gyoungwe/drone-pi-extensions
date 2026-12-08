@@ -160,12 +160,12 @@ export async function assertTrustedInputPath(
 function parseSafeDesignFormula(formula: string): string[] {
 	const trimmed = formula.trim();
 	if (!trimmed.startsWith("~")) throw new Error("Scientific design formula must start with '~'");
-	const rawTerms = trimmed
-		.slice(1)
-		.split("+")
-		.map((part) => part.trim())
-		.filter(Boolean);
-	if (!rawTerms.length) throw new Error("Scientific design formula must declare at least one column");
+	const body = trimmed.slice(1).trim();
+	if (!body) throw new Error("Scientific design formula must declare at least one column");
+	const rawTerms = body.split("+").map((part) => part.trim());
+	if (rawTerms.some((term) => !term)) {
+		throw new Error("Scientific design formula contains an empty term");
+	}
 	for (const term of rawTerms) {
 		if (!DESIGN_COLUMN_PATTERN.test(term)) {
 			throw new Error(`Scientific design formula contains an unsafe column identifier: ${term}`);
@@ -238,8 +238,11 @@ export function buildBulkRnaseqScript(
 		"coldata <- read.delim(design_path, check.names = FALSE)",
 		"if (!is.null(sample_col) && sample_col %in% colnames(coldata)) {",
 		"  rownames(coldata) <- as.character(coldata[[sample_col]])",
-		"} else if (ncol(coldata) >= 1 && !all(colnames(counts) %in% rownames(coldata))) {",
-		"  rownames(coldata) <- as.character(coldata[[1]])",
+		"} else if (ncol(coldata) >= 1 && !all(rownames(coldata) %in% colnames(counts))) {",
+		"  first_col <- as.character(coldata[[1]])",
+		"  if (!any(is.na(first_col)) && !anyDuplicated(first_col) && any(first_col %in% colnames(counts))) {",
+		"    rownames(coldata) <- first_col",
+		"  }",
 		"}",
 		"missing_samples <- setdiff(rownames(coldata), colnames(counts))",
 		"if (length(missing_samples) > 0) {",

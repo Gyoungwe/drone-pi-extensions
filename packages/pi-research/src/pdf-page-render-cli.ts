@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { realpath, stat } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, parse, resolve } from "node:path";
 import { promisify } from "node:util";
 import { contained } from "./evidence-sources.js";
 import {
-	getPdfCliFallbackRegistry,
+	getPdfCliFallbackBridge,
 	PDF_RENDER_LIMITS,
 	type PdfCliFallbackSpec,
 	type PdfPageRenderReply,
@@ -259,6 +259,8 @@ const SENSITIVE_SYSTEM_ROOTS = [
 	"/proc",
 	"/sys",
 	"/dev",
+	"/system",
+	"/library/keychains",
 ];
 const SENSITIVE_HOME_REL_PATHS = [
 	".ssh",
@@ -267,18 +269,55 @@ const SENSITIVE_HOME_REL_PATHS = [
 	".config",
 	".kube",
 	".docker",
+	".netrc",
+	".npmrc",
+	join("Library", "Keychains"),
 	join(".pi", "agent", "auth.json"),
 ];
+const WINDOWS_SENSITIVE_ROOT_RE = /^[a-z]:\/(?:windows|programdata)(?:\/|$)/iu;
 
-async function isSensitivePdfPath(realPath: string): Promise<boolean> {
-	if (SENSITIVE_SYSTEM_ROOTS.some((root) => contained(root, realPath))) return true;
-	const canonicalHome = await realpath(homedir()).catch(() => resolve(homedir()));
-	return SENSITIVE_HOME_REL_PATHS.some((rel) => contained(resolve(canonicalHome, rel), realPath));
+function normalizePosixLower(pathValue: string): string {
+	return pathValue.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
+}
+
+function isWithinSensitivePrefix(root: string, target: string): boolean {
+	const normRoot = normalizePosixLower(root);
+	const normTarget = normalizePosixLower(target);
+	return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
+}
+
+function isFilesystemRoot(resolvedPath: string): boolean {
+	const parsed = parse(resolvedPath);
+	return parsed.root !== "" && resolvedPath === parsed.root;
+}
+
+export async function isSensitivePdfPath(realPath: string, customHome?: string): Promise<boolean> {
+	const slashPath = realPath.replaceAll("\\", "/");
+	if (WINDOWS_SENSITIVE_ROOT_RE.test(slashPath)) return true;
+	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isWithinSensitivePrefix(root, realPath))) return true;
+	const canonicalHome = customHome ?? (await realpath(homedir()).catch(() => resolve(homedir())));
+	return SENSITIVE_HOME_REL_PATHS.some((rel) =>
+		isWithinSensitivePrefix(resolve(canonicalHome, rel), realPath),
+	);
+}
+
+async function hasPdfHeader(resolvedFile: string): Promise<boolean> {
+	const handle = await open(resolvedFile, "r");
+	try {
+		const buf = Buffer.alloc(5);
+		const { bytesRead } = await handle.read(buf, 0, 5, 0);
+		return bytesRead === 5 && buf.toString("ascii") === "%PDF-";
+	} finally {
+		await handle.close();
+	}
 }
 
 export async function validateCliPdfPath(rawPath: string, allowedRoots?: readonly string[]): Promise<string> {
 	if (rawPath.includes("\0") || !isAbsolute(rawPath) || extname(rawPath).toLowerCase() !== ".pdf") {
 		throw new Error("PDF CLI fallback requires an absolute .pdf path without NUL bytes");
+	}
+	if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) {
+		throw new Error("PDF CLI fallback requires non-empty allowedRoots");
 	}
 	const resolvedFile = await realpath(rawPath);
 	if (extname(resolvedFile).toLowerCase() !== ".pdf") {
@@ -287,13 +326,15 @@ export async function validateCliPdfPath(rawPath: string, allowedRoots?: readonl
 	if (await isSensitivePdfPath(resolvedFile)) {
 		throw new Error("PDF CLI fallback refuses sensitive system or credential paths");
 	}
-	if (allowedRoots && allowedRoots.length > 0) {
-		const resolvedRoots = await Promise.all(
-			[...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))),
-		);
-		if (!resolvedRoots.some((root) => contained(root, resolvedFile))) {
-			throw new Error("PDF CLI fallback path escapes allowed roots");
-		}
+	const resolvedRoots = await Promise.all(
+		[...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))),
+	);
+	const validRoots: string[] = [];
+	for (const root of resolvedRoots) {
+		if (!isFilesystemRoot(root) && !(await isSensitivePdfPath(root))) validRoots.push(root);
+	}
+	if (validRoots.length === 0 || !validRoots.some((root) => contained(root, resolvedFile))) {
+		throw new Error("PDF CLI fallback path escapes allowed roots");
 	}
 	const info = await stat(resolvedFile);
 	if (!info.isFile()) throw new Error("PDF CLI fallback path must point to a regular file");
@@ -301,22 +342,28 @@ export async function validateCliPdfPath(rawPath: string, allowedRoots?: readonl
 	if (info.size > PDF_RENDER_LIMITS.maxInputPdfBytes) {
 		throw new Error(`PDF file exceeds hard limit of ${PDF_RENDER_LIMITS.maxInputPdfBytes} bytes (100 MiB)`);
 	}
+	if (!(await hasPdfHeader(resolvedFile))) {
+		throw new Error("PDF file header does not start with %PDF-");
+	}
 	return resolvedFile;
 }
 
-/** Attach the local CLI fallback via a private WeakMap registry (never on the public event bus). */
+/** Attach the local CLI fallback via a write-once private bridge (never on the public event bus). */
 export function registerPdfPageCliFallback(
 	pi: { events?: object },
 	run: CliCommandRunner = defaultRunner,
 ): void {
 	if (!pi.events || typeof pi.events !== "object") return;
-	getPdfCliFallbackRegistry().set(pi.events, async (req: PdfCliFallbackSpec) => {
+	getPdfCliFallbackBridge().register(pi.events, async (req: PdfCliFallbackSpec) => {
 		if (!req || typeof req !== "object" || req.v !== 1 || typeof req.path !== "string") {
 			return { v: 1, ok: false, error: "Invalid PDF CLI fallback request" };
 		}
 		const pages = validateCliFallbackPages(req.pages);
 		if (!pages) {
 			return { v: 1, ok: false, error: "Invalid page list for PDF CLI fallback" };
+		}
+		if (!Array.isArray(req.allowedRoots) || req.allowedRoots.length === 0) {
+			return { v: 1, ok: false, error: "PDF CLI fallback requires non-empty allowedRoots" };
 		}
 		const safePath = await validateCliPdfPath(req.path, req.allowedRoots);
 		return renderPdfPagesWithCli(

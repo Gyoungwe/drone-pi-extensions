@@ -262,7 +262,9 @@ export function createKnowledgeWorkerTransportFactory(
 						drainFailure ??= new Error(
 							"Knowledge worker required forced termination; drain did not complete",
 						);
-						void this.worker.terminate();
+						void this.worker.terminate().catch((err) => {
+							terminateFailure ??= err;
+						});
 					}, 5000);
 					try {
 						await exited;

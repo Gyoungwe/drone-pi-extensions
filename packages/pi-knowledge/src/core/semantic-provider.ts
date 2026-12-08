@@ -113,7 +113,14 @@ function readPinnedResponse(
 	res.on("end", () =>
 		done({ status, ok: status >= 200 && status < 300, raw: Buffer.concat(chunks, total).toString("utf8") }),
 	);
+	res.on("close", () => {
+		if (!res.complete) done(undefined, new Error("Semantic provider response closed prematurely"));
+	});
 	res.on("error", (err) => done(undefined, err instanceof Error ? err : new Error(String(err))));
+}
+
+function abortError(signal: AbortSignal): Error {
+	return signal.reason instanceof Error ? signal.reason : new Error("Semantic provider request aborted");
 }
 
 function postPinnedHttps(
@@ -123,9 +130,14 @@ function postPinnedHttps(
 	body: string,
 	signal: AbortSignal,
 ): Promise<{ status: number; ok: boolean; raw: string }> {
+	if (url.protocol !== "https:") {
+		return Promise.reject(new Error(`Remote semantic providers require HTTPS (got ${url.protocol})`));
+	}
+	if (signal.aborted) return Promise.reject(abortError(signal));
 	return new Promise((resolve, reject) => {
 		const host = normalizeHostname(url.hostname);
 		let settled = false;
+		let activeRes: import("node:http").IncomingMessage | undefined;
 		const done = (value?: { status: number; ok: boolean; raw: string }, error?: Error) => {
 			if (settled) return;
 			settled = true;
@@ -140,24 +152,24 @@ function postPinnedHttps(
 				path: `${url.pathname}${url.search}`,
 				method: "POST",
 				agent: false,
+				rejectUnauthorized: true,
 				headers: { ...headers, host: url.host, "content-length": String(Buffer.byteLength(body)) },
 				servername: isIP(host) === 0 ? host : undefined,
 				lookup: buildPinnedLookup(pinned),
 			},
-			(res) => readPinnedResponse(res, done),
+			(res) => {
+				activeRes = res;
+				readPinnedResponse(res, done);
+			},
 		);
 		const onAbort = () => {
-			const err =
-				signal.reason instanceof Error ? signal.reason : new Error("Semantic provider request aborted");
+			const err = abortError(signal);
 			req.destroy(err);
+			activeRes?.destroy(err);
 			done(undefined, err);
 		};
-		if (signal.aborted) {
-			onAbort();
-			return;
-		}
-		signal.addEventListener("abort", onAbort, { once: true });
 		req.on("error", (err) => done(undefined, err instanceof Error ? err : new Error(String(err))));
+		signal.addEventListener("abort", onAbort, { once: true });
 		req.end(body);
 	});
 }
@@ -171,6 +183,7 @@ async function sendEmbeddingRequest(
 ): Promise<{ status: number; ok: boolean; raw: string }> {
 	const targetUrl = new URL(endpoint(config));
 	if (endpointHostScope(config.baseUrl) === "remote") {
+		if (signal.aborted) throw abortError(signal);
 		const pinned = await resolvePinnedAddress(targetUrl.hostname, lookup);
 		return postPinnedHttps(targetUrl, pinned, headers, serializedBody, signal);
 	}

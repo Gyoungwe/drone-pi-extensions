@@ -3,7 +3,7 @@ import { extname, resolve } from "node:path";
 import { contained, type SourceRecord } from "./evidence-sources.js";
 import type { Loop, Pi } from "./evidence-tools.js";
 import {
-	getPdfCliFallbackRegistry,
+	getPdfCliFallbackBridge,
 	isBrandedPdfRenderReply,
 	PDF_RENDER_BRAND,
 	PDF_RENDER_LIMITS,
@@ -180,9 +180,7 @@ async function requestCliFallback(
 ): Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND> | undefined> {
 	if (cliFallback) return cliFallback(spec);
 	if (!pi.events || typeof pi.events !== "object") return undefined;
-	const handler = getPdfCliFallbackRegistry().get(pi.events);
-	if (!handler) return undefined;
-	return handler({ ...spec, allowedRoots });
+	return getPdfCliFallbackBridge().invoke(pi.events, { ...spec, allowedRoots });
 }
 
 function textOnlyResult(text: string, details: Record<string, unknown>) {

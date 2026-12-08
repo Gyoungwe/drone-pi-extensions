@@ -71,9 +71,10 @@ function tokenMatchesText(text: string, token: string): boolean {
 }
 
 function matchesQuery(haystack: string, queryLower: string, tokens: string[]): boolean {
-	const text = haystack.toLowerCase();
-	if (queryLower.length >= 2 && text.includes(queryLower)) return true;
 	if (tokens.length === 0) return false;
+	const text = haystack.toLowerCase();
+	if (queryLower.length >= 3 && text.includes(queryLower)) return true;
+	if (queryLower.length === 2 && tokenMatchesText(text, queryLower)) return true;
 	const required = tokens.length === 1 ? 1 : Math.max(2, Math.ceil(tokens.length * 0.5));
 	let hits = 0;
 	for (const token of tokens) {

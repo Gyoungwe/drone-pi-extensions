@@ -61,7 +61,16 @@ describe("pi-knowledge semantic endpoint security", () => {
 		const fetchSpy = vi.fn();
 		vi.stubGlobal("fetch", fetchSpy);
 
-		for (const reboundIp of ["127.0.0.1", "169.254.169.254", "10.0.0.1"]) {
+		for (const reboundIp of [
+			"127.0.0.1",
+			"169.254.169.254",
+			"10.0.0.1",
+			"::1",
+			"::ffff:127.0.0.1",
+			"::ffff:169.254.169.254",
+			"fe80::1",
+			"fc00::1",
+		]) {
 			await expect(
 				embedTexts(
 					{
@@ -73,13 +82,34 @@ describe("pi-knowledge semantic endpoint security", () => {
 					},
 					["hello"],
 					{
-						lookup: async () => [{ address: reboundIp, family: 4 }],
+						lookup: async () => [{ address: reboundIp, family: reboundIp.includes(":") ? 6 : 4 }],
 					},
 				),
 			).rejects.toThrow(/private|reserved|loopback|metadata/i);
 		}
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
+});
+
+it("rejects cleanly without unhandled request error when AbortSignal is already aborted", async () => {
+	process.env.TEST_SEMANTIC_KEY = "secret-token";
+	const controller = new AbortController();
+	controller.abort(new Error("caller-aborted"));
+	const lookupSpy = vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]);
+	await expect(
+		embedTexts(
+			{
+				provider: "openai-compatible",
+				baseUrl: "https://api.example.test",
+				model: "m",
+				remoteConsent: true,
+				credentialEnv: "TEST_SEMANTIC_KEY",
+			},
+			["hello"],
+			{ signal: controller.signal, lookup: lookupSpy },
+		),
+	).rejects.toThrow(/caller-aborted/i);
+	expect(lookupSpy).not.toHaveBeenCalled();
 });
 
 describe("pi-knowledge truncation metadata and worker-transport close", () => {

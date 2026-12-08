@@ -359,30 +359,35 @@ it("P1-8: assertVerifiedTrajectory rejects forged hashes without on-disk capsule
 	).rejects.toThrow(/duplicate skill/iu);
 });
 
-it("T891: restores previous SKILL.md and distill-meta.json when updating an existing skill fails verification", async () => {
+it("T891: restores SKILL.md and distill-meta.json (or removes new meta) on rollback", async () => {
 	const cwd = await makeTempDir("t891-rollback-");
 	const capsule = await seedValidCapsule(cwd);
-	const base = {
-		slug: "stable-sop",
-		capsuleSha256: capsule.sha256,
-		replayVerified: true,
-		reviewVerdict: "pass" as const,
-		cwd,
-	};
+	const ok = { hasUI: true, confirm: async () => true };
+	const base = { capsuleSha256: capsule.sha256, replayVerified: true, reviewVerdict: "pass" as const, cwd };
 	const first = await runStudioDistillSkill(
-		{ ...base, description: "Original valid SOP for RNA QC.", steps: ["Run fastqc on input fastq files."] },
-		{ hasUI: true, confirm: async () => true },
+		{ ...base, slug: "stable-sop", description: "Original SOP.", steps: ["Run fastqc."] },
+		ok,
 	);
-	const originalSkill = await readFile(first.skillPath, "utf8");
-	const originalMeta = await readFile(first.metadataPath, "utf8");
-
+	const origSkill = await readFile(first.skillPath, "utf8");
+	const origMeta = await readFile(first.metadataPath, "utf8");
 	await expect(
 		runStudioDistillSkill(
-			{ ...base, description: "Updated SOP with broken script.", steps: ["Run `scripts/missing-step.py`."] },
-			{ hasUI: true, confirm: async () => true },
+			{ ...base, slug: "stable-sop", description: "Broken", steps: ["Run `scripts/missing.py`."] },
+			ok,
 		),
 	).rejects.toThrow(/failed static verification/iu);
-
-	expect(await readFile(first.skillPath, "utf8")).toBe(originalSkill);
-	expect(await readFile(first.metadataPath, "utf8")).toBe(originalMeta);
+	expect(await readFile(first.skillPath, "utf8")).toBe(origSkill);
+	expect(await readFile(first.metadataPath, "utf8")).toBe(origMeta);
+	const manualDir = join(cwd, ".agents", "skills", "manual-sop");
+	await mkdir(manualDir, { recursive: true });
+	const manualSkill = '---\nname: manual-sop\ndescription: "Hand SOP."\n---\n# manual-sop\n';
+	await writeFile(join(manualDir, "SKILL.md"), manualSkill, "utf8");
+	await expect(
+		runStudioDistillSkill(
+			{ ...base, slug: "manual-sop", description: "Broken", steps: ["Run `scripts/missing.py`."] },
+			ok,
+		),
+	).rejects.toThrow(/failed static verification/iu);
+	expect(await readFile(join(manualDir, "SKILL.md"), "utf8")).toBe(manualSkill);
+	await expect(readFile(join(manualDir, "distill-meta.json"), "utf8")).rejects.toThrow();
 });

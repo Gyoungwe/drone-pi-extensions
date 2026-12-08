@@ -19,9 +19,12 @@ const VALID_BRIEF: HandoffBrief = {
 };
 
 const KNOWLEDGE_WRITE_TOOLS = [
+	"knowledge_cloud_sync",
+	"knowledge_tidy_plan",
 	"research_archive_explainer",
 	"research_archive_topic",
 	"research_delegate_knowledge",
+	"research_loop",
 	"research_maintain_knowledge",
 	"research_propose_wiki_update",
 	"research_update_topic",
@@ -73,10 +76,14 @@ describe("T891 pi-bots write-tool and agent-dir guards", () => {
 			"cd ~/.pi/agent && echo hi > agents/evil.md",
 			"cd .pi/agent; rm agents/review.md",
 			"pushd .pi && cp /tmp/x agents/new.md",
+			`cd ${envState.agentDir} && touch agents/evil.md`,
+			"touch .pi/agen''ts/evil.md",
+			"Set-Content .pi/agents/evil.md hi",
 		];
 		for (const command of blockedCommands) {
+			const tool = command.startsWith("Set-Content") ? "powershell" : "bash";
 			expect(
-				isAgentDirWriteBlocked("bash", { command }, envState.projectDir, envState.agentDir),
+				isAgentDirWriteBlocked(tool, { command }, envState.projectDir, envState.agentDir),
 				command,
 			).toMatch(/Blocked:/i);
 		}
@@ -89,9 +96,17 @@ describe("T891 pi-bots write-tool and agent-dir guards", () => {
 				envState.agentDir,
 			),
 		).toMatch(/Blocked:/i);
-		// Read-only inspection and unrelated writes stay allowed
+		// Read-only inspection and unrelated writes stay allowed (no false positive on .pi-bar)
 		expect(
 			isAgentDirWriteBlocked("bash", { command: "ls .pi/agents" }, envState.projectDir, envState.agentDir),
+		).toBeUndefined();
+		expect(
+			isAgentDirWriteBlocked(
+				"bash",
+				{ command: "node script.mjs foo.pi-bar agents" },
+				envState.projectDir,
+				envState.agentDir,
+			),
 		).toBeUndefined();
 		expect(
 			isAgentDirWriteBlocked(
@@ -181,4 +196,37 @@ describe("T891 pi-bots dispatch slot rollback and abort race", () => {
 		expect(promptSpy).not.toHaveBeenCalled();
 		expect(disposeSpy).toHaveBeenCalledTimes(1);
 	});
+});
+
+it("T891: releases slot and skips spawn when signal is already aborted", async () => {
+	writeFileSync(join(envState.bundledDir, "alpha.md"), "---\nid: alpha\nname: Alpha\ntools: read\n---\nA");
+	const host = createFakeHost({ cwd: envState.projectDir });
+	piBots(host.pi);
+	host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+		(p as { reply: (v: unknown) => void }).reply({ dirs: [envState.bundledDir] });
+	});
+	const slotActions: string[] = [];
+	host.pi.events.on(BOT_EVENTS.slot, (p) => {
+		const req = p as { action?: string; reply: (v: unknown) => void };
+		slotActions.push(String(req.action));
+		req.reply(req.action === "acquire" ? { granted: true, leaseId: "lease-1" } : { released: true });
+	});
+	const spawnSpy = vi.fn();
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, spawnSpy);
+
+	const subagent = must(host.tools.get("subagent"), "subagent");
+	const preAborted = new AbortController();
+	preAborted.abort();
+	await expect(
+		subagent.execute(
+			"pre-aborted",
+			{ bot: "alpha", task: "Check", brief: VALID_BRIEF },
+			preAborted.signal,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/abort/i);
+	expect(spawnSpy).not.toHaveBeenCalled();
+	expect(slotActions).toEqual(["acquire", "release"]);
+	expect(getRuntimeState().activeByParent.get(host.ctx.sessionManager.getSessionId()) ?? 0).toBe(0);
 });

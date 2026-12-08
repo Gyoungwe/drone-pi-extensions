@@ -71,17 +71,28 @@ describe("pi-analysis script design formula and alignment (P1-14)", () => {
 		).toThrow(/simple column identifier/i);
 
 		const params = sampleParams();
-		const injectedPlan: AnalysisScientificPlan = {
-			schemaVersion: 1,
-			kind: "bulk-rnaseq-deseq2-wald",
-			sha256: "a".repeat(64),
-			content: {
-				formula: "~ batch + system('id') + condition",
-				groupColumn: "condition",
-			},
-		};
+		for (const badFormula of [
+			"~ batch + system('id') + condition",
+			"~ batch + `condition`",
+			"~ batch + condition\nsystem('id')",
+			"~ batch + $evil + condition",
+			"~ batch + + condition",
+		]) {
+			const injectedPlan: AnalysisScientificPlan = {
+				schemaVersion: 1,
+				kind: "bulk-rnaseq-deseq2-wald",
+				sha256: "a".repeat(64),
+				content: { formula: badFormula, groupColumn: "condition" },
+			};
+			expect(() => buildBulkRnaseqScript(params, "runs/de-inj", injectedPlan), badFormula).toThrow(/design/i);
+		}
+	});
 
-		expect(() => buildBulkRnaseqScript(params, "runs/de-inj", injectedPlan)).toThrow(/design/i);
+	it("preserves valid coldata rownames when counts has extra columns", () => {
+		const params = sampleParams({ spec: {} });
+		const script = buildBulkRnaseqScript(params, "runs/de-align");
+		expect(script).toContain("!all(rownames(coldata) %in% colnames(counts))");
+		expect(script).toContain("!anyDuplicated(first_col)");
 	});
 });
 

@@ -61,13 +61,37 @@ export type PdfCliFallbackHandler = (
 	spec: PdfCliFallbackSpec,
 ) => Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>>;
 
-export function getPdfCliFallbackRegistry(): WeakMap<object, PdfCliFallbackHandler> {
+export interface PdfCliFallbackBridge {
+	readonly register: (events: object, handler: PdfCliFallbackHandler) => boolean;
+	readonly invoke: (
+		events: object,
+		spec: PdfCliFallbackSpec,
+	) => Promise<Omit<PdfPageRenderReply, typeof PDF_RENDER_BRAND>> | undefined;
+}
+
+export function getPdfCliFallbackBridge(): PdfCliFallbackBridge {
 	const holder = globalThis as Record<symbol, unknown>;
 	const existing = holder[PDF_RENDER_CLI_BRAND];
-	if (existing instanceof WeakMap) {
-		return existing as WeakMap<object, PdfCliFallbackHandler>;
+	if (
+		typeof existing === "object" &&
+		existing !== null &&
+		typeof (existing as PdfCliFallbackBridge).register === "function" &&
+		typeof (existing as PdfCliFallbackBridge).invoke === "function"
+	) {
+		return existing as PdfCliFallbackBridge;
 	}
-	const created = new WeakMap<object, PdfCliFallbackHandler>();
+	const handlers = new WeakMap<object, PdfCliFallbackHandler>();
+	const created: PdfCliFallbackBridge = Object.freeze({
+		register(events: object, handler: PdfCliFallbackHandler): boolean {
+			if (handlers.has(events)) return false;
+			handlers.set(events, handler);
+			return true;
+		},
+		invoke(events: object, spec: PdfCliFallbackSpec) {
+			const handler = handlers.get(events);
+			return handler ? handler(spec) : undefined;
+		},
+	});
 	Object.defineProperty(holder, PDF_RENDER_CLI_BRAND, {
 		value: created,
 		configurable: false,

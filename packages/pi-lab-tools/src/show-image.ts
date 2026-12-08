@@ -73,6 +73,8 @@ const SENSITIVE_SYSTEM_ROOTS = [
 	"/proc",
 	"/sys",
 	"/dev",
+	"/system",
+	"/library/keychains",
 ];
 const SENSITIVE_HOME_REL_PATHS = [
 	".ssh",
@@ -81,17 +83,30 @@ const SENSITIVE_HOME_REL_PATHS = [
 	".config",
 	".kube",
 	".docker",
+	".netrc",
+	".npmrc",
+	join("Library", "Keychains"),
 	join(".pi", "agent", "auth.json"),
 ];
+const WINDOWS_SENSITIVE_ROOT_RE = /^[a-z]:\/(?:windows|programdata)(?:\/|$)/iu;
 
 function isInsideDir(root: string, target: string): boolean {
 	const rel = relative(root, target);
 	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
+function isWithinSensitivePrefix(root: string, target: string): boolean {
+	const normRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
+	const normTarget = target.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
+	return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
+}
+
 export function isSensitiveImagePath(realPath: string, canonicalHome: string = homedir()): boolean {
-	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isInsideDir(root, realPath))) return true;
-	return SENSITIVE_HOME_REL_PATHS.some((rel) => isInsideDir(resolve(canonicalHome, rel), realPath));
+	if (WINDOWS_SENSITIVE_ROOT_RE.test(realPath.replaceAll("\\", "/"))) return true;
+	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isWithinSensitivePrefix(root, realPath))) return true;
+	return SENSITIVE_HOME_REL_PATHS.some((rel) =>
+		isWithinSensitivePrefix(resolve(canonicalHome, rel), realPath),
+	);
 }
 
 function matchesImageMagic(buf: Buffer, mimeType: string): boolean {
@@ -100,8 +115,11 @@ function matchesImageMagic(buf: Buffer, mimeType: string): boolean {
 			return buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
 		case "image/jpeg":
 			return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-		case "image/gif":
-			return buf.length >= 4 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38;
+		case "image/gif": {
+			if (buf.length < 6) return false;
+			const header = buf.subarray(0, 6).toString("ascii");
+			return header === "GIF87a" || header === "GIF89a";
+		}
 		case "image/webp":
 			return (
 				buf.length >= 12 &&
@@ -176,7 +194,12 @@ async function loadImageFiles(paths: readonly string[], cwd: string): Promise<Lo
 			);
 		}
 		const buf = await readFile(realPath);
-		if (buf.length > MAX_BYTES || totalBytes + buf.length > MAX_TOTAL_DETAILS_BYTES) {
+		if (buf.length > MAX_BYTES) {
+			throw new Error(
+				`show_image: image too large (${Math.ceil(buf.length / 1024 / 1024)}MB > ${MAX_BYTES / 1024 / 1024}MB limit): ${rawPath}`,
+			);
+		}
+		if (totalBytes + buf.length > MAX_TOTAL_DETAILS_BYTES) {
 			throw new Error(
 				`show_image: total image payload exceeds ${MAX_TOTAL_DETAILS_BYTES / (1024 * 1024)}MB limit`,
 			);
