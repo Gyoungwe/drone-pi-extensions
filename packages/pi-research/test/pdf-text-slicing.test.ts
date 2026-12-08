@@ -29,9 +29,7 @@ function buildMinimalPdf(pageStreams: readonly string[]): Buffer {
 			`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontObjectId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
 		);
 		const byteLen = Buffer.byteLength(stream, "utf8");
-		objects.push(
-			`${contentId} 0 obj\n<< /Length ${byteLen} >>\nstream\n${stream}\nendstream\nendobj\n`,
-		);
+		objects.push(`${contentId} 0 obj\n<< /Length ${byteLen} >>\nstream\n${stream}\nendstream\nendobj\n`);
 	}
 	const kids = pageObjectIds.map((id) => `${id} 0 R`).join(" ");
 	objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${pageObjectIds.length} >>\nendobj\n`;

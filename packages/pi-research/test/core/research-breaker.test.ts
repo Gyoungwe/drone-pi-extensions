@@ -309,7 +309,13 @@ it("allows local OpenAI-compatible usage without cacheWrite or cost across multi
 		metadata: {
 			status: "running",
 			slow_path: {
-				measured: { inputTokens: 25, outputTokens: 15, cacheReadTokens: 0, cacheWriteTokens: 0, billedTokens: 40 },
+				measured: {
+					inputTokens: 25,
+					outputTokens: 15,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					billedTokens: 40,
+				},
 			},
 		},
 	});

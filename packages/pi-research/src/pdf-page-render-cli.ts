@@ -71,8 +71,7 @@ async function tryPdftoppm(spec: CliSpec, run: CliCommandRunner): Promise<CliRen
 	const mimeType: "image/jpeg" | "image/png" = spec.format === "png" ? "image/png" : "image/jpeg";
 	const qualityPct = Math.round(spec.quality * 100);
 	for (const page of spec.pages) {
-		const formatArgs =
-			spec.format === "png" ? ["-png"] : ["-jpeg", "-jpegopt", `quality=${qualityPct}`];
+		const formatArgs = spec.format === "png" ? ["-png"] : ["-jpeg", "-jpegopt", `quality=${qualityPct}`];
 		const args = [
 			"-f",
 			String(page),
@@ -88,7 +87,8 @@ async function tryPdftoppm(spec: CliSpec, run: CliCommandRunner): Promise<CliRen
 		];
 		try {
 			const { stdout } = await run("pdftoppm", args, { maxBuffer: CLI_MAX_BUFFER, timeout: CLI_TIMEOUT_MS });
-			if (stdout.length === 0) return { v: 1, ok: false, error: `pdftoppm produced empty output for page ${page}` };
+			if (stdout.length === 0)
+				return { v: 1, ok: false, error: `pdftoppm produced empty output for page ${page}` };
 			const { width, height } = imageDimensions(stdout, mimeType);
 			pages.push({ page, mimeType, data: stdout.toString("base64"), width, height, bytes: stdout.length });
 		} catch (error) {
@@ -105,9 +105,17 @@ async function tryMutool(spec: CliSpec, run: CliCommandRunner): Promise<CliRende
 		const args = ["draw", "-F", "png", "-r", String(spec.dpi), "-o", "-", spec.path, String(page)];
 		try {
 			const { stdout } = await run("mutool", args, { maxBuffer: CLI_MAX_BUFFER, timeout: CLI_TIMEOUT_MS });
-			if (stdout.length === 0) return { v: 1, ok: false, error: `mutool produced empty output for page ${page}` };
+			if (stdout.length === 0)
+				return { v: 1, ok: false, error: `mutool produced empty output for page ${page}` };
 			const { width, height } = pngDimensions(stdout);
-			pages.push({ page, mimeType: "image/png", data: stdout.toString("base64"), width, height, bytes: stdout.length });
+			pages.push({
+				page,
+				mimeType: "image/png",
+				data: stdout.toString("base64"),
+				width,
+				height,
+				bytes: stdout.length,
+			});
 		} catch (error) {
 			if (isMissingBinary(error)) return null;
 			return { v: 1, ok: false, error: `mutool failed on page ${page}: ${String(error)}` };
@@ -193,7 +201,12 @@ export function registerPdfPageCliFallback(
 	pi.events?.on?.(PDF_RENDER_CLI_FALLBACK_TOPIC, (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
 		const req = raw as Partial<PdfPageRenderRequest>;
-		if (req.v !== 1 || typeof req.path !== "string" || !Array.isArray(req.pages) || typeof req.reply !== "function") {
+		if (
+			req.v !== 1 ||
+			typeof req.path !== "string" ||
+			!Array.isArray(req.pages) ||
+			typeof req.reply !== "function"
+		) {
 			return;
 		}
 		req.reply(

@@ -68,7 +68,9 @@ export function selectReadLines(body: string, startLine: unknown, maxChars: numb
 		const notice = `\n[truncated: line ${startLine} (${firstLine.length} chars) exceeds max_chars=${maxChars}; use higher max_chars${nextLineHint}]`;
 		const budget = Math.max(1, maxChars - notice.length);
 		const readText =
-			budget + notice.length <= maxChars ? `${firstLine.slice(0, budget)}${notice}` : firstLine.slice(0, maxChars);
+			budget + notice.length <= maxChars
+				? `${firstLine.slice(0, budget)}${notice}`
+				: firstLine.slice(0, maxChars);
 		return { readText, startLine, endLine: startLine };
 	}
 	return { readText: selected.join("\n"), startLine, endLine: startLine + selected.length - 1 };

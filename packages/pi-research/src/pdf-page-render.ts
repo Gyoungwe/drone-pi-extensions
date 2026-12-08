@@ -119,7 +119,8 @@ async function resolveSafePdfPath(
 	let allowedRoots: string[] = [cwd];
 	if (sourceId) {
 		const record = lookupSource(loop, ctx, sourceId);
-		if (!record) throw new Error("source_id not found in current session; call research_search_sources or pass path");
+		if (!record)
+			throw new Error("source_id not found in current session; call research_search_sources or pass path");
 		candidate = record.path;
 		allowedRoots = [cwd, record.root];
 	} else {
@@ -258,7 +259,12 @@ export function registerPdfPageReadTool(
 				v: 1,
 				path: realPath,
 				pages,
-				dpi: clampNumber(params?.dpi, PDF_RENDER_LIMITS.minDpi, PDF_RENDER_LIMITS.maxDpi, PDF_RENDER_LIMITS.defaultDpi),
+				dpi: clampNumber(
+					params?.dpi,
+					PDF_RENDER_LIMITS.minDpi,
+					PDF_RENDER_LIMITS.maxDpi,
+					PDF_RENDER_LIMITS.defaultDpi,
+				),
 				maxEdgePx: clampNumber(
 					params?.max_edge_px,
 					PDF_RENDER_LIMITS.minMaxEdgePx,
@@ -275,7 +281,8 @@ export function registerPdfPageReadTool(
 			const renderer: "host" | "cli" = host.status === "accepted" ? "host" : "cli";
 			const reply =
 				host.status === "accepted" ? host.reply : await requestCliFallback(pi, spec, options.cliFallback);
-			if (!reply) return textOnlyResult(NO_RENDERER_MESSAGE, { status: "renderer-unavailable", path: realPath, pages });
+			if (!reply)
+				return textOnlyResult(NO_RENDERER_MESSAGE, { status: "renderer-unavailable", path: realPath, pages });
 			if (!reply.ok) {
 				return textOnlyResult(reply.error || NO_RENDERER_MESSAGE, {
 					status: "render-failed",

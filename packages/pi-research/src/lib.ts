@@ -279,6 +279,14 @@ export {
 	type ResearchExtensionPorts,
 	registerResearchExtension,
 } from "./extension.js";
+export {
+	PDF_RENDER_BRAND,
+	PDF_RENDER_LIMITS,
+	PDF_RENDER_TOPIC,
+	type PdfPageRenderReply,
+	type PdfPageRenderRequest,
+	type RenderedPdfPageImage,
+} from "./pdf-page-render.js";
 export type {
 	ResearchConnectorContext,
 	ResearchConnectorDescriptor,
@@ -313,14 +321,6 @@ export {
 	researchHostLoader,
 	researchWriteAdapterHostLoader,
 } from "./research-host.js";
-export {
-	PDF_RENDER_BRAND,
-	PDF_RENDER_LIMITS,
-	PDF_RENDER_TOPIC,
-	type PdfPageRenderReply,
-	type PdfPageRenderRequest,
-	type RenderedPdfPageImage,
-} from "./pdf-page-render.js";
 export { READ_TOPIC, type ResearchReadRequest } from "./research-read-topic.js";
 export { RESEARCH_DETAILS_VERSION } from "./tool-meta.js";
 export {

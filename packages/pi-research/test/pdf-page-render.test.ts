@@ -101,7 +101,9 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 			(raw as PdfPageRenderRequest).reply({
 				v: 1,
 				ok: true,
-				pages: [{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 1, height: 1, bytes: TINY_PNG.length }],
+				pages: [
+					{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 1, height: 1, bytes: TINY_PNG.length },
+				],
 			});
 		});
 		await expect(
@@ -113,10 +115,16 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 			v: 1,
 			[PDF_RENDER_BRAND]: true,
 			ok: true,
-			pages: [{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 1, height: 1, bytes: TINY_PNG.length }],
+			pages: [
+				{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 1, height: 1, bytes: TINY_PNG.length },
+			],
 		};
-		piDuplicate.events.on(PDF_RENDER_TOPIC, (raw: unknown) => (raw as PdfPageRenderRequest).reply(brandedReply));
-		piDuplicate.events.on(PDF_RENDER_TOPIC, (raw: unknown) => (raw as PdfPageRenderRequest).reply(brandedReply));
+		piDuplicate.events.on(PDF_RENDER_TOPIC, (raw: unknown) =>
+			(raw as PdfPageRenderRequest).reply(brandedReply),
+		);
+		piDuplicate.events.on(PDF_RENDER_TOPIC, (raw: unknown) =>
+			(raw as PdfPageRenderRequest).reply(brandedReply),
+		);
 		await expect(
 			piDuplicate.call("research_read_pdf_pages", { path: "guard.pdf", pages: [1] }),
 		).rejects.toThrow(/untrusted or duplicate/i);
@@ -131,13 +139,13 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 			pi.call("research_read_pdf_pages", { path: "cap.pdf", pages: [1, 2, 3, 4, 5] }),
 		).rejects.toThrow(/hard cap of 4/i);
 
-		await expect(
-			pi.call("research_read_pdf_pages", { path: "notes.txt", pages: [1] }),
-		).rejects.toThrow(/only accepts local \.pdf/i);
+		await expect(pi.call("research_read_pdf_pages", { path: "notes.txt", pages: [1] })).rejects.toThrow(
+			/only accepts local \.pdf/i,
+		);
 
-		await expect(
-			pi.call("research_read_pdf_pages", { path: "cap.pdf\0.txt", pages: [1] }),
-		).rejects.toThrow(/NUL/i);
+		await expect(pi.call("research_read_pdf_pages", { path: "cap.pdf\0.txt", pages: [1] })).rejects.toThrow(
+			/NUL/i,
+		);
 
 		pi.events.on(PDF_RENDER_TOPIC, (raw: unknown) => {
 			(raw as PdfPageRenderRequest).reply({
@@ -156,9 +164,9 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 				],
 			});
 		});
-		await expect(
-			pi.call("research_read_pdf_pages", { path: "cap.pdf", pages: [1] }),
-		).rejects.toThrow(/exceeds 4 MiB/i);
+		await expect(pi.call("research_read_pdf_pages", { path: "cap.pdf", pages: [1] })).rejects.toThrow(
+			/exceeds 4 MiB/i,
+		);
 	});
 
 	it("returns a clear text notice when ctx.model does not support image input", async () => {
@@ -223,7 +231,14 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 					JSON.stringify({
 						totalPages: 5,
 						pages: [
-							{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 800, height: 1000, bytes: TINY_PNG.length },
+							{
+								page: 1,
+								mimeType: "image/png",
+								data: TINY_PNG_B64,
+								width: 800,
+								height: 1000,
+								bytes: TINY_PNG.length,
+							},
 						],
 					}),
 					"utf8",
@@ -274,7 +289,16 @@ describe("research_read_pdf_pages (P0-2+ visual page reading)", () => {
 				[PDF_RENDER_BRAND]: true,
 				ok: true,
 				totalPages: 1,
-				pages: [{ page: 1, mimeType: "image/png", data: TINY_PNG_B64, width: 612, height: 792, bytes: TINY_PNG.length }],
+				pages: [
+					{
+						page: 1,
+						mimeType: "image/png",
+						data: TINY_PNG_B64,
+						width: 612,
+						height: 792,
+						bytes: TINY_PNG.length,
+					},
+				],
 			});
 		});
 		const visual = await pi.call("research_read_pdf_pages", { source_id: sourceId, pages: [1] });
