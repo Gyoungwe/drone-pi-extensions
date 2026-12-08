@@ -1,4 +1,4 @@
-import { splitKnowledgeChunks } from "./search-policy.js";
+import { MAX_KNOWLEDGE_CHUNKS, splitKnowledgeChunksWithMeta } from "./search-policy.js";
 
 /**
  * The scan state for the semantic index fill.
@@ -37,7 +37,7 @@ const SCAN_WINDOW = 32;
 /** The number of chunks a body of `length` characters splits into. */
 export function semanticChunkCount(length: number, chunkChars: number): number {
 	if (length <= 0) return 0;
-	return Math.min(64, Math.ceil(length / chunkChars));
+	return Math.min(MAX_KNOWLEDGE_CHUNKS, Math.ceil(length / chunkChars));
 }
 
 /** One note as the scan sees it. */
@@ -107,6 +107,7 @@ export interface SemanticScanItem {
 	text: string;
 	startChar: number;
 	endChar: number;
+	truncated?: boolean;
 }
 
 export interface SemanticScanHooks {
@@ -230,6 +231,7 @@ async function scanNote(
 	fingerprint: string,
 	cursor: SemanticScanCursor,
 	hooks: SemanticScanHooks,
+	truncatedPaths: Set<string>,
 ): Promise<"skipped" | "full" | "partial"> {
 	// The note needs chunks, so it has to be read and verified.
 	//
@@ -251,7 +253,8 @@ async function scanNote(
 	}
 	if (!current || current.hash !== row.hash || current.signature !== row.signature) return "skipped";
 
-	const chunks = splitKnowledgeChunks(current.body, chunkChars);
+	const { chunks, truncated } = splitKnowledgeChunksWithMeta(current.body, chunkChars);
+	if (truncated) truncatedPaths.add(row.path);
 	// The chunks of this note that are not stored yet.  The list is
 	// collected first, because the cursor may only move past the note once
 	// every one of them has been handed to the caller.
@@ -285,6 +288,7 @@ async function scanNote(
 			text: chunk,
 			startChar,
 			endChar: startChar + chunk.length,
+			...(truncated ? { truncated: true } : {}),
 		});
 		produced++;
 	}
@@ -303,11 +307,18 @@ export async function scanSemanticBatch(
 	db: SemanticScanDb,
 	request: SemanticScanRequest,
 	hooks: SemanticScanHooks,
-): Promise<{ items: SemanticScanItem[]; partial: boolean }> {
+): Promise<{ items: SemanticScanItem[]; partial: boolean; truncated: boolean; truncatedNotes: number }> {
 	const { fingerprint, scope, limit, chunkChars } = request;
 	const cursor = semanticCursor(state, fingerprint, scope, request.revision);
 
 	const items: SemanticScanItem[] = [];
+	const truncatedPaths = new Set<string>();
+	const result = (partial: boolean) => ({
+		items,
+		partial,
+		truncated: truncatedPaths.size > 0,
+		truncatedNotes: truncatedPaths.size,
+	});
 	// The note the scan is inside, and the chunk it will hand out next.  The
 	// cursor only ever moves forward, and only past a note the scan has fully
 	// handled.  The missing-chunks query is what guarantees completeness, so
@@ -328,7 +339,7 @@ export async function scanSemanticBatch(
 		if (items.length >= limit) {
 			cursor.path = handled;
 			cursor.chunk = handledChunk;
-			return { items, partial: true };
+			return result(true);
 		}
 		const window = semanticMissingNotes(db, fingerprint, scope, chunkChars, after, SCAN_WINDOW, inside);
 		const last = window.at(-1);
@@ -340,11 +351,20 @@ export async function scanSemanticBatch(
 			if (items.length >= limit) {
 				cursor.path = handled;
 				cursor.chunk = handledChunk;
-				return { items, partial: true };
+				return result(true);
 			}
 			if (/(?:^|\/)(?:Runs|Explainers)\//i.test(row.path)) continue;
 			if (!hooks.canRead(row.path, request.project)) continue;
-			const outcome = await scanNote(row, items, limit, chunkChars, fingerprint, cursor, hooks);
+			const outcome = await scanNote(
+				row,
+				items,
+				limit,
+				chunkChars,
+				fingerprint,
+				cursor,
+				hooks,
+				truncatedPaths,
+			);
 			if (outcome === "skipped") continue;
 			if (outcome === "full") {
 				// The cursor may move past a note whose every missing chunk was
@@ -365,10 +385,10 @@ export async function scanSemanticBatch(
 			// The batch filled inside the note, so the cursor stops *inside*
 			// it — `scanNote` has already put it there — and the next call
 			// resumes at the chunk it stopped at.
-			return { items, partial: true };
+			return result(true);
 		}
 	}
 	cursor.path = handled;
 	cursor.chunk = handledChunk;
-	return { items, partial: false };
+	return result(false);
 }

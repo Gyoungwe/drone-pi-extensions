@@ -49,7 +49,7 @@ export function configureInquirySqlite(database: InquirySqliteConnection): void 
 	database.exec("PRAGMA busy_timeout = 5000");
 	database.exec("PRAGMA foreign_keys = ON");
 	database.exec("PRAGMA journal_mode = WAL");
-	database.exec("PRAGMA synchronous = FULL");
+	database.exec("PRAGMA synchronous = NORMAL");
 }
 export function readInquirySqliteMetadata(database: InquirySqliteConnection): SqliteMetaRow {
 	const rows = database

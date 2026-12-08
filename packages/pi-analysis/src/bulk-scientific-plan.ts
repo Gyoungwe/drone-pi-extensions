@@ -58,9 +58,12 @@ function text(value: unknown, label: string): string {
 		throw new Error(`${label} requires a nonempty bounded string`);
 	return value;
 }
+/** Unified safe R design-column identifier pattern shared across plan normalization and script generation. */
+export const DESIGN_COLUMN_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,127}$/u;
+
 function variable(value: unknown, label: string): string {
 	const name = text(value, label);
-	if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error(`${label} must be a plain design-column name`);
+	if (!DESIGN_COLUMN_PATTERN.test(name)) throw new Error(`${label} must be a plain design-column name`);
 	return name;
 }
 function path(value: unknown, label: string): string {

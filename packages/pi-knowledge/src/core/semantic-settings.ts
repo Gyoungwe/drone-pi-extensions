@@ -117,7 +117,7 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 	}
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 		throw new Error("Semantic provider URL must be plain http(s) without credentials, query, or fragment");
-	const remote = endpointHostScope(trimmedBase) !== "loopback";
+	const remote = endpointHostScope(trimmedBase) === "remote";
 	if (remote && url.protocol === "http:") throw new Error("Remote semantic providers require HTTPS");
 	if (remote && input.remoteConsent !== true)
 		throw new Error("Remote semantic provider requires explicit remoteConsent");

@@ -13,7 +13,10 @@ import type { KnowledgeWriterLease, KnowledgeWriterLeaseInput } from "./writer-l
 
 /** CLI adapter: all Worker protocol, process liveness and SQLite lease ownership live here. */
 export function createKnowledgeWorkerTransportFactory(
-	runtime: KnowledgeRuntimeHost,
+	runtime: Pick<
+		KnowledgeRuntimeHost,
+		"createKnowledgeWorker" | "knowledgeWorkerMetadata" | "emitKnowledgeWorkerLifecycle"
+	>,
 	config: Pick<KnowledgeConfigApi, "knowledgeDirectory">,
 	invalidateKnowledgeUi: () => void,
 	acquireWriterLease: ((input: KnowledgeWriterLeaseInput) => KnowledgeWriterLease) | null,
@@ -224,6 +227,7 @@ export function createKnowledgeWorkerTransportFactory(
 			});
 			this.closePromise = (async () => {
 				let drainFailure: unknown = null;
+				let terminateFailure: unknown = null;
 				const exited = new Promise<void>((resolve) => {
 					if (this.worker.threadId === -1) resolve();
 					else this.worker.once("exit", resolve);
@@ -241,7 +245,11 @@ export function createKnowledgeWorkerTransportFactory(
 				} catch (error) {
 					// Cleanup still joins failed workers, but cannot claim graceful drain.
 					drainFailure = error;
-					await this.worker.terminate();
+					try {
+						await this.worker.terminate();
+					} catch (termError) {
+						terminateFailure = termError;
+					}
 				} finally {
 					this.closed = true;
 					for (const item of this.pending.values()) {
@@ -251,7 +259,9 @@ export function createKnowledgeWorkerTransportFactory(
 					this.pending.clear();
 					this.worker.ref();
 					const fallback = setTimeout(() => {
-						drainFailure = new Error("Knowledge worker required forced termination; drain did not complete");
+						drainFailure ??= new Error(
+							"Knowledge worker required forced termination; drain did not complete",
+						);
 						void this.worker.terminate();
 					}, 5000);
 					try {
@@ -259,24 +269,22 @@ export function createKnowledgeWorkerTransportFactory(
 					} finally {
 						clearTimeout(fallback);
 					}
-					if (this.leaseReleaseError) throw this.leaseReleaseError;
-					if (drainFailure) {
-						emitKnowledgeWorkerLifecycle("disabled", {
-							version: this.version,
-							reason: String(drainFailure instanceof Error ? drainFailure.message : drainFailure).slice(
-								0,
-								400,
-							),
-						});
-						throw drainFailure;
-					}
-					if (this.workerFailure) throw this.workerFailure;
-					emitKnowledgeWorkerLifecycle("drained", {
-						version: this.version,
-						source: this.metadata.source,
-						integrity: this.metadata.integrity,
-					});
 				}
+				if (terminateFailure) throw terminateFailure;
+				if (this.leaseReleaseError) throw this.leaseReleaseError;
+				if (drainFailure) {
+					emitKnowledgeWorkerLifecycle("disabled", {
+						version: this.version,
+						reason: String(drainFailure instanceof Error ? drainFailure.message : drainFailure).slice(0, 400),
+					});
+					throw drainFailure;
+				}
+				if (this.workerFailure) throw this.workerFailure;
+				emitKnowledgeWorkerLifecycle("drained", {
+					version: this.version,
+					source: this.metadata.source,
+					integrity: this.metadata.integrity,
+				});
 			})();
 			return this.closePromise;
 		}
