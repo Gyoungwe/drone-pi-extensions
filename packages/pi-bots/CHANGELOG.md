@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-08)
+
+- Hardened child-session runner/guards against security and race edge cases, consolidated `node-runtime` helpers, and pre-split `child-session.ts` into `child-usage.ts` (T891, #158, #159).
+
 ## 0.1.5 (2026-12-08)
 
 - Hardened readonly child-session write-tool blocking, ensured session disposal and map cleanup when `bindExtensions` throws with idempotent rekey, and added explicit `handoff_report` schema with optional `findings[].evidence` compatibility (T887, #156).

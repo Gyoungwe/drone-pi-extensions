@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 (2026-12-08)
+
+- Hardened `show_image` security checks, consolidated `node-runtime` helpers across SSH/bio/image modules, and pre-split `bio/databases.ts` into `bio/databases-queries.ts` (T891, #158, #159).
+
 ## 0.3.2 (2026-12-08)
 
 - Upgraded `show_image` to return multimodal image content blocks with post-realpath extension verification, cwd-escape / NUL-byte guards, and a 12 MiB aggregate context cap (T887, #156).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2 (2026-12-08)
+
+- Rebuilt with hardened shared `node-runtime` path-safety and home-expansion helpers (T891, #159).
+
 ## 1.2.1
 
 - Slimmed build artifacts with shared esbuild/digest helpers and hardened canonical-JSON/digest consistency (T841, #150).
