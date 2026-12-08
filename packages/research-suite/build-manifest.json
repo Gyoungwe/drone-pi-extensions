@@ -1,11 +1,11 @@
 {
   "version": 1,
   "generator": "packages/research-suite/scripts/build.mjs",
-  "packageVersion": "1.2.4",
+  "packageVersion": "1.2.5",
   "bundled": [
     "@gyoungwe/pi-core",
     "@gyoungwe/pi-knowledge",
     "@gyoungwe/pi-research"
   ],
-  "dependenciesSha256": "bb7e19a3962536a979e8296279af976df1138a5ddda53ea9f37f75997ea294c7"
+  "dependenciesSha256": "3c64e3ed11681522fcd3fceb55504dac8d56191615090c00949f9accf2d4fe30"
 }

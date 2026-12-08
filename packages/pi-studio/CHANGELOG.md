@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 (2026-12-08)
+
+- Hardened `distill-skill` rollback and `check` verification, consolidated `node-runtime` helpers in `capsule-verify` and `distill-skill`, and aligned CI/README coverage (T891, #158, #159).
+
 ## 0.2.2 (2026-12-08)
 
 - Added strict `pi-evidence` capsule checkpoint/blob SHA-256 and attestation verification in `capsule-verify`, unified skill directory discovery, and deduped symlinked skill directories via `realpath` (T887, #156).

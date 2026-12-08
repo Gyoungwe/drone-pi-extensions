@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2 (2026-12-08)
+
+- Hardened command version resolution and rebuilt with consolidated `node-runtime` path-safety and atomic-write helpers (T891, #158, #159).
+
 ## 1.2.1
 
 - Slimmed build artifacts with shared esbuild/JSON Schema helpers, hardened atomic memory writes and symlink/path safety (T841, #150).

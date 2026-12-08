@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-core",
-	"version": "1.2.1",
+	"version": "1.2.2",
 	"description": "Task authorization and progress, structured questions, the task list and two-layer long-term memory as a pure Pi extension",
 	"keywords": [
 		"pi-package"

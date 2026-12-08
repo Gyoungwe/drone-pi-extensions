@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3 (2026-12-08)
+
+- Hardened scientific `analysis_run` helpers and bulk RNA-seq plan validation, pruned dead code, and consolidated `node-runtime` helpers in analysis contract and reproducibility bundle (T891, #158, #159).
+
 ## 1.1.2 (2026-12-08)
 
 - Made `analysis_run` tool parameters explicit JSON Schema with `spec.workflow` accepting `object | string` and optional field compatibility for local models (T887, #156).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3 (2026-12-08)
+
+- Hardened semantic provider security, truncation, search policy, and worker transport, pruned dead code, and consolidated `node-runtime` helpers across core modules and worker runtime (T891, #158, #159).
+
 ## 1.2.2
 
 - Added process-local ref-counted shared SQLite worker & writer-lease coordinator across concurrent sessions/read hosts while preserving strict cross-process fail-closed lock exclusion, plus dynamic `PI_CODING_AGENT_DIR`-aware `unconfiguredHint()` (T881a-ext, #154).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 (2026-12-08)
+
+- Consolidated shared `node-runtime` path-safety and atomic-write helpers in domain validation and script exporter (T891, #159).
+
 ## 1.1.1
 
 - Slimmed build artifacts and hardened script exporter and stateful REPL symlink escape guards (T841, #150).

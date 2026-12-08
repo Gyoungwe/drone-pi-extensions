@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4 (2026-12-08)
+
+- Hardened SQLite storage PRAGMA configuration, pruned unused event-schema exports, and pre-split `service.ts` into `service-helpers.ts` (T891, #158, #159).
+
 ## 1.1.3 (2026-12-08)
 
 - Added explicit JSON Schema definitions for `inquiry_record` tool parameters to improve local model tool-calling reliability (T887, #156).

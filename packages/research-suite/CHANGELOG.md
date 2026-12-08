@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5 (2026-12-08)
+
+- Bumped bundled `@gyoungwe/pi-core` to `1.2.2`, `@gyoungwe/pi-knowledge` to `1.2.3`, and `@gyoungwe/pi-research` to `1.1.5` for Drone v0.39.1 (T891, #158, #159).
+
 ## 1.2.4 (2026-12-08)
 
 - Bumped bundled `@gyoungwe/pi-research` to `1.1.4` (visual PDF page reader, layout slicing, and local model breaker quota adaptation; T887 / #156).
