@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "2e3142f1ce741009eefa964ae039d704d786aa81ead1b6a751df6075ff23de64",
+  "inputsSha256": "f04797869f8b8eb3b40c53a08c583ca2eeb14217e7c9dff663a2d5396dd443c0",
   "outputs": {
     "dist/chunks/chunk-XITEGCYH.mjs": "4a8395f07aea54f340b5ea354d1a25bbc522efd60da199e1d54b7554d39f55b7",
     "dist/index.mjs": "b40222c33642afa1c6f069a94f6559c5e781418bd06cea9c3aba0966087bc19d",
