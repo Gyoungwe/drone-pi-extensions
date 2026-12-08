@@ -7,6 +7,8 @@ import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contrac
 
 /** Per-image size limit: base64 in details is persisted in session logs and sent to the UI. */
 const MAX_BYTES = 10 * 1024 * 1024;
+/** Aggregate size limit across all images returned in details.images (prevents JSONL bloat/OOM). */
+export const MAX_TOTAL_DETAILS_BYTES = 16 * 1024 * 1024;
 /** Safe per-image limit for attaching ImageContent directly into the LLM context. */
 export const MAX_CONTEXT_IMAGE_BYTES = 4 * 1024 * 1024;
 /** Safe aggregate limit for attaching multiple ImageContent blocks in one tool call. */
@@ -63,53 +65,129 @@ interface LoadedImage {
 	readonly size: number;
 }
 
+const SENSITIVE_SYSTEM_ROOTS = [
+	"/etc",
+	"/private/etc",
+	"/var/run",
+	"/private/var/run",
+	"/proc",
+	"/sys",
+	"/dev",
+];
+const SENSITIVE_HOME_REL_PATHS = [
+	".ssh",
+	".aws",
+	".gnupg",
+	".config",
+	".kube",
+	".docker",
+	join(".pi", "agent", "auth.json"),
+];
+
 function isInsideDir(root: string, target: string): boolean {
 	const rel = relative(root, target);
 	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
+export function isSensitiveImagePath(realPath: string, canonicalHome: string = homedir()): boolean {
+	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isInsideDir(root, realPath))) return true;
+	return SENSITIVE_HOME_REL_PATHS.some((rel) => isInsideDir(resolve(canonicalHome, rel), realPath));
+}
+
+function matchesImageMagic(buf: Buffer, mimeType: string): boolean {
+	switch (mimeType) {
+		case "image/png":
+			return buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+		case "image/jpeg":
+			return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+		case "image/gif":
+			return buf.length >= 4 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38;
+		case "image/webp":
+			return (
+				buf.length >= 12 &&
+				buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+				buf.subarray(8, 12).toString("ascii") === "WEBP"
+			);
+		case "image/bmp":
+			return buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d;
+		default:
+			return false;
+	}
+}
+
+async function resolveVerifiedImageFile(
+	rawPath: string,
+	cwd: string,
+	canonicalCwd: string,
+	canonicalHome: string,
+): Promise<{ realPath: string; resolvedMimeType: string; size: number }> {
+	if (rawPath.includes("\0")) {
+		throw new Error("show_image: path must not contain NUL bytes");
+	}
+	const normalized = rawPath.replaceAll(UNICODE_SPACES, " ");
+	const isHomePath = normalized === "~" || normalized.startsWith("~/") || normalized.startsWith("~\\");
+	const isRelativeInput = !isAbsolute(normalized) && !isHomePath;
+	const fullPath = resolveShowImagePath(rawPath, cwd);
+	if (!MIME_BY_EXT[extname(fullPath).toLowerCase()]) {
+		throw new Error(
+			`show_image: unsupported image type for "${rawPath}" (supported: png, jpg, jpeg, gif, webp, bmp)`,
+		);
+	}
+	const realPath = await realpath(fullPath).catch(() => {
+		throw new Error(`show_image: file not found: ${fullPath}`);
+	});
+	const resolvedMimeType = MIME_BY_EXT[extname(realPath).toLowerCase()];
+	if (!resolvedMimeType) {
+		throw new Error(`show_image: resolved path is not a supported image type: "${rawPath}"`);
+	}
+	if (isSensitiveImagePath(realPath, canonicalHome)) {
+		throw new Error(`show_image: refusing to read sensitive system or credential path: "${rawPath}"`);
+	}
+	if (isRelativeInput && !isInsideDir(canonicalCwd, realPath)) {
+		throw new Error(`show_image: relative path escapes working directory: "${rawPath}"`);
+	}
+	const info = await stat(realPath).catch(() => {
+		throw new Error(`show_image: file not found: ${fullPath}`);
+	});
+	if (!info.isFile()) throw new Error(`show_image: not a file: ${fullPath}`);
+	if (info.size > MAX_BYTES) {
+		throw new Error(
+			`show_image: image too large (${Math.ceil(info.size / 1024 / 1024)}MB > ${MAX_BYTES / 1024 / 1024}MB limit): ${rawPath}`,
+		);
+	}
+	return { realPath, resolvedMimeType, size: info.size };
+}
+
 async function loadImageFiles(paths: readonly string[], cwd: string): Promise<LoadedImage[]> {
 	const loaded: LoadedImage[] = [];
 	const canonicalCwd = await realpath(resolve(cwd)).catch(() => resolve(cwd));
+	const canonicalHome = await realpath(homedir()).catch(() => resolve(homedir()));
+	let totalBytes = 0;
 	for (const rawPath of paths) {
-		if (rawPath.includes("\0")) {
-			throw new Error("show_image: path must not contain NUL bytes");
-		}
-		const normalized = rawPath.replaceAll(UNICODE_SPACES, " ");
-		const isHomePath = normalized === "~" || normalized.startsWith("~/") || normalized.startsWith("~\\");
-		const isRelativeInput = !isAbsolute(normalized) && !isHomePath;
-		const fullPath = resolveShowImagePath(rawPath, cwd);
-		const mimeType = MIME_BY_EXT[extname(fullPath).toLowerCase()];
-		if (!mimeType) {
-			throw new Error(
-				`show_image: unsupported image type for "${rawPath}" (supported: png, jpg, jpeg, gif, webp, bmp)`,
-			);
-		}
-		const realPath = await realpath(fullPath).catch(() => {
-			throw new Error(`show_image: file not found: ${fullPath}`);
-		});
-		const resolvedMimeType = MIME_BY_EXT[extname(realPath).toLowerCase()];
-		if (!resolvedMimeType) {
-			throw new Error(`show_image: resolved path is not a supported image type: "${rawPath}"`);
-		}
-		if (isRelativeInput && !isInsideDir(canonicalCwd, realPath)) {
-			throw new Error(`show_image: relative path escapes working directory: "${rawPath}"`);
-		}
-		const info = await stat(realPath).catch(() => {
-			throw new Error(`show_image: file not found: ${fullPath}`);
-		});
-		if (!info.isFile()) throw new Error(`show_image: not a file: ${fullPath}`);
-		if (info.size > MAX_BYTES) {
-			throw new Error(
-				`show_image: image too large (${Math.ceil(info.size / 1024 / 1024)}MB > ${MAX_BYTES / 1024 / 1024}MB limit): ${rawPath}`,
-			);
-		}
-		loaded.push({
+		const { realPath, resolvedMimeType, size } = await resolveVerifiedImageFile(
 			rawPath,
-			data: (await readFile(realPath)).toString("base64"),
-			mimeType: resolvedMimeType,
-			size: info.size,
-		});
+			cwd,
+			canonicalCwd,
+			canonicalHome,
+		);
+		if (totalBytes + size > MAX_TOTAL_DETAILS_BYTES) {
+			throw new Error(
+				`show_image: total image payload exceeds ${MAX_TOTAL_DETAILS_BYTES / (1024 * 1024)}MB limit`,
+			);
+		}
+		const buf = await readFile(realPath);
+		if (buf.length > MAX_BYTES || totalBytes + buf.length > MAX_TOTAL_DETAILS_BYTES) {
+			throw new Error(
+				`show_image: total image payload exceeds ${MAX_TOTAL_DETAILS_BYTES / (1024 * 1024)}MB limit`,
+			);
+		}
+		if (!matchesImageMagic(buf, resolvedMimeType)) {
+			throw new Error(
+				`show_image: file content does not match declared image type (${resolvedMimeType}): "${rawPath}"`,
+			);
+		}
+		totalBytes += buf.length;
+		loaded.push({ rawPath, data: buf.toString("base64"), mimeType: resolvedMimeType, size: buf.length });
 	}
 	return loaded;
 }

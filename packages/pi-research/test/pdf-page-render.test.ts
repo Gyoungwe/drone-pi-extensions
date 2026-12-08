@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
 	PDF_RENDER_BRAND,
-	PDF_RENDER_CLI_FALLBACK_TOPIC,
 	PDF_RENDER_TOPIC,
 	type PdfPageRenderReply,
 	type PdfPageRenderRequest,
@@ -217,15 +216,22 @@ it("falls back in order: pdftoppm -> mutool -> python3(pypdfium2) -> actionable 
 	expect(calls1[0][0]).toBe("pdftoppm");
 	expect(calls1[0][1]).toContain("-singlefile");
 
-	// 2. pdftoppm missing -> mutool succeeds
-	const runMutool: CliCommandRunner = async (cmd) => {
+	// 2. pdftoppm missing -> mutool succeeds and enforces maxEdgePx via -w / -h
+	const mutoolCalls: Array<readonly string[]> = [];
+	const runMutool: CliCommandRunner = async (cmd, args) => {
 		if (cmd === "pdftoppm") throw enoent(cmd);
-		if (cmd === "mutool") return { stdout: TINY_PNG };
+		if (cmd === "mutool") {
+			mutoolCalls.push(args);
+			return { stdout: TINY_PNG };
+		}
 		throw enoent(cmd);
 	};
 	const res2 = await renderPdfPagesWithCli(spec, runMutool);
 	expect(res2.ok).toBe(true);
 	expect(res2.pages?.[0]).toMatchObject({ page: 1, mimeType: "image/png", width: 1, height: 1 });
+	expect(mutoolCalls[0]).toEqual(
+		expect.arrayContaining(["-w", String(spec.maxEdgePx), "-h", String(spec.maxEdgePx)]),
+	);
 
 	// 3. pdftoppm + mutool missing -> python3 pypdfium2 succeeds
 	const runPython: CliCommandRunner = async (cmd) => {
@@ -324,8 +330,10 @@ it("blocks path traversal, symlink escapes, CLI event-bus spoofing, and passes -
 		/must stay inside/i,
 	);
 
-	// Unbranded reply on CLI fallback topic must be rejected
-	pi.events.on(PDF_RENDER_CLI_FALLBACK_TOPIC, (raw: unknown) => {
+	// Public event-bus listener on legacy CLI fallback topic must not be invoked or spoofable
+	const spoofSpy = vi.fn();
+	pi.events.on("pi-research:render-pdf-pages-cli", (raw: unknown) => {
+		spoofSpy(raw);
 		(raw as PdfPageRenderRequest).reply({
 			v: 1,
 			ok: true,
@@ -334,17 +342,32 @@ it("blocks path traversal, symlink escapes, CLI event-bus spoofing, and passes -
 			],
 		});
 	});
-	await expect(pi.call("research_read_pdf_pages", { path: "-weird name.pdf", pages: [1] })).rejects.toThrow(
-		/untrusted PDF render reply/i,
-	);
+	const noRenderer = await pi.call("research_read_pdf_pages", { path: "-weird name.pdf", pages: [1] });
+	expect(spoofSpy).not.toHaveBeenCalled();
+	expect(noRenderer.details).toMatchObject({ status: "renderer-unavailable" });
 
-	// Legitimate CLI fallback brands its reply and passes "--" before filename
+	// Legitimate CLI fallback uses private WeakMap registry (not public pi.events) and passes "--" before filename
 	const piCli = fakePi({ cwd, entries: "readonly" });
 	const seenArgs: Array<[string, readonly string[]]> = [];
 	registerPdfPageCliFallback(piCli, async (cmd, args) => {
 		seenArgs.push([cmd, args]);
 		return { stdout: TINY_PNG };
 	});
+	// Third-party extension emitting directly on pi.events must NOT reach the CLI fallback oracle
+	const oracleReplies: unknown[] = [];
+	piCli.events.emit("pi-research:render-pdf-pages-cli", {
+		v: 1,
+		path: outsidePdf,
+		pages: [1],
+		dpi: 150,
+		maxEdgePx: 1568,
+		format: "png",
+		quality: 0.85,
+		reply: (r: unknown) => oracleReplies.push(r),
+	});
+	expect(oracleReplies).toHaveLength(0);
+	expect(seenArgs).toHaveLength(0);
+
 	const rendered = await piCli.call("research_read_pdf_pages", { path: "-weird name.pdf", pages: [1] });
 	expect(rendered.details).toMatchObject({ status: "rendered", renderer: "cli" });
 	expect(seenArgs[0]?.[0]).toBe("pdftoppm");

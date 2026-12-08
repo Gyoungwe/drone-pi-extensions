@@ -312,15 +312,28 @@ function rollbackDispatchReservation(prepared: PreparedDispatch): void {
 	counters.pairRounds.set(pairKey, prevRounds);
 }
 
-export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
-	const prepared = prepareDispatch(input);
-	const { runCtx, runRecord, baseDetails, counters, agentDir, background, effectiveBrief, previousSummary } =
-		prepared;
-	const slot = await acquireSlot(input.pi.events, runCtx.runId, background);
+async function acquireSlotOrRollback(
+	input: DispatchChildInput,
+	prepared: PreparedDispatch,
+): Promise<Awaited<ReturnType<typeof acquireSlot>>> {
+	let slot: Awaited<ReturnType<typeof acquireSlot>>;
+	try {
+		slot = await acquireSlot(input.pi.events, prepared.runCtx.runId, prepared.background);
+	} catch (error) {
+		rollbackDispatchReservation(prepared);
+		throw error;
+	}
 	if (!slot.granted) {
 		rollbackDispatchReservation(prepared);
 		throw new Error(slot.reason ?? "No slot available.");
 	}
+	return slot;
+}
+
+export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
+	const prepared = prepareDispatch(input);
+	const { runCtx, runRecord, baseDetails, counters, agentDir, effectiveBrief, previousSummary } = prepared;
+	const slot = await acquireSlotOrRollback(input, prepared);
 
 	upsertRunRecord(runRecord, agentDir);
 	input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
@@ -345,6 +358,9 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		});
 		actualSessionId = childHandle.sessionId;
 		rekeyChildRuntimeContext(runCtx.sessionId, actualSessionId, runCtx);
+		if (input.signal?.aborted) {
+			throw new Error("Subagent dispatch aborted before prompt.");
+		}
 		await childHandle.prompt(
 			buildChildPrompt({
 				bot: input.targetBot,

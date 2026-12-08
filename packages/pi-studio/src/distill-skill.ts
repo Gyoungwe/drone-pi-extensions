@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, realpath, rm, unlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { verifyEvidenceCapsuleOnDisk } from "./capsule-verify.js";
@@ -242,18 +242,36 @@ async function resolveDistillTargets(workspaceRoot: string, slug: string) {
 	};
 }
 
+async function readExistingText(filePath: string): Promise<string | undefined> {
+	try {
+		return await readFile(filePath, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+async function restoreOrUnlink(filePath: string, previous: string | undefined): Promise<void> {
+	if (previous !== undefined) {
+		await atomicWriteText(filePath, previous).catch(() => undefined);
+		return;
+	}
+	await unlink(filePath).catch(() => undefined);
+}
+
 async function rollbackDistilledSkill(
 	skillDir: string,
 	skillPath: string,
 	metadataPath: string,
 	skillDirExisted: boolean,
+	previous: { readonly skill?: string; readonly metadata?: string },
 ): Promise<void> {
 	if (!skillDirExisted) {
 		await rm(skillDir, { recursive: true, force: true }).catch(() => undefined);
 		return;
 	}
-	await unlink(skillPath).catch(() => undefined);
-	await unlink(metadataPath).catch(() => undefined);
+	await restoreOrUnlink(skillPath, previous.skill);
+	await restoreOrUnlink(metadataPath, previous.metadata);
 }
 
 /**
@@ -292,14 +310,26 @@ export async function runStudioDistillSkill(
 		distilledAt,
 	};
 
+	const previous = skillDirExisted
+		? {
+				skill: await readExistingText(skillPath),
+				metadata: await readExistingText(metadataPath),
+			}
+		: {};
+
 	await mkdir(skillDir, { recursive: true });
 	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
-	await atomicWriteText(skillPath, rendered.markdown);
-	await atomicWriteText(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
-
-	const verified = await verifySkillDirectory(skillDir);
+	let verified: Awaited<ReturnType<typeof verifySkillDirectory>>;
+	try {
+		await atomicWriteText(skillPath, rendered.markdown);
+		await atomicWriteText(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
+		verified = await verifySkillDirectory(skillDir);
+	} catch (error) {
+		await rollbackDistilledSkill(skillDir, skillPath, metadataPath, skillDirExisted, previous);
+		throw error;
+	}
 	if (!verified.ok) {
-		await rollbackDistilledSkill(skillDir, skillPath, metadataPath, skillDirExisted);
+		await rollbackDistilledSkill(skillDir, skillPath, metadataPath, skillDirExisted, previous);
 		const failed = verified.checks
 			.filter((c) => c.status === "fail")
 			.map((c) => `${c.id}: ${c.message}`)

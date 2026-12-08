@@ -597,7 +597,7 @@ describe("research_archive_source open-access acquisition", () => {
 				...archivePorts,
 				askCloudflare,
 				loadInstitutionalConfig: async () => ({ configured: true, autoDownloadEnabled: true }),
-				isElectronAvailable: () => true,
+				hasInstitutionalSession: () => true,
 				institutionalFetch,
 			},
 		);
@@ -616,7 +616,7 @@ describe("research_archive_source open-access acquisition", () => {
 				...archivePorts,
 				askCloudflare,
 				loadInstitutionalConfig: async () => ({ configured: true, autoDownloadEnabled: true }),
-				isElectronAvailable: () => true,
+				hasInstitutionalSession: () => true,
 				institutionalFetch: async () => ({
 					status: 200,
 					headers: { "content-type": "text/html" },
@@ -654,7 +654,7 @@ describe("research_archive_source open-access acquisition", () => {
 				...archivePorts,
 				askCloudflare: async () => "continue",
 				loadInstitutionalConfig: async () => ({ configured: true, autoDownloadEnabled: true }),
-				isElectronAvailable: () => true,
+				hasInstitutionalSession: () => true,
 				institutionalFetch,
 			},
 		);

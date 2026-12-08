@@ -185,6 +185,28 @@ function extractCommand(input: unknown): string | undefined {
 	return undefined;
 }
 
+function commandTouchesAgentsDir(cmd: string, cwd: string, userDir: string, projDir: string): boolean {
+	const norm = cmd.replaceAll("\\", "/");
+	const normUser = userDir.replaceAll("\\", "/");
+	const normProj = projDir.replaceAll("\\", "/");
+	if (norm.includes(normUser) || norm.includes(normProj)) return true;
+	if (/\.pi(?:\/agent)?\/agents(?:\/|\b)/iu.test(norm)) return true;
+	if (/(?:\.pi\b|PI_CODING_AGENT_DIR)/iu.test(norm) && /\bagents(?:\/|\b)/iu.test(norm)) return true;
+	for (const rawToken of cmd.split(/[\s;&|<>()]+/u)) {
+		const token = rawToken.replaceAll(/^['"]+|['"]+$/gu, "");
+		if (!token || token.startsWith("-")) continue;
+		const resolved = resolve(cwd, expandHomePath(token));
+		if (
+			isInsideDir(resolved, userDir) ||
+			isInsideDir(resolved, projDir) ||
+			/\.pi(?:\/agent)?\/agents(?:\/|$)/iu.test(resolved.replaceAll("\\", "/"))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * Enforce "only users can create/edit bots": block model writes, edits, or mutating shell commands
  * targeting `<agentDir>/agents` or `<cwd>/.pi/agents`.
@@ -212,13 +234,7 @@ export function isAgentDirWriteBlocked(
 	if (lowerTool === "bash" || lowerTool === "powershell") {
 		const cmd = extractCommand(input);
 		if (!cmd) return undefined;
-		const touchesAgents =
-			cmd.includes(userDir) ||
-			cmd.includes(projDir) ||
-			/\.pi\/agents(?:\/|\b)/u.test(cmd) ||
-			/\.pi\/agent\/agents(?:\/|\b)/u.test(cmd) ||
-			(/PI_CODING_AGENT_DIR/u.test(cmd) && /\bagents(?:\/|\b)/u.test(cmd));
-		if (touchesAgents && AGENT_SHELL_MUTATION_RE.test(cmd)) {
+		if (commandTouchesAgentsDir(cmd, cwd, userDir, projDir) && AGENT_SHELL_MUTATION_RE.test(cmd)) {
 			return "Blocked: shell commands cannot modify bot definitions under agents/. Only the user may manage bot definitions.";
 		}
 	}
