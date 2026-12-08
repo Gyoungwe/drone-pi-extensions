@@ -91,6 +91,7 @@ const tools = new Map(loaded.map((tool) => [tool.definition.name, tool.definitio
 const readOnlyTools = [
 	"research_search_sources",
 	"research_read_source",
+	"research_read_pdf_pages",
 	"research_answer_sources",
 	"research_status",
 	"connector_list",

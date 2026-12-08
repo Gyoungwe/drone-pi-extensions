@@ -101,7 +101,9 @@ describe("show_image multimodal context support (P0-3)", () => {
 			text: "Image displayed to the user in the chat: fig1.png",
 		});
 	});
+});
 
+describe("show_image context guards (P0-3)", () => {
 	it("skips oversized (>4MB) images from LLM context while keeping chat UI details", async () => {
 		const dir = createTempDir();
 		const bigBuf = Buffer.alloc(MAX_CONTEXT_IMAGE_BYTES + 1024, 0x41);

@@ -217,21 +217,7 @@ async function assertNoSymlinkPath(
 	return existed;
 }
 
-/**
- * Positive self-evolution flywheel: distill a replay-verified, review-passed analysis trajectory
- * into a compact `.agents/skills/<slug>/SKILL.md` + deterministic `distill-meta.json`, gated by
- * explicit user confirmation and post-write `verifySkillDirectory`.
- */
-export async function runStudioDistillSkill(
-	input: DistillSkillInput,
-	approval: DistillSkillApprovalContext,
-	options: DistillSkillOptions = {},
-): Promise<DistillSkillDetails> {
-	await assertVerifiedTrajectory(input);
-	const rendered = renderDistilledSkillMarkdown(input);
-	const slug = input.slug.trim();
-	const capsuleSha256 = input.capsuleSha256.trim();
-	const workspaceRoot = resolve(input.cwd ?? process.cwd());
+async function resolveDistillTargets(workspaceRoot: string, slug: string) {
 	const canonicalWorkspace = await realpath(workspaceRoot);
 	const legacyPiSkillPath = resolve(workspaceRoot, ".pi", "skills", slug, "SKILL.md");
 	if (existsSync(legacyPiSkillPath)) {
@@ -247,8 +233,46 @@ export async function runStudioDistillSkill(
 	const skillDirExisted = await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug]);
 	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "SKILL.md"]);
 	await assertNoSymlinkPath(canonicalWorkspace, [".agents", "skills", slug, "distill-meta.json"]);
-	const skillPath = join(skillDir, "SKILL.md");
-	const metadataPath = join(skillDir, "distill-meta.json");
+	return {
+		canonicalWorkspace,
+		skillDir,
+		skillDirExisted,
+		skillPath: join(skillDir, "SKILL.md"),
+		metadataPath: join(skillDir, "distill-meta.json"),
+	};
+}
+
+async function rollbackDistilledSkill(
+	skillDir: string,
+	skillPath: string,
+	metadataPath: string,
+	skillDirExisted: boolean,
+): Promise<void> {
+	if (!skillDirExisted) {
+		await rm(skillDir, { recursive: true, force: true }).catch(() => undefined);
+		return;
+	}
+	await unlink(skillPath).catch(() => undefined);
+	await unlink(metadataPath).catch(() => undefined);
+}
+
+/**
+ * Positive self-evolution flywheel: distill a replay-verified, review-passed analysis trajectory
+ * into a compact `.agents/skills/<slug>/SKILL.md` + deterministic `distill-meta.json`, gated by
+ * explicit user confirmation and post-write `verifySkillDirectory`.
+ */
+export async function runStudioDistillSkill(
+	input: DistillSkillInput,
+	approval: DistillSkillApprovalContext,
+	options: DistillSkillOptions = {},
+): Promise<DistillSkillDetails> {
+	await assertVerifiedTrajectory(input);
+	const rendered = renderDistilledSkillMarkdown(input);
+	const slug = input.slug.trim();
+	const capsuleSha256 = input.capsuleSha256.trim();
+	const workspaceRoot = resolve(input.cwd ?? process.cwd());
+	const { canonicalWorkspace, skillDir, skillDirExisted, skillPath, metadataPath } =
+		await resolveDistillTargets(workspaceRoot, slug);
 
 	await confirmDistillation(slug, skillPath, capsuleSha256, approval, options);
 
@@ -275,12 +299,7 @@ export async function runStudioDistillSkill(
 
 	const verified = await verifySkillDirectory(skillDir);
 	if (!verified.ok) {
-		if (!skillDirExisted) {
-			await rm(skillDir, { recursive: true, force: true }).catch(() => undefined);
-		} else {
-			await unlink(skillPath).catch(() => undefined);
-			await unlink(metadataPath).catch(() => undefined);
-		}
+		await rollbackDistilledSkill(skillDir, skillPath, metadataPath, skillDirExisted);
 		const failed = verified.checks
 			.filter((c) => c.status === "fail")
 			.map((c) => `${c.id}: ${c.message}`)
