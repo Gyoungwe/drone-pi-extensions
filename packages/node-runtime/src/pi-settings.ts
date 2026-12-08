@@ -6,6 +6,7 @@ const trimmed = (v: unknown): string | undefined =>
 	typeof v === "string" && v.trim() ? v.trim() : undefined;
 
 export function expandHome(rawPath: string, home: string = homedir()): string {
+	if (!home) return rawPath;
 	if (rawPath === "~") return home;
 	if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return join(home, rawPath.slice(2));
 	return rawPath;

@@ -5,8 +5,8 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 const MAX_SYMLINK_DEPTH = 32;
 
 export function isPathWithin(target: string, root: string): boolean {
-	const resolvedTarget = resolve(target);
-	const resolvedRoot = resolve(root);
+	const resolvedTarget = process.platform === "win32" ? resolve(target).toLowerCase() : resolve(target);
+	const resolvedRoot = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
 	if (resolvedTarget === resolvedRoot) return true;
 	const prefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
 	return resolvedTarget.startsWith(prefix);

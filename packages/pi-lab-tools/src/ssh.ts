@@ -103,12 +103,12 @@ export function resolveSshKeyPath(rawPath: string, home = homedir()): string {
 	if (rawPath.includes("\0")) throw new Error("ssh: keyPath contains an invalid null byte");
 	const absolute = resolve(expandHome(rawPath, home));
 	const sshRoot = resolve(home, ".ssh");
-	if (absolute === sshRoot || !isPathWithin(absolute, sshRoot)) {
+	if (isPathWithin(sshRoot, absolute) || !isPathWithin(absolute, sshRoot)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
 	const realRoot = canonicalizePathSync(sshRoot);
 	const realTarget = canonicalizePathSync(absolute);
-	if (realTarget === realRoot || !isPathWithin(realTarget, realRoot)) {
+	if (isPathWithin(realRoot, realTarget) || !isPathWithin(realTarget, realRoot)) {
 		throw new Error("ssh: keyPath must point to a file under ~/.ssh");
 	}
 	return realTarget;

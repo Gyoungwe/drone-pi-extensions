@@ -19,12 +19,15 @@ import {
 } from "../src/json-guard.js";
 import {
 	assertNoSymlinkEscape,
+	assertNoSymlinkSegments,
+	assertNotSymlink,
 	canonicalizePathSync,
 	isPathWithin,
 	resolveTrustedDir,
 	resolveTrustedPath,
 } from "../src/path-safety.js";
 import {
+	expandHome,
 	expandHomePath,
 	parseReplyLanguage,
 	pickSettingWithLegacy,
@@ -137,11 +140,39 @@ describe("path-safety", () => {
 
 		expect(await resolveTrustedDir(root, ".", "root")).toBe(root);
 		expect(await resolveTrustedDir(rawRoot, ".", "root")).toBe(root);
+
+		await expect(assertNoSymlinkSegments(root, "missing/dir", "env")).resolves.toBe(false);
+		await expect(assertNoSymlinkSegments(root, "missing/dir", "env", { mustExist: true })).rejects.toThrow(
+			"env not found",
+		);
+		await expect(assertNoSymlinkSegments(root, "escape-link/sub", "env")).rejects.toThrow(
+			"Refusing to traverse symlink",
+		);
+		await expect(assertNoSymlinkSegments(root, "dangling-escape", "env")).rejects.toThrow(
+			"Refusing to traverse symlink",
+		);
+		const regFile = join(root, "file.txt");
+		await writeFile(regFile, "ok", "utf8");
+		await expect(
+			assertNoSymlinkSegments(root, "file.txt", "env", { requireDirectory: true }),
+		).rejects.toThrow("env must be a directory");
+		await expect(assertNoSymlinkSegments(root, "file.txt", "env", { verifyRealpath: true })).resolves.toBe(
+			true,
+		);
+		await expect(assertNotSymlink(regFile)).resolves.toBeUndefined();
+		await expect(assertNotSymlink(join(root, "nope.txt"))).resolves.toBeUndefined();
+		await expect(assertNotSymlink(dangling, "custom symlink msg")).rejects.toThrow("custom symlink msg");
 	});
 });
 
 describe("pi-settings", () => {
 	it("expands home paths, resolves agent dir, picks settings with legacy tracking, and parses language", () => {
+		expect(expandHome("~", "/home/alice")).toBe("/home/alice");
+		expect(expandHome("~/foo", "/home/alice")).toBe(join("/home/alice", "foo"));
+		expect(expandHome("~\\foo", "/home/alice")).toBe(join("/home/alice", "foo"));
+		expect(expandHome("~otheruser", "/home/alice")).toBe("~otheruser");
+		expect(expandHome("~", "")).toBe("~");
+		expect(expandHome("~/foo", "")).toBe("~/foo");
 		expect(expandHomePath("~")).toBe(homedir());
 		expect(expandHomePath("~/Vault")).toBe(join(homedir(), "Vault"));
 		expect(resolvePiAgentDir({})).toBe(join(homedir(), ".pi", "agent"));
