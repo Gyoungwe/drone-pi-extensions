@@ -133,6 +133,79 @@ async function runSingleTask(options: {
 	});
 }
 
+async function runParallelTasks(options: {
+	pi: ExtensionAPI;
+	ctx: ExtensionContext;
+	tasks: SubagentTaskItem[];
+	batchRootRunId: string;
+	signal?: AbortSignal;
+	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
+}) {
+	const outcomes = await Promise.all(
+		options.tasks.map((item) =>
+			runSingleTask({
+				pi: options.pi,
+				ctx: options.ctx,
+				item,
+				rootRunId: options.batchRootRunId,
+				signal: options.signal,
+				onUpdate: options.emitProgress,
+			}),
+		),
+	);
+	const allFailed = outcomes.length > 0 && outcomes.every((o) => o.status === "failed");
+	return {
+		content: [
+			{
+				type: "text" as const,
+				text: outcomes.map((o) => `[${o.details.to} ${o.runId}] ${o.text || o.status}`).join("\n\n"),
+			},
+		],
+		details: { v: 1, mode: "parallel", runs: outcomes.map((o) => o.details) },
+		...(allFailed ? { isError: true } : {}),
+	};
+}
+
+async function runChainTasks(options: {
+	pi: ExtensionAPI;
+	ctx: ExtensionContext;
+	tasks: SubagentTaskItem[];
+	batchRootRunId: string;
+	signal?: AbortSignal;
+	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
+}) {
+	const chainOutcomes: DispatchChildOutcome[] = [];
+	let previousOutput = "";
+	let chainFailed = false;
+	for (const item of options.tasks) {
+		const taskWithPrev = previousOutput
+			? `${item.task}\n\nPrevious step output:\n${previousOutput}`
+			: item.task;
+		const outcome = await runSingleTask({
+			pi: options.pi,
+			ctx: options.ctx,
+			item: { ...item, task: taskWithPrev },
+			rootRunId: options.batchRootRunId,
+			signal: options.signal,
+			onUpdate: options.emitProgress,
+		});
+		chainOutcomes.push(outcome);
+		if (outcome.status === "failed") {
+			chainFailed = true;
+			break;
+		}
+		previousOutput = outcome.text;
+	}
+	const last = chainOutcomes.at(-1);
+	return {
+		content: [
+			{ type: "text" as const, text: last?.text || (chainFailed ? "Chain failed." : "Chain completed.") },
+		],
+		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
+		...(chainFailed ? { isError: true } : {}),
+	};
+}
+
 async function executeSubagent(options: {
 	pi: ExtensionAPI;
 	rawParams: unknown;
@@ -163,56 +236,30 @@ async function executeSubagent(options: {
 				{ type: "text" as const, text: outcome.text || `Run ${outcome.runId} finished (${outcome.status}).` },
 			],
 			details: outcome.details,
+			...(outcome.status === "failed" ? { isError: true } : {}),
 		};
 	}
 	const tasks = Array.isArray(params.tasks) ? params.tasks : [];
 	if (tasks.length === 0) throw new Error(`subagent mode "${mode}" requires a non-empty "tasks" array.`);
 	const batchRootRunId = `root-${randomUUID().slice(0, 8)}`;
 	if (mode === "parallel") {
-		const outcomes = await Promise.all(
-			tasks.map((item) =>
-				runSingleTask({
-					pi: options.pi,
-					ctx: options.ctx,
-					item,
-					rootRunId: batchRootRunId,
-					signal: options.signal,
-					onUpdate: emitProgress,
-				}),
-			),
-		);
-		return {
-			content: [
-				{
-					type: "text" as const,
-					text: outcomes.map((o) => `[${o.details.to} ${o.runId}] ${o.text || o.status}`).join("\n\n"),
-				},
-			],
-			details: { v: 1, mode: "parallel", runs: outcomes.map((o) => o.details) },
-		};
-	}
-	const chainOutcomes: DispatchChildOutcome[] = [];
-	let previousOutput = "";
-	for (const item of tasks) {
-		const taskWithPrev = previousOutput
-			? `${item.task}\n\nPrevious step output:\n${previousOutput}`
-			: item.task;
-		const outcome = await runSingleTask({
+		return runParallelTasks({
 			pi: options.pi,
 			ctx: options.ctx,
-			item: { ...item, task: taskWithPrev },
-			rootRunId: batchRootRunId,
+			tasks,
+			batchRootRunId,
 			signal: options.signal,
-			onUpdate: emitProgress,
+			emitProgress,
 		});
-		chainOutcomes.push(outcome);
-		previousOutput = outcome.text;
 	}
-	const last = chainOutcomes.at(-1);
-	return {
-		content: [{ type: "text" as const, text: last?.text || "Chain completed." }],
-		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
-	};
+	return runChainTasks({
+		pi: options.pi,
+		ctx: options.ctx,
+		tasks,
+		batchRootRunId,
+		signal: options.signal,
+		emitProgress,
+	});
 }
 
 export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {

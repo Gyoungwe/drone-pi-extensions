@@ -44,12 +44,14 @@ const PDF_READ_PARAMETERS = {
 		source_id: {
 			type: "string",
 			minLength: 1,
-			description: "Source ID returned by research_search_sources (must map to a local .pdf file).",
+			description:
+				"Optional source ID returned by research_search_sources (must map to a local .pdf file). Provide either source_id or path.",
 		},
 		path: {
 			type: "string",
 			minLength: 1,
-			description: "Workspace-relative or allowed local path to a .pdf file.",
+			description:
+				"Optional workspace-relative or allowed local path to a .pdf file. Provide either source_id or path (used as fallback if source_id is not indexed).",
 		},
 		pages: {
 			type: "array",
@@ -115,19 +117,20 @@ async function resolveSafePdfPath(
 	if (!sourceId && !explicitPath) throw new Error("Provide either source_id or path to a local .pdf file");
 	const cwd = resolve(String(ctx?.cwd || process.cwd()));
 	let candidate: string;
+	let resolvedSourceId: string | undefined;
 	let allowedRoots: string[] = [cwd];
-	if (sourceId) {
-		const record = lookupSource(loop, ctx, sourceId);
-		if (!record)
-			throw new Error("source_id not found in current session; call research_search_sources or pass path");
+	const record = sourceId ? lookupSource(loop, ctx, sourceId) : undefined;
+	if (record) {
 		candidate = record.path;
+		resolvedSourceId = sourceId;
 		allowedRoots = [cwd, record.root];
-	} else {
-		const rawPath = explicitPath ?? "";
-		if (rawPath.includes("\0")) throw new Error("path must not contain NUL bytes");
-		candidate = resolve(cwd, rawPath);
+	} else if (explicitPath) {
+		if (explicitPath.includes("\0")) throw new Error("path must not contain NUL bytes");
+		candidate = resolve(cwd, explicitPath);
 		const state = loop.stateFor(ctx);
 		for (const item of [...state.index.values(), ...state.reads.values()]) allowedRoots.push(item.root);
+	} else {
+		throw new Error("source_id not found in current session; call research_search_sources or pass path");
 	}
 	if (candidate.includes("\0")) throw new Error("path must not contain NUL bytes");
 	if (extname(candidate).toLowerCase() !== ".pdf") {
@@ -149,7 +152,7 @@ async function resolveSafePdfPath(
 	if (info.size > PDF_RENDER_LIMITS.maxInputPdfBytes) {
 		throw new Error(`PDF file exceeds hard limit of ${PDF_RENDER_LIMITS.maxInputPdfBytes} bytes (100 MiB)`);
 	}
-	return { realPath: resolvedFile, sourceId, allowedRoots: resolvedRoots };
+	return { realPath: resolvedFile, sourceId: resolvedSourceId, allowedRoots: resolvedRoots };
 }
 
 async function requestHostRender(
