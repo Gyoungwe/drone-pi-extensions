@@ -24,7 +24,12 @@ import {
 	spawnChildSession,
 } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
-import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
+import {
+	getOrCreateRootCounters,
+	getRuntimeState,
+	type RootRunCounters,
+	rekeyChildRuntimeContext,
+} from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
 
@@ -241,18 +246,6 @@ function registerChildContext(input: DispatchChildInput, runCtx: RunContext): vo
 	});
 }
 
-function rekeyChildContext(oldSessionId: string, newSessionId: string, runCtx: RunContext): void {
-	if (oldSessionId === newSessionId) return;
-	const state = getRuntimeState();
-	state.runContexts.delete(oldSessionId);
-	state.runContexts.set(newSessionId, { ...runCtx, sessionId: newSessionId });
-	const bridge = state.parentBridges.get(oldSessionId);
-	if (bridge) {
-		state.parentBridges.delete(oldSessionId);
-		state.parentBridges.set(newSessionId, bridge);
-	}
-}
-
 function finalizeOutcome(
 	input: DispatchChildInput,
 	prepared: PreparedDispatch,
@@ -351,7 +344,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 			agentDir,
 		});
 		actualSessionId = childHandle.sessionId;
-		rekeyChildContext(runCtx.sessionId, actualSessionId, runCtx);
+		rekeyChildRuntimeContext(runCtx.sessionId, actualSessionId, runCtx);
 		await childHandle.prompt(
 			buildChildPrompt({
 				bot: input.targetBot,

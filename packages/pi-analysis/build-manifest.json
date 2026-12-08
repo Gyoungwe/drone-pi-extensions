@@ -1,13 +1,13 @@
 {
 	"version": 1,
 	"generator": "packages/pi-analysis/scripts/build.mjs",
-	"inputsSha256": "52783ad2ecad389e1f3a9c902051a0b75b95945f2f78ae1d1fc7f44d9721db0e",
+	"inputsSha256": "e842e466d60d3e3fa725c5f7a580bcd20ce004d064b7ea79bded903d1d68f407",
 	"outputs": {
 		"dist/index.mjs": "fc58a62860424293dba48a331611aacb8e571ec435fb2e5ed15daaa136e45452",
 		"dist/index.readonly.mjs": "33494d27997e784de4fcdb5782c291bd63262c127211898c2f164251186705ea",
-		"dist/extension.mjs": "a86a61c1df8b210d17bb1ba0aabdbadbc12dfbe1ee108f8e8d8e8e58da3c8654",
+		"dist/extension.mjs": "617afa7158f74115f111d84d329a078ab0314a632bdebfc4522d2a4d7dace1f0",
 		"dist/index.d.ts": "1afac1ca50dbefd54ec04002c745ad684c79068b5690cdbe7feb5e19015fdf12",
 		"dist/index.readonly.d.ts": "032cea67568b9a3c6ed62fb6dff0ac10304e3fa1220ba98f0d10b1fe03e64289",
-		"dist/extension.d.ts": "756831075c9e746ba6e86a57d8e743a4ff5b365761d0a3644ca76de1cdae8f42"
+		"dist/extension.d.ts": "5da5e7e026e35224c92cac0cb73a136281ee67a14c12da6764be88cbf720728c"
 	}
 }

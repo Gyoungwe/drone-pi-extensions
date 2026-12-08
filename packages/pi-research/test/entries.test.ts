@@ -9,6 +9,7 @@ import { fakePi } from "./fake-pi.js";
 const READ_ONLY = [
 	"research_search_sources",
 	"research_read_source",
+	"research_read_pdf_pages",
 	"research_answer_sources",
 	"research_status",
 	"connector_list",
@@ -82,6 +83,7 @@ it("keeps the library free of extension factories", () => {
 	expect(typeof lib.createResearchLoop).toBe("function");
 	expect(lib.READ_TOPIC).toBe("pi-research:read");
 	expect(lib.CREDENTIAL_TOPIC).toBe("pi-research:credential");
+	expect(lib.PDF_RENDER_TOPIC).toBe("pi-research:render-pdf-pages");
 	expect(lib.CONTEXT_EVICTED_TOPIC).toBe("pi-research:host.context-evicted");
 });
 

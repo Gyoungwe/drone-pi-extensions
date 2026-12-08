@@ -153,9 +153,18 @@ export function observeUsage(
 ): { state: SlowPathState; trip?: SlowPathTrip } {
 	const input = tokens(sample.inputTokens);
 	const output = tokens(sample.outputTokens);
-	const cacheWrite = tokens(sample.cacheWriteTokens);
-	const cost = costValue(sample.cost);
-	if (sample.reported !== true || input === undefined || output === undefined || cacheWrite === undefined) {
+	const cacheRead = sample.cacheReadTokens === undefined ? 0 : tokens(sample.cacheReadTokens);
+	const cacheWrite = sample.cacheWriteTokens === undefined ? 0 : tokens(sample.cacheWriteTokens);
+	const cost = sample.cost === undefined ? undefined : costValue(sample.cost);
+	const invalidCost = sample.cost !== undefined && cost === undefined;
+	if (
+		sample.reported !== true ||
+		input === undefined ||
+		output === undefined ||
+		cacheRead === undefined ||
+		cacheWrite === undefined ||
+		invalidCost
+	) {
 		return {
 			state: {
 				...state,
@@ -169,24 +178,24 @@ export function observeUsage(
 		};
 	}
 	const prior = state.measured;
+	const missingConfiguredCost = budget?.maxCost !== undefined && cost === undefined;
 	const measured = {
 		...prior,
 		inputTokens: prior.inputTokens + input,
 		outputTokens: prior.outputTokens + output,
-		cacheReadTokens: prior.cacheReadTokens + (tokens(sample.cacheReadTokens) ?? 0),
+		cacheReadTokens: prior.cacheReadTokens + cacheRead,
 		cacheWriteTokens: prior.cacheWriteTokens + cacheWrite,
 		billedTokens: prior.billedTokens + input + output + cacheWrite,
 		cost: prior.cost + (cost ?? 0),
 		usageReported: true,
-		unknownUsageSteps: prior.unknownUsageSteps + Number(budget?.maxCost !== undefined && cost === undefined),
+		unknownUsageSteps: prior.unknownUsageSteps + Number(missingConfiguredCost),
 	};
 	const next = {
 		...state,
 		measured,
 		specialistRuns: state.specialistRuns + (tokens(sample.specialistRuns) ?? 0),
 	};
-	const trip = budget?.maxCost !== undefined && cost === undefined ? UNKNOWN_QUOTA : quotaTrip(budget);
-	return { state: next, trip };
+	return { state: next, trip: missingConfiguredCost ? UNKNOWN_QUOTA : quotaTrip(budget) };
 }
 
 function targetKey({ toolName, args = {} }: ResearchToolStep) {

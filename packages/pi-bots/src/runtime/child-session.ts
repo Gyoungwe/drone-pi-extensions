@@ -14,7 +14,7 @@ import {
 	filterChildExtensions,
 	needsWritableChildExtensions,
 } from "./child-extensions.js";
-import { getRuntimeState } from "./state.js";
+import { deleteChildRuntimeContext, getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 const LOCAL_MAX_SLOTS = 6;
 
@@ -270,10 +270,8 @@ export async function cleanupChildDispatch(
 	try {
 		await childHandle?.dispose?.();
 	} finally {
-		state.runContexts.delete(runCtx.sessionId);
-		state.runContexts.delete(actualSessionId);
-		state.parentBridges.delete(runCtx.sessionId);
-		state.parentBridges.delete(actualSessionId);
+		deleteChildRuntimeContext(runCtx.sessionId);
+		deleteChildRuntimeContext(actualSessionId);
 		const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
 		state.activeByParent.set(runCtx.parentSessionId, remaining);
 		counters.activeByParent.set(runCtx.parentSessionId, remaining);
@@ -295,6 +293,26 @@ export async function disposeChildSession(
 		await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
 	} finally {
 		session.dispose();
+	}
+}
+
+export async function bindNativeChildExtensions(
+	session: {
+		sessionId: string;
+		bindExtensions: (o: { uiContext?: ExtensionUIContext }) => Promise<void>;
+		dispose?: () => void;
+	},
+	runCtx: RunContext,
+	parentUi?: ExtensionUIContext,
+): Promise<void> {
+	rekeyChildRuntimeContext(runCtx.sessionId, session.sessionId, runCtx);
+	const uiProxy = proxyChildUi(parentUi);
+	try {
+		await session.bindExtensions(uiProxy ? { uiContext: uiProxy as ExtensionUIContext } : {});
+	} catch (error) {
+		deleteChildRuntimeContext(session.sessionId);
+		session.dispose?.();
+		throw error;
 	}
 }
 
@@ -332,10 +350,7 @@ async function createNativeChildSession(options: {
 		settingsManager: childSettings,
 		sessionManager: SessionManager.inMemory(),
 	});
-	const uiProxy = proxyChildUi(ctx.hasUI ? ctx.ui : undefined);
-	if (uiProxy) {
-		await session.bindExtensions({ uiContext: uiProxy as ExtensionUIContext });
-	}
+	await bindNativeChildExtensions(session, runCtx, ctx.hasUI ? ctx.ui : undefined);
 	const tracker = trackAssistantMessages(session);
 	return {
 		sessionId: session.sessionId,

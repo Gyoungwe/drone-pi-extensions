@@ -30,9 +30,40 @@ const WRITE_TOOL_NAMES = new Set([
 	"ssh_probe",
 	"bio_environment",
 	"bio_env_registry",
+	"omics_fetch",
 	"evidence_capture",
+	"evidence_freeze_plan",
+	"experiment_ledger_record",
+	"provenance_graph_record",
+	"inquiry_bind",
+	"inquiry_record",
+	"inquiry_decision",
+	"inquiry_rerun",
+	"inquiry_promote_run",
+	"inquiry_recover",
+	"research_deposit_research_note",
+	"research_zotero_save",
+	"research_zotero_update",
 	"analysis_run",
 	"studio_import",
+	"studio_distill_skill",
+	"discovery_bind_workspace",
+	"discovery_create_plan",
+	"discovery_record_inquiry",
+	"discovery_list_kernels",
+	"discovery_create_kernel",
+	"discovery_execute_kernel",
+	"discovery_export_script",
+	"discovery_close_kernel",
+	"discovery_reconcile_executions",
+	"discovery_execution_environment",
+	"discovery_execution_receipt",
+	"discovery_cancel_execution",
+]);
+const READONLY_DISCOVERY_TOOLS = new Set([
+	"discovery_status",
+	"discovery_list_records",
+	"discovery_search_records",
 ]);
 const VALID_LAYERS = new Set<MemoryLayer>(["project", "global"]);
 const VALID_ACCESS = new Set<MemoryAccess>(["off", "read", "readwrite"]);
@@ -121,7 +152,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 	const tools = isReview
 		? rawTools.filter((tool) => {
 				const lower = tool.toLowerCase();
-				return lower !== "*" && lower !== "subagent" && !WRITE_TOOL_NAMES.has(lower);
+				return lower !== "*" && lower !== "subagent" && !isWriteToolName(lower);
 			})
 		: rawTools;
 	const effectiveTools = isReview && tools.length === 0 ? [...DEFAULT_READONLY_TOOLS] : tools;
@@ -160,5 +191,8 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 }
 
 export function isWriteToolName(toolName: string): boolean {
-	return WRITE_TOOL_NAMES.has(toolName.toLowerCase());
+	const lower = toolName.trim().toLowerCase();
+	if (WRITE_TOOL_NAMES.has(lower)) return true;
+	if (lower.startsWith("discovery_") && !READONLY_DISCOVERY_TOOLS.has(lower)) return true;
+	return false;
 }

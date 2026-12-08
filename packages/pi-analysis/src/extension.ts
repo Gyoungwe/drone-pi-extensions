@@ -8,6 +8,7 @@ import {
 	resolveTrustedDir,
 	resolveTrustedPath,
 } from "@gyoungwe/node-runtime/path-safety";
+import { Type } from "@gyoungwe/node-runtime/schema";
 import { executeAnalysisRun } from "./analysis-run.js";
 import {
 	createAnalysisAdapterRegistry,
@@ -19,49 +20,181 @@ import { ANALYSIS_DETAILS_VERSION, type PiAnalysisRegistrationOptions } from "./
 /** Tools registered by the full (write/execution-delegating) Pi extension entry. */
 export const ANALYSIS_RUN_TOOLS = ["analysis_run"] as const;
 
-const analysisRunParameters = {
-	type: "object",
-	properties: {
-		adapter: {
-			oneOf: [
-				{ type: "string", minLength: 1, maxLength: 128 },
-				{
-					type: "object",
-					properties: { id: { type: "string" }, version: { type: "string" } },
-					required: ["id", "version"],
-				},
-			],
-		},
-		id: { type: "string", minLength: 1, maxLength: 128 },
-		question: { type: "string", minLength: 1, maxLength: 512 },
-		assay: { type: "string", minLength: 1, maxLength: 128 },
-		mode: { type: "string", enum: ["exploratory", "inferential"] },
-		spec: { type: "object" },
-		evidence: { type: "object" },
-		inputs: {
-			type: "object",
-			properties: {
-				countMatrix: { type: "string", minLength: 1, maxLength: 1024 },
-				sampleDesign: { type: "string", minLength: 1, maxLength: 1024 },
-			},
-			required: ["countMatrix", "sampleDesign"],
-		},
-		contrast: {
-			type: "object",
-			properties: {
-				conditionColumn: { type: "string", minLength: 1, maxLength: 128 },
-				numerator: { type: "string", minLength: 1, maxLength: 128 },
-				denominator: { type: "string", minLength: 1, maxLength: 128 },
-			},
-			required: ["numerator", "denominator"],
-		},
-		runDir: { type: "string", minLength: 1, maxLength: 1024 },
-		host: { type: "string", minLength: 1, maxLength: 128 },
-		kernelSessionId: { type: "string", minLength: 1, maxLength: 128 },
-		environment: { type: "string", minLength: 1, maxLength: 512 },
+const adapterIdentitySchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 64, description: "Adapter identifier, e.g. bulk-rnaseq" }),
+		version: Type.String({ minLength: 1, maxLength: 64, description: "Adapter semver version, e.g. 1.1.0" }),
 	},
-	required: ["id", "question", "assay", "mode", "spec", "evidence", "inputs", "contrast", "runDir"],
-};
+	{ additionalProperties: false },
+);
+
+const analysisSpecSchema = Type.Object(
+	{
+		workflow: Type.Optional(
+			Type.Union(
+				[
+					Type.String({ description: "Workflow identifier or pipeline name" }),
+					Type.Record(Type.String(), Type.Unknown(), {
+						description: "Structured workflow descriptor (e.g. { id/name, version })",
+					}),
+				],
+				{ description: "Workflow identifier string or structured workflow object" },
+			),
+		),
+		profile: Type.Optional(
+			Type.String({ description: "Execution profile (e.g. docker, singularity, conda)" }),
+		),
+		samplesheet: Type.Optional(Type.String({ description: "Path to samplesheet or design metadata table" })),
+		genome: Type.Optional(Type.String({ description: "Reference genome identifier" })),
+		outdir: Type.Optional(Type.String({ description: "Optional workflow output directory" })),
+		designFormula: Type.Optional(
+			Type.String({ description: "Statistical design formula, e.g. ~ condition" }),
+		),
+		outputs: Type.Optional(
+			Type.Array(
+				Type.Union([Type.String(), Type.Object({ path: Type.String() }, { additionalProperties: true })]),
+				{ description: "Expected output artifact paths" },
+			),
+		),
+		dataDesign: Type.Optional(
+			Type.Object(
+				{
+					rows: Type.Optional(
+						Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+							description: "Sample-level design rows with group and biological unit columns",
+						}),
+					),
+					sampleSheet: Type.Optional(
+						Type.Object({ idColumn: Type.String() }, { additionalProperties: true }),
+					),
+					analysisPlan: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+					dataset: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+				},
+				{ additionalProperties: true, description: "Structured sample design and frozen analysis plan" },
+			),
+		),
+		options: Type.Optional(
+			Type.Record(Type.String(), Type.Unknown(), {
+				description: "Additional adapter-specific workflow options",
+			}),
+		),
+	},
+	{
+		additionalProperties: true,
+		description: "Compute/workflow specification passed to the analysis adapter.",
+	},
+);
+
+const analysisEvidenceSchema = Type.Object(
+	{
+		method: Type.Optional(
+			Type.Object(
+				{
+					id: Type.String({ minLength: 1, description: "Statistical method ID, e.g. DESeq2" }),
+					version: Type.String({ minLength: 1, description: "Statistical method version" }),
+				},
+				{ additionalProperties: true, description: "Statistical method identity" },
+			),
+		),
+		groupColumn: Type.Optional(
+			Type.String({ description: "Design table column defining experimental groups" }),
+		),
+		biologicalUnitColumn: Type.Optional(
+			Type.String({ description: "Design table column defining independent biological units" }),
+		),
+		contrastResolved: Type.Optional(
+			Type.Boolean({ description: "Whether numerator vs denominator contrast is explicitly resolved" }),
+		),
+		referenceResolved: Type.Optional(
+			Type.Boolean({ description: "Whether reference genome/annotation version is resolved" }),
+		),
+		replicatesPerGroup: Type.Optional(
+			Type.Record(Type.String(), Type.Number(), {
+				description: "Count of independent biological replicates per group",
+			}),
+		),
+		scientificPlan: Type.Optional(
+			Type.Record(Type.String(), Type.Unknown(), {
+				description: "Frozen scientific method plan verified against spec.dataDesign.analysisPlan.methodPlan",
+			}),
+		),
+	},
+	{
+		additionalProperties: true,
+		description: "Readiness evidence payload checked against adapter scientific gates before execution.",
+	},
+);
+
+export const analysisRunParameters = Type.Object(
+	{
+		adapter: Type.Optional(
+			Type.Union([
+				Type.String({
+					minLength: 1,
+					maxLength: 128,
+					description: "Adapter string such as bulk-rnaseq@1.1.0",
+				}),
+				adapterIdentitySchema,
+			]),
+		),
+		id: Type.String({ minLength: 1, maxLength: 128, description: "Unique analysis run identifier" }),
+		question: Type.String({ minLength: 1, maxLength: 512, description: "Scientific question being tested" }),
+		assay: Type.String({ minLength: 1, maxLength: 128, description: "Assay type, e.g. bulk-rnaseq" }),
+		mode: Type.Union([Type.Literal("exploratory"), Type.Literal("inferential")], {
+			description: "Analysis mode: exploratory or inferential",
+		}),
+		spec: analysisSpecSchema,
+		evidence: analysisEvidenceSchema,
+		inputs: Type.Object(
+			{
+				countMatrix: Type.String({ minLength: 1, maxLength: 1024, description: "Path to count matrix file" }),
+				sampleDesign: Type.String({
+					minLength: 1,
+					maxLength: 1024,
+					description: "Path to sample design table",
+				}),
+			},
+			{ additionalProperties: true, description: "Workspace-relative input dataset paths" },
+		),
+		contrast: Type.Object(
+			{
+				conditionColumn: Type.Optional(
+					Type.String({ minLength: 1, maxLength: 128, description: "Condition column name in sampleDesign" }),
+				),
+				numerator: Type.String({
+					minLength: 1,
+					maxLength: 128,
+					description: "Treatment/numerator group level",
+				}),
+				denominator: Type.String({
+					minLength: 1,
+					maxLength: 128,
+					description: "Control/denominator reference level",
+				}),
+			},
+			{ additionalProperties: true, description: "Differential contrast specification" },
+		),
+		runDir: Type.String({
+			minLength: 1,
+			maxLength: 1024,
+			description: "Workspace-relative output directory for this analysis run",
+		}),
+		host: Type.Optional(
+			Type.String({ minLength: 1, maxLength: 128, description: "Optional compute host alias" }),
+		),
+		kernelSessionId: Type.Optional(
+			Type.String({
+				minLength: 1,
+				maxLength: 128,
+				description: "Optional existing logical kernel session ID",
+			}),
+		),
+		environment: Type.Optional(
+			Type.String({ minLength: 1, maxLength: 512, description: "Optional runtime environment fingerprint" }),
+		),
+	},
+	{ additionalProperties: true },
+);
 
 function result(details: Record<string, unknown>) {
 	const versioned = { v: ANALYSIS_DETAILS_VERSION, ...details };

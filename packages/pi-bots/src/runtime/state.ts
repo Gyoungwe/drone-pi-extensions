@@ -76,6 +76,29 @@ export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
 	return created;
 }
 
+export function rekeyChildRuntimeContext(
+	oldSessionId: string,
+	newSessionId: string,
+	runCtx: RunContext,
+): void {
+	if (oldSessionId === newSessionId) return;
+	const state = getRuntimeState();
+	if (!state.runContexts.has(oldSessionId) && state.runContexts.has(newSessionId)) return;
+	state.runContexts.delete(oldSessionId);
+	state.runContexts.set(newSessionId, { ...runCtx, sessionId: newSessionId });
+	const bridge = state.parentBridges.get(oldSessionId);
+	if (bridge) {
+		state.parentBridges.delete(oldSessionId);
+		state.parentBridges.set(newSessionId, bridge);
+	}
+}
+
+export function deleteChildRuntimeContext(sessionId: string): void {
+	const state = getRuntimeState();
+	state.runContexts.delete(sessionId);
+	state.parentBridges.delete(sessionId);
+}
+
 export function resetRuntimeStateForTests(): void {
 	const host = globalThis as Record<symbol, PiBotsRuntimeState | undefined>;
 	host[RUNTIME_SYMBOL] = createFreshState();

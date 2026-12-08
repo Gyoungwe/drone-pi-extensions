@@ -301,3 +301,13 @@ it("a Pi 1.7 custom-message run keeps the current research session and adds the 
 	});
 	expect(await call({ action: "status" })).toMatchObject({ details: { metadata: { status: "running" } } });
 });
+
+it("still fails closed when core token counts are missing or negative", async () => {
+	const { cwd, loop, runDir, status } = await trackedRun({ maxBilledTokens: 100 });
+	await loop.observeUsage(cwd, runDir, { reported: true, inputTokens: -1, outputTokens: 10 });
+	expect(await status()).toMatchObject({
+		metadata: {
+			breaker_receipt: { reason: "quota-unconfirmable", limitKind: "unknown-quota" },
+		},
+	});
+});

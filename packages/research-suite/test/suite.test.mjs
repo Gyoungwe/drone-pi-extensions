@@ -18,6 +18,7 @@ const RESEARCH_TOOLS = [
 	"research_answer_sources",
 	"research_deposit_research_note",
 	"research_loop",
+	"research_read_pdf_pages",
 	"research_read_source",
 	"research_search_sources",
 	"research_status",
