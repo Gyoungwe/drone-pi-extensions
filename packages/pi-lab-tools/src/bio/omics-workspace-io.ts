@@ -8,7 +8,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, rename, rm } from "node:fs/promises";
 import { basename } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
-import { resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
+import { assertNotSymlink, resolveTrustedDir, resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import { fetchOmicsGuarded, type OmicsAssertUrl } from "./omics-url-guard.js";
 
 export type { OmicsAssertUrl } from "./omics-url-guard.js";
@@ -36,13 +36,10 @@ export function assertTrustedWorkspace(ctx: OmicsFetchContextLike | undefined): 
 }
 
 export async function assertNoSymlinkPath(filePath: string): Promise<void> {
-	const info = await lstat(filePath).catch((err: NodeJS.ErrnoException) => {
-		if (err.code === "ENOENT") return null;
-		throw err;
-	});
-	if (info?.isSymbolicLink()) {
-		throw new Error(`Refusing to read or write symlink path inside workspace: ${basename(filePath)}`);
-	}
+	await assertNotSymlink(
+		filePath,
+		`Refusing to read or write symlink path inside workspace: ${basename(filePath)}`,
+	);
 }
 
 export async function resolveSafeOutputDir(cwd: string, outputDir: string): Promise<string> {

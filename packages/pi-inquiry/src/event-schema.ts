@@ -110,21 +110,6 @@ export const localExecutionEventSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-/** Exact external event shape, deliberately ordinary asserted JSON rather than an execution proof. */
-export const assertedEventWriteSchema = Type.Union([
-	Type.Object(
-		{ action: Type.Literal("recordComputeEvent"), event: computeEventSchema },
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{ action: Type.Literal("recordTaskTerminal"), event: taskTerminalEventSchema },
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{ action: Type.Literal("recordLocalExecution"), event: localExecutionEventSchema },
-		{ additionalProperties: false },
-	),
-]);
 
 export const decisionEventSchema = Type.Object(
 	{

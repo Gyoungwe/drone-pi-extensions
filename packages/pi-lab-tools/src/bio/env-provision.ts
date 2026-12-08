@@ -1,6 +1,7 @@
-import { access, lstat, realpath } from "node:fs/promises";
+import { access, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
 import type { EnvRecord } from "../contracts.js";
 import type { RemoteContextLike } from "../remote-policy.js";
 import { loadRegistry, saveRegistry, upsertEnv } from "./env-registry.js";
@@ -158,38 +159,18 @@ export function buildProvisionPlan(
 	return { manager, steps, interpreterPath, packages, ...(pythonVersion ? { pythonVersion } : {}) };
 }
 
-async function assertNoSymlinkSegment(segment: string, canonicalHome: string, label: string): Promise<void> {
-	let info: Awaited<ReturnType<typeof lstat>>;
-	try {
-		info = await lstat(segment);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw error;
-	}
-	if (info.isSymbolicLink()) {
-		throw new Error(`Refusing to follow symlink in isolated environment ${label}: ${segment}`);
-	}
-	if (!info.isDirectory()) {
-		throw new Error(`Isolated environment ${label} must be a directory: ${segment}`);
-	}
-	const resolved = await realpath(segment);
-	const rel = relative(canonicalHome, resolved);
-	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-		throw new Error(`Isolated environment ${label} escapes home directory: ${segment}`);
-	}
-}
-
 /** Verify no symlink traversal exists along `<home>/.drone/envs/<safeName>`. */
 export async function assertIsolatedEnvPathSafe(envName: string, home?: string): Promise<string> {
 	const safeName = sanitizeEnvName(envName);
 	const baseHome = resolve(home ?? homedir());
 	const envDir = resolveIsolatedEnvDir(safeName, baseHome);
 	const canonicalHome = await realpath(baseHome).catch(() => baseHome);
-	const droneDir = resolve(baseHome, ISOLATED_ENVS_DIR[0]);
-	const envsRoot = resolve(baseHome, ...ISOLATED_ENVS_DIR);
-	await assertNoSymlinkSegment(droneDir, canonicalHome, "root");
-	await assertNoSymlinkSegment(envsRoot, canonicalHome, "directory");
-	await assertNoSymlinkSegment(envDir, canonicalHome, "target");
+	await assertNoSymlinkSegments(
+		canonicalHome,
+		[...ISOLATED_ENVS_DIR, safeName].join("/"),
+		"isolated environment",
+		{ requireDirectory: true, verifyRealpath: true },
+	);
 	return envDir;
 }
 

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestJson } from "@gyoungwe/node-runtime/digest";
 
 /**
  * Host-neutral analysis contract owned by this package (moved here from the retired
@@ -82,22 +82,13 @@ export interface AnalysisReviewCheck {
 	readonly detail: string;
 }
 
-/** Sorted-key JSON; `undefined` encodes as null so snapshot hashes match the former plugin-api. */
-function stableContractJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-	if (Array.isArray(value)) return `[${value.map(stableContractJson).join(",")}]`;
-	const object = value as Record<string, unknown>;
-	return `{${Object.keys(object)
-		.sort()
-		.map((key) => `${JSON.stringify(key)}:${stableContractJson(object[key])}`)
-		.join(",")}}`;
-}
-
 export function analysisAdapterSnapshotSha256(
 	adapter: Pick<AnalysisAdapter, "identity" | "contract">,
 ): string {
-	const json = stableContractJson({ identity: adapter.identity, contract: adapter.contract });
-	return createHash("sha256").update(json).digest("hex");
+	return digestJson(
+		{ identity: adapter.identity, contract: adapter.contract },
+		{ undefinedInObject: "null" },
+	);
 }
 
 export function createAnalysisContext(input: {

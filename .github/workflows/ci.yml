@@ -71,6 +71,7 @@ jobs:
           npm run --workspace @gyoungwe/pi-bots build
           npm run --workspace @gyoungwe/pi-lab-tools build
           npm run --workspace @gyoungwe/pi-research build
+          npm run --workspace @gyoungwe/pi-studio build
           npm run smoke:pi-cli-extensions
 
       - name: Upload Pi CLI evidence

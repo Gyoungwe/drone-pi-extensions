@@ -333,15 +333,6 @@ export function createLoop({ failureCandidateSink, files, sourceDir }: EvidenceT
 	};
 }
 
-/** The evidence tools that only read: everything except the note deposit, which writes the workspace. */
-export const EVIDENCE_READ_TOOLS = Object.freeze([
-	"research_search_sources",
-	"research_read_source",
-	"research_read_pdf_pages",
-	"research_answer_sources",
-	"research_status",
-] as const);
-
 /** Registers search, read, PDF visual page read, answer and status, the read-only entry's evidence tools. */
 export function registerEvidenceReadTools(pi: Pi, options: EvidenceToolOptions): void {
 	const loop = createLoop(options);

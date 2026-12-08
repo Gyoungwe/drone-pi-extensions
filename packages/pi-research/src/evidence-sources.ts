@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { parseFrontmatter, sourceId, titleOf } from "./evidence-loop-parse.js";
 import type { Context } from "./research-loop-tool.js";
 
@@ -56,11 +57,7 @@ export interface SourceFiles {
 export const errnoCode = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
 
 export function contained(root: string, target: string): boolean {
-	const rel = relative(resolve(root), resolve(target));
-	return (
-		rel === "" ||
-		(!isAbsolute(rel) && !rel.startsWith(`..${sep}`) && rel !== ".." && !rel.includes(sep + sep))
-	);
+	return isPathWithin(target, root);
 }
 
 export async function walkSources(files: SourceFiles, root: string, out: string[] = []): Promise<string[]> {
@@ -101,7 +98,7 @@ export async function readSource(
 			(fields.doi ? `https://doi.org/${fields.doi}` : isPdf ? relativePath : `source://${id}`),
 		doi: fields.doi || null,
 		text,
-		hash: createHash("sha256").update(text).digest("hex"),
+		hash: sha256Hex(text),
 	};
 }
 

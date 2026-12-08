@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
+import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import type { KnowledgeRuntimeHost, KnowledgeWorkerLifecycleStage } from "./runtime-host.js";
 import type { KnowledgeServiceTransport, KnowledgeServiceTransportFactory } from "./service-transport.js";
@@ -27,29 +27,11 @@ function sharedWorkerRegistry(): SharedWorkerRegistry {
 	return created;
 }
 
-function canonicalExistingOrResolved(targetPath: string): string {
-	try {
-		return realpathSync(targetPath);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		return resolve(targetPath);
-	}
-}
-
-function canonicalIndexPath(indexPath: string): string {
-	try {
-		return realpathSync(indexPath);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		return join(canonicalExistingOrResolved(dirname(indexPath)), basename(indexPath));
-	}
-}
-
 function sharedWorkerKey(cacheRoot: string, vault: string, indexPath: string): string {
 	return JSON.stringify([
-		canonicalExistingOrResolved(cacheRoot),
-		canonicalExistingOrResolved(vault),
-		canonicalIndexPath(indexPath),
+		canonicalizePathSync(cacheRoot),
+		canonicalizePathSync(vault),
+		canonicalizePathSync(indexPath),
 	]);
 }
 

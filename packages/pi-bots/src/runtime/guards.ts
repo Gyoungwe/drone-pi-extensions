@@ -1,6 +1,6 @@
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
 import type { BotDefinition, BotPermission, HandoffBrief, RunBudget } from "../types.js";
@@ -156,14 +156,6 @@ function checkRequiredTools(targetBot: BotDefinition, requiredTools?: string[]):
 	return undefined;
 }
 
-function expandHomePath(rawPath: string): string {
-	if (rawPath === "~") return homedir();
-	if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
-		return resolve(homedir(), rawPath.slice(2));
-	}
-	return rawPath;
-}
-
 function isInsideDir(targetPath: string, rootDir: string): boolean {
 	return isPathWithin(canonicalizePathSync(targetPath), canonicalizePathSync(rootDir));
 }
@@ -211,7 +203,7 @@ function commandTouchesAgentsDir(cmd: string, cwd: string, userDir: string, proj
 	for (const rawToken of norm.split(/[\s;&|<>()]+/u)) {
 		const token = rawToken.replaceAll(/^['"]+|['"]+$/gu, "");
 		if (!token || token.startsWith("-")) continue;
-		const resolved = resolve(cwd, expandHomePath(token));
+		const resolved = resolve(cwd, expandHome(token));
 		if (
 			isInsideDir(resolved, userDir) ||
 			isInsideDir(resolved, projDir) ||
@@ -240,7 +232,7 @@ export function isAgentDirWriteBlocked(
 	if (lowerTool === "write" || lowerTool === "edit" || lowerTool === "notebook_edit") {
 		const rawPath = extractTargetPath(input);
 		if (!rawPath) return undefined;
-		const resolved = resolve(cwd, expandHomePath(rawPath));
+		const resolved = resolve(cwd, expandHome(rawPath));
 		if (isInsideDir(resolved, userDir) || isInsideDir(resolved, projDir)) {
 			return "Blocked: models cannot create or modify bot definitions under agents/. Only the user may manage bot definitions.";
 		}

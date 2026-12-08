@@ -126,24 +126,56 @@ function parseConfinedRelativeSegments(relPath: string, label: string): string[]
 	return segments;
 }
 
-/** Reject any existing symlink segment along a confined relative path under `rootDir`. */
+export interface SymlinkSegmentsOptions {
+	readonly requireDirectory?: boolean;
+	readonly mustExist?: boolean;
+	readonly verifyRealpath?: boolean;
+}
+
+/** Reject any existing symlink segment along a confined relative path under `rootDir`. Returns true if all segments exist. */
 export async function assertNoSymlinkSegments(
 	rootDir: string,
 	relPath: string,
 	label = "path",
-): Promise<void> {
-	const trustedRoot = await realpath(rootDir);
+	options: SymlinkSegmentsOptions = {},
+): Promise<boolean> {
+	const trustedRoot = await realpath(rootDir).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return resolve(rootDir);
+		throw error;
+	});
 	let cursor = trustedRoot;
 	for (const seg of parseConfinedRelativeSegments(relPath, label)) {
 		cursor = join(cursor, seg);
 		try {
-			if ((await lstat(cursor)).isSymbolicLink()) {
+			const info = await lstat(cursor);
+			if (info.isSymbolicLink()) {
 				throw new Error(`Refusing to traverse symlink in ${label} path: ${cursor}`);
 			}
+			if (options.requireDirectory && !info.isDirectory()) {
+				throw new Error(`${label} must be a directory: ${cursor}`);
+			}
+			if (options.verifyRealpath && !isPathWithin(await realpath(cursor), trustedRoot)) {
+				throw new Error(`${label} path escapes trusted workspace: ${cursor}`);
+			}
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				if (options.mustExist) throw new Error(`${label} not found: ${cursor}`);
+				return false;
+			}
 			throw error;
 		}
+	}
+	return true;
+}
+
+/** Reject if `filePath` exists and is a symbolic link (ENOENT is allowed). */
+export async function assertNotSymlink(filePath: string, message?: string): Promise<void> {
+	const info = await lstat(filePath).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return null;
+		throw error;
+	});
+	if (info?.isSymbolicLink()) {
+		throw new Error(message ?? `Refusing to read or write symlink path: ${basename(filePath)}`);
 	}
 }
 

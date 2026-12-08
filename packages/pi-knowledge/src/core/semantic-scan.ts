@@ -1,4 +1,4 @@
-import { MAX_KNOWLEDGE_CHUNKS, splitKnowledgeChunksWithMeta } from "./search-policy.js";
+import { splitKnowledgeChunksWithMeta } from "./search-policy.js";
 
 /**
  * The scan state for the semantic index fill.
@@ -33,12 +33,6 @@ import { MAX_KNOWLEDGE_CHUNKS, splitKnowledgeChunksWithMeta } from "./search-pol
 
 /** How many notes a scan reads at a time. */
 const SCAN_WINDOW = 32;
-
-/** The number of chunks a body of `length` characters splits into. */
-export function semanticChunkCount(length: number, chunkChars: number): number {
-	if (length <= 0) return 0;
-	return Math.min(MAX_KNOWLEDGE_CHUNKS, Math.ceil(length / chunkChars));
-}
 
 /** One note as the scan sees it. */
 export interface SemanticNoteRow {

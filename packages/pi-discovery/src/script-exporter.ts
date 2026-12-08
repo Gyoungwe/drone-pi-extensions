@@ -1,22 +1,13 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { assertNotSymlink } from "@gyoungwe/node-runtime/path-safety";
 import type { KernelExecution, KernelLanguage } from "./domain/kernel-types.js";
 import { assertLockedRunDirectorySafe } from "./stateful-repl-runner.js";
 
-async function assertNotSymlinkFile(filePath: string): Promise<void> {
-	try {
-		if ((await lstat(filePath)).isSymbolicLink()) {
-			throw new Error(`Refusing to overwrite symlink target: ${filePath}`);
-		}
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-}
-
 async function atomicWriteText(filePath: string, content: string): Promise<void> {
-	await assertNotSymlinkFile(filePath);
+	await assertNotSymlink(filePath, `Refusing to overwrite symlink target: ${filePath}`);
 	await writeFileAtomic(filePath, content, { mkdir: true });
 }
 

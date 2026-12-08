@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { unconfiguredHint } from "./settings.js";
 
 const EXPLICIT_KNOWLEDGE_DIRS = [".drone/knowledge", ".pi/drone/knowledge"] as const;
@@ -55,10 +56,6 @@ interface ScannedNote {
 	readonly content: string;
 }
 
-function isWithin(target: string, root: string): boolean {
-	return target === root || target.startsWith(`${root}${sep}`);
-}
-
 function isWorkspaceTrusted(ctx: WorkspaceFallbackContext | undefined): boolean {
 	if (typeof ctx?.isProjectTrusted === "function") return ctx.isProjectTrusted() === true;
 	return true;
@@ -70,7 +67,7 @@ async function resolveSafeDir(trustedCwd: string, relDir: string): Promise<strin
 		const info = await lstat(candidate);
 		if (info.isSymbolicLink() || !info.isDirectory()) return null;
 		const resolved = await realpath(candidate);
-		return isWithin(resolved, trustedCwd) ? resolved : null;
+		return isPathWithin(resolved, trustedCwd) ? resolved : null;
 	} catch {
 		return null;
 	}
@@ -100,7 +97,7 @@ async function collectMarkdownPaths(
 		}
 		if (!entry.isFile() || !/\.(?:md|markdown)$/iu.test(entry.name)) continue;
 		const resolved = await realpath(fullPath).catch(() => null);
-		if (resolved && isWithin(resolved, trustedCwd)) out.push(resolved);
+		if (resolved && isPathWithin(resolved, trustedCwd)) out.push(resolved);
 	}
 }
 

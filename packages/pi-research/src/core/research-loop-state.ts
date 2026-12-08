@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { ClaimBinding, ClaimSourceRecord } from "./claim-bindings.js";
 import type { LiteratureReceipt } from "./literature-receipt.js";
@@ -101,7 +101,7 @@ export function topicIdFromResultSlug(value: unknown) {
 }
 
 export function fileHash(bytes: string | Uint8Array) {
-	return createHash("sha256").update(bytes).digest("hex");
+	return sha256Hex(bytes);
 }
 
 export function recordOf(value: unknown): Record<string, unknown> {

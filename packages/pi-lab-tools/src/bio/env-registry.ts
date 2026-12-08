@@ -4,9 +4,9 @@ import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { ENV_MANAGER_VALUES, type EnvRecord, type EnvRegistry } from "../contracts.js";
 import { BIO_TOOLS, parseVersion } from "./environment.js";
 
-export const ENV_REGISTRY_DIR = "pi-lab-tools";
-export const ENV_REGISTRY_FILE = "bio-envs.json";
-export const ENV_REGISTRY_LIMIT = 100;
+const ENV_REGISTRY_DIR = "pi-lab-tools";
+const ENV_REGISTRY_FILE = "bio-envs.json";
+const ENV_REGISTRY_LIMIT = 100;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/u;
 const VALID_MANAGERS = new Set<string>(ENV_MANAGER_VALUES);
@@ -19,7 +19,7 @@ function hasControlChars(value: string): boolean {
 	return false;
 }
 
-export function isValidEnvPrefix(prefix: string): boolean {
+function isValidEnvPrefix(prefix: string): boolean {
 	if (!prefix || prefix.length > 500 || prefix.startsWith("-") || hasControlChars(prefix)) return false;
 	return !prefix.split(/[\\/]/u).includes("..");
 }
@@ -38,24 +38,24 @@ const TOOL_ALIASES: string[][] = [
 	["bwa", "bwa-mem2"],
 ];
 
-export function canonicalTool(name: string): string {
+function canonicalTool(name: string): string {
 	const lower = name.trim().toLowerCase();
 	return TOOL_ALIASES.find((group) => group.includes(lower))?.[0] ?? lower;
 }
 
-export function registryPath(agentDir: string): string {
+function registryPath(agentDir: string): string {
 	return join(agentDir, ENV_REGISTRY_DIR, ENV_REGISTRY_FILE);
 }
 
-export function legacyRegistryPaths(agentDir: string): string[] {
+function legacyRegistryPaths(agentDir: string): string[] {
 	return [join(agentDir, "drone", "environments.json"), join(agentDir, "environments.json")];
 }
 
-export function emptyRegistry(): EnvRegistry {
+function emptyRegistry(): EnvRegistry {
 	return { version: 1, envs: [] };
 }
 
-export function normalizeRegistry(value: unknown): EnvRegistry {
+function normalizeRegistry(value: unknown): EnvRegistry {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return emptyRegistry();
 	const record = value as Record<string, unknown>;
 	const unwrapped =
@@ -128,7 +128,7 @@ export function findReusable(registry: EnvRegistry, host: string, tools: readonl
 		.sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""));
 }
 
-export function versionArgs(tool: string): string[] {
+function versionArgs(tool: string): string[] {
 	const exact = Object.entries(BIO_TOOLS).find(([name]) => name.toLowerCase() === tool.toLowerCase());
 	return exact ? exact[1] : ["--version"];
 }

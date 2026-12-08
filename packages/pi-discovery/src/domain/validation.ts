@@ -1,4 +1,5 @@
 /** Shared validation helpers. Invalid input is rejected before a runner or ledger is called. */
+import { canonicalJson } from "@gyoungwe/node-runtime/digest";
 
 export const MAX_ID_LENGTH = 128;
 export const MAX_TEXT_LENGTH = 64_000;
@@ -41,10 +42,7 @@ export function safeRunPath(value: unknown): value is string {
 }
 
 export function stableJson(value: unknown): string {
-	return JSON.stringify(value, (_key, nested) => {
-		if (!nested || typeof nested !== "object" || Array.isArray(nested)) return nested;
-		return Object.fromEntries(Object.entries(nested).sort(([a], [b]) => a.localeCompare(b)));
-	});
+	return canonicalJson(value);
 }
 
 export function assertValid(condition: unknown, message: string): asserts condition {
