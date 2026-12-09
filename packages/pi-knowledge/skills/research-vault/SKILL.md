@@ -30,6 +30,8 @@ create a Vault. [references/setup.md](references/setup.md)
 - Topic memory: `research_update_topic`, `research_archive_topic`.
 - Maintenance `research_maintain_knowledge`, tidy `knowledge_tidy_plan`, WebDAV sync
   `knowledge_cloud_sync`: only when asked.
+- Categories: check `categories` in `knowledge_status` first and reuse existing IDs/aliases; only
+  create or merge a Vault category with `knowledge_manage_categories` when needed for >=2 notes.
 - Saved is not scientifically verified. Never use shell or raw file writes to bypass review.
 
 More, read on demand: [evidence and citations](references/evidence.md),

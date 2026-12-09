@@ -1,4 +1,6 @@
+import type { VaultCategoryRegistry } from "./category-registry.js";
 import { parseFrontmatter } from "./ingest-frontmatter.js";
+import { noteCategory } from "./note-category.js";
 import type { StoredNote } from "./note-write-runtime.js";
 import { createSemanticModel, type SemanticEdgeInput, type SemanticView } from "./semantic-model.js";
 
@@ -14,6 +16,7 @@ export interface KnowledgeGraphRequest {
 	view: SemanticView;
 	mergeMirrors: boolean;
 	revision: number;
+	registry?: VaultCategoryRegistry;
 }
 export interface KnowledgeGraphReaders {
 	readNotes(): GraphNoteRow[];
@@ -123,7 +126,17 @@ function duplicateTotal(notes: Iterable<GraphNoteRow>, mergeMirrors: boolean) {
 	return [...duplicateCounts.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
 }
 
-function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>) {
+const SEMANTIC_FINE_TYPES = new Set([
+	"question",
+	"concept",
+	"claim",
+	"decision",
+	"evidence",
+	"entity",
+	"memory",
+]);
+
+function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>, registry?: VaultCategoryRegistry) {
 	return {
 		path: row.path,
 		title: row.title,
@@ -132,21 +145,36 @@ function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>) {
 		degree: degree.get(row.path) || 0,
 		identity: noteIdentity(row.body),
 		contentType: (() => {
-			const type = parseFrontmatter(row.body).data?.type;
-			return typeof type === "string" ? type : null;
+			const data = parseFrontmatter(row.body).data;
+			if (typeof data?.category === "string" && data.category.trim()) return noteCategory(row, registry);
+			const rawType = typeof data?.type === "string" ? data.type.trim().toLowerCase() : "";
+			if (rawType && SEMANTIC_FINE_TYPES.has(rawType)) return rawType;
+			const resolved = noteCategory(row, registry);
+			return resolved !== "other" ? resolved : rawType || null;
 		})(),
 	};
 }
 
-function legacyNode(path: string, row: GraphNoteRow | undefined, legacyDegree: Map<string, number>) {
+function legacyNode(
+	path: string,
+	row: GraphNoteRow | undefined,
+	legacyDegree: Map<string, number>,
+	registry?: VaultCategoryRegistry,
+) {
 	if (!row) throw new Error(`Graph note vanished: ${path}`);
-	return { path, title: row.title, kind: row.kind, degree: legacyDegree.get(path) || 0 };
+	return {
+		path,
+		title: row.title,
+		kind: row.kind,
+		category: noteCategory(row, registry),
+		degree: legacyDegree.get(path) || 0,
+	};
 }
 
 /** 知识网络：保留旧 nodes/edges，并在可选字段中返回语义投影。 */
 export function buildKnowledgeGraph(
 	readers: KnowledgeGraphReaders,
-	{ project, limit, view, mergeMirrors, revision }: KnowledgeGraphRequest,
+	{ project, limit, view, mergeMirrors, revision, registry }: KnowledgeGraphRequest,
 ) {
 	const { allNotes, notes, rawEdges, degree } = visibleGraph(readers, project);
 	const { legacyEdges, legacyDegree, legacyChosen } = legacyProjection(notes.keys(), rawEdges, limit);
@@ -167,7 +195,7 @@ export function buildKnowledgeGraph(
 	const totalDuplicateCount = duplicateTotal(notes.values(), mergeMirrors);
 	const model = createSemanticModel(
 		{
-			nodes: semanticCandidateNodes.map((row) => semanticNodeInput(row, degree)),
+			nodes: semanticCandidateNodes.map((row) => semanticNodeInput(row, degree, registry)),
 			edges: semanticCandidateEdges,
 		},
 		{ view, mergeMirrors },
@@ -181,7 +209,7 @@ export function buildKnowledgeGraph(
 		({ source, target }) => keep.has(source) && keep.has(target),
 	);
 	return {
-		nodes: legacyChosen.map((path) => legacyNode(path, notes.get(path), legacyDegree)),
+		nodes: legacyChosen.map((path) => legacyNode(path, notes.get(path), legacyDegree, registry)),
 		edges: [...legacyEdges.values()]
 			.filter(([source, target]) => legacyKeep.has(source) && legacyKeep.has(target))
 			.map(([source, target]) => ({ source, target })),

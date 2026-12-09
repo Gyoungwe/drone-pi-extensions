@@ -1,8 +1,5 @@
-/**
- * 知识入库标准的 frontmatter 规范（schema `drone-note/1`）：解析受限 YAML、校验与规范化、确定性序列化。
- * 只覆盖 Obsidian frontmatter 常见写法（映射、列表、行内列表、引号字符串、注释），不执行任何 YAML 标签或锚点。
- * 纯函数，不读写文件。
- */
+/** 知识入库标准的 frontmatter 规范（schema `drone-note/1`）：受限 YAML 解析、校验与确定性序列化，纯函数。 */
+import { normalizeFrontmatterCategory } from "./category-registry.js";
 import {
 	contentHash,
 	identifyReference,
@@ -33,16 +30,12 @@ export const NOTE_TYPES = [...KNOWLEDGE_TYPES, ...RUN_RESULT_TYPES] as const;
 export type KnowledgeType = (typeof KNOWLEDGE_TYPES)[number];
 export type RunResultType = (typeof RUN_RESULT_TYPES)[number];
 export type NoteType = (typeof NOTE_TYPES)[number];
-
-/** 分类：知识 / 运行结果 / 临时内容。临时内容不写入 Vault，因此不是合法的 frontmatter `class`。 */
 export type IngestClass = "knowledge" | "run-result" | "ephemeral";
 export type NoteClass = Exclude<IngestClass, "ephemeral">;
 export const NOTE_STATUSES = ["candidate", "verified", "stale", "superseded", "archived"] as const;
 export type NoteStatus = (typeof NOTE_STATUSES)[number];
 export const NOTE_CONFIDENCE = ["high", "medium", "low"] as const;
 export type NoteConfidence = (typeof NOTE_CONFIDENCE)[number];
-
-/** 旧笔记里出现过的状态值 → 新状态。 */
 const LEGACY_STATUS: Readonly<Record<string, NoteStatus>> = {
 	draft: "candidate",
 	pending: "candidate",
@@ -86,6 +79,7 @@ export interface NoteFrontmatter {
 	schema: typeof NOTE_SCHEMA;
 	id?: string;
 	type: NoteType;
+	category?: string;
 	class: NoteClass;
 	/** `shared` 或规范项目 slug。 */
 	project: string;
@@ -106,6 +100,7 @@ export const FRONTMATTER_KEY_ORDER = [
 	"schema",
 	"id",
 	"type",
+	"category",
 	"class",
 	"project",
 	"status",
@@ -522,7 +517,11 @@ export function validateFrontmatter(input: unknown, options: { body?: string } =
 	if (raw.schema !== undefined && raw.schema !== NOTE_SCHEMA)
 		warnings.push(`schema: unknown value ${JSON.stringify(raw.schema)}; treated as ${NOTE_SCHEMA}`);
 
-	const type = String(raw.type ?? "").toLowerCase();
+	const rawType = String(raw.type ?? "").toLowerCase();
+	const category = normalizeFrontmatterCategory(raw.category);
+	if (raw.category !== undefined && raw.category !== null && !category)
+		warnings.push("category: ignored invalid or stopword category slug");
+	const type = isNoteType(rawType) ? rawType : !rawType && category ? "concept" : rawType;
 	if (!isNoteType(type)) errors.push(`type: expected one of ${NOTE_TYPES.join("|")}`);
 
 	let noteClass: NoteClass | null = null;
@@ -640,6 +639,7 @@ export function validateFrontmatter(input: unknown, options: { body?: string } =
 		schema: NOTE_SCHEMA,
 		...(id ? { id } : {}),
 		type,
+		...(category ? { category } : {}),
 		class: noteClass,
 		project,
 		status,

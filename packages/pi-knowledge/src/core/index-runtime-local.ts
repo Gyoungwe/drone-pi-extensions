@@ -1,6 +1,7 @@
 import { watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { readVaultCategoryRegistry } from "./category-registry.js";
 import { inspectNote, readNoteBytes, readNoteFile } from "./files.js";
 import type { KnowledgeIndexFiles } from "./index-runtime-ports.js";
 
@@ -10,6 +11,7 @@ export function createLocalKnowledgeIndexFiles(vault: string): KnowledgeIndexFil
 		inspect: (path) => inspectNote(vault, path),
 		read: (path) => readNoteFile(vault, path),
 		readBytes: (path) => readNoteBytes(vault, path),
+		readCategoryRegistry: () => readVaultCategoryRegistry(vault),
 		list: async (path) =>
 			(await readdir(join(vault, path), { withFileTypes: true })).map((entry) => ({
 				name: entry.name,

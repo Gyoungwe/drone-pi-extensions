@@ -25,8 +25,13 @@ export interface KnowledgeSessionHandle {
 		ctx: unknown,
 	): Promise<unknown>;
 	command(name: string, args: string, ctx: unknown): Promise<unknown>;
-	/** A host UI write (`pi-knowledge:review` / `pi-knowledge:tidy`) run on the session's runtime. */
-	hostWrite(topic: "review" | "tidy", action: string, input: unknown, cwd: string | null): Promise<unknown>;
+	/** A host UI write (`pi-knowledge:review` / `pi-knowledge:tidy` / `pi-knowledge:categories`) run on the session's runtime. */
+	hostWrite(
+		topic: "review" | "tidy" | "categories",
+		action: string,
+		input: unknown,
+		cwd: string | null,
+	): Promise<unknown>;
 }
 
 interface AttachRequest {

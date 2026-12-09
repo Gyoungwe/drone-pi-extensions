@@ -1,3 +1,4 @@
+import type { CategoryMutationInput, CategoryMutationResult } from "../core/category-registry-write.js";
 import type { TidyVaultPorts } from "../core/kb-tidy-apply.js";
 import type { applyModeBMigration, rollbackModeBMigration } from "../core/kb-tidy-mode-b-apply.js";
 import type { runNavigationMaintenance } from "../core/maintenance.js";
@@ -20,6 +21,7 @@ export interface KnowledgeWritePorts {
 	tidyVault(vault: string, withMoves: boolean): Promise<TidyVaultPorts>;
 	readonly modeBApply: typeof applyModeBMigration;
 	readonly modeBUndo: typeof rollbackModeBMigration;
+	mutateCategories(vault: string, input: CategoryMutationInput): Promise<CategoryMutationResult>;
 }
 
 /** The read-only entry's view of the writer: absent until the full entry attaches. */

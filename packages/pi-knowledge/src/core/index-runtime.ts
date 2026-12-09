@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldTurn } from "node:timers/promises";
+import { createRegistryTracker } from "./category-registry.js";
 import { categoryRowLoader, createCategoryViews } from "./category-views.js";
 import { allowedSegment, canRead, noteScope, snippet, validateNote } from "./files.js";
 import { createRevisionCache } from "./graph-cache.js";
@@ -84,9 +85,6 @@ export async function createKnowledgeIndexRuntime(
 		reconciliations: 0,
 		changes: 0,
 		searches: 0,
-		// KP4 — the number of transactions the write path committed.  A cold
-		// index used to commit one transaction per note; the count is what
-		// the guard pins, because it does not change with the machine.
 		transactions: 0,
 	};
 	const graphSnapshots = createRevisionCache<Record<string, unknown>>();
@@ -360,7 +358,8 @@ export async function createKnowledgeIndexRuntime(
 		})();
 		return closePromise;
 	}
-	function status() {
+	async function status() {
+		await categoryRegistry.refresh();
 		revision = readRevision();
 		return {
 			revision,
@@ -375,7 +374,6 @@ export async function createKnowledgeIndexRuntime(
 			stats: {
 				...stats,
 				categoryScans: noteCategoryCount(),
-				// KP5b — the plan the bare-link lookup runs under.
 				linkLookupPlan: linkResolver.lookupPlan(),
 			},
 			semantic: {
@@ -388,9 +386,12 @@ export async function createKnowledgeIndexRuntime(
 			},
 		};
 	}
-	const categoryViews = createCategoryViews(() => revision);
+	const categoryRegistry = createRegistryTracker(files.readCategoryRegistry);
+	const categoryViews = createCategoryViews(
+		() => revision,
+		() => categoryRegistry.current(),
+	);
 	const semanticScanState = createSemanticScanState();
-	/** The notes the category cache reads; see `category-views.ts`. */
 	const categoryRows = categoryRowLoader(() =>
 		db.prepare("SELECT path,title,kind,body,signature FROM notes WHERE kind IN ('note','wiki')").all(),
 	);
@@ -414,15 +415,12 @@ export async function createKnowledgeIndexRuntime(
 			)
 			.all(project || "", kind, kind, limit);
 	}
-	/** Most recent notes per home category, with the same classification and scope as categoryCounts. */
 	async function recentByCategory(project: string | null | undefined, limit = 10) {
 		await flushDirty();
+		await categoryRegistry.refresh();
 		return categoryViews.recent(categoryRows, project, limit);
 	}
 	async function recentNotes(project: string | null | undefined, limit = 8) {
-		// A deposit writes the Vault file before the watcher callback arrives.  Flush
-		// that bounded dirty batch here so the human-facing overview never shows an
-		// empty list while status already reports the new note count.
 		await flushDirty();
 		const scope = project || "";
 		const rows = rowsOf<Pick<StoredNote, "path" | "title" | "kind" | "signature">>(
@@ -451,12 +449,13 @@ export async function createKnowledgeIndexRuntime(
 			reviewAt >= 0
 				? snippet(row.body, { startLine: reviewAt + 1, maxChars: options.reviewMaxChars || 1600 })
 				: null;
+		await categoryRegistry.refresh();
 		return {
 			path,
 			hash: row.hash,
 			title: row.title,
 			kind: row.kind,
-			category: noteCategory(row),
+			category: noteCategory(row, categoryRegistry.current().registry),
 			revision,
 			...part,
 			humanReview,
@@ -518,7 +517,7 @@ export async function createKnowledgeIndexRuntime(
 		return {
 			query: args.query,
 			hits,
-			...status(),
+			...(await status()),
 			pendingMaintenance: pending(args.project, 8),
 			staleCandidates,
 			complete:
@@ -778,16 +777,15 @@ export async function createKnowledgeIndexRuntime(
 	/** 知识网络：保留旧 nodes/edges，并在可选字段中返回语义投影。 */
 	async function knowledgeGraph(args: IndexRequestArgs) {
 		await flushDirty();
-		// Another request may have committed a revision while this worker was idle.
-		// Read it after the flush so a cached snapshot never crosses an index boundary.
+		await categoryRegistry.refresh();
 		revision = readRevision();
 		const limit = Math.max(10, Math.min(5000, Math.floor(args.limit || 200)));
 		const view: SemanticView = args.view === "all" ? "all" : "semantic";
 		const mergeMirrors = args.mergeMirrors !== false;
-		// 0.2 omitted-project callers retain whole-Vault view until host facade removal.
 		const project = args.project;
+		const loadedReg = categoryRegistry.current();
 		const scopeKey = project === undefined ? "legacy-all" : `project:${project || ""}`;
-		const cacheKey = `${scopeKey}\u0000${view}\u0000${limit}\u0000${mergeMirrors ? "merge" : "raw"}`;
+		const cacheKey = `${scopeKey}\u0000${view}\u0000${limit}\u0000${mergeMirrors ? "merge" : "raw"}\u0000${loadedReg.revision}:${loadedReg.signature ?? ""}`;
 		const cached = graphSnapshots.get(revision, cacheKey);
 		if (cached) return cached;
 		const result = buildKnowledgeGraph(
@@ -797,17 +795,20 @@ export async function createKnowledgeIndexRuntime(
 				readLinks: () => rowsOf<LinkRow>(db.prepare("SELECT source,target FROM links")).all(),
 				resolve: resolveLinkTarget,
 			},
-			{ project, limit, view, mergeMirrors, revision },
+			{ project, limit, view, mergeMirrors, revision, registry: loadedReg.registry },
 		);
 		graphSnapshots.set(revision, cacheKey, result);
 		return result;
 	}
 	async function dispatch(op: string, args: IndexRequestArgs) {
 		if (op === "status") {
-			// Publication rechecks at most one dirty batch. Duplicate watcher notifications
-			// should not reject unchanged evidence; actual changes still advance revision.
 			if (args.flushPending) await flushDirty();
-			return { ...status(), semanticScoped: semanticStatus(args.fingerprint, args.project) };
+			return { ...(await status()), semanticScoped: semanticStatus(args.fingerprint, args.project) };
+		}
+		if (op === "categories") {
+			await flushDirty();
+			await categoryRegistry.refresh();
+			return categoryViews.categories(categoryRows, args.project);
 		}
 		if (op === "problems") return problemsPage(db, args);
 		if (isVaultPass(op)) return runVaultPass(op, { files, revision, problems: problemMap(db) }, args);
@@ -832,7 +833,6 @@ export async function createKnowledgeIndexRuntime(
 			// An explicit reconcile must include files created while an earlier warm scan was running.
 			if (pendingScan) await beginReconcile(!!args.force);
 			await flushDirty();
-			// A directory notification can start a follow-up scan during the dirty flush.
 			if (scan) await scan;
 			return status();
 		}
@@ -882,7 +882,7 @@ export async function createKnowledgeIndexRuntime(
 				counts: categoryCounts(args.project),
 				revision,
 			};
-		if (op === "jobs") return { ...status(), items: pending(args.project, 100, args.kind || null) };
+		if (op === "jobs") return { ...(await status()), items: pending(args.project, 100, args.kind || null) };
 		if (op === "completeJob") {
 			db.prepare("DELETE FROM jobs WHERE key=? AND revision=?").run(args.key, args.revision);
 			return status();

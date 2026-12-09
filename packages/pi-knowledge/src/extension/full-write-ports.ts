@@ -1,4 +1,5 @@
 import { writeAnswerMetrics } from "../core/answer-metrics-write.js";
+import { mutateVaultCategoryRegistry } from "../core/category-registry-write.js";
 import type { KnowledgeConfigApi } from "../core/config.js";
 import type { TidyPlan } from "../core/kb-tidy-catalog.js";
 import { applyModeBMigration, rollbackModeBMigration } from "../core/kb-tidy-mode-b-apply.js";
@@ -30,6 +31,7 @@ export function createKnowledgeWritePorts(config: KnowledgeConfigApi): Knowledge
 		tidyVault: (vault) => createNodeTidyVault(vault),
 		modeBApply: applyModeBMigration,
 		modeBUndo: rollbackModeBMigration,
+		mutateCategories: mutateVaultCategoryRegistry,
 		async stageTidyPlan(vaultId, plan) {
 			const staged = await createTidyStore(wiki.state, vaultId).stage(plan as TidyPlan, Date.now());
 			return { ...staged.summary, staged: true, alreadyStaged: staged.alreadyStaged };
