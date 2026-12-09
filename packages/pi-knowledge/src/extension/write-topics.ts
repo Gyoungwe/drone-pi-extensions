@@ -1,5 +1,5 @@
 import type { KnowledgeSessionHandle } from "./session-attach.js";
-import { answerTopic, REVIEW_TOPIC, TIDY_TOPIC } from "./topic-request.js";
+import { answerTopic, CATEGORIES_TOPIC, REVIEW_TOPIC, TIDY_TOPIC } from "./topic-request.js";
 
 /** The full entry answers the host's write topics; the work runs on the borrowed session. */
 export function registerWriteTopics(
@@ -17,6 +17,12 @@ export function registerWriteTopics(
 			events,
 			TIDY_TOPIC,
 			async (action, input, cwd) => session().hostWrite("tidy", action, input, cwd),
+			"action",
+		),
+		answerTopic(
+			events,
+			CATEGORIES_TOPIC,
+			async (action, input, cwd) => session().hostWrite("categories", action, input, cwd),
 			"action",
 		),
 	];

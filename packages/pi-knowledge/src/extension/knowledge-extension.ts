@@ -9,6 +9,7 @@ import {
 	getWorkspaceFallbackStatus,
 	searchWorkspaceFallbackKnowledge,
 } from "../core/workspace-fallback-vault.js";
+import { createCategoryManageTool, summarizeCategoriesForStatus } from "./category-tools.js";
 import { healthRequest, registerHealthTool } from "./health-tool.js";
 import { createKnowledgeInterface } from "./internal-knowledge-extension.js";
 import { tidyPlanTool } from "./tidy-tool.js";
@@ -52,12 +53,14 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 				return result({ status: "unconfigured", hint: unconfiguredHint(), revision: binding.revision });
 			}
 			const index = await local.service.request("status");
+			const categoryView = await local.service.request("categories", { project: local.project });
 			return result({
 				status: "configured",
 				vault: binding.vault,
 				project: local.project,
 				revision: Number(index?.revision ?? binding.revision ?? 0),
 				index,
+				categories: summarizeCategoriesForStatus(categoryView),
 			});
 		},
 	});
@@ -185,7 +188,12 @@ function composeNativeSession(owner: KnowledgeSessionOwner) {
 			registerNativeStatusTools(pi, { ...owner, services });
 			const session = knowledge.registerKnowledgeInterface(pi, { readOnly: () => !owner.writer.current() });
 			cleanup = session.dispose;
-			writes.tools = [...session.writeTools, tidyTool({ ...owner, services })];
+			const sessionOwner = { ...owner, services };
+			writes.tools = [
+				...session.writeTools,
+				tidyTool(sessionOwner),
+				createCategoryManageTool((ctx) => localService(sessionOwner, ctx), owner.writer),
+			];
 			writes.commands = session.commands;
 			pi.on("before_agent_start", (event: any, context: any) => session.beforeStart(event, context));
 		},

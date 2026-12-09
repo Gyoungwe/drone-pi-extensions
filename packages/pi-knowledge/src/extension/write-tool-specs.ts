@@ -1,4 +1,5 @@
 import { TIDY_CATEGORIES } from "../core/kb-tidy-catalog.js";
+import { CATEGORY_MANAGE_SPEC } from "./category-tools.js";
 
 /**
  * Static definitions of the full entry's tools. Both entries import them: the full entry registers
@@ -177,6 +178,7 @@ export const WRITE_TOOL_SPECS = [
 	ARCHIVE_EXPLAINER_SPEC,
 	PROPOSE_WIKI_SPEC,
 	TIDY_PLAN_SPEC,
+	CATEGORY_MANAGE_SPEC,
 ] as const;
 
 export const REVIEW_COMMAND = {

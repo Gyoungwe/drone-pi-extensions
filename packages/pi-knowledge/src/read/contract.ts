@@ -50,7 +50,7 @@ export interface KnowledgeSearchResult {
 	hits: KnowledgeSearchHit[];
 }
 
-export type KnowledgeCategory =
+export type BuiltinKnowledgeCategory =
 	| "wiki"
 	| "paper"
 	| "method"
@@ -60,8 +60,29 @@ export type KnowledgeCategory =
 	| "project"
 	| "run"
 	| "journal"
-	| "inbox"
-	| "other";
+	| "inbox";
+export type KnowledgeCategory = string;
+export type KnowledgeCategoryOrigin = "builtin" | "user" | "ai" | "discovered";
+export interface KnowledgeCategoryView {
+	id: string;
+	label: string;
+	aliases: string[];
+	folder?: string;
+	builtIn: boolean;
+	origin: KnowledgeCategoryOrigin;
+	count: number;
+	pinned?: boolean;
+}
+export interface KnowledgeCategoriesInput {
+	revision: number;
+}
+export interface KnowledgeCategoriesResult extends KnowledgeReadScope {
+	registryRevision: number;
+	categories: KnowledgeCategoryView[];
+	discovered: KnowledgeCategoryView[];
+	counts: Record<string, number>;
+	warnings?: string[];
+}
 export interface KnowledgeReadScope {
 	revision: number;
 	bindingRevision: number;
@@ -120,6 +141,7 @@ export interface KnowledgeGraphResult extends KnowledgeReadScope {
 		path: string;
 		title: string;
 		kind: string;
+		category?: string;
 		degree: number;
 		warnings?: string[];
 	}>;
@@ -163,8 +185,8 @@ export interface KnowledgeRecentByCategoryInput {
 	limit?: number;
 }
 export interface KnowledgeRecentByCategoryResult extends KnowledgeReadScope {
-	groups: Record<Exclude<KnowledgeCategory, "other">, KnowledgeRecentNote[]>;
-	counts: Record<KnowledgeCategory, number>;
+	groups: Record<string, KnowledgeRecentNote[]>;
+	counts: Record<string, number>;
 }
 
 export interface KnowledgeReviewsInput {

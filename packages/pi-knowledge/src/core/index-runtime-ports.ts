@@ -1,3 +1,4 @@
+import type { LoadedCategoryRegistry } from "./category-registry.js";
 import type { ReadNoteResult } from "./files.js";
 
 export interface KnowledgeIndexFiles {
@@ -6,6 +7,7 @@ export interface KnowledgeIndexFiles {
 	/** Raw note bytes for the health check's encoding probe; read-only like every other port call. */
 	readBytes(path: string): Promise<Uint8Array>;
 	list(path: string): Promise<Array<{ name: string; kind: "file" | "directory" | "symlink" | "other" }>>;
+	readCategoryRegistry?(): Promise<LoadedCategoryRegistry>;
 	watch:
 		| ((change: (path: string | null) => void, error: (error: Error) => void) => Promise<{ close(): void }>)
 		| null;

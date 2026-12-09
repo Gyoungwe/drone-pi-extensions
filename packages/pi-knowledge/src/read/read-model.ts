@@ -13,6 +13,8 @@ export interface KnowledgeReadOwner extends KnowledgeOwnerLifecycle {
 }
 
 import type {
+	KnowledgeCategoriesInput,
+	KnowledgeCategoriesResult,
 	KnowledgeGraphInput,
 	KnowledgeGraphResult,
 	KnowledgeJobsInput,
@@ -178,6 +180,11 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 		boundRead(input, project, (service) =>
 			service.request("recentByCategory", { project, limit: input.limit ?? 10 }),
 		);
+	const categories = (
+		input: KnowledgeCategoriesInput,
+		project: string | null,
+	): Promise<KnowledgeCategoriesResult> =>
+		boundRead(input, project, (service) => service.request("categories", { project }));
 	/** The read-only health check runs after the same reconcile every read starts with. */
 	async function health(input: HealthToolInput, project: string | null): Promise<object> {
 		return owner.run(async () => {
@@ -193,5 +200,5 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 			}));
 		});
 	}
-	return { overview, search, readNote, links, graph, jobs, recentByCategory, health };
+	return { overview, search, readNote, links, graph, jobs, recentByCategory, categories, health };
 }

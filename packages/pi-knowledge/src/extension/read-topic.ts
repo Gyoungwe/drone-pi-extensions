@@ -3,11 +3,12 @@ import type { KnowledgeRuntime } from "../core/knowledge-runtime.js";
 import type * as Contract from "../read/contract.js";
 import { createKnowledgeReadModel } from "../read/read-model.js";
 import { createKnowledgeReviewModel } from "../read/reviews.js";
-import { answerTopic, READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC } from "./topic-request.js";
+import { executeCategoryHostWrite } from "./category-tools.js";
+import { answerTopic, CATEGORIES_TOPIC, READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC } from "./topic-request.js";
 
 type Owner = Pick<
 	KnowledgeRuntime,
-	"config" | "services" | "wiki" | "tidy" | "run" | "assertActive" | "attachSession" | "dispose"
+	"config" | "services" | "wiki" | "tidy" | "writer" | "run" | "assertActive" | "attachSession" | "dispose"
 >;
 type Read = (input: never, project: string | null) => Promise<unknown>;
 
@@ -35,6 +36,7 @@ function readQueries(owner: Owner): Record<string, Read> {
 		jobs: (input: Contract.KnowledgeJobsInput, project) => reads.jobs(input, project),
 		recentByCategory: (input: Contract.KnowledgeRecentByCategoryInput, project) =>
 			reads.recentByCategory(input, project),
+		categories: (input: Contract.KnowledgeCategoriesInput, project) => reads.categories(input, project),
 		reviews: (input: Contract.KnowledgeReviewsInput, project) => reviews.reviews(input, project),
 		previewReview: (input: Contract.KnowledgePreviewReviewInput, project) =>
 			reviews.previewReview(input, project),
@@ -63,6 +65,16 @@ function hostWrites(owner: Owner): Record<string, Read> {
 			owner.tidy.modeBApply(input, project),
 		"tidy.modeBUndo": (input: Parameters<Owner["tidy"]["modeBUndo"]>[0], project) =>
 			owner.tidy.modeBUndo(input, project),
+		"categories.create": (input: Record<string, unknown>, project) =>
+			executeCategoryHostWrite(owner, "create", input, project),
+		"categories.rename": (input: Record<string, unknown>, project) =>
+			executeCategoryHostWrite(owner, "rename", input, project),
+		"categories.merge": (input: Record<string, unknown>, project) =>
+			executeCategoryHostWrite(owner, "merge", input, project),
+		"categories.delete": (input: Record<string, unknown>, project) =>
+			executeCategoryHostWrite(owner, "delete", input, project),
+		"categories.promote": (input: Record<string, unknown>, project) =>
+			executeCategoryHostWrite(owner, "promote", input, project),
 	};
 }
 
@@ -79,11 +91,11 @@ export function registerReadTopic(events: Parameters<typeof answerTopic>[0], own
 	return answerTopic(events, READ_TOPIC, dispatch(readQueries(owner), `${READ_TOPIC} query`), "query");
 }
 
-/** Executes `pi-knowledge:review` / `pi-knowledge:tidy` for the full entry, through the attached writer. */
+/** Executes `pi-knowledge:review` / `pi-knowledge:tidy` / `pi-knowledge:categories` for the full entry. */
 export function createHostWrite(owner: Owner) {
 	const run = dispatch(hostWrites(owner), "host write");
-	return (topic: "review" | "tidy", action: string, input: unknown, cwd: string | null) =>
+	return (topic: "review" | "tidy" | "categories", action: string, input: unknown, cwd: string | null) =>
 		run(`${topic}.${action}`, input, cwd);
 }
 
-export { REVIEW_TOPIC, TIDY_TOPIC };
+export { CATEGORIES_TOPIC, REVIEW_TOPIC, TIDY_TOPIC };

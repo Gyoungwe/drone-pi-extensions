@@ -2,6 +2,7 @@
 export const READ_TOPIC = "pi-knowledge:read";
 export const REVIEW_TOPIC = "pi-knowledge:review";
 export const TIDY_TOPIC = "pi-knowledge:tidy";
+export const CATEGORIES_TOPIC = "pi-knowledge:categories";
 
 export interface TopicRequest {
 	readonly v: 1;

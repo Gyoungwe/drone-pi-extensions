@@ -10,6 +10,24 @@ export {
 	type CredentialRequest,
 } from "./cloud/cloud-config.js";
 export {
+	CATEGORY_REGISTRY_REL_PATH,
+	CATEGORY_REGISTRY_SCHEMA,
+	CategoryRegistryConflictError,
+	isValidDynamicCategorySlug,
+	MAX_CUSTOM_CATEGORIES,
+	normalizeCategoryToken,
+	readVaultCategoryRegistry,
+	type VaultCategoryEntry,
+	type VaultCategoryRegistry,
+} from "./core/category-registry.js";
+export {
+	type CategoryMutationAction,
+	type CategoryMutationInput,
+	type CategoryMutationResult,
+	findCategoryCollision,
+	mutateVaultCategoryRegistry,
+} from "./core/category-registry-write.js";
+export {
 	type CanvasNodeStatus,
 	type CanvasRelinkEntry,
 	type CanvasRelinkOptions,
@@ -61,6 +79,7 @@ export type {
 export { allocateProjectSlugs, slugifyProjectName } from "./core/kb-tidy-slug.js";
 export {
 	categoryForType,
+	classifyNoteCategory,
 	KNOWLEDGE_CATEGORIES,
 	KNOWLEDGE_CATEGORY_DESCRIPTORS,
 	type KnowledgeCategoryDescriptor,
@@ -68,7 +87,13 @@ export {
 	noteCategory,
 } from "./core/note-category.js";
 export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
-export { READ_TOPIC, REVIEW_TOPIC, TIDY_TOPIC, type TopicRequest } from "./extension/topic-request.js";
+export {
+	CATEGORIES_TOPIC,
+	READ_TOPIC,
+	REVIEW_TOPIC,
+	TIDY_TOPIC,
+	type TopicRequest,
+} from "./extension/topic-request.js";
 export type * from "./read/contract.js";
 export {
 	type ModeBApplyInput,

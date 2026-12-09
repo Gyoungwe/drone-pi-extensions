@@ -4,7 +4,7 @@
  * this module are optional at the transport boundary, so an older worker can
  * still be rendered by a newer desktop.
  */
-
+import { sectorAngleForCategory } from "./category-registry.js";
 export type SemanticView = "semantic" | "all";
 export type RelationType = "link" | "directory" | "duplicate";
 
@@ -209,7 +209,7 @@ function sectorLayout(
 		const connectedMain = [...(adjacency.get(path) ?? [])].find((candidate) => mains.has(candidate));
 		const anchor = connectedMain ? centers.get(connectedMain) : { x: WIDTH / 2, y: centerY };
 		const category = categories.get(path) ?? "other";
-		const angle = SECTOR_ANGLES[category] ?? SECTOR_ANGLES.other ?? 0;
+		const angle = sectorAngleForCategory(category, SECTOR_ANGLES);
 		const siblings = siblingGroups.get(`${connectedMain ?? ""}\u0000${category}`) ?? [];
 		const index = Math.max(0, siblings.indexOf(path));
 		const spread = Math.min(0.22, 0.08 + siblings.length * 0.012);
