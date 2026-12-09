@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 (2026-12-09)
+
+- Added Vault dynamic category registry (`.pi/knowledge-categories.json`) with core 10 seed categories, two-way category discovery (`frontmatter.category` → `type` → folder → filename), anti-fragmentation collision & synonym normalization, atomic merge/note rewrite guards, read-only `categories` query, `pi-knowledge:categories` write topic, and pure Pi tool `knowledge_manage_categories` (T910a, #162).
+
 ## 1.2.3 (2026-12-08)
 
 - Hardened semantic provider security, truncation, search policy, and worker transport, pruned dead code, and consolidated `node-runtime` helpers across core modules and worker runtime (T891, #158, #159).
