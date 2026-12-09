@@ -358,7 +358,8 @@ export async function createKnowledgeIndexRuntime(
 		})();
 		return closePromise;
 	}
-	function status() {
+	async function status() {
+		await categoryRegistry.refresh();
 		revision = readRevision();
 		return {
 			revision,
@@ -516,7 +517,7 @@ export async function createKnowledgeIndexRuntime(
 		return {
 			query: args.query,
 			hits,
-			...status(),
+			...(await status()),
 			pendingMaintenance: pending(args.project, 8),
 			staleCandidates,
 			complete:
@@ -802,8 +803,7 @@ export async function createKnowledgeIndexRuntime(
 	async function dispatch(op: string, args: IndexRequestArgs) {
 		if (op === "status") {
 			if (args.flushPending) await flushDirty();
-			await categoryRegistry.refresh();
-			return { ...status(), semanticScoped: semanticStatus(args.fingerprint, args.project) };
+			return { ...(await status()), semanticScoped: semanticStatus(args.fingerprint, args.project) };
 		}
 		if (op === "categories") {
 			await flushDirty();
@@ -882,7 +882,7 @@ export async function createKnowledgeIndexRuntime(
 				counts: categoryCounts(args.project),
 				revision,
 			};
-		if (op === "jobs") return { ...status(), items: pending(args.project, 100, args.kind || null) };
+		if (op === "jobs") return { ...(await status()), items: pending(args.project, 100, args.kind || null) };
 		if (op === "completeJob") {
 			db.prepare("DELETE FROM jobs WHERE key=? AND revision=?").run(args.key, args.revision);
 			return status();

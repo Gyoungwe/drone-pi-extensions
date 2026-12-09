@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileVersion } from "./files.js";
@@ -213,13 +214,22 @@ export function parseRegistryJson(text: string): VaultCategoryRegistry {
 	if (typeof parsed.revision !== "number" || !Number.isInteger(parsed.revision) || parsed.revision < 0)
 		throw new Error("Category registry revision must be a non-negative integer");
 	if (!Array.isArray(parsed.categories)) throw new Error("Category registry categories must be an array");
+	const seenIds = new Set<string>();
 	const entries: VaultCategoryEntry[] = parsed.categories.map((item) => {
 		if (!item || typeof item !== "object" || Array.isArray(item))
 			throw new Error("Category registry entry must be an object");
 		const rec = item as Record<string, unknown>;
-		const id = normalizeCategoryToken(String(rec.id ?? ""));
+		if (typeof rec.id !== "string") throw new Error("Category registry entry id must be a string");
+		const id = normalizeCategoryToken(rec.id);
 		if (!BUILTIN_CATEGORY_SET.has(id) && !isValidDynamicCategorySlug(id))
-			throw new Error(`Invalid category id in registry: ${String(rec.id ?? "")}`);
+			throw new Error(`Invalid category id in registry: ${rec.id}`);
+		if (seenIds.has(id)) throw new Error(`Duplicate category id in registry: ${id}`);
+		seenIds.add(id);
+		if (
+			rec.aliases !== undefined &&
+			(!Array.isArray(rec.aliases) || rec.aliases.some((alias) => typeof alias !== "string"))
+		)
+			throw new Error(`Category registry aliases must be a string array for "${id}"`);
 		const folder = validateCategoryFolder(rec.folder);
 		const createdBy =
 			rec.createdBy === "builtin" || rec.createdBy === "ai" || rec.createdBy === "user"
@@ -230,7 +240,7 @@ export function parseRegistryJson(text: string): VaultCategoryRegistry {
 		return {
 			id,
 			label: typeof rec.label === "string" ? rec.label.trim() : "",
-			aliases: Array.isArray(rec.aliases) ? normalizeAliases(rec.aliases.map(String), id) : [],
+			aliases: Array.isArray(rec.aliases) ? normalizeAliases(rec.aliases as string[], id) : [],
 			...(folder ? { folder } : {}),
 			builtIn: BUILTIN_CATEGORY_SET.has(id),
 			createdBy,
@@ -253,8 +263,10 @@ export async function safeCategoryRegistryPath(vault: string) {
 	const filePath = join(dirPath, "knowledge-categories.json");
 	for (const candidate of [dirPath, filePath]) {
 		try {
-			if ((await lstat(candidate)).isSymbolicLink())
-				throw new Error("Category registry does not follow symlinks");
+			const st = await lstat(candidate);
+			if (st.isSymbolicLink()) throw new Error("Category registry does not follow symlinks");
+			if (candidate === dirPath && !st.isDirectory())
+				throw new Error("Category registry parent .pi must be a directory");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
 		}
@@ -276,9 +288,11 @@ export async function readVaultCategoryRegistry(vault: string): Promise<LoadedCa
 		throw error;
 	}
 	if (st.isSymbolicLink() || !st.isFile()) throw new Error("Category registry must be a regular file");
-	const signature = fileVersion(st);
+	const raw = await readFile(filePath, "utf8");
+	const digest = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+	const signature = `${fileVersion(st)}:${digest}`;
 	try {
-		const registry = parseRegistryJson(await readFile(filePath, "utf8"));
+		const registry = parseRegistryJson(raw);
 		return { registry, revision: registry.revision, warnings: [], signature };
 	} catch (error) {
 		return {

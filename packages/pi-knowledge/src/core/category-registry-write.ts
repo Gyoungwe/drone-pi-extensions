@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { rewriteMergedNotes } from "./category-note-rewrite.js";
 import {
 	BUILTIN_CATEGORY_SET,
 	BUILTIN_SYNONYM_MAP,
@@ -18,9 +19,6 @@ import {
 	type VaultCategoryRegistry,
 	validateCategoryFolder,
 } from "./category-registry.js";
-import { allowedSegment, readNoteFile, safeNotePath } from "./files.js";
-import { parseFrontmatter } from "./ingest-frontmatter.js";
-import { noteCategory } from "./note-category.js";
 
 function levenshtein(left: string, right: string): number {
 	if (Math.abs(left.length - right.length) > 1) return 2;
@@ -235,89 +233,47 @@ function applyMerge(
 	const targetId = normalizeCategoryToken(input.targetId ?? "");
 	if (!sourceId || !targetId) throw new Error("merge requires both sourceId and targetId");
 	if (sourceId === targetId) throw new Error("Cannot merge a category into itself");
-	if (BUILTIN_CATEGORY_SET.has(sourceId))
-		throw new Error(`Built-in category "${sourceId}" cannot be merged away`);
+	const builtinSource = BUILTIN_SYNONYM_MAP.get(sourceId);
+	if (BUILTIN_CATEGORY_SET.has(sourceId) || (builtinSource && builtinSource !== targetId))
+		throw new Error(`Built-in category or synonym "${sourceId}" cannot be merged away`);
 	const target = current.categories.find((entry) => entry.id === targetId);
 	if (!target) throw new Error(`Unknown target category: ${targetId}`);
 	const source = current.categories.find((entry) => entry.id === sourceId);
+	if (!source && !isValidDynamicCategorySlug(sourceId))
+		throw new Error(`Invalid merge source category "${input.sourceId ?? ""}"`);
 	const mergedAliases = normalizeAliases(
 		[...target.aliases, sourceId, ...(source ? [source.label, ...source.aliases] : [])],
 		targetId,
 	);
+	for (const entry of current.categories) {
+		if (entry.id === targetId || entry.id === sourceId) continue;
+		const taken = new Set([
+			entry.id,
+			...(entry.label ? [normalizeCategoryToken(entry.label)] : []),
+			...entry.aliases,
+		]);
+		for (const alias of mergedAliases)
+			if (taken.has(alias))
+				throw new Error(`Merge alias "${alias}" collides with existing category "${entry.id}"`);
+	}
+	for (const alias of mergedAliases) {
+		const builtin = BUILTIN_SYNONYM_MAP.get(alias);
+		if (builtin && builtin !== targetId)
+			throw new Error(`Merge alias "${alias}" collides with built-in category "${builtin}"`);
+	}
 	const categories = current.categories
 		.filter((entry) => entry.id !== sourceId)
 		.map((entry) => (entry.id === targetId ? { ...entry, aliases: mergedAliases } : entry));
 	return { categories, sourceId, targetId };
 }
 
-function rewriteFrontmatterCategory(text: string, targetId: string): string | null {
-	const parsed = parseFrontmatter(text);
-	if (!parsed.data) return null;
-	if (parsed.data.category === undefined && parsed.data.type === undefined) return null;
-	const newline = text.includes("\r\n") ? "\r\n" : "\n";
-	const match = text.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
-	if (!match) return null;
-	const headerLines = (match[1] ?? "").split(/\r?\n/);
-	const catIdx = headerLines.findIndex((line) => /^category\s*:/i.test(line));
-	if (catIdx >= 0) headerLines[catIdx] = `category: ${targetId}`;
-	else {
-		const typeIdx = headerLines.findIndex((line) => /^type\s*:/i.test(line));
-		headerLines.splice(typeIdx >= 0 ? typeIdx + 1 : headerLines.length, 0, `category: ${targetId}`);
-	}
-	const rest = text.slice(match[0].length);
-	return `---${newline}${headerLines.join(newline)}${newline}---${newline}${rest}`;
-}
-
-async function walkMarkdownPaths(vaultReal: string, relDir = "", out: string[] = []): Promise<string[]> {
-	const entries = await readdir(relDir ? join(vaultReal, relDir) : vaultReal, { withFileTypes: true });
-	for (const entry of entries) {
-		if (entry.isSymbolicLink() || !allowedSegment(entry.name)) continue;
-		const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
-		if (entry.isDirectory()) await walkMarkdownPaths(vaultReal, rel, out);
-		else if (entry.isFile() && entry.name.endsWith(".md")) out.push(rel);
-	}
-	return out;
-}
-
-async function rewriteMergedNotes(
-	vaultReal: string,
-	sourceId: string,
-	targetId: string,
-	beforeRegistry: VaultCategoryRegistry,
-): Promise<{ rewritten: number; skipped: number; rewrittenPaths: string[] }> {
-	const paths = await walkMarkdownPaths(vaultReal);
-	let rewritten = 0;
-	let skipped = 0;
-	const rewrittenPaths: string[] = [];
-	for (const relPath of paths) {
-		const note = await readNoteFile(vaultReal, relPath);
-		if (noteCategory({ path: relPath, body: note.text }, beforeRegistry) !== sourceId) continue;
-		const updated = rewriteFrontmatterCategory(note.text, targetId);
-		if (!updated || updated === note.text) {
-			skipped++;
-			continue;
-		}
-		const full = await safeNotePath(vaultReal, relPath);
-		const tmp = join(dirname(full), `.${randomUUID()}.tmp`);
-		try {
-			await writeFile(tmp, updated, { encoding: "utf8", flag: "wx" });
-			await rename(tmp, full);
-		} catch (error) {
-			await unlink(tmp).catch(() => undefined);
-			throw error;
-		}
-		rewritten++;
-		rewrittenPaths.push(relPath);
-	}
-	return { rewritten, skipped, rewrittenPaths };
-}
-
 export async function mutateVaultCategoryRegistry(
 	vault: string,
 	input: CategoryMutationInput,
 ): Promise<CategoryMutationResult> {
-	const { vaultReal, dirPath, filePath } = await safeCategoryRegistryPath(vault);
+	const { vaultReal } = await safeCategoryRegistryPath(vault);
 	return enqueueVaultWrite(vaultReal, async () => {
+		const { dirPath, filePath } = await safeCategoryRegistryPath(vault);
 		const current = await readStrictRegistry(filePath);
 		if (input.expectedRevision !== current.revision)
 			throw new CategoryRegistryConflictError(input.expectedRevision, current.revision);
@@ -333,6 +289,7 @@ export async function mutateVaultCategoryRegistry(
 			nextCategories = merged.categories;
 			mergeIds = { sourceId: merged.sourceId, targetId: merged.targetId };
 		} else throw new Error(`Unknown category action: ${String(input.action)}`);
+		await safeCategoryRegistryPath(vault);
 		const verified = await writeAndVerifyRegistry(dirPath, filePath, {
 			schema: CATEGORY_REGISTRY_SCHEMA,
 			version: 1,

@@ -81,6 +81,15 @@ function parseStringArray(value: unknown): string[] | undefined {
 	return value.map((item) => String(item ?? ""));
 }
 
+async function syncRewrittenNotes(
+	service: { request(op: string, input?: object): Promise<unknown> },
+	rewrittenPaths: readonly string[] | undefined,
+): Promise<void> {
+	if (!rewrittenPaths?.length) return;
+	for (let i = 0; i < rewrittenPaths.length; i += 100)
+		await service.request("changed", { paths: rewrittenPaths.slice(i, i + 100) });
+}
+
 /** Executes `pi-knowledge:categories` write actions for host UIs through the attached writer. */
 export async function executeCategoryHostWrite(
 	owner: CategoryWriteOwner,
@@ -111,7 +120,7 @@ export async function executeCategoryHostWrite(
 		};
 		const mutated = await owner.writer.require().mutateCategories(binding.vault, mutation);
 		const service = await owner.services.getKnowledgeService(binding);
-		if (mutated.rewrittenPaths?.length) await service.request("changed", { paths: mutated.rewrittenPaths });
+		await syncRewrittenNotes(service, mutated.rewrittenPaths);
 		await service.request("reconcile");
 		const latest = (await service.request("categories", { project })) as Omit<
 			KnowledgeCategoriesResult,
@@ -181,8 +190,8 @@ export function createCategoryManageTool(
 				createdBy: "ai",
 			};
 			const mutated = await writer.require().mutateCategories(local.binding.vault, mutation);
-			if (mutated.rewrittenPaths?.length)
-				await local.service.request("changed", { paths: mutated.rewrittenPaths });
+			await syncRewrittenNotes(local.service, mutated.rewrittenPaths);
+			if (mutated.rewrittenPaths?.length) await local.service.request("reconcile");
 			const latest = (await local.service.request("categories", {
 				project: local.project,
 			})) as Omit<KnowledgeCategoriesResult, "bindingRevision" | "project">;

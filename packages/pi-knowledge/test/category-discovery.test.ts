@@ -155,6 +155,49 @@ it("exposes discovered categories, graph.nodes[].category, recentByCategory, and
 	expect(merged.registryRevision).toBe(2);
 	expect(merged.counts.biobank).toBe(2);
 	expect(merged.discovered.some((entry) => entry.id === "clinical-trial")).toBe(false);
+
+	// Graph cache (both legacy nodes[].category and semantic.nodes[].contentType) must reflect the merge
+	const graphAfterMerge = await reads.graph({ revision: binding.revision, limit: 50 }, null);
+	const mergedLegacy = new Map(graphAfterMerge.nodes.map((node) => [node.path, node]));
+	const mergedSemantic = new Map((graphAfterMerge.semantic?.nodes ?? []).map((node) => [node.path, node]));
+	expect(mergedLegacy.get("Clinical/case-1.md")?.category).toBe("biobank");
+	expect(mergedSemantic.get("Clinical/case-1.md")?.contentType).toBe("biobank");
+	expect(mergedSemantic.get("Library/Biobank/sample-a.md")?.contentType).toBe("biobank");
+});
+
+it("invalidates reconcile counts, categories, and graphSnapshots after external edits to .pi/knowledge-categories.json", async () => {
+	const { binding, runtime, reads } = await setupVaultRuntime();
+	const service = await runtime.services.getKnowledgeService(binding);
+	const before = await reads.graph({ revision: binding.revision, limit: 50 }, null);
+	expect(before.nodes.find((n) => n.path === "Clinical/case-1.md")?.category).toBe("clinical-trial");
+
+	await mkdir(join(binding.vault, ".pi"), { recursive: true });
+	await writeFile(
+		join(binding.vault, ".pi/knowledge-categories.json"),
+		JSON.stringify({
+			schema: "pi-knowledge-categories/1",
+			version: 1,
+			revision: 1,
+			updatedAt: "2026-12-09T00:00:00.000Z",
+			categories: [
+				{
+					id: "paper",
+					label: "文献",
+					aliases: ["clinical-trial"],
+					builtIn: true,
+					createdBy: "builtin",
+					createdAt: "",
+				},
+			],
+		}),
+	);
+	const recAfterExternal = (await service.request("reconcile")) as { categoryCounts: Record<string, number> };
+	expect(recAfterExternal.categoryCounts.paper).toBe(2);
+	const graphAfterExternal = await reads.graph({ revision: binding.revision, limit: 50 }, null);
+	expect(graphAfterExternal.nodes.find((n) => n.path === "Clinical/case-1.md")?.category).toBe("paper");
+	expect(graphAfterExternal.semantic?.nodes.find((n) => n.path === "Clinical/case-1.md")?.contentType).toBe(
+		"paper",
+	);
 });
 
 it("supports pure Pi tool knowledge_manage_categories for list, create, and collision guard", async () => {

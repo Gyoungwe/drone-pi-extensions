@@ -126,7 +126,17 @@ function duplicateTotal(notes: Iterable<GraphNoteRow>, mergeMirrors: boolean) {
 	return [...duplicateCounts.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
 }
 
-function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>) {
+const SEMANTIC_FINE_TYPES = new Set([
+	"question",
+	"concept",
+	"claim",
+	"decision",
+	"evidence",
+	"entity",
+	"memory",
+]);
+
+function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>, registry?: VaultCategoryRegistry) {
 	return {
 		path: row.path,
 		title: row.title,
@@ -136,8 +146,11 @@ function semanticNodeInput(row: GraphNoteRow, degree: Map<string, number>) {
 		identity: noteIdentity(row.body),
 		contentType: (() => {
 			const data = parseFrontmatter(row.body).data;
-			const raw = data?.category ?? data?.type;
-			return typeof raw === "string" ? raw : null;
+			if (typeof data?.category === "string" && data.category.trim()) return noteCategory(row, registry);
+			const rawType = typeof data?.type === "string" ? data.type.trim().toLowerCase() : "";
+			if (rawType && SEMANTIC_FINE_TYPES.has(rawType)) return rawType;
+			const resolved = noteCategory(row, registry);
+			return resolved !== "other" ? resolved : rawType || null;
 		})(),
 	};
 }
@@ -182,7 +195,7 @@ export function buildKnowledgeGraph(
 	const totalDuplicateCount = duplicateTotal(notes.values(), mergeMirrors);
 	const model = createSemanticModel(
 		{
-			nodes: semanticCandidateNodes.map((row) => semanticNodeInput(row, degree)),
+			nodes: semanticCandidateNodes.map((row) => semanticNodeInput(row, degree, registry)),
 			edges: semanticCandidateEdges,
 		},
 		{ view, mergeMirrors },
