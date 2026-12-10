@@ -15,12 +15,15 @@ import type {
 	SubagentUpdateDetails,
 } from "../types.js";
 import { DEFAULT_RUN_BUDGET } from "../types.js";
+import { observeChildSessionActivity } from "./child-activity.js";
 import {
 	acquireSlot,
+	buildChildDispatchDetails,
 	buildChildPrompt,
 	type ChildSessionHandle,
 	cleanupChildDispatch,
 	forwardChildUsageToParent,
+	registerChildContext,
 	spawnChildSession,
 } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
@@ -32,12 +35,12 @@ import {
 } from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
-
 export interface DispatchChildInput {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	targetBot: BotDefinition;
 	task: string;
+	displayTask?: string;
 	brief?: Partial<HandoffBrief>;
 	playbook?: string;
 	reviewFiles?: string[];
@@ -118,18 +121,21 @@ function buildRunMetadata(options: {
 		cwd,
 		budget,
 	};
-	const baseDetails: SubagentUpdateDetails = {
-		v: 1,
-		runId,
-		...(parentRunId ? { parentRunId } : {}),
-		rootRunId,
-		from: callerBotId,
-		to: input.targetBot.id,
-		depth,
-		round,
-		status: "running",
-		...(input.source ? { source: input.source } : {}),
-	};
+	const baseDetails = buildChildDispatchDetails(
+		{
+			v: 1,
+			runId,
+			...(parentRunId ? { parentRunId } : {}),
+			rootRunId,
+			from: callerBotId,
+			to: input.targetBot.id,
+			depth,
+			round,
+			status: "running",
+			...(input.source ? { source: input.source } : {}),
+		},
+		{ ...input, brief: effectiveBrief },
+	);
 	const runRecord: RunRecord = {
 		v: 1,
 		runId,
@@ -233,24 +239,12 @@ function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	};
 }
 
-function registerChildContext(input: DispatchChildInput, runCtx: RunContext): void {
-	const state = getRuntimeState();
-	state.runContexts.set(runCtx.sessionId, runCtx);
-	state.parentBridges.set(runCtx.sessionId, {
-		parentSessionId: runCtx.parentSessionId,
-		hasUI: input.ctx.hasUI,
-		ui: input.ctx.hasUI ? input.ctx.ui : undefined,
-		sendSteer: (text) => {
-			input.pi.sendUserMessage(`[subagent ${input.targetBot.id}] ${text}`, { deliverAs: "followUp" });
-		},
-	});
-}
-
 function finalizeOutcome(
 	input: DispatchChildInput,
 	prepared: PreparedDispatch,
 	actualSessionId: string,
 	childHandle: ChildSessionHandle,
+	activity?: ReturnType<typeof observeChildSessionActivity>,
 ): DispatchChildOutcome {
 	const { runCtx, runRecord, baseDetails, counters, agentDir } = prepared;
 	const latestHandoff = listHandoffs({ runId: runCtx.runId }, agentDir)[0];
@@ -269,6 +263,7 @@ function finalizeOutcome(
 	const text = hasError ? (errorMsg?.trim() || rawText || "Subagent session failed").slice(0, 2000) : rawText;
 	const finalDetails: SubagentUpdateDetails = {
 		...baseDetails,
+		...activity?.snapshot(),
 		status,
 		...(latestHandoff ? { verdict: latestHandoff.verdict, handoffId: latestHandoff.id } : {}),
 	};
@@ -336,6 +331,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	const slot = await acquireSlotOrRollback(input, prepared);
 
 	let childHandle: ChildSessionHandle | undefined;
+	let activity: ReturnType<typeof observeChildSessionActivity> | undefined;
 	let actualSessionId = runCtx.sessionId;
 	const onAbort = () => {
 		void childHandle?.abort?.();
@@ -346,7 +342,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before spawn.");
 		upsertRunRecord(runRecord, agentDir);
 		input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
-		registerChildContext(input, runCtx);
+		registerChildContext(input.pi, input.ctx, input.targetBot, runCtx);
 		const promptSegments = input.targetBot.prompt ? [input.targetBot.prompt] : [];
 		childHandle = await spawnChildSession({
 			pi: input.pi,
@@ -358,6 +354,11 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 		});
 		actualSessionId = childHandle.sessionId;
 		rekeyChildRuntimeContext(runCtx.sessionId, actualSessionId, runCtx);
+		activity = observeChildSessionActivity({
+			session: childHandle,
+			baseDetails,
+			onUpdate: (details, text) => input.onUpdate?.(details, text),
+		});
 		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before prompt.");
 		await childHandle.prompt(
 			buildChildPrompt({
@@ -370,7 +371,8 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 				source: input.source,
 			}),
 		);
-		return finalizeOutcome(input, prepared, actualSessionId, childHandle);
+		activity.flush();
+		return finalizeOutcome(input, prepared, actualSessionId, childHandle, activity);
 	} catch (error) {
 		const status: RunStatus = input.signal?.aborted ? "aborted" : "failed";
 		const message = errorMessage(error);
@@ -384,10 +386,15 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 			},
 			agentDir,
 		);
-		input.onUpdate?.({ ...baseDetails, status }, message);
+		activity?.flush();
+		input.onUpdate?.({ ...baseDetails, ...activity?.snapshot(), status }, message);
 		throw error;
 	} finally {
 		input.signal?.removeEventListener("abort", onAbort);
-		await cleanupChildDispatch(childHandle, runCtx, actualSessionId, counters, slot.release);
+		try {
+			activity?.unsubscribe();
+		} finally {
+			await cleanupChildDispatch(childHandle, runCtx, actualSessionId, counters, slot.release);
+		}
 	}
 }

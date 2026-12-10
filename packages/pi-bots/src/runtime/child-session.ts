@@ -8,7 +8,8 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS, type EventBusLike, requestSingle } from "../events.js";
-import type { BotDefinition, HandoffBrief, RunContext } from "../types.js";
+import type { BotDefinition, HandoffBrief, RunContext, SubagentUpdateDetails } from "../types.js";
+import { sanitizeActivityText } from "./child-activity.js";
 import {
 	buildChildSettingsInit,
 	filterChildExtensions,
@@ -67,6 +68,51 @@ export function buildChildPrompt(input: {
 	}
 	sections.push(`Task:\n${input.task}`);
 	return sections.join("\n\n");
+}
+
+export function buildChildDispatchDetails(
+	baseDetails: SubagentUpdateDetails,
+	input: {
+		task: string;
+		displayTask?: string;
+		brief?: SubagentUpdateDetails["brief"];
+		reviewFiles?: string[];
+	},
+): SubagentUpdateDetails {
+	const brief = input.brief
+		? {
+				goal: sanitizeActivityText(input.brief.goal, 400),
+				scope: sanitizeActivityText(input.brief.scope, 400),
+				acceptance: sanitizeActivityText(input.brief.acceptance, 400),
+				verify: sanitizeActivityText(input.brief.verify, 400),
+				report: sanitizeActivityText(input.brief.report, 400),
+			}
+		: undefined;
+	const reviewFiles = input.reviewFiles?.slice(0, 12).map((path) => sanitizeActivityText(path, 240));
+	return {
+		...baseDetails,
+		stepCount: 0,
+		currentAction: "Starting child session",
+		task: sanitizeActivityText(input.displayTask ?? input.task, 2000),
+		...(brief ? { brief } : {}),
+		...(reviewFiles?.length ? { reviewFiles } : {}),
+	};
+}
+
+export function registerChildContext(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	bot: BotDefinition,
+	runCtx: RunContext,
+): void {
+	const state = getRuntimeState();
+	state.runContexts.set(runCtx.sessionId, runCtx);
+	state.parentBridges.set(runCtx.sessionId, {
+		parentSessionId: runCtx.parentSessionId,
+		hasUI: ctx.hasUI,
+		ui: ctx.hasUI ? ctx.ui : undefined,
+		sendSteer: (text) => pi.sendUserMessage(`[subagent ${bot.id}] ${text}`, { deliverAs: "followUp" }),
+	});
 }
 
 function proxyChildUi(parentUi?: ExtensionUIContext): Partial<ExtensionUIContext> | undefined {

@@ -106,6 +106,7 @@ async function runSingleTask(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	item: SubagentTaskItem;
+	displayTask?: string;
 	rootRunId?: string;
 	signal?: AbortSignal;
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
@@ -121,6 +122,7 @@ async function runSingleTask(options: {
 		ctx: options.ctx,
 		targetBot,
 		task: options.item.task.trim(),
+		displayTask: options.displayTask,
 		brief: options.item.brief,
 		playbook: options.item.playbook,
 		reviewFiles: options.item.review_files,
@@ -185,6 +187,7 @@ async function runChainTasks(options: {
 			pi: options.pi,
 			ctx: options.ctx,
 			item: { ...item, task: taskWithPrev },
+			displayTask: item.task,
 			rootRunId: options.batchRootRunId,
 			signal: options.signal,
 			onUpdate: options.emitProgress,

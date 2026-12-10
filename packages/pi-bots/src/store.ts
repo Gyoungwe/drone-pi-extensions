@@ -59,6 +59,7 @@ export type {
 	RunContext,
 	RunRecord,
 	RunStatus,
+	SubagentActivityEvent,
 	SubagentUpdateDetails,
 	WaitEventTopic,
 	WaitRecord,
