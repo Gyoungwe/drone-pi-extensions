@@ -183,6 +183,18 @@ export interface RunContext {
 	budget: RunBudget;
 }
 
+export interface SubagentActivityEvent {
+	seq: number;
+	kind: "tool" | "message";
+	toolCallId?: string;
+	toolName?: string;
+	argsSummary?: string;
+	text?: string;
+	status: "running" | "done" | "error";
+	occurredAt: string;
+	durationMs?: number;
+}
+
 export interface SubagentUpdateDetails {
 	v: 1;
 	runId: string;
@@ -196,6 +208,13 @@ export interface SubagentUpdateDetails {
 	status: RunStatus;
 	handoffId?: string;
 	source?: "interactive" | "channel" | "schedule";
+	stepCount?: number;
+	currentAction?: string;
+	task?: string;
+	brief?: HandoffBrief;
+	reviewFiles?: string[];
+	activity?: SubagentActivityEvent;
+	recentActivities?: SubagentActivityEvent[];
 }
 
 export interface BotIdentityEntry {

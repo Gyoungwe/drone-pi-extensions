@@ -32,6 +32,10 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 - `items.json` — persistent research items & "needs you" ledger with optimistic locking (`version`)
 - `waits.json` — one-shot event/deadline waits (`once: true`)
 
+## Subagent activity
+
+The `subagent` tool keeps its v1 result shape and sends live child-session progress through tool `onUpdate` details. Updates add optional `stepCount`, `currentAction`, `task`, `brief`, `reviewFiles`, `activity`, and `recentActivities` fields. Each activity has `seq`, `kind`, optional `toolCallId`, `toolName`, `argsSummary` or `text`, `status`, `occurredAt`, and optional `durationMs`. Activity events contain bounded tool summaries or user-visible assistant text; sensitive argument keys and credential-like values are redacted, thinking content is excluded, and the recent list is capped at 12 events. Tool update bursts are coalesced for 300 ms; starts, ends, and terminal updates are sent immediately.
+
 ## Entries, Tools & Commands
 
 | Entry | What it is |
