@@ -7,9 +7,9 @@ const MAX_MESSAGE_LENGTH = 240;
 const DEFAULT_UPDATE_THROTTLE_MS = 300;
 const SENSITIVE_KEY = /token|secret|pass(?:word|wd)|api[-_]?key|auth|cookie|credential|private[-_]?key/i;
 const CREDENTIAL_VALUE =
-	/\bBearer\s+[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9_]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bglpat-[A-Za-z0-9_-]{8,}|\bxox[baprs]-[A-Za-z0-9-]{8,}/gi;
+	/\bBearer\s+[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9_]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bglpat-[A-Za-z0-9_-]{8,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAIza[A-Za-z0-9_-]{12,}|\bBasic\s+[A-Za-z0-9+/=]{12,}|https?:\/\/[^/\s:@]+:[^@/\s]+@/gi;
 const CREDENTIAL_ASSIGNMENT =
-	/\b(?:token|secret|pass(?:word|wd)|api[-_]?key|auth|cookie|credential|private[-_]?key)\s*[:=]\s*(?:Bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
+	/(?:\{\{PASSWORD_[^}]+\}\}|\b(?:token|secret|pass(?:word|wd)|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key))["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
 
 export interface ChildActivitySession {
 	subscribe?: (listener: (event: unknown) => void) => () => void;
@@ -45,6 +45,7 @@ function safeValue(value: unknown, depth = 0): string {
 	if (typeof value === "string") return clip(redactText(value), 110);
 	if (typeof value === "number" || typeof value === "boolean") return String(value);
 	if (value === null) return "null";
+	if (depth >= 2 && typeof value === "object") return "…";
 	if (Array.isArray(value))
 		return value
 			.slice(0, 4)
@@ -52,7 +53,6 @@ function safeValue(value: unknown, depth = 0): string {
 			.join(", ");
 	const record = asRecord(value);
 	if (!record) return "";
-	if (depth >= 2) return "…";
 	return Object.entries(record)
 		.slice(0, 6)
 		.map(([key, entry]) =>

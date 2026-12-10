@@ -165,6 +165,97 @@ it("redacts sensitive keys and credential-like values and bounds summaries", () 
 	stream.unsubscribe();
 });
 
+it("redacts credentials embedded in JSON strings and Basic Auth URLs", () => {
+	const apiKey = ["sample", "api", "value"].join("");
+	const basicPassword = ["sample", "basic", "pwd", "value"].join("-");
+	const googleKey = ["AIza", "sampleGoogleKeyValue12345"].join("");
+	const sensitiveKey = "private_key";
+	const session = new FakeSession();
+	const { stream, onUpdate } = observe(session, "run-json-safe");
+	session.emit({
+		type: "tool_execution_start",
+		toolCallId: "call-json-safe",
+		toolName: "custom",
+		args: {
+			payload: JSON.stringify({
+				nested: [{ apiKey, authorization: "Bearer sample-auth-value", [sensitiveKey]: "marker-value" }],
+			}),
+			url: `https://user:${basicPassword}@example.test/api`,
+			google: googleKey,
+			marker: { [sensitiveKey]: "marker-value" },
+		},
+	});
+	const summary = onUpdate.mock.lastCall?.[0].activity?.argsSummary ?? "";
+	for (const secret of [
+		apiKey,
+		basicPassword,
+		"sample-auth-value",
+		googleKey,
+		sensitiveKey,
+		"marker-value",
+	]) {
+		expect(summary).not.toContain(secret);
+	}
+	expect(summary.length).toBeLessThanOrEqual(160);
+	stream.unsubscribe();
+});
+
+it("summarizes circular array arguments without throwing", () => {
+	const circular: unknown[] = [];
+	circular.push(circular);
+	const session = new FakeSession();
+	const { stream, onUpdate } = observe(session, "run-circular");
+	expect(() =>
+		session.emit({
+			type: "tool_execution_start",
+			toolCallId: "call-circular",
+			toolName: "custom",
+			args: { nested: circular },
+		}),
+	).not.toThrow();
+	expect(onUpdate.mock.lastCall?.[0].activity?.argsSummary?.length).toBeLessThanOrEqual(160);
+	stream.unsubscribe();
+});
+
+it("handles nullish, BigInt, and oversized arguments", () => {
+	const session = new FakeSession();
+	const { stream, onUpdate } = observe(session, "run-edge-values");
+	expect(() =>
+		session.emit({
+			type: "tool_execution_start",
+			toolCallId: "call-edge-values",
+			toolName: "custom",
+			args: { nullValue: null, missingValue: undefined, bigValue: 42n, longValue: "x".repeat(5000) },
+		}),
+	).not.toThrow();
+	expect(onUpdate.mock.lastCall?.[0].activity?.argsSummary?.length).toBeLessThanOrEqual(160);
+	stream.unsubscribe();
+});
+
+it("clears pending updates on tool end and observer disposal", () => {
+	vi.useFakeTimers();
+	const endedSession = new FakeSession();
+	const ended = observe(endedSession, "run-ended-timer");
+	endedSession.emit({ type: "tool_execution_start", toolCallId: "end", toolName: "bash", args: {} });
+	endedSession.emit({ type: "tool_execution_update", toolCallId: "end", toolName: "bash", args: {} });
+	endedSession.emit({ type: "tool_execution_end", toolCallId: "end", toolName: "bash" });
+	const callsAfterEnd = ended.onUpdate.mock.calls.length;
+	expect(ended.onUpdate.mock.lastCall?.[0].activity?.status).toBe("done");
+	vi.advanceTimersByTime(300);
+	expect(ended.onUpdate).toHaveBeenCalledTimes(callsAfterEnd);
+	ended.stream.unsubscribe();
+
+	const disposedSession = new FakeSession();
+	const disposed = observe(disposedSession, "run-disposed-timer");
+	disposedSession.emit({ type: "tool_execution_start", toolCallId: "dispose", toolName: "bash", args: {} });
+	disposedSession.emit({ type: "tool_execution_update", toolCallId: "dispose", toolName: "bash", args: {} });
+	const callsBeforeDispose = disposed.onUpdate.mock.calls.length;
+	disposed.stream.unsubscribe();
+	vi.advanceTimersByTime(300);
+	expect(disposed.onUpdate).toHaveBeenCalledTimes(callsBeforeDispose);
+	expect(disposedSession.listeners.size).toBe(0);
+});
+
 it("publishes visible assistant text without thinking blocks", () => {
 	vi.useFakeTimers();
 	const session = new FakeSession();
@@ -186,6 +277,15 @@ it("publishes visible assistant text without thinking blocks", () => {
 		status: "running",
 		text: "Checking the input file.",
 	});
+	const credential = ["Bearer", "example-token"].join(" ");
+	session.emit({
+		type: "message_update",
+		message: { role: "assistant", content: [] },
+		assistantMessageEvent: { type: "text_delta", delta: ` Using ${credential}` },
+	});
+	vi.advanceTimersByTime(300);
+	expect(onUpdate.mock.lastCall?.[0].activity?.text).not.toContain(credential);
+	expect(onUpdate.mock.lastCall?.[0].activity?.text).not.toContain("example-token");
 	expect(JSON.stringify(onUpdate.mock.calls)).not.toContain("private reasoning");
 	stream.unsubscribe();
 });
