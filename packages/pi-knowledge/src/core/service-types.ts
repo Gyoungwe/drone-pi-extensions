@@ -36,7 +36,7 @@ export interface KnowledgeNoteReadResult {
 export interface KnowledgeSearchHit {
 	path: string;
 	scope?: "project" | "shared";
-	matchedScope?: string;
+	matchedScope?: "project" | "shared" | "other-project";
 	projectId?: string;
 	title?: string;
 	kind?: string;
@@ -267,7 +267,14 @@ export interface KnowledgeServiceHost extends KnowledgeWorkerRequestOverloads {
 	read(
 		ticket: string,
 		cwd: string,
-		options: { path: string; startLine?: number; maxChars?: number; expectedHash?: string | null },
+		options: {
+			path: string;
+			startLine?: number;
+			maxChars?: number;
+			expectedHash?: string | null;
+			scopeMode?: KnowledgeScopeMode;
+			projectAliases?: string[];
+		},
 	): Promise<KnowledgeNoteReadResult>;
 	ensureCurrentWikiRead(
 		ticket: string,

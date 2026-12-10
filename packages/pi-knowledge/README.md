@@ -94,8 +94,11 @@ Commands: `/pi-knowledge-init` (read-only entry), `/obsidian-review [id]` and
 do not fill the requested limit, and `all` searches every indexed scope. Omitting it keeps the
 existing shared-plus-current-project behavior. The `pi-knowledge:read` search input also accepts
 `projectAliases`, an explicit list of project IDs or Vault-relative `Projects/<id>` paths; aliases
-are never inferred. Search hits expose `scope`, `matchedScope`, `projectId` when available, and the
-raw lexical BM25 value as `lexicalScore`.
+are never inferred, are limited to 32 valid project IDs, and reject traversal, absolute paths,
+backslashes, and other malformed values. `scope_mode` and `projectAliases` carry through
+`research_read_knowledge` and its link context, so follow-up reads stay inside the selected scope.
+Search hits expose `scope`, `matchedScope`, `projectId` when available, and the raw lexical BM25
+value as `lexicalScore`.
 
 Specialists (`research_delegate_knowledge`) call the session's model through
 `ctx.modelRegistry`. Explainer archiving still needs a host that publishes explainers; plain Pi

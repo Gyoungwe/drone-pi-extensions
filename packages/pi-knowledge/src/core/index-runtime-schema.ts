@@ -8,6 +8,9 @@ import { tokenizeKnowledgeText } from "./search-policy.js";
 import type { SemanticNoteRow, SemanticScanDb } from "./semantic-scan.js";
 import { type LegacyVectorRow, type MigrationStore, migrateVectorStorageOnOpen } from "./vector-migration.js";
 
+export const PENDING_JOBS_SQL =
+	"SELECT * FROM jobs WHERE (scope='shared' OR scope=?) AND (? IS NULL OR kind=?) ORDER BY updated DESC LIMIT ?";
+
 /** A prepared statement whose rows have the shape its SELECT names. */
 export interface Rows<Row> {
 	get(...params: SQLInputValue[]): Row | undefined;

@@ -1,6 +1,9 @@
-import { noteScope, snippet } from "./files.js";
+import { canRead, noteScope, snippet } from "./files.js";
+import { isProjectSlug } from "./project-identity.js";
+import { tokenizeKnowledgeText } from "./search-policy.js";
 
 export type KnowledgeScopeMode = "project-only" | "project-first" | "all";
+export const MAX_PROJECT_ALIASES = 32;
 
 export interface SearchScopeQuery {
 	where: string;
@@ -9,20 +12,31 @@ export interface SearchScopeQuery {
 }
 
 export function scopeMode(value: unknown): KnowledgeScopeMode | undefined {
-	return value === "project-only" || value === "project-first" || value === "all" ? value : undefined;
+	if (value === undefined) return undefined;
+	if (value === "project-only" || value === "project-first" || value === "all") return value;
+	throw new TypeError("Invalid knowledge scope mode");
 }
 
 export function projectScopes(project: string | null | undefined, aliases: unknown): string[] {
-	const values = [project, ...(Array.isArray(aliases) ? aliases : [])];
-	return [...new Set(values.map(aliasScope).filter((value): value is string => value !== null))];
+	if (project !== undefined && project !== null && !isProjectSlug(project))
+		throw new TypeError("Invalid current project scope");
+	return [...new Set([...(project ? [project] : []), ...(normalizeProjectAliases(aliases) ?? [])])];
 }
 
-function aliasScope(value: unknown): string | null {
-	if (typeof value !== "string") return null;
+export function normalizeProjectAliases(value: unknown): string[] | undefined {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value) || value.length > MAX_PROJECT_ALIASES)
+		throw new TypeError(`Invalid project aliases: expected at most ${MAX_PROJECT_ALIASES} entries`);
+	return [...new Set(Array.from(value, aliasScope))];
+}
+
+function aliasScope(value: unknown): string {
+	if (typeof value !== "string" || !value.trim()) throw new TypeError("Invalid project alias");
 	const trimmed = value.trim();
-	const match = /^Projects\/([^/]+)(?:\/.*)?$/.exec(trimmed);
-	const id = match?.[1] ?? trimmed;
-	return id && id !== "shared" && !id.includes("/") ? id : null;
+	const path = /^Projects\/([^/]+)$/.exec(trimmed);
+	const id = path?.[1] ?? trimmed;
+	if (!isProjectSlug(id)) throw new TypeError("Invalid project alias");
+	return id;
 }
 
 function inPredicate(scopes: readonly string[], column: string): SearchScopeQuery {
@@ -59,7 +73,11 @@ export function searchQueries(args: {
 	project?: string | null;
 	projectAliases?: unknown;
 }) {
-	return searchScopeQueries(scopeMode(args.scopeMode), args.project, args.projectAliases);
+	return searchScopeQueries(
+		scopeMode(args.scopeMode),
+		args.project,
+		normalizeProjectAliases(args.projectAliases),
+	);
 }
 
 export function semanticScopePredicate(
@@ -75,15 +93,25 @@ export function semanticScopePredicate(
 	return inPredicate(bounded, "notes.scope");
 }
 
-export function annotateSearchHit<T extends { path: string; rank?: number; lexicalScore?: number }>(hit: T) {
-	const matchedScope = noteScope(hit.path);
-	const shared = matchedScope === "shared";
+export function annotateSearchHit<T extends { path: string; rank?: number; lexicalScore?: number }>(
+	hit: T,
+	project?: string | null,
+) {
+	const projectId = noteScope(hit.path);
+	const shared = projectId === "shared";
+	const matchedScope = shared ? "shared" : projectId === project ? "project" : "other-project";
+	const lexicalScore =
+		typeof hit.lexicalScore === "number" && Number.isFinite(hit.lexicalScore)
+			? hit.lexicalScore
+			: typeof hit.rank === "number" && Number.isFinite(hit.rank)
+				? hit.rank
+				: undefined;
 	return {
 		...hit,
 		scope: shared ? "shared" : "project",
 		matchedScope,
-		...(!shared ? { projectId: matchedScope } : {}),
-		lexicalScore: typeof hit.lexicalScore === "number" ? hit.lexicalScore : (hit.rank ?? 0),
+		projectId: shared ? undefined : projectId,
+		lexicalScore,
 	};
 }
 
@@ -94,8 +122,8 @@ export function scopeAllows(
 	aliases: unknown,
 ): boolean {
 	const matchedScope = noteScope(path);
-	if (mode === "all") return true;
 	const allowed = projectScopes(project, aliases);
+	if (mode === "all") return true;
 	if (mode === "project-only") return allowed.includes(matchedScope);
 	return matchedScope === "shared" || allowed.includes(matchedScope);
 }
@@ -107,21 +135,48 @@ export function requestAllowsPath(
 	return scopeAllows(path, scopeMode(args.scopeMode), args.project, args.projectAliases);
 }
 
+export function filterScopedItems<Item extends { path: string }>(
+	items: readonly Item[],
+	args?: { scopeMode?: unknown; project?: string | null; projectAliases?: unknown },
+) {
+	return args ? items.filter((item) => requestAllowsPath(item.path, args)) : [...items];
+}
+
+export function scopeAllowsRead(
+	path: string,
+	args: { scopeMode?: unknown; project?: string | null; projectAliases?: unknown },
+	legacyWholeVault = false,
+): boolean {
+	if (args.scopeMode !== undefined || args.projectAliases !== undefined) return requestAllowsPath(path, args);
+	if (legacyWholeVault && args.project === undefined) return true;
+	return canRead(path, args.project ?? null);
+}
+
+export function assertScopeAllowsRead(
+	path: string,
+	args: { scopeMode?: unknown; project?: string | null; projectAliases?: unknown },
+) {
+	if (!scopeAllowsRead(path, args)) throw new Error("Note is outside shared/current-project scope");
+}
+
 export function makeSearchHit<
 	Candidate extends { path: string; title: string; kind: string; rank: number },
 	Current extends { hash: string; body: string },
->(candidate: Candidate, current: Current, query: string, terms: readonly string[]) {
-	const startLine = searchSnippetStartLine(current.body, query, terms);
+>(candidate: Candidate, current: Current, args: { query: string; project?: string | null }) {
+	const startLine = searchSnippetStartLine(current.body, args.query, tokenizeKnowledgeText(args.query));
 	const part = snippet(current.body, { startLine, maxChars: 1600 });
-	return annotateSearchHit({
-		path: candidate.path,
-		title: candidate.title,
-		hash: current.hash,
-		kind: candidate.kind,
-		rank: candidate.rank,
-		lexicalScore: candidate.rank,
-		...part,
-	});
+	return annotateSearchHit(
+		{
+			path: candidate.path,
+			title: candidate.title,
+			hash: current.hash,
+			kind: candidate.kind,
+			rank: candidate.rank,
+			lexicalScore: candidate.rank,
+			...part,
+		},
+		args.project,
+	);
 }
 
 export function prioritizeSearchHits<Hit extends { path: string; rank?: number; lexicalScore?: number }>(
@@ -130,15 +185,33 @@ export function prioritizeSearchHits<Hit extends { path: string; rank?: number; 
 	project: string | null | undefined,
 	aliases: unknown,
 	limit: number,
+	preserve: readonly Hit[] = [],
 ) {
-	const allowed = hits.filter((hit) => scopeAllows(hit.path, mode, project, aliases));
+	const paths = new Set(hits.map((hit) => hit.path));
+	const candidates = [...hits, ...preserve.filter((hit) => !paths.has(hit.path))];
+	const allowed = candidates.filter((hit) => scopeAllows(hit.path, mode, project, aliases));
 	if (mode === "project-first")
 		allowed.sort((left, right) => {
 			const leftShared = noteScope(left.path) === "shared";
 			const rightShared = noteScope(right.path) === "shared";
 			return Number(leftShared) - Number(rightShared);
 		});
-	return allowed.slice(0, limit).map(annotateSearchHit);
+	return allowed.slice(0, limit).map((hit) => annotateSearchHit(hit, project));
+}
+
+export function prioritizeGraphHits<Hit extends { path: string; rank?: number; lexicalScore?: number }>(
+	expanded: readonly Hit[],
+	direct: readonly Hit[],
+	args: {
+		scopeMode: KnowledgeScopeMode | undefined;
+		project: string | null | undefined;
+		projectAliases: unknown;
+		limit: number;
+	},
+) {
+	return args.scopeMode === "project-first"
+		? prioritizeSearchHits(expanded, args.scopeMode, args.project, args.projectAliases, args.limit, direct)
+		: [...expanded];
 }
 
 export function searchSnippetStartLine(body: string, query: string, terms: readonly string[]): number {

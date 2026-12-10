@@ -39,7 +39,7 @@ export interface KnowledgeSearchInput {
 export interface KnowledgeSearchHit {
 	path: string;
 	scope?: "project" | "shared";
-	matchedScope?: string;
+	matchedScope?: "project" | "shared" | "other-project";
 	projectId?: string;
 	title: string;
 	kind: string;

@@ -23,32 +23,79 @@ function context(entries: TestEntry[]) {
 }
 
 it("adopts a current harness knowledge route even when local wording does not match", () => {
-	const branch = [
-		{ type: "message", message: { role: "user", content: "Find the orchid record" } },
-		{
-			type: "custom_message",
-			message: { customType: "drone-route-hint", details: { domains: ["knowledge-base"] } },
-		},
+	const currentMessages = [
+		{ role: "user", content: "Find the orchid record" },
+		{ role: "custom", customType: "drone-route-hint", details: { domains: ["knowledge-base"] } },
 	];
-	expect(isKnowledgeRequest(session(), "Find the orchid record", false, context(branch))).toBe(true);
+	expect(isKnowledgeRequest(session(), "Find the orchid record", false, context([]), currentMessages)).toBe(
+		true,
+	);
 });
 
 it("adopts a positive recall gate and lets explicit harness no-knowledge decisions override local wording", () => {
 	const positive = [
+		{ type: "message", message: { role: "assistant", content: "Previous answer" } },
 		{ type: "message", message: { role: "user", content: "Tell me about the papers" } },
 		{ type: "custom", customType: "drone-context-recall", data: { recallGate: { needVault: true } } },
 	];
-	expect(isKnowledgeRequest(session(), "Tell me about the papers", false, context(positive))).toBe(true);
+	expect(
+		isKnowledgeRequest(session(), "Tell me about the papers", false, context(positive), [
+			{ role: "user", content: "Tell me about the papers" },
+		]),
+	).toBe(true);
 
 	const negative = [
-		{ type: "message", message: { role: "user", content: "Search the literature" } },
-		{
-			type: "custom_message",
-			message: { customType: "drone-route-hint", details: { domains: ["literature-web"] } },
-		},
 		{ type: "custom", customType: "drone-context-recall", data: { recallGate: { needVault: false } } },
 	];
-	expect(isKnowledgeRequest(session(), "Search the literature", false, context(negative))).toBe(false);
+	const negativeMessages = [
+		{ role: "user", content: "Search the literature" },
+		{ role: "custom", customType: "drone-route-hint", details: { domains: ["literature-web"] } },
+	];
+	expect(
+		isKnowledgeRequest(session(), "Search the literature", false, context(negative), negativeMessages),
+	).toBe(false);
+
+	const staleRecall = [
+		{ type: "message", message: { role: "assistant", content: "Previous answer" } },
+		{ type: "custom", customType: "drone-context-recall", data: { recallGate: { needVault: true } } },
+		{ type: "message", message: { role: "user", content: "Search the literature" } },
+	];
+	expect(
+		isKnowledgeRequest(session(), "Search the literature", false, context(staleRecall), negativeMessages),
+	).toBe(false);
+});
+
+it("reads branch route hints only after the current turn user message", () => {
+	const currentBranch = [
+		{ type: "message", message: { role: "assistant", content: "Previous answer" } },
+		{ type: "message", message: { role: "user", content: "What did the orchid record say?" } },
+		{
+			type: "custom",
+			customType: "drone-route-hint",
+			details: { domains: ["knowledge-base"] },
+		},
+	];
+	expect(
+		isKnowledgeRequest(session(), "What did the orchid record say?", false, context(currentBranch), [
+			{ role: "user", content: "What did the orchid record say?" },
+		]),
+	).toBe(true);
+
+	const staleBranch = [
+		{
+			type: "custom",
+			customType: "drone-route-hint",
+			details: { domains: ["knowledge-base"] },
+		},
+		{ type: "message", message: { role: "user", content: "Previous question" } },
+		{ type: "message", message: { role: "assistant", content: "Previous answer" } },
+		{ type: "message", message: { role: "user", content: "An ordinary current question" } },
+	];
+	expect(
+		isKnowledgeRequest(session(), "An ordinary current question", false, context(staleBranch), [
+			{ role: "user", content: "An ordinary current question" },
+		]),
+	).toBe(false);
 });
 
 it("uses local knowledge wording only when no current-turn harness entry exists", () => {
@@ -57,12 +104,41 @@ it("uses local knowledge wording only when no current-turn harness entry exists"
 			type: "custom_message",
 			message: { customType: "drone-route-hint", details: { domains: ["knowledge-base"] } },
 		},
+		{ type: "custom", customType: "drone-context-recall", data: { recallGate: { needVault: true } } },
 		{ type: "message", message: { role: "user", content: "A fresh ordinary question" } },
+		{ type: "message", message: { role: "assistant", content: "Previous answer" } },
 	];
-	expect(isKnowledgeRequest(session(), "A fresh ordinary question", false, context(previousTurn))).toBe(
-		false,
-	);
+	expect(
+		isKnowledgeRequest(session(), "A fresh ordinary question", false, context(previousTurn), [
+			{ role: "user", content: "A fresh ordinary question" },
+		]),
+	).toBe(false);
 	expect(isKnowledgeRequest(session(), "Please search papers", false, context([]))).toBe(true);
+});
+
+it("reads the route returned by the current before-agent-start hook", () => {
+	const currentRoute = [
+		{ role: "user", content: "Find the orchid record" },
+		{
+			role: "custom",
+			customType: "drone-route-hint",
+			details: { domains: ["knowledge-base"] },
+		},
+	];
+	const currentNoKnowledgeRoute = [
+		{ role: "user", content: "Search the literature" },
+		{
+			role: "custom",
+			customType: "drone-route-hint",
+			details: { domains: ["literature-web"] },
+		},
+	];
+	expect(isKnowledgeRequest(session(), "Find the orchid record", false, context([]), currentRoute)).toBe(
+		true,
+	);
+	expect(
+		isKnowledgeRequest(session(), "Search the literature", false, context([]), currentNoKnowledgeRoute),
+	).toBe(false);
 });
 
 it("records only a bounded error kind when navigation preparation fails", () => {

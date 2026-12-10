@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createKnowledgeConfigApi } from "../src/core/config.js";
 import { createKnowledgeIndexRuntime } from "../src/core/index-runtime.js";
 import { createLocalKnowledgeIndexFiles } from "../src/core/index-runtime-local.js";
 import type { KnowledgeIndexTransport } from "../src/core/index-runtime-ports.js";
@@ -99,10 +98,36 @@ it("scopes graph, links, categories, jobs and paged human reads through one actu
 		expect(isolatedSearch.hits.map((hit) => hit.path)).toEqual([beta]);
 		expect(isolatedSearch.hits[0]).toMatchObject({
 			scope: "project",
-			matchedScope: "beta",
+			matchedScope: "project",
 			projectId: "beta",
 		});
 		expect(Number.isFinite(isolatedSearch.hits[0].lexicalScore)).toBe(true);
+		await expect(
+			// @ts-expect-error Runtime callers must still reject values outside the public enum.
+			reads.search({ query: "method", revision: binding.revision, scopeMode: "other" }, "beta"),
+		).rejects.toThrow(/scope mode/i);
+		await expect(
+			reads.search(
+				{
+					query: "method",
+					revision: binding.revision,
+					scopeMode: "project-only",
+					projectAliases: ["Projects/foo/../bar"],
+				},
+				"beta",
+			),
+		).rejects.toThrow(/project alias/i);
+		await expect(
+			reads.search(
+				{
+					query: "method",
+					revision: binding.revision,
+					scopeMode: "project-only",
+					projectAliases: Array.from({ length: 33 }, (_, index) => `project-${index}`),
+				},
+				"beta",
+			),
+		).rejects.toThrow(/project alias/i);
 		const aliasSearch = await reads.search(
 			{ query: "method", revision: binding.revision, scopeMode: "project-only", projectAliases: ["alpha"] },
 			"beta",

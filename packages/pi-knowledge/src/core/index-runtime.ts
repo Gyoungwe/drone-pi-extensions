@@ -16,6 +16,7 @@ import {
 	type IndexRequestArgs,
 	initializeIndexSchema,
 	linkResolverDatabase,
+	PENDING_JOBS_SQL,
 	rowsOf,
 	semanticScanDatabase,
 	type ValueRow,
@@ -34,7 +35,7 @@ import {
 	type StoredNote,
 } from "./note-write-runtime.js";
 import { type ReconcileBatchSink, reconcileInBatches } from "./reconcile-batch.js";
-import { buildKnowledgeSearchExpression, tokenizeKnowledgeText } from "./search-policy.js";
+import { buildKnowledgeSearchExpression } from "./search-policy.js";
 import { semanticCandidates } from "./semantic-candidates.js";
 import type { SemanticView } from "./semantic-model.js";
 import { createSemanticScanState, scanSemanticBatch } from "./semantic-scan.js";
@@ -112,6 +113,8 @@ export async function createKnowledgeIndexRuntime(
 		bumpRevision: rowsOf<ValueRow>(
 			db.prepare("UPDATE meta SET value=value+1 WHERE key='revision' RETURNING value"),
 		),
+		problems: rowsOf<{ path: string }>(db.prepare("SELECT * FROM problems ORDER BY path LIMIT 20")),
+		pending: rowsOf<{ path: string }>(db.prepare(PENDING_JOBS_SQL)),
 	};
 	function bump() {
 		revision = Number(statements.bumpRevision.one().value);
@@ -359,7 +362,7 @@ export async function createKnowledgeIndexRuntime(
 		})();
 		return closePromise;
 	}
-	async function status() {
+	async function status(args?: IndexRequestArgs) {
 		await categoryRegistry.refresh();
 		revision = readRevision();
 		return {
@@ -370,7 +373,7 @@ export async function createKnowledgeIndexRuntime(
 			watching,
 			pendingChanges: dirty.size,
 			jobs: Number(rowsOf<CountRow>(db.prepare("SELECT count(*) count FROM jobs")).one().count),
-			problems: db.prepare("SELECT * FROM problems ORDER BY path LIMIT 20").all(),
+			problems: searchScope.filterScopedItems(statements.problems.all(), args),
 			categoryCounts: categoryCounts(),
 			stats: {
 				...stats,
@@ -410,11 +413,7 @@ export async function createKnowledgeIndexRuntime(
 		return { vectors: Number(row.vectors), paths: Number(row.paths), fingerprint, project: scope };
 	}
 	function pending(project: string | null | undefined, limit = 20, kind: string | null = null) {
-		return db
-			.prepare(
-				"SELECT * FROM jobs WHERE (scope='shared' OR scope=?) AND (? IS NULL OR kind=?) ORDER BY updated DESC LIMIT ?",
-			)
-			.all(project || "", kind, kind, limit);
+		return statements.pending.all(project || "", kind, kind, limit);
 	}
 	async function recentByCategory(project: string | null | undefined, limit = 10) {
 		await flushDirty();
@@ -439,9 +438,9 @@ export async function createKnowledgeIndexRuntime(
 			.sort((left, right) => right.updatedAt - left.updatedAt || left.path.localeCompare(right.path))
 			.slice(0, Math.max(1, Math.min(24, Math.floor(limit || 8))));
 	}
-	async function read(input: unknown, project: string | null | undefined, options: IndexRequestArgs) {
+	async function read(input: unknown, _project: string | null | undefined, options: IndexRequestArgs) {
 		const path = validateNote(input); // returns its argument unchanged
-		if (!canRead(path, project ?? null)) throw new Error("Note is outside shared/current-project scope");
+		searchScope.assertScopeAllowsRead(path, options);
 		const row = await updatePath(path);
 		if (!row) return { path, missing: true, revision };
 		const part = snippet(row.body, options);
@@ -496,15 +495,15 @@ export async function createKnowledgeIndexRuntime(
 					staleCandidates++;
 					continue;
 				}
-				hits.push(searchScope.makeSearchHit(item, current, args.query, tokenizeKnowledgeText(args.query)));
+				hits.push(searchScope.makeSearchHit(item, current, args));
 			}
 			if (hits.length >= limit) break;
 		}
 		return {
 			query: args.query,
 			hits,
-			...(await status()),
-			pendingMaintenance: pending(args.project, 8),
+			...(await status(args)),
+			pendingMaintenance: searchScope.filterScopedItems(pending(args.project, 8), args),
 			staleCandidates,
 			complete:
 				staleCandidates === 0 &&
@@ -661,17 +660,17 @@ export async function createKnowledgeIndexRuntime(
 	async function noteLinks(args: IndexRequestArgs) {
 		await flushDirty();
 		const path = validateNote(String(args.path || ""));
-		// 0.2 callers omit project for their historical whole-Vault view. Remove
-		// this unscoped mode after all old host consumers leave the facade.
+		// Preserve the 0.2 whole-Vault view only for legacy callers that omit project.
 		const project = args.project;
-		if (project !== undefined && !canRead(path, project))
+		if (!searchScope.scopeAllowsRead(path, args, true))
 			throw new Error("Note is outside shared/current-project scope");
+		const linkProject = args.scopeMode === undefined ? project : undefined;
 		const outgoing = [];
 		for (const { target } of rowsOf<{ target: string }>(
 			db.prepare("SELECT target FROM links WHERE source=? ORDER BY target"),
 		).all(path)) {
-			if (project !== undefined && !canRead(target, project)) continue;
-			const resolved = resolveLinkTarget(target, project);
+			const resolved = resolveLinkTarget(target, linkProject);
+			if (!searchScope.scopeAllowsRead(resolved || target, args, true)) continue;
 			outgoing.push(
 				resolved
 					? { path: resolved, title: noteTitle(resolved), exists: true }
@@ -680,13 +679,13 @@ export async function createKnowledgeIndexRuntime(
 		}
 		const name = leafName(path);
 		// A bare [[name]] link counts as a backlink only when that name resolves uniquely to this note.
-		const targets = resolveLinkTarget(name, project) === path ? [path, name] : [path, path];
+		const targets = resolveLinkTarget(name, linkProject) === path ? [path, name] : [path, path];
 		const incoming = rowsOf<{ source: string }>(
 			db.prepare("SELECT DISTINCT source FROM links WHERE target=? OR target=? ORDER BY source LIMIT 200"),
 		)
 			.all(...targets)
 			.map(({ source }) => source)
-			.filter((source) => source !== path && (project === undefined || canRead(source, project)))
+			.filter((source) => source !== path && searchScope.scopeAllowsRead(source, args, true))
 			.map((source) => ({ path: source, title: noteTitle(source), exists: true }));
 		return { path, title: noteTitle(path), outgoing, incoming, revision };
 	}

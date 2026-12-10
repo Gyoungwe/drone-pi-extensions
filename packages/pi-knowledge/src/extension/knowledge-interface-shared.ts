@@ -4,6 +4,7 @@ import {
 	type SessionIdentityContext,
 } from "../core/extension-helpers.js";
 import { cardLink, type FlowEventContent, flowCard } from "../core/flow-cards.js";
+import type { KnowledgeScopeMode } from "../core/index-search-scope.js";
 import type { KnowledgeExtensionHost } from "../core/knowledge-runtime.js";
 import type { KnowledgeService } from "../core/service.js";
 import type {
@@ -120,7 +121,14 @@ export interface KnowledgeServicePort extends Omit<KnowledgeService, "read"> {
 	read(
 		ticket: string,
 		cwd: string,
-		options: { path: string; startLine?: number; maxChars?: number; expectedHash?: string | null },
+		options: {
+			path: string;
+			startLine?: number;
+			maxChars?: number;
+			expectedHash?: string | null;
+			scopeMode?: KnowledgeScopeMode;
+			projectAliases?: string[];
+		},
 	): ReturnType<KnowledgeService["read"]>;
 }
 type KnowledgeServiceFactory = (...args: Parameters<ServiceFactory>) => Promise<KnowledgeServicePort>;

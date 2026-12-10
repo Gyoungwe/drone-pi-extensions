@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "../core/config.js";
+import { normalizeProjectAliases, scopeMode as normalizeScopeMode } from "../core/index-search-scope.js";
 import type { KnowledgeOwnerLifecycle } from "../core/owner-lifecycle.js";
 import { type HealthToolInput, healthRequest } from "../extension/health-tool.js";
 
@@ -63,6 +64,8 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 		});
 	}
 	async function search(input: KnowledgeSearchInput, project: string | null): Promise<KnowledgeSearchResult> {
+		const scopeMode = normalizeScopeMode(input.scopeMode);
+		const projectAliases = normalizeProjectAliases(input.projectAliases);
 		return owner.run(async () => {
 			const binding = await owner.config.readKnowledgeBinding({ fresh: true });
 			if (!binding) throw new Error("No application knowledge Vault is bound");
@@ -74,8 +77,8 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 				query: input.query,
 				project,
 				limit: input.limit ?? 6,
-				scopeMode: input.scopeMode,
-				projectAliases: input.projectAliases,
+				scopeMode,
+				projectAliases,
 			});
 			return owner.config.withKnowledgeBinding(binding, () => ({
 				query: found.query,

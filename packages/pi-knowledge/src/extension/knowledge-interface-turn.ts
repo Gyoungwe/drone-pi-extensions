@@ -26,21 +26,44 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
-function currentHarnessEntries(ctx: HarnessSignalContext | undefined) {
-	const branch = ctx?.sessionManager.getBranch() || [];
+function currentHarnessEntries(
+	ctx: HarnessSignalContext | undefined,
+	currentMessages: readonly unknown[] = [],
+) {
 	let lastUser = -1;
-	for (const [index, entry] of branch.entries()) {
+	for (const [index, entry] of currentMessages.entries()) {
 		const value = recordOf(entry);
 		const message = recordOf(value?.message);
 		if (message?.role === "user" || value?.role === "user") lastUser = index;
 	}
-	return lastUser < 0 ? [] : branch.slice(lastUser + 1);
+	if (lastUser < 0) return [];
+	const branch = ctx?.sessionManager.getBranch() || [];
+	let lastAssistant = -1;
+	let branchLastUser = -1;
+	for (const [index, entry] of branch.entries()) {
+		const value = recordOf(entry);
+		const message = recordOf(value?.message);
+		if (message?.role === "user" || value?.role === "user") branchLastUser = index;
+		if (message?.role === "assistant" || value?.role === "assistant") lastAssistant = index;
+	}
+	const currentHarness = branch
+		.slice(branchLastUser > lastAssistant ? branchLastUser + 1 : branch.length)
+		.filter((entry) => {
+			const value = recordOf(entry);
+			const message = recordOf(value?.message);
+			const type = message?.customType ?? value?.customType;
+			return type === "drone-route-hint" || type === "drone-context-recall";
+		});
+	return [...currentHarness, ...currentMessages.slice(lastUser + 1)];
 }
 
-function harnessKnowledgeDecision(ctx: HarnessSignalContext | undefined): boolean | null {
+export function harnessKnowledgeDecision(
+	ctx: HarnessSignalContext | undefined,
+	currentMessages: readonly unknown[] = [],
+): boolean | null {
 	let hasHarnessEntry = false;
 	let needsKnowledge = false;
-	for (const entry of currentHarnessEntries(ctx)) {
+	for (const entry of currentHarnessEntries(ctx, currentMessages)) {
 		const value = recordOf(entry);
 		const message = recordOf(value?.message);
 		const type = message?.customType ?? value?.customType;
@@ -65,8 +88,9 @@ export function isKnowledgeRequest(
 	prompt: string,
 	researchContinuation = false,
 	ctx?: HarnessSignalContext,
+	currentMessages: readonly unknown[] = [],
 ) {
-	const harnessDecision = harnessKnowledgeDecision(ctx);
+	const harnessDecision = harnessKnowledgeDecision(ctx, currentMessages);
 	if (harnessDecision !== null) return harnessDecision;
 	return Boolean(
 		s.api.deliveryContract(prompt, { researchContinuation }) || KNOWLEDGE_REQUEST.test(String(prompt || "")),
@@ -121,6 +145,15 @@ export function knowledgeTool(name: string) {
 
 export function appendFooter(s: Session, text: string) {
 	if (text) s.deliveryFooter = [s.deliveryFooter, text].filter(Boolean).join("\n");
+}
+
+export function suppressKnowledgeTurn(s: Session) {
+	s.turnKnowledgeRequested = false;
+	s.current = null;
+	s.topicMemory = null;
+	s.bootstrap = null;
+	s.turnBinding = null;
+	s.api.invalidateKnowledgeUi();
 }
 
 /** Appends one host status line to the hidden navigation message of this turn. */
@@ -195,6 +228,8 @@ async function prepareFromBinding(s: Session, ctx: Context, query: string) {
 	s.current = null;
 	s.topicMemory = null;
 	s.bootstrap = null;
+	s.navigationErrorRecorded = false;
+	s.navigationErrorKind = null;
 	const binding = await api.readKnowledgeBinding();
 	if (!binding)
 		throw Object.assign(new Error("Run /obsidian-setup to bind the application knowledge Vault"), {

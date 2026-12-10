@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { validateNote } from "./files.js";
+import { recordReadReceipt } from "./service-read-receipt.js";
 import {
 	canReadInProject,
 	type KnowledgeAnswerSearch,
@@ -291,4 +292,26 @@ export async function probeKnowledgeTopic(
 		const title = mentionedWikiTitle(text, titles);
 		return title ? hits[titles.indexOf(title)]?.path || null : null;
 	});
+}
+
+export async function readKnowledgeNote(
+	service: KnowledgeServiceHost,
+	ticket: string,
+	cwd: string,
+	options: Parameters<KnowledgeServiceHost["read"]>[2],
+) {
+	const { path, startLine = 1, maxChars = 5000, expectedHash = null, scopeMode, projectAliases } = options;
+	const state = (await service.check(ticket, cwd)) as KnowledgeTicketState;
+	const page = await service.request("read", {
+		path,
+		project: state.project,
+		...(scopeMode ? { scopeMode } : {}),
+		...(projectAliases ? { projectAliases } : {}),
+		startLine,
+		maxChars: Math.max(200, Math.min(8000, Number(maxChars) || 5000)),
+	});
+	if (expectedHash && page.hash !== expectedHash)
+		throw new Error("source-version-changed: recovery did not create a new read receipt");
+	recordReadReceipt(state, path, page);
+	return page;
 }

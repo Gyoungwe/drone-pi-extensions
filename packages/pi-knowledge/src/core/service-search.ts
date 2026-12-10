@@ -1,5 +1,9 @@
 import { expandWithGraph, GRAPH_RETRIEVAL_DEFAULTS } from "./graph-retrieval.js";
-import { scopeMode as normalizeScopeMode, prioritizeSearchHits } from "./index-search-scope.js";
+import {
+	scopeMode as normalizeScopeMode,
+	prioritizeGraphHits,
+	prioritizeSearchHits,
+} from "./index-search-scope.js";
 import { embedTexts } from "./semantic-provider.js";
 import { awaitSemanticDeadline, fingerprintFor, providerConfig } from "./service-evidence.js";
 import {
@@ -206,7 +210,7 @@ async function applyHybridFusion(
 	const lexicalRank = new Map(lexical.hits.map((hit, index) => [hit.path, index + 1]));
 	const semanticRank = new Map(semanticItems.map((item, index) => [item.path, item.rank || index + 1]));
 	const byPath = new Map([...lexical.hits, ...hydrated.hits].map((hit) => [hit.path, hit]));
-	const merged = [...byPath.values()]
+	const mergedCandidates = [...byPath.values()]
 		.map((hit) => {
 			const lr = lexicalRank.get(hit.path);
 			const sr = semanticRank.get(hit.path);
@@ -218,8 +222,14 @@ async function applyHybridFusion(
 				fusionScore: score,
 			};
 		})
-		.sort((a, b) => b.fusionScore - a.fusionScore || a.path.localeCompare(b.path))
-		.slice(0, Math.max(1, Math.min(12, Number(limit) || 5)));
+		.sort((a, b) => b.fusionScore - a.fusionScore || a.path.localeCompare(b.path));
+	const merged = prioritizeSearchHits(
+		mergedCandidates,
+		normalizeScopeMode(scopeMode),
+		state.project,
+		projectAliases,
+		Math.max(1, Math.min(12, Number(limit) || 5)),
+	);
 	metrics.mergedCandidates = merged.length;
 	return {
 		...lexical,
@@ -256,7 +266,13 @@ async function applyGraphExpansion(
 		const expanded = expandWithGraph(result.hits, graph?.items || [], { limit: Number(limit) || 5 });
 		metrics.graphCandidates = (graph?.items || []).length;
 		metrics.graphAccepted = expanded.filter((hit) => hit.retrieval === "graph").length;
-		return { ...result, hits: expanded };
+		const hits = prioritizeGraphHits(expanded, result.hits, {
+			...state,
+			scopeMode,
+			projectAliases,
+			limit: Number(limit) || 5,
+		});
+		return { ...result, hits };
 	} catch (error) {
 		metrics.graphError = String(error instanceof Error ? error.message : error).slice(0, 200);
 		return result;
@@ -340,7 +356,6 @@ function rememberSearchAnswer(state: KnowledgeTicketState, result: KnowledgeSear
 		at: Date.now(),
 	});
 }
-
 function rememberWikiSearch(state: KnowledgeTicketState, result: KnowledgeSearchResponse) {
 	for (const hit of result.hits) {
 		if (hit.kind === "wiki" && !state.linkedWiki.includes(hit.path) && state.linkedWiki.length < 128)
@@ -350,7 +365,6 @@ function rememberWikiSearch(state: KnowledgeTicketState, result: KnowledgeSearch
 			state.readWiki.set(hit.path, receipt);
 	}
 }
-
 export async function searchKnowledgeNotes(
 	service: KnowledgeServiceHost,
 	deps: KnowledgeServiceDependencies,
