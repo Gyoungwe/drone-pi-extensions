@@ -1,4 +1,4 @@
-import { relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -16,6 +16,7 @@ import {
 	filterChildExtensions,
 	needsWritableChildExtensions,
 } from "./child-extensions.js";
+import { validateResumePath } from "./child-session-path.js";
 import { buildNativeUsageRecord, type ChildUsageRecord, forwardChildUsageToParent } from "./child-usage.js";
 import { deleteChildRuntimeContext, getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
@@ -72,7 +73,7 @@ export function buildChildPrompt(input: {
 		sections.push(`Files to review:\n${input.reviewFiles.map((f) => `- ${f}`).join("\n")}`);
 	}
 	sections.push(
-		"Completion protocol: call bot_report_done with a structured receipt when finished; call bot_ask_parent with the blocker and open questions if you need input. handoff_report remains supported for existing workflows. Do not end without one of these reports.",
+		"Completion protocol: call bot_report_done with a structured receipt when available; call bot_ask_parent with the blocker and open questions if available. In a read-only child session, use handoff_report for the same receipt and use verdict=blocked with blockingReason/openQuestions when input is needed. Do not end without one of these reports.",
 	);
 	sections.push(`Task:\n${input.task}`);
 	return sections.join("\n\n");
@@ -334,15 +335,6 @@ async function createNativeChildSession(options: {
 	};
 }
 
-function validateResumePath(path: string, sessionDir: string): string {
-	const absolute = resolve(path);
-	const rel = relative(resolve(sessionDir), absolute);
-	if (rel === ".." || rel.startsWith(`..${sep}`)) {
-		throw new Error("resumeSessionFile must be inside the isolated bot child session directory.");
-	}
-	return absolute;
-}
-
 export async function spawnChildSession(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -353,6 +345,10 @@ export async function spawnChildSession(options: {
 	agentDir: string;
 }): Promise<ChildSessionHandle> {
 	const { pi, ctx, runCtx, promptSegments, continueRunId, resumeSessionFile, agentDir } = options;
+	const sessionDir = resolve(agentDir, "pi-bots", "child-sessions");
+	const validatedResumeSessionFile = resumeSessionFile
+		? validateResumePath(resumeSessionFile, sessionDir)
+		: undefined;
 	const hostSpawn = await requestSingle<ChildSessionSpawnResult<ChildSessionHandle>>(
 		pi.events,
 		BOT_EVENTS.sessionSpawn,
@@ -370,15 +366,21 @@ export async function spawnChildSession(options: {
 			permission: runCtx.effectivePermission,
 			...(continueRunId ? { continueRunId } : {}),
 			sessionId: runCtx.sessionId,
-			...(resumeSessionFile ? { resumeSessionFile } : {}),
+			...(validatedResumeSessionFile ? { resumeSessionFile: validatedResumeSessionFile } : {}),
 		},
 	);
 	if (hostSpawn.claimed && hostSpawn.value?.session) {
 		return {
 			...hostSpawn.value.session,
 			sessionFile: hostSpawn.value.session.sessionFile ?? hostSpawn.value.sessionFile,
-			resumeSessionFile: resumeSessionFile ?? hostSpawn.value.session.resumeSessionFile,
+			resumeSessionFile: validatedResumeSessionFile ?? hostSpawn.value.session.resumeSessionFile,
 		};
 	}
-	return createNativeChildSession({ pi, ctx, runCtx, agentDir, resumeSessionFile });
+	return createNativeChildSession({
+		pi,
+		ctx,
+		runCtx,
+		agentDir,
+		resumeSessionFile: validatedResumeSessionFile,
+	});
 }

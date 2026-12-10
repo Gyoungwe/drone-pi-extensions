@@ -10,9 +10,11 @@ import type {
 	EvidencePointer,
 	HandoffCandidate,
 	HandoffFinding,
+	HandoffOutcome,
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
+import { parseReceiptFields } from "./bot-receipt-tools.js";
 import { handoffReportParameters } from "./handoff-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -92,6 +94,22 @@ function collectReviewedFiles(raw: unknown, cwd: string): ReviewedFileDigest[] {
 		if (digest) out.push({ path: absPath, sha256: digest });
 	}
 	return out;
+}
+
+function resolveReportOutcome(verdict: HandoffVerdict, outcome: unknown): HandoffOutcome {
+	if (outcome === "failed" && verdict === "pass")
+		throw new Error("A failed handoff cannot use verdict pass.");
+	if (outcome === "blocked" && verdict !== "blocked")
+		throw new Error("A blocked handoff must use verdict blocked.");
+	return verdict === "blocked" ? "blocked" : outcome === "failed" ? "failed" : "succeeded";
+}
+
+function parseOpenQuestions(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter(
+				(question): question is string => typeof question === "string" && question.trim().length > 0,
+			)
+		: [];
 }
 
 async function executeContactSupervisor(rawParams: unknown, ctx: ExtensionContext) {
@@ -186,7 +204,7 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 	const summary = typeof params.summary === "string" ? params.summary.trim() : "";
 	if (!summary) throw new Error("handoff_report requires a non-empty summary.");
 	const evidence = parseEvidence(params.evidence);
-	if (evidence.length === 0) {
+	if (evidence.length === 0 && verdict !== "blocked" && params.outcome === undefined) {
 		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
 	}
 	const { findings, dropped } = parseFindings(params.findings);
@@ -194,15 +212,21 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 	const reviewedFiles = collectReviewedFiles(params.reviewed_files, ctx.cwd);
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
+	const extras = parseReceiptFields(params, ctx.cwd);
+	const outcome = resolveReportOutcome(verdict, params.outcome);
+	const openQuestions = parseOpenQuestions(params.openQuestions);
 	const record = await saveChildReceipt(pi, ctx.sessionManager.getSessionId(), {
 		verdict,
-		outcome: verdict === "blocked" ? "blocked" : "succeeded",
+		outcome,
 		summary,
 		evidence,
 		findings,
 		droppedWithoutEvidence: dropped,
 		candidates,
-		reviewedFiles,
+		...extras,
+		reviewedFiles: extras.reviewedFiles ?? reviewedFiles,
+		...(typeof params.blockingReason === "string" ? { blockingReason: params.blockingReason } : {}),
+		...(openQuestions.length > 0 ? { openQuestions } : {}),
 		...(itemId ? { itemId } : {}),
 		...(steps ? { steps } : {}),
 		...(stepsSummary ? { stepsSummary } : {}),

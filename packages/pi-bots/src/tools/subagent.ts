@@ -234,13 +234,14 @@ async function runChainTasks(options: {
 		? "Chain failed."
 		: last?.status === "aborted"
 			? "Chain aborted."
-			: last?.state === "running"
-				? `Chain step ${last.runId} is still running; remaining steps were not dispatched.`
-				: "Chain completed.";
+			: last?.state === "needs_input"
+				? `Chain paused at ${last.runId}; it needs input before remaining steps can run.`
+				: last?.state === "running"
+					? `Chain step ${last.runId} is still running; remaining steps were not dispatched.`
+					: "Chain completed.";
+	const pending = last?.state === "running" || last?.state === "needs_input";
 	return {
-		content: [
-			{ type: "text" as const, text: last?.state === "running" ? fallbackText : last?.text || fallbackText },
-		],
+		content: [{ type: "text" as const, text: pending ? fallbackText : last?.text || fallbackText }],
 		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
 		...(chainFailed ? { isError: true } : {}),
 	};

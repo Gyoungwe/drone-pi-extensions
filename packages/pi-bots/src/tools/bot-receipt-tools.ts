@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { saveChildReceipt } from "../runtime/completion-gate.js";
+import { type ChildReceiptInput, saveChildReceipt } from "../runtime/completion-gate.js";
 import { sha256File } from "../store/atomic.js";
 import type {
 	EvidencePointer,
@@ -45,7 +45,7 @@ function parseFindings(value: unknown): HandoffFinding[] {
 	});
 }
 
-function parseArtifacts(value: unknown): HandoffArtifact[] {
+export function parseArtifacts(value: unknown): HandoffArtifact[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item) => {
 		const data = record(item);
@@ -60,7 +60,7 @@ function parseArtifacts(value: unknown): HandoffArtifact[] {
 	});
 }
 
-function parseChecks(value: unknown): HandoffCheck[] {
+export function parseChecks(value: unknown): HandoffCheck[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item) => {
 		const data = record(item);
@@ -79,7 +79,7 @@ function parseChecks(value: unknown): HandoffCheck[] {
 	});
 }
 
-function reviewedFiles(value: unknown, cwd: string): ReviewedFileDigest[] {
+export function reviewedFiles(value: unknown, cwd: string): ReviewedFileDigest[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((entry) => {
 		if (typeof entry !== "string" || !entry.trim()) return [];
@@ -87,6 +87,19 @@ function reviewedFiles(value: unknown, cwd: string): ReviewedFileDigest[] {
 		const sha256 = sha256File(path);
 		return sha256 ? [{ path, sha256 }] : [];
 	});
+}
+
+export function parseReceiptFields(
+	params: Record<string, unknown>,
+	cwd: string,
+): Pick<ChildReceiptInput, "artifacts" | "checksRun" | "reportPath" | "nextAction" | "reviewedFiles"> {
+	return {
+		artifacts: parseArtifacts(params.artifacts),
+		checksRun: parseChecks(params.checksRun),
+		reviewedFiles: reviewedFiles(params.reviewedFiles ?? params.reviewed_files, cwd),
+		...(typeof params.reportPath === "string" ? { reportPath: params.reportPath } : {}),
+		...(typeof params.nextAction === "string" ? { nextAction: params.nextAction } : {}),
+	};
 }
 
 function requiredString(params: Record<string, unknown>, key: string): string {
@@ -99,17 +112,16 @@ async function executeReportDone(pi: ExtensionAPI, raw: unknown, ctx: ExtensionC
 	const params = record(raw) ?? {};
 	const outcome = params.outcome === "failed" ? "failed" : "succeeded";
 	const verdict = (params.verdict as HandoffVerdict | undefined) ?? (outcome === "failed" ? "issue" : "pass");
+	if (outcome === "failed" && verdict === "pass") {
+		throw new Error("A failed receipt cannot use verdict pass.");
+	}
 	const handoff = await saveChildReceipt(pi, ctx.sessionManager.getSessionId(), {
 		outcome,
 		verdict,
 		summary: requiredString(params, "summary"),
-		artifacts: parseArtifacts(params.artifacts),
-		checksRun: parseChecks(params.checksRun),
+		...parseReceiptFields(params, ctx.cwd),
 		evidence: parseEvidence(params.evidence),
 		findings: parseFindings(params.findings),
-		reviewedFiles: reviewedFiles(params.reviewedFiles, ctx.cwd),
-		...(typeof params.reportPath === "string" ? { reportPath: params.reportPath } : {}),
-		...(typeof params.nextAction === "string" ? { nextAction: params.nextAction } : {}),
 	});
 	return receiptResult(handoff.id, handoff.outcome, handoff.summary);
 }

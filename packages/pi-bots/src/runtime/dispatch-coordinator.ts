@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS } from "../events.js";
 import { compareAndSetRunRecord, listRunRecords, readRunRecord, upsertRunRecord } from "../store/runs.js";
-import type { ActiveToolCall, HandoffOutcome, RunRecord, RunState } from "../types.js";
+import type { ActiveToolCall, HandoffOutcome, HandoffVerdict, RunRecord, RunState } from "../types.js";
 import type { ChildSessionHandle } from "./child-session.js";
 
 export interface LiveDispatch {
@@ -59,6 +59,8 @@ function emitState(live: LiveDispatch, settled = false): void {
 		sessionFile: record.sessionFile,
 		state: record.state,
 		outcome: record.outcome,
+		verdict: record.verdict,
+		status: record.status,
 		revision: record.revision,
 		handoffId: record.handoffId,
 		summary: record.summary,
@@ -135,7 +137,13 @@ export async function transitionDispatch(
 
 export async function settleDispatch(
 	live: LiveDispatch,
-	input: { outcome: HandoffOutcome; handoffId: string; summary: string; expectedRevision?: number },
+	input: {
+		outcome: HandoffOutcome;
+		verdict?: HandoffVerdict;
+		handoffId: string;
+		summary: string;
+		expectedRevision?: number;
+	},
 ): Promise<RunRecord | undefined> {
 	const state: RunState =
 		input.outcome === "blocked" ? "needs_input" : input.outcome === "cancelled" ? "cancelled" : "finished";
@@ -144,6 +152,7 @@ export async function settleDispatch(
 		state,
 		{
 			outcome: input.outcome,
+			...(input.verdict ? { verdict: input.verdict } : {}),
 			handoffId: input.handoffId,
 			summary: input.summary.slice(0, 2000),
 			finishedAt: state === "finished" || state === "cancelled" ? new Date().toISOString() : undefined,
@@ -210,7 +219,13 @@ export async function sendToDispatch(
 			lastActivityAt: new Date().toISOString(),
 			...(previousState === "running"
 				? {}
-				: { outcome: undefined, handoffId: undefined, finishedAt: undefined, nudgeCount: 0 }),
+				: {
+						outcome: undefined,
+						verdict: undefined,
+						handoffId: undefined,
+						finishedAt: undefined,
+						nudgeCount: 0,
+					}),
 		};
 		if (!compareAndSetRunRecord(current.runId, current.revision, next, live.agentDir)) return undefined;
 		live.record = next;

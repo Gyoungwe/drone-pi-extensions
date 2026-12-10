@@ -14,6 +14,7 @@ import {
 import { listHandoffs } from "../src/store/handoffs.js";
 import { compareAndSetRunRecord, readRunRecord, upsertRunRecord } from "../src/store/runs.js";
 import type { RunRecord } from "../src/types.js";
+import { handoffSignaturePayload } from "../src/types-receipt.js";
 import { createFakeHost } from "./fake-host.js";
 
 const testState = { activeDirectory: "", previousAgentDirectory: undefined as string | undefined };
@@ -88,6 +89,12 @@ it("nudges once and accepts a structured report on the same child session", asyn
 		}
 	});
 	const signingPayloads: unknown[] = [];
+	const stateEvents: Array<Record<string, unknown>> = [];
+	const settledEvents: Array<Record<string, unknown>> = [];
+	host.pi.events.on(BOT_EVENTS.runState, (payload) => stateEvents.push(payload as Record<string, unknown>));
+	host.pi.events.on(BOT_EVENTS.runSettled, (payload) =>
+		settledEvents.push(payload as Record<string, unknown>),
+	);
 	host.pi.events.on(BOT_EVENTS.handoffSign, (raw) => {
 		const request = raw as { payload: unknown; reply: (value: unknown) => void };
 		signingPayloads.push(request.payload);
@@ -99,13 +106,16 @@ it("nudges once and accepts a structured report on the same child session", asyn
 	await runCompletionGate(live, "task prompt");
 
 	expect(calls).toBe(2);
-	expect(listHandoffs({ runId: "run-gate" }, testState.activeDirectory)[0]).toMatchObject({
+	const stored = listHandoffs({ runId: "run-gate" }, testState.activeDirectory)[0];
+	if (!stored) throw new Error("Expected a stored v2 receipt.");
+	expect(stored).toMatchObject({
 		v: 2,
 		outcome: "succeeded",
 		reportSource: "child",
 		signed: true,
 		checksRun: [{ name: "typecheck", status: "passed" }],
 	});
+	expect(signingPayloads[0]).toEqual(handoffSignaturePayload(stored));
 	expect(signingPayloads[0]).toMatchObject({
 		outcome: "succeeded",
 		reportSource: "child",
@@ -114,6 +124,9 @@ it("nudges once and accepts a structured report on the same child session", asyn
 		dispatchId: "dispatch-gate",
 	});
 	expect(live.record.state).toBe("finished");
+	expect(live.record.verdict).toBe("pass");
+	expect(settledEvents[0]).toMatchObject({ state: "finished", status: "completed", verdict: "pass" });
+	expect(Object.keys(settledEvents[0] ?? {})).toEqual(Object.keys(stateEvents.at(-1) ?? {}));
 });
 
 it("records stopped_without_report after one unsuccessful reminder with redacted tail output", async () => {
@@ -186,7 +199,29 @@ it("does not let an old child receipt settle a newer run revision", async () => 
 		state: "running",
 		revision: 2,
 	});
+	expect(listHandoffs({ runId: "run-gate" }, testState.activeDirectory)).toEqual([]);
 	expect(settledEvents).toHaveLength(0);
+});
+
+it("keeps only the first concurrent receipt for one run revision", async () => {
+	const { host, live } = setup(async () => undefined);
+	host.pi.events.on(BOT_EVENTS.handoffSign, (raw) => {
+		const request = raw as { reply: (value: unknown) => void };
+		request.reply({ signature: "signed", keyId: "test-key" });
+	});
+	const inputs = ["First receipt", "Second receipt"].map((summary) =>
+		saveChildReceipt(host.pi, "child-session", {
+			outcome: "succeeded",
+			verdict: "pass",
+			summary,
+		}),
+	);
+	const results = await Promise.allSettled(inputs);
+
+	expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+	expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+	expect(listHandoffs({ runId: live.record.runId }, testState.activeDirectory)).toHaveLength(1);
+	expect(live.record.state).toBe("finished");
 });
 
 it("resumes the same session after a blocked report and records activity without stopping tools", async () => {
@@ -227,6 +262,7 @@ it("requires a fresh receipt after continuing a blocked child session", async ()
 	});
 	const resumed = await sendToDispatch(live, "Use the mirror", "parent");
 	expect(resumed?.state).toBe("running");
+	expect(resumed?.verdict).toBeUndefined();
 
 	await runCompletionGate(live, "Continue with the mirror");
 

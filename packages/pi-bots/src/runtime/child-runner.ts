@@ -143,35 +143,45 @@ async function cleanupLaunchFailure(
 ): Promise<void> {
 	const message = errorMessage(error);
 	if (live.handle !== placeholder) {
-		if (live.record.state === "running") {
-			await saveSystemReceipt(live, {
-				outcome: input.signal?.aborted ? "cancelled" : "failed",
-				summary: message,
-				errorType: error instanceof Error ? error.name : "Error",
-				lastOutput: live.handle.getLastAssistantText?.(),
-			});
+		try {
+			if (live.record.state === "running") {
+				await saveSystemReceipt(live, {
+					outcome: input.signal?.aborted ? "cancelled" : "failed",
+					summary: message,
+					errorType: error instanceof Error ? error.name : "Error",
+					lastOutput: live.handle.getLastAssistantText?.(),
+				});
+			}
+		} finally {
+			try {
+				activity?.unsubscribe();
+			} finally {
+				unregisterLiveDispatch(prepared.runCtx.runId);
+				await cleanupChildDispatch(
+					live.handle,
+					prepared.runCtx,
+					live.handle.sessionId,
+					prepared.counters,
+					slot.release,
+				);
+			}
 		}
-		activity?.unsubscribe();
-		await cleanupChildDispatch(
-			live.handle,
-			prepared.runCtx,
-			live.handle.sessionId,
-			prepared.counters,
-			slot.release,
-		);
 		return;
 	}
-	upsertRunRecord(prepared.runRecord, prepared.agentDir);
-	registerLiveDispatch(live);
-	await transitionDispatch(live, "running");
-	await saveSystemReceipt(live, {
-		outcome: input.signal?.aborted ? "cancelled" : "failed",
-		summary: message,
-		errorType: error instanceof Error ? error.name : "Error",
-	});
-	unregisterLiveDispatch(prepared.runCtx.runId);
-	rollbackDispatchReservation(prepared);
-	await slot.release();
+	try {
+		upsertRunRecord(prepared.runRecord, prepared.agentDir);
+		registerLiveDispatch(live);
+		await transitionDispatch(live, "running");
+		await saveSystemReceipt(live, {
+			outcome: input.signal?.aborted ? "cancelled" : "failed",
+			summary: message,
+			errorType: error instanceof Error ? error.name : "Error",
+		});
+	} finally {
+		unregisterLiveDispatch(prepared.runCtx.runId);
+		rollbackDispatchReservation(prepared);
+		await slot.release();
+	}
 }
 
 export async function launchChildBot(input: DispatchChildInput): Promise<ChildDispatchController> {
@@ -201,10 +211,29 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 		live.resume = async (text) => void runAttempt(text);
 		live.stop = async () => {
 			live.cancelRequested = true;
-			await saveSystemReceipt(live, { outcome: "cancelled", summary: "Child run was explicitly cancelled." });
-			await live.handle.abort?.();
-			await finish();
-			resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle));
+			try {
+				const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+				live.record = current;
+				if (current.state !== "finished" && current.state !== "cancelled") {
+					try {
+						await saveSystemReceipt(live, {
+							outcome: "cancelled",
+							summary: "Child run was explicitly cancelled.",
+						});
+					} catch (error) {
+						const latest = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+						live.record = latest;
+						if (latest.state !== "finished" && latest.state !== "cancelled") throw error;
+					}
+				}
+			} finally {
+				try {
+					await live.handle.abort?.();
+				} finally {
+					await finish();
+					resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle));
+				}
+			}
 		};
 		void runAttempt(
 			buildChildPrompt({

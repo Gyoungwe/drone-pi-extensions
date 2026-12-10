@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { readHandoff, saveHandoff } from "../src/store/handoffs.js";
 import { compareAndSetRunRecord } from "../src/store/runs.js";
 import type { HandoffRecord, HandoffRecordV1, RunRecord } from "../src/types.js";
-import { normalizeHandoffRecord } from "../src/types-receipt.js";
+import { handoffSignaturePayload, normalizeHandoffRecord } from "../src/types-receipt.js";
 
 const testState = { activeDirectory: "", previousAgentDirectory: undefined as string | undefined };
 
@@ -41,76 +41,108 @@ const legacyRecord: HandoffRecordV1 = {
 	createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-describe("lifecycle receipt storage", () => {
-	it("reads v1 handoffs with lifecycle defaults", () => {
-		const path = join(testState.activeDirectory, "pi-bots", "handoffs", "ho-legacy.json");
-		writeFileSync(path, JSON.stringify(legacyRecord));
+it("reads v1 handoffs with lifecycle defaults", () => {
+	const path = join(testState.activeDirectory, "pi-bots", "handoffs", "ho-legacy.json");
+	writeFileSync(path, JSON.stringify(legacyRecord));
 
-		expect(readHandoff("ho-legacy", testState.activeDirectory)).toMatchObject({
-			v: 2,
-			outcome: "succeeded",
-			reportSource: "child",
-		});
+	expect(readHandoff("ho-legacy", testState.activeDirectory)).toMatchObject({
+		v: 2,
+		outcome: "succeeded",
+		reportSource: "child",
 	});
+});
 
-	it("round-trips a system failure receipt without file evidence", () => {
-		const record: HandoffRecord = {
-			...legacyRecord,
-			v: 2,
-			id: "ho-system",
-			verdict: "issue",
-			evidence: [],
-			outcome: "failed",
-			reportSource: "system",
-			lastOutput: "redacted tail",
-		};
-		saveHandoff(record, testState.activeDirectory);
-
-		expect(readHandoff("ho-system", testState.activeDirectory)).toMatchObject({
-			outcome: "failed",
-			reportSource: "system",
-			evidence: [],
-		});
+it("keeps legacy signatures on the historical payload and ignores unauthenticated v2 fields", () => {
+	const signedLegacy = {
+		...legacyRecord,
+		verdict: "pass" as const,
+		signed: true,
+		signature: "legacy-signature",
+	};
+	const normalized = normalizeHandoffRecord({
+		...signedLegacy,
+		outcome: "failed",
+		reportSource: "system",
+		lastOutput: "untrusted",
 	});
+	if (!normalized) throw new Error("Expected the v1 receipt to normalize.");
 
-	it("rejects system receipts that claim success or file evidence", () => {
-		const systemReceipt = {
-			...legacyRecord,
-			v: 2,
-			outcome: "failed",
-			reportSource: "system",
-			evidence: [],
-		};
-		expect(normalizeHandoffRecord({ ...systemReceipt, verdict: "pass" })).toBeUndefined();
-		expect(
-			normalizeHandoffRecord({ ...systemReceipt, evidence: [{ path: "fabricated.txt" }] }),
-		).toBeUndefined();
+	expect(normalized).toMatchObject({ outcome: "succeeded", reportSource: "child" });
+	expect(normalized.lastOutput).toBeUndefined();
+	expect(handoffSignaturePayload(normalized)).toEqual({
+		id: signedLegacy.id,
+		runId: signedLegacy.runId,
+		botId: signedLegacy.botId,
+		verdict: signedLegacy.verdict,
+		reviewedFiles: signedLegacy.reviewedFiles,
 	});
+	expect(normalizeHandoffRecord({ ...normalized, v: 2 })).toBeUndefined();
 
-	it("rejects a stale terminal write after a newer revision resumes the run", () => {
-		const initial = makeRunRecord();
-		compareAndSetRunRecord(
-			initial.runId,
-			0,
-			{ ...initial, state: "running", revision: 1 },
-			testState.activeDirectory,
-		);
-		compareAndSetRunRecord(
-			initial.runId,
-			1,
-			{ ...initial, state: "needs_input", revision: 2 },
-			testState.activeDirectory,
-		);
+	saveHandoff(normalized, testState.activeDirectory);
+	const persisted = JSON.parse(
+		readFileSync(join(testState.activeDirectory, "pi-bots", "handoffs", "ho-legacy.json"), "utf8"),
+	) as { v: number; reportSource?: string };
+	expect(persisted).toMatchObject({ v: 1 });
+	expect(persisted.reportSource).toBeUndefined();
+});
 
-		const staleWrite = compareAndSetRunRecord(
-			initial.runId,
-			1,
-			{ ...initial, state: "finished", status: "completed", revision: 2 },
-			testState.activeDirectory,
-		);
+it("round-trips a system failure receipt without file evidence", () => {
+	const record: HandoffRecord = {
+		...legacyRecord,
+		v: 2,
+		id: "ho-system",
+		verdict: "issue",
+		evidence: [],
+		outcome: "failed",
+		reportSource: "system",
+		lastOutput: "redacted tail",
+	};
+	saveHandoff(record, testState.activeDirectory);
 
-		expect(staleWrite).toBe(false);
+	expect(readHandoff("ho-system", testState.activeDirectory)).toMatchObject({
+		outcome: "failed",
+		reportSource: "system",
+		evidence: [],
 	});
+});
+
+it("rejects system receipts that claim success or file evidence", () => {
+	const systemReceipt = {
+		...legacyRecord,
+		v: 2,
+		outcome: "failed",
+		reportSource: "system",
+		evidence: [],
+	};
+	expect(normalizeHandoffRecord({ ...systemReceipt, verdict: "pass" })).toBeUndefined();
+	expect(
+		normalizeHandoffRecord({ ...systemReceipt, evidence: [{ path: "fabricated.txt" }] }),
+	).toBeUndefined();
+});
+
+it("rejects a stale terminal write after a newer revision resumes the run", () => {
+	const initial = makeRunRecord();
+	compareAndSetRunRecord(
+		initial.runId,
+		0,
+		{ ...initial, state: "running", revision: 1 },
+		testState.activeDirectory,
+	);
+	compareAndSetRunRecord(
+		initial.runId,
+		1,
+		{ ...initial, state: "needs_input", revision: 2 },
+		testState.activeDirectory,
+	);
+
+	const staleWrite = compareAndSetRunRecord(
+		initial.runId,
+		1,
+		{ ...initial, state: "finished", status: "completed", revision: 2 },
+		testState.activeDirectory,
+	);
+
+	expect(staleWrite).toBe(false);
 });
 
 function makeRunRecord(): RunRecord {

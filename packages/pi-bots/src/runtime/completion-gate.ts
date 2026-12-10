@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS, requestSingle } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
-import { listHandoffs, saveHandoff } from "../store/handoffs.js";
+import { deleteHandoff, listHandoffs, saveHandoff } from "../store/handoffs.js";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type {
 	EvidencePointer,
@@ -15,7 +15,7 @@ import type {
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
-import { handoffSignaturePayload } from "../types-receipt.js";
+import { handoffSignaturePayload, normalizeHandoffRecord } from "../types-receipt.js";
 import { sanitizeActivityText } from "./child-activity.js";
 import { findLiveDispatch, type LiveDispatch, settleDispatch } from "./dispatch-coordinator.js";
 import { getRuntimeState } from "./state.js";
@@ -119,6 +119,8 @@ function baseRecord(options: {
 }
 
 async function signRecord(pi: ExtensionAPI, record: HandoffRecord): Promise<HandoffRecord> {
+	const normalized = normalizeHandoffRecord(record);
+	if (!normalized) throw new Error(`Invalid handoff record: ${record.id}`);
 	const reply = await requestSingle<{ signature?: string; keyId?: string }>(
 		pi.events,
 		BOT_EVENTS.handoffSign,
@@ -129,11 +131,11 @@ async function signRecord(pi: ExtensionAPI, record: HandoffRecord): Promise<Hand
 			verdict: record.verdict,
 			isReview: record.isReview,
 			reviewedFiles: record.reviewedFiles,
-			payload: handoffSignaturePayload(record),
+			payload: handoffSignaturePayload(normalized),
 		},
 	);
 	return {
-		...record,
+		...normalized,
 		signed: Boolean(reply.claimed && typeof reply.value?.signature === "string"),
 		...(typeof reply.value?.signature === "string" ? { signature: reply.value.signature } : {}),
 		...(typeof reply.value?.keyId === "string" ? { signatureKeyId: reply.value.keyId } : {}),
@@ -162,21 +164,27 @@ export async function saveChildReceipt(
 	input: ChildReceiptInput,
 ): Promise<HandoffRecord> {
 	const identity = getRunIdentity(sessionId);
-	if (identity.live?.cancelRequested || identity.live?.record.state === "cancelled") {
-		throw new Error("This child run was cancelled and cannot accept another receipt.");
+	if (identity.live && (identity.live.cancelRequested || identity.live.record.state !== "running")) {
+		throw new Error("This child run is no longer accepting receipts.");
 	}
 	const live = identity.live;
 	const expectedRevision = live?.record.revision;
 	const record = await signRecord(pi, baseRecord({ pi, sessionId, input }));
 	saveHandoff(record, getPiBotsPaths().agentDir);
 	if (live) {
-		const settled = await settleDispatch(live, {
-			outcome: record.outcome,
-			handoffId: record.id,
-			summary: record.summary,
-			expectedRevision,
-		});
-		if (!settled) throw new Error("Run revision changed before this receipt could settle the attempt.");
+		try {
+			const settled = await settleDispatch(live, {
+				outcome: record.outcome,
+				verdict: record.verdict,
+				handoffId: record.id,
+				summary: record.summary,
+				expectedRevision,
+			});
+			if (!settled) throw new Error("Run revision changed before this receipt could settle the attempt.");
+		} catch (error) {
+			deleteHandoff(record.id, live.agentDir);
+			throw error;
+		}
 	}
 	emitReceipt(pi, sessionId, record);
 	return record;
@@ -191,7 +199,7 @@ export async function saveSystemReceipt(
 		lastOutput?: string;
 	},
 ): Promise<HandoffRecord> {
-	const expectedRevision = input.outcome === "cancelled" ? undefined : live.record.revision;
+	const expectedRevision = live.record.revision;
 	const record = await signRecord(live.pi, {
 		...baseRecord({
 			pi: live.pi,
@@ -210,13 +218,19 @@ export async function saveSystemReceipt(
 		evidence: [],
 	});
 	saveHandoff(record, live.agentDir);
-	const settled = await settleDispatch(live, {
-		outcome: input.outcome,
-		handoffId: record.id,
-		summary: record.summary,
-		expectedRevision,
-	});
-	if (!settled) throw new Error("Run revision changed before the system receipt could settle it.");
+	try {
+		const settled = await settleDispatch(live, {
+			outcome: input.outcome,
+			verdict: record.verdict,
+			handoffId: record.id,
+			summary: record.summary,
+			expectedRevision,
+		});
+		if (!settled) throw new Error("Run revision changed before the system receipt could settle it.");
+	} catch (error) {
+		deleteHandoff(record.id, live.agentDir);
+		throw error;
+	}
 	emitReceipt(live.pi, live.record.sessionId, record);
 	return record;
 }

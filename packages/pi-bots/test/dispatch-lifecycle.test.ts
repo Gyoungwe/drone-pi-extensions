@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
+import piBots from "../src/index.js";
 import { dispatchChildBot } from "../src/runtime/child-runner.js";
 import {
 	findLiveDispatch,
@@ -10,10 +11,11 @@ import {
 	stopDispatch,
 	waitForDispatch,
 } from "../src/runtime/dispatch-coordinator.js";
-import { resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { listHandoffs } from "../src/store/handoffs.js";
 import { readRunRecord } from "../src/store/runs.js";
 import { makeBotAskParentTool, makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
+import { makeHandoffReportTool } from "../src/tools/child-tools.js";
 import { makeSubagentControlTools } from "../src/tools/subagent-control.js";
 import type { BotDefinition } from "../src/types.js";
 import { createFakeHost } from "./fake-host.js";
@@ -68,6 +70,44 @@ const ACTIVITY_BRIEF = {
 };
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function runContext(sessionId = "existing-session") {
+	return {
+		runId: "run-path",
+		dispatchId: "dispatch-path",
+		rootRunId: "root-path",
+		sessionId,
+		parentSessionId: "parent-path",
+		botId: "scout",
+		bot: bot(),
+		callChain: ["main", "scout"],
+		depth: 1,
+		round: 1,
+		effectivePermission: "ask" as const,
+		parentHasUser: false,
+		cwd: testState.activeDirectory,
+		budget: {
+			maxDepth: 2,
+			maxTotalRuns: 10,
+			maxParallelPerParent: 4,
+			maxPairRounds: 4,
+			maxTokens: 100_000,
+		},
+	};
+}
+
+it("registers receipt write tools in the full entry for child sessions", async () => {
+	const host = createFakeHost({
+		cwd: testState.activeDirectory,
+		sessionId: "writable-child",
+	});
+	getRuntimeState().runContexts.set("writable-child", runContext("writable-child"));
+	piBots(host.pi);
+	await host.emitHook("session_start", {});
+
+	expect(host.tools.has("bot_report_done")).toBe(true);
+	expect(host.tools.has("bot_ask_parent")).toBe(true);
+});
 
 it("returns a bounded running handle without aborting the child at the wait limit", async () => {
 	const host = createFakeHost({ cwd: testState.activeDirectory, sessionId: "parent-one" });
@@ -270,4 +310,58 @@ it("keeps a blocked child session and resumes it in place after subagent_send", 
 	expect(promptCount).toBe(2);
 	expect(abortCalls).toBe(0);
 	expect(readRunRecord(blocked.runId, testState.activeDirectory)?.sessionFile).toContain("child-two.jsonl");
+});
+
+it("supports blocked structured receipts through the read-only child handoff tool", async () => {
+	const host = createFakeHost({ cwd: testState.activeDirectory, sessionId: "parent-readonly" });
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
+		const request = raw as { reply: (value: unknown) => void };
+		request.reply({
+			session: {
+				sessionId: "child-readonly",
+				prompt: async () => {
+					const childContext = {
+						...host.ctx,
+						sessionManager: { getSessionId: () => "child-readonly" },
+					};
+					await makeHandoffReportTool(host.pi).execute(
+						"handoff",
+						{
+							verdict: "blocked",
+							summary: "Waiting for a decision",
+							blockingReason: "Source access is unavailable",
+							openQuestions: ["May I use the mirror?"],
+						},
+						new AbortController().signal,
+						undefined,
+						childContext,
+					);
+				},
+			},
+		});
+	});
+	const outcome = await dispatchChildBot({
+		pi: host.pi,
+		ctx: host.ctx,
+		targetBot: bot(),
+		task: "retrieve a source",
+		brief: {
+			goal: "Retrieve a source",
+			scope: "Read-only child",
+			acceptance: "Source is accessible",
+			verify: "Check source metadata",
+			report: "Structured receipt",
+		},
+		waitMode: "bounded",
+		waitMs: 1000,
+	});
+	const receipt = listHandoffs({ runId: outcome.runId }, testState.activeDirectory)[0];
+
+	expect(outcome.state).toBe("needs_input");
+	expect(receipt).toMatchObject({
+		outcome: "blocked",
+		reportSource: "child",
+		blockingReason: "Source access is unavailable",
+		openQuestions: ["May I use the mirror?"],
+	});
 });

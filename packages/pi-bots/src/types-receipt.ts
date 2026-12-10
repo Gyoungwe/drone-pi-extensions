@@ -132,20 +132,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-function validBase(record: Record<string, unknown>): boolean {
+type ValidHandoffBase = Record<string, unknown> & HandoffRecordBase & { v: 1 | 2 };
+
+function validBase(record: Record<string, unknown>): record is ValidHandoffBase {
 	return (
 		(record.v === 1 || record.v === 2) &&
 		typeof record.id === "string" &&
 		typeof record.runId === "string" &&
 		typeof record.rootRunId === "string" &&
+		(record.parentRunId === undefined || typeof record.parentRunId === "string") &&
 		typeof record.botId === "string" &&
+		(record.itemId === undefined || typeof record.itemId === "string") &&
+		typeof record.isReview === "boolean" &&
+		typeof record.bundledReview === "boolean" &&
 		(record.verdict === "pass" || record.verdict === "issue" || record.verdict === "blocked") &&
 		typeof record.summary === "string" &&
 		Array.isArray(record.evidence) &&
 		Array.isArray(record.findings) &&
+		typeof record.droppedWithoutEvidence === "number" &&
 		Array.isArray(record.candidates) &&
 		Array.isArray(record.reviewedFiles) &&
+		(record.steps === undefined || Array.isArray(record.steps)) &&
+		(record.stepsSummary === undefined || isRecord(record.stepsSummary)) &&
 		typeof record.signed === "boolean" &&
+		(record.signature === undefined || typeof record.signature === "string") &&
+		(record.signatureKeyId === undefined || typeof record.signatureKeyId === "string") &&
 		typeof record.createdAt === "string"
 	);
 }
@@ -216,13 +227,12 @@ function hasFileEvidence(record: Record<string, unknown>): boolean {
 /** Reads v1 receipts without changing their signature version and fills lifecycle defaults. */
 export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefined {
 	if (!isRecord(value) || !validBase(value)) return undefined;
+	if (value.v === 1) return normalizeLegacyHandoffRecord(value);
+	if (value.signatureVersion !== undefined) return undefined;
 	const outcome = value.outcome;
-	if (value.v === 2 && (typeof outcome !== "string" || !OUTCOMES.has(outcome as HandoffOutcome))) {
-		return undefined;
-	}
+	if (typeof outcome !== "string" || !OUTCOMES.has(outcome as HandoffOutcome)) return undefined;
 	if (!validOptionalFields(value)) return undefined;
 	if (
-		value.v === 2 &&
 		value.reportSource === "system" &&
 		(!SYSTEM_OUTCOMES.has(outcome as HandoffOutcome) || value.verdict === "pass" || hasFileEvidence(value))
 	) {
@@ -231,14 +241,67 @@ export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefine
 	return {
 		...value,
 		v: 2,
-		...(value.v === 1 ? { signatureVersion: 1 as const } : {}),
-		outcome:
-			(outcome as HandoffOutcome | undefined) ?? (value.verdict === "blocked" ? "blocked" : "succeeded"),
+		outcome: outcome as HandoffOutcome,
 		reportSource: value.reportSource === "system" ? "system" : "child",
 		artifacts: Array.isArray(value.artifacts) ? (value.artifacts as HandoffArtifact[]) : [],
 		checksRun: Array.isArray(value.checksRun) ? (value.checksRun as HandoffCheck[]) : [],
 		openQuestions: Array.isArray(value.openQuestions) ? (value.openQuestions as string[]) : [],
 	} as HandoffRecord;
+}
+
+function normalizeLegacyHandoffRecord(value: ValidHandoffBase): HandoffRecord {
+	if (value.v !== 1) throw new Error("Expected v1 handoff record");
+	const {
+		outcome: _outcome,
+		reportSource: _reportSource,
+		artifacts: _artifacts,
+		checksRun: _checksRun,
+		reportPath: _reportPath,
+		openQuestions: _openQuestions,
+		blockingReason: _blockingReason,
+		nextAction: _nextAction,
+		tokenUsage: _tokenUsage,
+		elapsedMs: _elapsedMs,
+		stepCount: _stepCount,
+		sessionId: _sessionId,
+		dispatchId: _dispatchId,
+		lastOutput: _lastOutput,
+		signatureVersion: _signatureVersion,
+		...legacy
+	} = value;
+	return {
+		...legacy,
+		v: 2,
+		signatureVersion: 1,
+		outcome: value.verdict === "blocked" ? "blocked" : "succeeded",
+		reportSource: "child",
+		artifacts: [],
+		checksRun: [],
+		openQuestions: [],
+	};
+}
+
+export function serializeHandoffRecord(record: HandoffRecord): HandoffRecordInput {
+	if (record.signatureVersion !== 1) return record;
+	const {
+		outcome: _outcome,
+		reportSource: _reportSource,
+		artifacts: _artifacts,
+		checksRun: _checksRun,
+		reportPath: _reportPath,
+		openQuestions: _openQuestions,
+		blockingReason: _blockingReason,
+		nextAction: _nextAction,
+		tokenUsage: _tokenUsage,
+		elapsedMs: _elapsedMs,
+		stepCount: _stepCount,
+		sessionId: _sessionId,
+		dispatchId: _dispatchId,
+		lastOutput: _lastOutput,
+		signatureVersion: _signatureVersion,
+		...legacy
+	} = record;
+	return { ...legacy, v: 1 };
 }
 
 /** Canonical signing payload; v1 keeps its historical signed fields. */
