@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-10)
+
+- Added Orca-aligned asynchronous resumable child-bot lifecycle (`queued | running | needs_input | paused | finished | cancelled`), monotonic `revision` CAS, activity-driven liveness (no fixed wall-clock timeout; 10-minute stall indicator without aborting active tools), and versioned `pi-bots:run.state/v1` + `pi-bots:run.settled/v1` events (T924a, #166).
+- Upgraded signed `HandoffRecord` to v2 (`outcome`, `reportSource`, `artifacts`, `checksRun`, `reportPath`, `openQuestions`, `blockingReason`, `nextAction`, `lastOutput` redacted/bounded) with full v1 read/verify compatibility, downgrade rejection, and Completion Gate (`bot_report_done`, `bot_ask_parent`, backward-compatible `handoff_report`, 1-shot auto-nudge before `stopped_without_report`).
+- Added persistent pure-Pi child session fallback with realpath-validated `resumeSessionFile`, bounded-wait default (≤90s ceiling without killing background children) plus `async` dispatch, and `subagent_send` / `subagent_status` / `subagent_wait` / `subagent_stop` control tools (excluded from `index.readonly.mjs`).
+
 ## 0.1.7 (2026-12-10)
 
 - Added bounded, redacted live child-session activity streaming (`SubagentActivityEvent`, `stepCount`, `currentAction`, `recentActivities`, initial `task`/`brief`/`reviewFiles`) via `subagent` `onUpdate` across `single`, `parallel`, and `chain` modes without exposing `thinking` or credentials (T920a, #164).

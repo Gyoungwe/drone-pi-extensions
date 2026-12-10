@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-bots",
-	"version": "0.1.7",
+	"version": "0.2.0",
 	"description": "Bot definitions, guarded subagent dispatch, handoff reports, and bot memory identity as a pure Pi extension",
 	"keywords": [
 		"pi-package"
