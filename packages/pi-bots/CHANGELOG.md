@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7 (2026-12-10)
+
+- Added bounded, redacted live child-session activity streaming (`SubagentActivityEvent`, `stepCount`, `currentAction`, `recentActivities`, initial `task`/`brief`/`reviewFiles`) via `subagent` `onUpdate` across `single`, `parallel`, and `chain` modes without exposing `thinking` or credentials (T920a, #164).
+- Propagated subagent child-session failures cleanly to parent callers (T894, #161).
+
 ## 0.1.6 (2026-12-08)
 
 - Hardened child-session runner/guards against security and race edge cases, consolidated `node-runtime` helpers, and pre-split `child-session.ts` into `child-usage.ts` (T891, #158, #159).
