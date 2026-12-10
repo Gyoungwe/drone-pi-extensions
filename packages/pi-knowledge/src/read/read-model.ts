@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "../core/config.js";
+import { normalizeProjectAliases, scopeMode as normalizeScopeMode } from "../core/index-search-scope.js";
 import type { KnowledgeOwnerLifecycle } from "../core/owner-lifecycle.js";
 import { type HealthToolInput, healthRequest } from "../extension/health-tool.js";
 
@@ -63,6 +64,8 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 		});
 	}
 	async function search(input: KnowledgeSearchInput, project: string | null): Promise<KnowledgeSearchResult> {
+		const scopeMode = normalizeScopeMode(input.scopeMode);
+		const projectAliases = normalizeProjectAliases(input.projectAliases);
 		return owner.run(async () => {
 			const binding = await owner.config.readKnowledgeBinding({ fresh: true });
 			if (!binding) throw new Error("No application knowledge Vault is bound");
@@ -70,22 +73,47 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 				throw new Error("Knowledge binding changed; refresh before searching");
 			const service = await owner.services.getKnowledgeService(binding);
 			await service.request("reconcile");
-			const found = await service.request("search", { query: input.query, project, limit: input.limit ?? 6 });
+			const found = await service.request("search", {
+				query: input.query,
+				project,
+				limit: input.limit ?? 6,
+				scopeMode,
+				projectAliases,
+			});
 			return owner.config.withKnowledgeBinding(binding, () => ({
 				query: found.query,
 				revision: found.revision,
 				bindingRevision: binding.revision,
 				coverage: found.coverage,
 				complete: found.complete,
-				hits: found.hits.map(({ path, title, kind, hash, text, startLine, endLine }: KnowledgeSearchHit) => ({
-					path,
-					title,
-					kind,
-					hash,
-					text,
-					startLine,
-					endLine,
-				})),
+				hits: found.hits.map((hit: KnowledgeSearchHit) => {
+					const {
+						path,
+						scope,
+						matchedScope,
+						projectId,
+						title,
+						kind,
+						hash,
+						text,
+						startLine,
+						endLine,
+						lexicalScore,
+					} = hit;
+					return {
+						path,
+						scope,
+						matchedScope,
+						projectId,
+						title,
+						kind,
+						hash,
+						text,
+						startLine,
+						endLine,
+						lexicalScore,
+					};
+				}),
 			}));
 		});
 	}

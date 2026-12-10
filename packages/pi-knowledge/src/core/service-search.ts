@@ -1,4 +1,9 @@
 import { expandWithGraph, GRAPH_RETRIEVAL_DEFAULTS } from "./graph-retrieval.js";
+import {
+	scopeMode as normalizeScopeMode,
+	prioritizeGraphHits,
+	prioritizeSearchHits,
+} from "./index-search-scope.js";
 import { embedTexts } from "./semantic-provider.js";
 import { awaitSemanticDeadline, fingerprintFor, providerConfig } from "./service-evidence.js";
 import {
@@ -56,6 +61,8 @@ async function fetchIndexSemanticCandidates(
 	deps: KnowledgeServiceDependencies,
 	semanticQuery: string,
 	project: string | null | undefined,
+	scopeMode: KnowledgeSearchOptions["scopeMode"],
+	projectAliases: string[] | undefined,
 	controller: AbortController,
 	metrics: KnowledgeRetrievalMetrics,
 ): Promise<{ enabled: boolean; items: KnowledgeSemanticCandidate[] }> {
@@ -70,6 +77,8 @@ async function fetchIndexSemanticCandidates(
 		vector: embedded.vectors[0],
 		fingerprint,
 		project,
+		scopeMode,
+		projectAliases,
 		limit: 24,
 		minSimilarity: settings.minSimilarity,
 	});
@@ -105,6 +114,8 @@ async function collectSemanticCandidates(
 	limit: number,
 	signal: AbortSignal | undefined,
 	metrics: KnowledgeRetrievalMetrics,
+	scopeMode: KnowledgeSearchOptions["scopeMode"],
+	projectAliases: string[] | undefined,
 ): Promise<{ enabled: boolean; items: KnowledgeSemanticCandidate[]; error: string | null }> {
 	let items: KnowledgeSemanticCandidate[] = [];
 	let semanticError: string | null = null;
@@ -122,6 +133,8 @@ async function collectSemanticCandidates(
 				service.semanticCandidateProvider({
 					query: semanticQuery,
 					project: state.project,
+					scopeMode,
+					projectAliases,
 					limit,
 					vault: service.binding.vault,
 					signal: controller.signal,
@@ -135,6 +148,8 @@ async function collectSemanticCandidates(
 				deps,
 				semanticQuery,
 				state.project,
+				scopeMode,
+				projectAliases,
 				controller,
 				metrics,
 			);
@@ -160,12 +175,24 @@ async function applyHybridFusion(
 	limit: number,
 	signal: AbortSignal | undefined,
 	metrics: KnowledgeRetrievalMetrics,
+	scopeMode: KnowledgeSearchOptions["scopeMode"],
+	projectAliases: string[] | undefined,
 ): Promise<KnowledgeSearchResponse> {
 	const {
 		enabled: semanticEnabled,
 		items: semanticItems,
 		error: semanticError,
-	} = await collectSemanticCandidates(service, deps, state, semanticQuery, limit, signal, metrics);
+	} = await collectSemanticCandidates(
+		service,
+		deps,
+		state,
+		semanticQuery,
+		limit,
+		signal,
+		metrics,
+		scopeMode,
+		projectAliases,
+	);
 	if (!semanticEnabled) metrics.mode = "lexical-only";
 	metrics.semanticCandidates = semanticItems.length;
 	const semanticCandidates = semanticItems.filter(
@@ -176,12 +203,14 @@ async function applyHybridFusion(
 		hydrated = await service.request("hydrateCandidates", {
 			candidates: semanticCandidates,
 			project: state.project,
+			scopeMode,
+			projectAliases,
 			limit: 24,
 		});
 	const lexicalRank = new Map(lexical.hits.map((hit, index) => [hit.path, index + 1]));
 	const semanticRank = new Map(semanticItems.map((item, index) => [item.path, item.rank || index + 1]));
 	const byPath = new Map([...lexical.hits, ...hydrated.hits].map((hit) => [hit.path, hit]));
-	const merged = [...byPath.values()]
+	const mergedCandidates = [...byPath.values()]
 		.map((hit) => {
 			const lr = lexicalRank.get(hit.path);
 			const sr = semanticRank.get(hit.path);
@@ -193,8 +222,14 @@ async function applyHybridFusion(
 				fusionScore: score,
 			};
 		})
-		.sort((a, b) => b.fusionScore - a.fusionScore || a.path.localeCompare(b.path))
-		.slice(0, Math.max(1, Math.min(12, Number(limit) || 5)));
+		.sort((a, b) => b.fusionScore - a.fusionScore || a.path.localeCompare(b.path));
+	const merged = prioritizeSearchHits(
+		mergedCandidates,
+		normalizeScopeMode(scopeMode),
+		state.project,
+		projectAliases,
+		Math.max(1, Math.min(12, Number(limit) || 5)),
+	);
 	metrics.mergedCandidates = merged.length;
 	return {
 		...lexical,
@@ -215,6 +250,8 @@ async function applyGraphExpansion(
 	result: KnowledgeSearchResponse,
 	limit: number,
 	metrics: KnowledgeRetrievalMetrics,
+	scopeMode: KnowledgeSearchOptions["scopeMode"],
+	projectAliases: string[] | undefined,
 ): Promise<KnowledgeSearchResponse> {
 	// Graph-augmented retrieval: 1-hop expansion over [[links]] and backlinks of the top hits.
 	try {
@@ -222,54 +259,45 @@ async function applyGraphExpansion(
 		const graph = await service.request("graphNeighbors", {
 			paths: seeds,
 			project: state.project,
+			scopeMode,
+			projectAliases,
 			perSeed: 8,
 		});
 		const expanded = expandWithGraph(result.hits, graph?.items || [], { limit: Number(limit) || 5 });
 		metrics.graphCandidates = (graph?.items || []).length;
 		metrics.graphAccepted = expanded.filter((hit) => hit.retrieval === "graph").length;
-		return { ...result, hits: expanded };
+		const hits = prioritizeGraphHits(expanded, result.hits, {
+			...state,
+			scopeMode,
+			projectAliases,
+			limit: Number(limit) || 5,
+		});
+		return { ...result, hits };
 	} catch (error) {
 		metrics.graphError = String(error instanceof Error ? error.message : error).slice(0, 200);
 		return result;
 	}
 }
 
-export async function searchKnowledgeNotes(
+async function requireSearchWikiRead(
 	service: KnowledgeServiceHost,
 	deps: KnowledgeServiceDependencies,
+	state: KnowledgeTicketState,
 	ticket: string,
 	cwd: string,
-	{
-		query,
-		context = null,
-		wikiOnly = false,
-		explainerOnly = false,
-		limit = 5,
-		signal,
-	}: KnowledgeSearchOptions,
-): Promise<KnowledgeSearchResponse> {
-	const state = await service.check(ticket, cwd);
-	if (!wikiOnly && !explainerOnly) state.answerSearch = null; // a newer failed evidence attempt cannot reuse old success
-	if (!wikiOnly && !explainerOnly && deps.config.settings().reviewMode === "strict") {
-		if (!(await service.ensureCurrentWikiRead(ticket, cwd, state, query)))
-			throw new Error(
-				"Read a current linked or discovered Wiki page with research_read_knowledge before searching evidence. Wiki discovery search is still allowed.",
-			);
-	}
-	const lexical = await service.request("search", {
-		query,
-		wikiOnly,
-		explainerOnly,
-		limit,
-		project: state.project,
-	});
-	let result: KnowledgeSearchResponse = lexical;
-	const semanticQuery = [String(query), buildSearchContextText(context)]
-		.filter(Boolean)
-		.join(" ")
-		.slice(0, 2000);
-	const metrics: KnowledgeRetrievalMetrics = {
-		mode: wikiOnly || explainerOnly ? "lexical-only" : "hybrid",
+	query: string,
+	options: KnowledgeSearchOptions,
+) {
+	if (options.wikiOnly || options.explainerOnly || deps.config.settings().reviewMode !== "strict") return;
+	if (!(await service.ensureCurrentWikiRead(ticket, cwd, state, query)))
+		throw new Error(
+			"Read a current linked or discovered Wiki page with research_read_knowledge before searching evidence. Wiki discovery search is still allowed.",
+		);
+}
+
+function retrievalMetrics(lexical: KnowledgeSearchResponse, query: string, options: KnowledgeSearchOptions) {
+	return {
+		mode: options.wikiOnly || options.explainerOnly ? ("lexical-only" as const) : ("hybrid" as const),
 		lexicalCandidates: lexical.hits.length,
 		semanticCandidates: 0,
 		mergedCandidates: lexical.hits.length,
@@ -277,32 +305,96 @@ export async function searchKnowledgeNotes(
 		elapsedMs: 0,
 		fallbackReason: null,
 		index: { coverage: lexical.coverage, revision: lexical.revision, semantic: lexical.semantic },
+	} satisfies KnowledgeRetrievalMetrics;
+}
+
+async function retrieveSearchResults(
+	service: KnowledgeServiceHost,
+	deps: KnowledgeServiceDependencies,
+	state: KnowledgeTicketState,
+	lexical: KnowledgeSearchResponse,
+	semanticQuery: string,
+	options: KnowledgeSearchOptions,
+	metrics: KnowledgeRetrievalMetrics,
+) {
+	const { limit = 5, signal, scopeMode, projectAliases } = options;
+	let result = lexical;
+	if (!options.wikiOnly && !options.explainerOnly)
+		result = await applyHybridFusion(
+			service,
+			deps,
+			state,
+			lexical,
+			semanticQuery,
+			limit,
+			signal,
+			metrics,
+			scopeMode,
+			projectAliases,
+		);
+	if (!options.wikiOnly && !options.explainerOnly && result.hits.length)
+		result = await applyGraphExpansion(service, state, result, limit, metrics, scopeMode, projectAliases);
+	return {
+		...result,
+		hits: prioritizeSearchHits(
+			result.hits,
+			normalizeScopeMode(scopeMode),
+			state.project,
+			projectAliases,
+			Math.max(1, Math.min(12, Number(limit) || 5)),
+		),
 	};
+}
+
+function rememberSearchAnswer(state: KnowledgeTicketState, result: KnowledgeSearchResponse, query: string) {
+	state.answerSearch = Object.freeze({
+		query,
+		revision: result.revision,
+		complete: result.complete === true,
+		hitCount: result.hits.length,
+		hits: result.hits.map((hit) => ({ path: hit.path, hash: hit.hash })),
+		at: Date.now(),
+	});
+}
+function rememberWikiSearch(state: KnowledgeTicketState, result: KnowledgeSearchResponse) {
+	for (const hit of result.hits) {
+		if (hit.kind === "wiki" && !state.linkedWiki.includes(hit.path) && state.linkedWiki.length < 128)
+			state.linkedWiki.push(hit.path);
+		const receipt = state.reads.get(hit.path);
+		if (receipt && receipt.hash === hit.hash && state.linkedWiki.includes(hit.path))
+			state.readWiki.set(hit.path, receipt);
+	}
+}
+export async function searchKnowledgeNotes(
+	service: KnowledgeServiceHost,
+	deps: KnowledgeServiceDependencies,
+	ticket: string,
+	cwd: string,
+	options: KnowledgeSearchOptions,
+): Promise<KnowledgeSearchResponse> {
+	const { query, context = null, wikiOnly = false, explainerOnly = false } = options;
+	const state = await service.check(ticket, cwd);
+	if (!wikiOnly && !explainerOnly) state.answerSearch = null;
+	await requireSearchWikiRead(service, deps, state, ticket, cwd, query, options);
+	const lexical = await service.request("search", {
+		query,
+		wikiOnly,
+		explainerOnly,
+		limit: options.limit ?? 5,
+		project: state.project,
+		scopeMode: options.scopeMode,
+		projectAliases: options.projectAliases,
+	});
+	const semanticQuery = [String(query), buildSearchContextText(context)]
+		.filter(Boolean)
+		.join(" ")
+		.slice(0, 2000);
+	const metrics = retrievalMetrics(lexical, query, options);
 	const started = Date.now();
-	if (!wikiOnly && !explainerOnly)
-		result = await applyHybridFusion(service, deps, state, lexical, semanticQuery, limit, signal, metrics);
-	if (!wikiOnly && !explainerOnly && result.hits?.length)
-		result = await applyGraphExpansion(service, state, result, limit, metrics);
+	let result = await retrieveSearchResults(service, deps, state, lexical, semanticQuery, options, metrics);
 	metrics.elapsedMs = Date.now() - started;
 	result = { ...result, retrievalMetrics: metrics, retrieval: metrics };
-	if (!wikiOnly && !explainerOnly)
-		state.answerSearch = Object.freeze({
-			query,
-			revision: result.revision,
-			complete: result.complete === true,
-			hitCount: result.hits.length,
-			hits: result.hits.map((hit) => ({ path: hit.path, hash: hit.hash })),
-			at: Date.now(),
-		});
-	if (wikiOnly) {
-		// A discovery hit is a candidate, not a read. The candidate must still be opened.
-		for (const hit of result.hits || []) {
-			if (hit.kind === "wiki" && !state.linkedWiki.includes(hit.path) && state.linkedWiki.length < 128)
-				state.linkedWiki.push(hit.path);
-			const receipt = state.reads.get(hit.path);
-			if (receipt && receipt.hash === hit.hash && state.linkedWiki.includes(hit.path))
-				state.readWiki.set(hit.path, receipt);
-		}
-	}
+	if (!wikiOnly && !explainerOnly) rememberSearchAnswer(state, result, query);
+	if (wikiOnly) rememberWikiSearch(state, result);
 	return result;
 }

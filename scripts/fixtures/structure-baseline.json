@@ -1,6 +1,6 @@
 {
 	"class-extends\tpackages/pi-inquiry/src/storage.ts": 1,
-	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 933,
+	"file-lines\tpackages/pi-knowledge/src/core/index-runtime.ts": 915,
 	"file-lines\tpackages/pi-knowledge/src/core/ingest-frontmatter.ts": 752,
 	"file-lines\tpackages/pi-knowledge/src/core/semantic-model.ts": 461,
 	"file-lines\tpackages/pi-knowledge/src/core/specialists.ts": 565,

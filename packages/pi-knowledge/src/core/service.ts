@@ -22,7 +22,6 @@ import {
 	notifyPoolKnowledgeChange,
 	SERVICE_EVENT,
 } from "./service-pool.js";
-import { recordReadReceipt } from "./service-read-receipt.js";
 import {
 	checkKnowledgeTicket,
 	citationCandidates,
@@ -31,6 +30,7 @@ import {
 	materializeCitations,
 	prepareKnowledgeTurn,
 	probeKnowledgeTopic,
+	readKnowledgeNote,
 } from "./service-reads.js";
 import { searchKnowledgeNotes } from "./service-search.js";
 import type { KnowledgeServiceTransport, KnowledgeServiceTransportFactory } from "./service-transport.js";
@@ -112,19 +112,8 @@ class KnowledgeServiceImpl {
 		const state: KnowledgeTicketState = await checkKnowledgeTicket(this, this.deps, ticket, cwd);
 		return state as KnowledgeCheckedTicket;
 	}
-	async read(ticket: string, cwd: string, options: Parameters<KnowledgeServiceHost["read"]>[2]) {
-		const { path, startLine = 1, maxChars = 5000, expectedHash = null } = options;
-		const state = await this.check(ticket, cwd);
-		const page = await this.request("read", {
-			path,
-			project: state.project,
-			startLine,
-			maxChars: Math.max(200, Math.min(8000, Number(maxChars) || 5000)),
-		});
-		if (expectedHash && page.hash !== expectedHash)
-			throw new Error("source-version-changed: recovery did not create a new read receipt");
-		recordReadReceipt(state, path, page);
-		return page;
+	read(ticket: string, cwd: string, options: Parameters<KnowledgeServiceHost["read"]>[2]) {
+		return readKnowledgeNote(this, ticket, cwd, options);
 	}
 	ensureCurrentWikiRead(ticket: string, cwd: string, state: KnowledgeTicketState, query: string) {
 		return ensureCurrentWikiRead(this, ticket, cwd, state, query);

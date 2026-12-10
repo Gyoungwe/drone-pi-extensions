@@ -95,7 +95,7 @@
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/core/wiki-review-reader.ts": 2,
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/core/wiki-review.ts": 1,
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/extension/knowledge-extension.ts": 12,
-	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/extension/read-tools.ts": 6,
+	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/extension/read-tools.ts": 3,
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/src/read/read-model.ts": 1,
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/test/native-session-lifecycle.test.ts": 19,
 	"suspicious/noExplicitAny\tpackages/pi-knowledge/test/read-model-scope.test.ts": 3,
@@ -113,6 +113,5 @@
 	"suspicious/noExplicitAny\tpackages/pi-research/test/core/zotero-update.test.ts": 1,
 	"suspicious/noExplicitAny\tpackages/pi-research/test/research-loop.test.ts": 9,
 	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/index-runtime.ts": 4,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/wiki-review-reader.ts": 2,
-	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/extension/read-tools.ts": 1
+	"suspicious/noImplicitAnyLet\tpackages/pi-knowledge/src/core/wiki-review-reader.ts": 2
 }

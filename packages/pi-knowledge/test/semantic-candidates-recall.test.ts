@@ -84,7 +84,7 @@ function seedChunks(database: string, chunks: ChunkSeed[]) {
 
 async function searchSeededIndex(
 	chunks: ChunkSeed[],
-	options: { limit?: number; minSimilarity?: number } = {},
+	options: { limit?: number; minSimilarity?: number; scopeMode?: string; projectAliases?: string[] } = {},
 ) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-knowledge-recall-")));
 	const vault = join(root, "Vault");
@@ -158,4 +158,29 @@ it("skips ineligible notes, wrong dimensions, corrupt blobs, and below-threshold
 
 	expect(result.items.map(({ path }) => path)).toEqual([shared, project]);
 	expect(result).toMatchObject({ partial: false, scanned: 5, totalEligible: 5 });
+}, 120000);
+
+it("keeps semantic candidates within project-only scope and admits only explicit aliases", async () => {
+	const result = await searchSeededIndex(
+		[
+			{ path: "Library/shared.md", vector: [1, 0] },
+			{ path: "Projects/current-project/eligible.md", vector: [1, 0] },
+			{ path: "Projects/other-project/foreign.md", vector: [1, 0] },
+		],
+		{ scopeMode: "project-only" },
+	);
+	expect(result.items.map(({ path }) => path)).toEqual(["Projects/current-project/eligible.md"]);
+
+	const withAlias = await searchSeededIndex(
+		[
+			{ path: "Library/shared.md", vector: [1, 0] },
+			{ path: "Projects/current-project/eligible.md", vector: [1, 0] },
+			{ path: "Projects/other-project/foreign.md", vector: [1, 0] },
+		],
+		{ scopeMode: "project-only", projectAliases: ["other-project"] },
+	);
+	expect(withAlias.items.map(({ path }) => path).sort()).toEqual([
+		"Projects/current-project/eligible.md",
+		"Projects/other-project/foreign.md",
+	]);
 }, 120000);

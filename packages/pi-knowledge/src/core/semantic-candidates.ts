@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { scopeMode as normalizeScopeMode, semanticScopePredicate } from "./index-search-scope.js";
 import {
 	cosineSimilarity,
 	cosineWithQueryNorm,
@@ -14,13 +15,15 @@ const SELECT_ELIGIBLE = `SELECT ${CHUNK_KEY}, chunks.vector, chunks.dimension, c
 		chunks.start_char, chunks.end_char, notes.title, notes.kind
 	FROM semantic_chunks AS chunks INDEXED BY sqlite_autoindex_semantic_chunks_1
 	CROSS JOIN notes ON notes.path = chunks.path AND notes.hash = chunks.hash
-	WHERE chunks.fingerprint = ? AND (notes.scope = 'shared' OR notes.scope = ?) AND notes.kind != 'explainer'`;
+	WHERE chunks.fingerprint = ? AND notes.kind != 'explainer'`;
 const ORDER_BATCH = `ORDER BY ${CHUNK_KEY} LIMIT ?`;
 
 interface CandidateArgs {
 	vector?: unknown;
 	fingerprint?: unknown;
 	project?: string | null;
+	scopeMode?: unknown;
+	projectAliases?: string[];
 	limit?: number;
 	minSimilarity?: unknown;
 }
@@ -125,17 +128,18 @@ export function semanticCandidates(
 	const querySquaredNorm = squaredNorm(query);
 	const decodeBuffer = new Float32Array(query.length);
 	const limit = Math.max(1, Math.min(24, Math.floor(args.limit || 5)));
-	const scope = args.project || "";
-	const first = db.prepare(`${SELECT_ELIGIBLE} ${ORDER_BATCH}`);
-	const next = db.prepare(`${SELECT_ELIGIBLE} AND (${CHUNK_KEY}) > (?, ?, ?, ?) ${ORDER_BATCH}`);
+	const scope = semanticScopePredicate(normalizeScopeMode(args.scopeMode), args.project, args.projectAliases);
+	const selectEligible = `${SELECT_ELIGIBLE} AND (${scope.where})`;
+	const first = db.prepare(`${selectEligible} ${ORDER_BATCH}`);
+	const next = db.prepare(`${selectEligible} AND (${CHUNK_KEY}) > (?, ?, ?, ?) ${ORDER_BATCH}`);
 	const best = new Map<string, ReturnType<typeof toCandidate>>();
 	let scanned = 0;
 	let cursor: ChunkKey | undefined;
 	for (;;) {
 		const counter = { decoded: 0 };
 		let rows: ChunkRow[];
-		if (cursor) rows = next.all(fingerprint, scope, ...cursor, batchSize) as ChunkRow[];
-		else rows = first.all(fingerprint, scope, batchSize) as ChunkRow[];
+		if (cursor) rows = next.all(fingerprint, ...scope.values, ...cursor, batchSize) as ChunkRow[];
+		else rows = first.all(fingerprint, ...scope.values, batchSize) as ChunkRow[];
 		scanned += rows.length;
 		for (const row of rows) {
 			const score = scoreChunk(row, query, querySquaredNorm, decodeBuffer, counter);

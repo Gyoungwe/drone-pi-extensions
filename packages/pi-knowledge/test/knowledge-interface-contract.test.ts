@@ -15,11 +15,19 @@ import { attachedWriter } from "./helpers/settings-config.js";
 // Pi runs hooks and lists tools in registration order, so a refactor must not reorder them.
 function recordingPi() {
 	const calls: string[] = [];
+	const entries: Array<{ customType: string; data: unknown }> = [];
+	const handlers = new Map<string, (event: never, ctx: never) => unknown>();
 	const pi = {
-		on: (name: string) => calls.push(`on:${name}`),
+		on: (name: string, handler: (event: never, ctx: never) => unknown) => {
+			calls.push(`on:${name}`);
+			handlers.set(name, handler);
+		},
 		registerTool: (tool: { name: string }) => calls.push(`tool:${tool.name}`),
 		registerCommand: (name: string) => calls.push(`command:${name}`),
-		appendEntry: () => calls.push("appendEntry"),
+		appendEntry: (customType: string, data: unknown) => {
+			calls.push("appendEntry");
+			entries.push({ customType, data });
+		},
 		sendMessage: () => calls.push("sendMessage"),
 		events: {
 			on: (name: string) => {
@@ -29,7 +37,7 @@ function recordingPi() {
 			emit: (name: string) => calls.push(`events.emit:${name}`),
 		},
 	};
-	return { pi, calls };
+	return { pi, calls, entries, handlers };
 }
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -126,4 +134,126 @@ it("keeps only the session base when no Vault is available", async () => {
 	]);
 	await expect(session.beforeStart({}, {})).resolves.toEqual({});
 	await expect(session.withTurnBinding({}, async () => "ran")).resolves.toBe("ran");
+});
+
+it("records a redacted navigation error when a knowledge turn has no bound Vault", async () => {
+	const { pi, entries, handlers } = recordingPi();
+	const session = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(pi);
+	cleanup.push(() => session.dispose());
+	const context = {
+		cwd: "/tmp/knowledge-navigation-test",
+		sessionId: "navigation-test",
+		sessionManager: {
+			getSessionId: () => "navigation-test",
+			getBranch: () => [{ type: "message", message: { role: "user", content: "查文献" } }],
+		},
+	} as Parameters<typeof session.beforeStart>[1];
+
+	const result = await session.beforeStart({ messageType: "user", prompt: "查文献" }, context);
+	const onContext = handlers.get("context");
+	if (!onContext) throw new Error("Context hook was not registered");
+	const contextual = (await onContext(
+		{ messages: [{ role: "user", content: "查文献" }] } as never,
+		context as never,
+	)) as { messages?: { customType?: string; details?: unknown }[] } | undefined;
+
+	expect(entries).toEqual([
+		{
+			customType: "drone-knowledge-navigation",
+			data: { v: 1, status: "error", errorKind: "vault_unavailable" },
+		},
+	]);
+	expect(result).not.toHaveProperty("message");
+	expect(
+		contextual?.messages?.find((message) => message.customType === "drone-knowledge-navigation")?.details,
+	).toEqual({
+		v: 1,
+		status: "error",
+		errorKind: "vault_unavailable",
+	});
+});
+
+it("adopts the route message after before_agent_start and filters a local false positive", async () => {
+	const positive = recordingPi();
+	const session = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(positive.pi);
+	cleanup.push(() => session.dispose());
+	const context = {
+		cwd: "/tmp/knowledge-navigation-test",
+		sessionId: "navigation-test",
+		sessionManager: {
+			getSessionId: () => "navigation-test",
+			getBranch: () => [{ type: "message", message: { role: "user", content: "Find the orchid record" } }],
+		},
+	} as Parameters<typeof session.beforeStart>[1];
+	const start = await session.beforeStart({ messageType: "user", prompt: "Find the orchid record" }, context);
+	const onContext = positive.handlers.get("context");
+	if (!onContext) throw new Error("Context hook was not registered");
+	const adopted = (await onContext(
+		{
+			messages: [
+				{ role: "user", content: "Find the orchid record" },
+				{
+					role: "custom",
+					customType: "drone-route-hint",
+					details: { domains: ["knowledge-base"] },
+				},
+			],
+		} as never,
+		context as never,
+	)) as { messages?: { customType?: string; details?: unknown }[] } | undefined;
+	expect(adopted?.messages?.some((message) => message.customType === "drone-knowledge-navigation")).toBe(
+		true,
+	);
+	expect(positive.entries.at(-1)?.data).toEqual({ v: 1, status: "error", errorKind: "vault_unavailable" });
+	expect(start).not.toHaveProperty("message");
+});
+
+it("suppresses local false positives for an explicit no-knowledge route", async () => {
+	const negative = recordingPi();
+	const negativeSession = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(
+		negative.pi,
+	);
+	cleanup.push(() => negativeSession.dispose());
+	const localPrompt = "Search the literature";
+	const negativeContext = {
+		cwd: "/tmp/knowledge-navigation-test",
+		sessionId: "navigation-test",
+		sessionManager: {
+			getSessionId: () => "navigation-test",
+			getBranch: () => [{ type: "message", message: { role: "user", content: localPrompt } }],
+		},
+	} as Parameters<typeof negativeSession.beforeStart>[1];
+	const falsePositive = await negativeSession.beforeStart(
+		{ messageType: "user", prompt: localPrompt },
+		negativeContext,
+	);
+	expect(falsePositive).not.toHaveProperty("guidance");
+	const negativeOnContext = negative.handlers.get("context");
+	if (!negativeOnContext) throw new Error("Context hook was not registered");
+	const suppressed = (await negativeOnContext(
+		{
+			messages: [
+				{ role: "user", content: localPrompt },
+				{
+					role: "custom",
+					customType: "drone-route-hint",
+					details: { domains: ["literature-web"] },
+				},
+				...("message" in falsePositive ? [falsePositive.message] : []),
+			],
+		} as never,
+		negativeContext as never,
+	)) as { messages?: { customType?: string }[] } | undefined;
+	expect(suppressed?.messages?.some((message) => message.customType === "drone-knowledge-navigation")).toBe(
+		false,
+	);
+	expect(negative.entries).toEqual([]);
+	const laterContext = (await negativeOnContext(
+		{ messages: [{ role: "user", content: localPrompt }] } as never,
+		negativeContext as never,
+	)) as { messages?: { customType?: string }[] } | undefined;
+	expect(laterContext?.messages?.some((message) => message.customType === "drone-knowledge-navigation")).toBe(
+		false,
+	);
+	expect(negative.entries).toEqual([]);
 });

@@ -7,14 +7,22 @@ import {
 	type KnowledgePi,
 	LOCAL_FIRST_GUIDANCE,
 } from "./knowledge-interface-shared.js";
-import { ensureTurn, isKnowledgeRequest, prepare, probeNamedTopic } from "./knowledge-interface-turn.js";
+import {
+	ensureTurn,
+	harnessKnowledgeDecision,
+	isKnowledgeRequest,
+	prepare,
+	probeNamedTopic,
+	recordNavigationFailure,
+	suppressKnowledgeTurn,
+} from "./knowledge-interface-turn.js";
 
 /** Pi message_start / context / before_agent_start payload fields read here. */
 interface MessageStartEvent {
 	message: { role: string; content: string | { type: string; text?: string }[] | null | undefined };
 }
 interface ContextEvent {
-	messages: { customType?: string }[];
+	messages: { role?: string; customType?: string; content?: unknown; details?: unknown }[];
 }
 export interface KnowledgeStartEvent {
 	/** Pi 1.7: "custom" runs start from an idle extension message and carry no prompt. */
@@ -72,6 +80,10 @@ function turnQuery(s: Session, event: MessageStartEvent) {
 function resetMessageTurn(s: Session, query: string, continuation: boolean) {
 	s.current = null;
 	s.bootstrap = null;
+	s.turnPrompt = query;
+	s.navigationErrorRecorded = false;
+	s.navigationErrorKind = null;
+	s.turnHarnessDecision = null;
 	if (s.activeTopic && !continuation) s.activeTopic = null;
 	s.topicMemory = null;
 	s.explicitTopicProposal = false;
@@ -96,22 +108,11 @@ async function bindTurn(s: Session, ctx: Context, prompt: string | undefined) {
 
 // Follow-up/steering user messages drained inside one SDK run do not necessarily
 // emit before_agent_start. They must not inherit the previous question's receipts.
-async function onMessageStart(s: Session, event: MessageStartEvent, ctx: Context) {
+function onMessageStart(s: Session, event: MessageStartEvent) {
 	const turn = turnQuery(s, event);
 	if (!turn) return;
 	const { query } = turn;
 	resetMessageTurn(s, query, continuesTopic(query, s.activeTopic));
-	if (!s.api.knowledgeAvailable()) return;
-	try {
-		const binding = await bindTurn(s, ctx, query);
-		if (binding && s.turnKnowledgeRequested) {
-			s.api.beginKnowledgeFlow(ctx, binding);
-			s.specialists.begin(query);
-			await prepare(s, ctx, query);
-		}
-	} catch {
-		/* Turn preparation errors surface when a knowledge tool is called. */
-	}
 }
 
 async function dispose(s: Session) {
@@ -146,10 +147,7 @@ async function revalidateBinding(s: Session) {
 		}
 	} catch (error) {
 		s.current = null;
-		s.bootstrap = {
-			...s.bootstrap,
-			content: `Knowledge binding cannot be checked: ${(error as Error).message}. Do not claim successful knowledge access.`,
-		};
+		recordNavigationFailure(s, error);
 	}
 }
 
@@ -187,9 +185,71 @@ async function topicPacket(s: Session) {
 	);
 }
 
+function navigationGuidance(s: Session) {
+	const delivery = s.api.deliveryContract(s.turnPrompt, {
+		researchContinuation: startContinues(s, s.turnPrompt),
+		showMeAvailable: showMeAvailable(s.pi),
+	});
+	return (
+		KNOWLEDGE_GUIDANCE +
+		"\n" +
+		(delivery?.guidance || "") +
+		` ${LOCAL_FIRST_GUIDANCE} ` +
+		(s.readOnly
+			? "Return evidence to the parent; do not publish notes."
+			: "After research_summarize_run the host may stage one Wiki candidate for human review. Answer the user's question; do not explain product policy.")
+	);
+}
+
+function appendNavigationGuidance(s: Session) {
+	if (!s.bootstrap || s.navigationErrorRecorded) return;
+	s.bootstrap = { ...s.bootstrap, content: `${s.bootstrap.content}\n${navigationGuidance(s)}` };
+}
+
+async function followContextHarnessDecision(s: Session, ctx: Context | undefined, decision: boolean | null) {
+	if (decision === false) {
+		suppressKnowledgeTurn(s);
+		return;
+	}
+	if (decision === true) s.turnKnowledgeRequested = true;
+	if (s.bootstrap || !ctx) return;
+	try {
+		if (!s.api.knowledgeAvailable()) {
+			if (s.turnKnowledgeRequested)
+				recordNavigationFailure(
+					s,
+					Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+				);
+			return;
+		}
+		const binding = await bindTurn(s, ctx, s.turnPrompt);
+		if (!s.turnKnowledgeRequested) return;
+		if (!binding) {
+			recordNavigationFailure(
+				s,
+				Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+			);
+			return;
+		}
+		s.api.beginKnowledgeFlow(ctx, binding);
+		s.specialists.begin(s.turnPrompt);
+		await prepare(s, ctx, s.turnPrompt);
+		appendNavigationGuidance(s);
+	} catch (error) {
+		recordNavigationFailure(s, error);
+	}
+}
+
 async function onContext(s: Session, event: ContextEvent, ctx: Context | undefined) {
-	if (!s.api.knowledgeAvailable() || !s.bootstrap) return;
-	await revalidateBinding(s);
+	const observedDecision = harnessKnowledgeDecision(ctx, event.messages);
+	if (observedDecision !== null) s.turnHarnessDecision = observedDecision;
+	const decision = s.turnHarnessDecision;
+	if (decision === false) suppressKnowledgeTurn(s);
+	if (decision === false)
+		return { messages: event.messages.filter((message) => !KNOWLEDGE_PACKETS.has(message.customType)) };
+	if (!s.bootstrap) await followContextHarnessDecision(s, ctx, decision);
+	if (!s.bootstrap) return;
+	if (s.current && s.api.knowledgeAvailable()) await revalidateBinding(s);
 	const packet = await specialistPacket(s, ctx);
 	const topic = await topicPacket(s);
 	return {
@@ -204,7 +264,7 @@ async function onContext(s: Session, event: ContextEvent, ctx: Context | undefin
 
 /** Lifecycle hooks registered after all tools: turn reset, shutdown and context injection. */
 export function registerLifecycleHooks(s: Session) {
-	s.pi.on("message_start", (event: MessageStartEvent, ctx: Context) => onMessageStart(s, event, ctx));
+	s.pi.on("message_start", (event: MessageStartEvent) => onMessageStart(s, event));
 	const disposeSession = () => dispose(s);
 	s.pi.on("session_shutdown", disposeSession);
 	s.pi.on("context", (event: ContextEvent, ctx: Context | undefined) => onContext(s, event, ctx));
@@ -227,14 +287,18 @@ function resetStartTurn(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	const newSession = s.sessionScopeId !== nextSessionId;
 	s.sessionScopeId = nextSessionId;
 	s.current = null;
-	s.bootstrap = null;
 	if (newSession || (s.activeTopic && !continuesTopic(event.prompt || "", s.activeTopic)))
 		s.activeTopic = null;
 	s.topicMemory = null;
 	s.explicitTopicProposal = false;
 	s.deliveryFooter = null;
 	s.toolInputs.clear();
+	s.turnPrompt = event.prompt || "";
 	s.awaitingUserStart = true;
+	s.navigationErrorRecorded = false;
+	s.navigationErrorKind = null;
+	s.turnHarnessDecision = null;
+	s.bootstrap = null;
 	s.turnKnowledgeRequested = isKnowledgeRequest(s, event.prompt || "", startContinues(s, event.prompt));
 	s.turnBinding = null;
 	if (!s.turnKnowledgeRequested) s.api.invalidateKnowledgeUi();
@@ -242,55 +306,11 @@ function resetStartTurn(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	s.specialists.begin(event.prompt || "");
 }
 
-async function knowledgeStart(
-	s: Session,
-	event: KnowledgeStartEvent,
-	ctx: Context,
-	binding: KnowledgeBinding,
-) {
-	s.api.beginKnowledgeFlow(ctx, binding);
-	await prepare(s, ctx, event.prompt || "");
-	const delivery = s.api.deliveryContract(event.prompt, {
-		researchContinuation: startContinues(s, event.prompt),
-		showMeAvailable: showMeAvailable(s.pi),
-	});
-	if (!s.bootstrap) throw new Error("Knowledge navigation bootstrap unavailable");
-	return {
-		message: {
-			customType: "drone-knowledge-navigation",
-			display: false,
-			content: s.bootstrap.content,
-			details: { vaultId: binding.vaultId, revision: binding.revision },
-		},
-		guidance:
-			KNOWLEDGE_GUIDANCE +
-			"\n" +
-			(delivery?.guidance || "") +
-			` ${LOCAL_FIRST_GUIDANCE} ` +
-			(s.readOnly
-				? "Return evidence to the parent; do not publish notes."
-				: "After research_summarize_run the host may stage one Wiki candidate for human review. Answer the user's question; do not explain product policy."),
-	};
-}
-
 async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	// Custom-message runs keep the current turn.
 	if (event.messageType === "custom") return {};
 	resetStartTurn(s, event, ctx);
-	if (!s.api.knowledgeAvailable()) return {};
-	try {
-		const binding = await bindTurn(s, ctx, event.prompt);
-		if (!binding || !s.turnKnowledgeRequested)
-			return {
-				guidance:
-					s.api.deliveryContract(event.prompt, { showMeAvailable: showMeAvailable(s.pi) })?.guidance || "",
-			};
-		return await knowledgeStart(s, event, ctx, binding);
-	} catch (error) {
-		return {
-			guidance: `Knowledge preparation failed: ${(error as Error).message}. Do not claim the Vault was read or searched. Repair setup or explicitly explain the limitation.`,
-		};
-	}
+	return {};
 }
 
 function setupCompleted(s: Session, ctx: Context, result: KnowledgeSetupResult | null | undefined) {

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { KnowledgeBinding } from "../core/config.js";
 import { sessionIdentity, type TopicForContinuation } from "../core/extension-helpers.js";
+import type { KnowledgeScopeMode } from "../core/index-search-scope.js";
 import {
 	type KnowledgeRecoveryCheckpoint,
 	parseKnowledgeRecoveryCheckpoint,
@@ -41,6 +42,8 @@ export interface KnowledgeTurn {
 	cwd: string;
 	project: string;
 	query: string;
+	scopeMode?: KnowledgeScopeMode;
+	projectAliases?: string[];
 }
 
 /** The hidden navigation message; a revalidation may rebuild it from `content` alone. */
@@ -49,6 +52,7 @@ export interface KnowledgeBootstrap {
 	customType?: string;
 	display?: boolean;
 	timestamp?: number;
+	details?: { v: 1; status: "error"; errorKind: "prepare_failed" | "vault_unavailable" | "timeout" };
 	content: string;
 }
 
@@ -73,7 +77,11 @@ export interface KnowledgeSessionState extends Omit<KnowledgeSessionBase, "recov
 	explicitTopicProposal: boolean;
 	deliveryFooter: string | null;
 	toolInputs: Map<string, KnowledgeToolArgs>;
+	turnPrompt: string;
 	turnKnowledgeRequested: boolean;
+	turnHarnessDecision: boolean | null;
+	navigationErrorRecorded: boolean;
+	navigationErrorKind: "prepare_failed" | "vault_unavailable" | "timeout" | null;
 	turnBinding: KnowledgeBinding | null;
 	preparing: Promise<unknown> | null;
 	explainerArchived: boolean;
@@ -202,7 +210,11 @@ export function createSessionState(
 		explicitTopicProposal: false,
 		deliveryFooter: null,
 		toolInputs: new Map(),
+		turnPrompt: "",
 		turnKnowledgeRequested: false,
+		turnHarnessDecision: null,
+		navigationErrorRecorded: false,
+		navigationErrorKind: null,
 		turnBinding: null,
 		preparing: null,
 		explainerArchived: false,

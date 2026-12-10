@@ -1,7 +1,16 @@
 import type { KnowledgeBinding } from "../core/config.js";
 import { result } from "../core/extension-helpers.js";
+import {
+	type KnowledgeScopeMode,
+	normalizeProjectAliases,
+	scopeMode as normalizeScopeMode,
+} from "../core/index-search-scope.js";
 import type { KnowledgeService } from "../core/service.js";
-import type { KnowledgeNoteLinksResponse } from "../core/service-types.js";
+import type {
+	KnowledgeNoteLinksResponse,
+	KnowledgeSearchContextObject,
+	KnowledgeSearchResponse,
+} from "../core/service-types.js";
 import type { ToolBudget } from "../core/tool-budget.js";
 
 export interface KnowledgeReadContext {
@@ -15,6 +24,8 @@ export interface KnowledgeReadTurn {
 	ticket: Parameters<KnowledgeService["read"]>[0];
 	binding: KnowledgeBinding;
 	project: string | null;
+	scopeMode?: KnowledgeScopeMode;
+	projectAliases?: string[];
 }
 export interface KnowledgeReadParameters {
 	path: string;
@@ -25,6 +36,36 @@ export interface KnowledgeSearchParameters {
 	query: string;
 	wiki_only?: boolean;
 	limit?: number;
+	scope_mode?: "project-only" | "project-first" | "all";
+	project_aliases?: string[];
+}
+type KnowledgeSearchContext = string | KnowledgeSearchContextObject | null | undefined;
+
+const SEARCH_PARAMETERS = {
+	type: "object",
+	properties: {
+		query: { type: "string" },
+		wiki_only: { type: "boolean" },
+		limit: { type: "integer", minimum: 1, maximum: 12 },
+		scope_mode: { type: "string", enum: ["project-only", "project-first", "all"] },
+		project_aliases: {
+			type: "array",
+			maxItems: 32,
+			items: { type: "string", minLength: 1 },
+		},
+	},
+	required: ["query"],
+};
+
+function slimSearchResult(found: KnowledgeSearchResponse) {
+	return {
+		...found,
+		hits: found.hits.map(({ rank: _rank, fusionScore: _fusionScore, ...hit }) =>
+			typeof hit.text === "string" && hit.text.length > 700
+				? { ...hit, text: hit.text.slice(0, 700), truncated: true }
+				: hit,
+		),
+	};
 }
 export interface KnowledgeReadObserver<C extends KnowledgeReadContext, T extends KnowledgeReadTurn> {
 	updateFlow?(ctx: C, update: { phase: string; error?: string | null }): void;
@@ -64,6 +105,26 @@ export function createKnowledgePrepareTool<C extends KnowledgeReadContext>({
 			ctx: C,
 		) => result(await prepare(ctx)),
 	};
+}
+
+async function relatedLinks<T extends KnowledgeReadTurn>(
+	turn: T,
+	page: Awaited<ReturnType<KnowledgeService["read"]>>,
+	input: KnowledgeReadParameters,
+) {
+	if (!page.hash || page.missing || (input.start_line ?? 1) !== 1) return undefined;
+	const links = await turn.service.request("noteLinks", {
+		path: page.path || input.path,
+		project: turn.project,
+		...(turn.scopeMode ? { scopeMode: turn.scopeMode } : {}),
+		...(turn.projectAliases ? { projectAliases: turn.projectAliases } : {}),
+	});
+	const slim = (items: any[]) =>
+		(items || [])
+			.filter((item: any) => item.exists !== false)
+			.slice(0, 12)
+			.map((item: any) => ({ path: item.path, title: item.title }));
+	return { outgoing: slim(links.outgoing), backlinks: slim(links.incoming) };
 }
 
 export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extends KnowledgeReadTurn>({
@@ -106,23 +167,12 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 					path: p.path,
 					startLine: p.start_line,
 					maxChars: p.max_chars,
+					...(c.scopeMode ? { scopeMode: c.scopeMode } : {}),
+					...(c.projectAliases ? { projectAliases: c.projectAliases } : {}),
 				});
 				observer?.noteRead?.(ctx, page);
 				await observer?.recordRead?.(_id, ctx, c, page, p);
-				// 双向链接：把出链/反链一并返回，省去 agent 再去搜索邻居笔记的往返
-				let links;
-				if (page.hash && !page.missing && (p.start_line ?? 1) === 1) {
-					const nl = await c.service.request("noteLinks", {
-						path: page.path || p.path,
-						project: c.project,
-					});
-					const slim = (xs: any[]) =>
-						(xs || [])
-							.filter((x: any) => x.exists !== false)
-							.slice(0, 12)
-							.map((x: any) => ({ path: x.path, title: x.title }));
-					links = { outgoing: slim(nl.outgoing), backlinks: slim(nl.incoming) };
-				}
+				const links = await relatedLinks(c, page, p);
 				return result({
 					...page,
 					...(links ? { links } : {}),
@@ -145,63 +195,67 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 	};
 }
 
+async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends KnowledgeReadTurn>(
+	dependencies: KnowledgeReadDependencies<C, T> & {
+		searchContext?(ctx: C, turn: T): Promise<KnowledgeSearchContext>;
+	},
+	_id: string,
+	p: KnowledgeSearchParameters,
+	_s: AbortSignal | undefined,
+	_u: unknown,
+	ctx: C,
+) {
+	const { ensureTurn, toolBudget, observer, searchContext } = dependencies;
+	const c = await ensureTurn(ctx, p.query);
+	const selectedScopeMode = normalizeScopeMode(p.scope_mode);
+	const selectedProjectAliases = normalizeProjectAliases(p.project_aliases);
+	const blocked = toolBudget.consume("search", p.query);
+	if (blocked) return result(blocked);
+	observer?.updateFlow?.(ctx, { phase: "searching", error: null });
+	try {
+		const found = await c.service.search(c.ticket, ctx.cwd, {
+			query: p.query,
+			wikiOnly: p.wiki_only,
+			limit: p.limit,
+			scopeMode: selectedScopeMode,
+			projectAliases: selectedProjectAliases,
+			context: await searchContext?.(ctx, c),
+		});
+		c.scopeMode = selectedScopeMode;
+		c.projectAliases = selectedProjectAliases;
+		observer?.noteSearch?.(ctx, found, !!p.wiki_only);
+		// 只把定位所需的字段交给模型：片段 ≤700 字，去掉排序内部分数；全文用 research_read_knowledge 读
+		return result(slimSearchResult(found));
+	} catch (error) {
+		observer?.updateFlow?.(ctx, {
+			phase: "blocked",
+			error: String((error as Error).message).slice(0, 400),
+		});
+		throw error;
+	}
+}
+
 export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T extends KnowledgeReadTurn>({
 	ensureTurn,
 	toolBudget,
 	observer,
 	searchContext,
 }: KnowledgeReadDependencies<C, T> & {
-	searchContext?(ctx: C, turn: T): Promise<any>;
+	searchContext?(ctx: C, turn: T): Promise<KnowledgeSearchContext>;
 }) {
+	const dependencies = { ensureTurn, toolBudget, observer, searchContext };
 	return {
 		name: "research_search_knowledge",
 		label: "Obsidian · 增量索引检索",
 		description:
-			"Search application-wide shared knowledge plus the current project. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
-		parameters: {
-			type: "object",
-			properties: {
-				query: { type: "string" },
-				wiki_only: { type: "boolean" },
-				limit: { type: "integer", minimum: 1, maximum: 12 },
-			},
-			required: ["query"],
-		},
-		execute: async (
+			"Search current-project knowledge with an optional shared fallback policy. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
+		parameters: SEARCH_PARAMETERS,
+		execute: (
 			_id: string,
 			p: KnowledgeSearchParameters,
-			_s: AbortSignal | undefined,
-			_u: unknown,
+			signal: AbortSignal | undefined,
+			update: unknown,
 			ctx: C,
-		) => {
-			const c = await ensureTurn(ctx, p.query);
-			const blocked = toolBudget.consume("search", p.query);
-			if (blocked) return result(blocked);
-			observer?.updateFlow?.(ctx, { phase: "searching", error: null });
-			try {
-				const found = await (c.service.search as any)(c.ticket, ctx.cwd, {
-					query: p.query,
-					wikiOnly: p.wiki_only,
-					limit: p.limit,
-					context: await searchContext?.(ctx, c),
-				});
-				observer?.noteSearch?.(ctx, found, !!p.wiki_only);
-				// 只把定位所需的字段交给模型：片段 ≤700 字，去掉排序内部分数；全文用 research_read_knowledge 读
-				const slimHits = Array.isArray(found?.hits)
-					? found.hits.map(({ rank: _r, fusionScore: _f, ...hit }: any) =>
-							typeof hit.text === "string" && hit.text.length > 700
-								? { ...hit, text: hit.text.slice(0, 700), truncated: true }
-								: hit,
-						)
-					: found?.hits;
-				return result(slimHits ? { ...found, hits: slimHits } : found);
-			} catch (error) {
-				observer?.updateFlow?.(ctx, {
-					phase: "blocked",
-					error: String((error as Error).message).slice(0, 400),
-				});
-				throw error;
-			}
-		},
+		) => executeKnowledgeSearch(dependencies, _id, p, signal, update, ctx),
 	};
 }

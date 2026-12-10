@@ -3,7 +3,7 @@
 	"generator": "packages/pi-knowledge/scripts/build.mjs",
 	"output": "worker.mjs",
 	"source": "src/extension/knowledge-worker.ts",
-	"inputsSha256": "b62057e02c3bef368f40d01e389db1409e3b011b9db7d0dba91d9bf8d16eb3c4",
-	"knowledgeSourceSha256": "b62057e02c3bef368f40d01e389db1409e3b011b9db7d0dba91d9bf8d16eb3c4",
-	"outputSha256": "1aa243f24bde4b819c5b5ed3a0048c3dfd64c4088f5d17c844b60a7828a82264"
+	"inputsSha256": "fd6b826f18611125d0d79a4ad54194cad0bf54e3a862da3481ac4dc54346686c",
+	"knowledgeSourceSha256": "fd6b826f18611125d0d79a4ad54194cad0bf54e3a862da3481ac4dc54346686c",
+	"outputSha256": "f462c5b9d0a4b2372e8af8ad46da2fe8af574ff1c8d9ae5d6907e3af097e3d24"
 }
