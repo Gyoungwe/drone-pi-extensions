@@ -89,6 +89,14 @@ pair with `drone-harness` to activate the domain automatically.
 Commands: `/pi-knowledge-init` (read-only entry), `/obsidian-review [id]` and
 `/obsidian-review undo [id]` (full entry; the user confirms each apply, reject or undo).
 
+`research_search_knowledge` accepts `scope_mode`: `project-only` returns only the current project,
+`project-first` ranks project notes before shared notes and uses shared notes only when project hits
+do not fill the requested limit, and `all` searches every indexed scope. Omitting it keeps the
+existing shared-plus-current-project behavior. The `pi-knowledge:read` search input also accepts
+`projectAliases`, an explicit list of project IDs or Vault-relative `Projects/<id>` paths; aliases
+are never inferred. Search hits expose `scope`, `matchedScope`, `projectId` when available, and the
+raw lexical BM25 value as `lexicalScore`.
+
 Specialists (`research_delegate_knowledge`) call the session's model through
 `ctx.modelRegistry`. Explainer archiving still needs a host that publishes explainers; plain Pi
 reports it as not configured.
@@ -128,7 +136,7 @@ on failure. Unknown `v` is ignored (no reply). `cwd` (optional) selects the know
 |---|---|---|
 | `binding` | — | `{ vaultId, revision, vault } \| null` (pi-core uses this instead of `DRONE_KNOWLEDGE_DIR`) |
 | `overview` | — | `KnowledgeOverview` |
-| `search` | `{ query, revision, limit? }` | `KnowledgeSearchResult` |
+| `search` | `{ query, revision, limit?, scopeMode?, projectAliases? }` | `KnowledgeSearchResult` |
 | `readNote` | `{ path, revision, startLine?, expectedHash? }` | `KnowledgeReadNoteResult` |
 | `links` | `{ path, revision }` | `KnowledgeLinksResult` |
 | `graph` | `{ revision, limit?, view?, mergeMirrors? }` | `KnowledgeGraphResult` |
@@ -152,6 +160,13 @@ Unchanged formats (renaming would orphan existing sessions): recovery checkpoint
 `appendEntry("drone-knowledge-recovery-v1")`, hidden navigation messages
 `drone-knowledge-navigation`/`-specialists`/`-topic-memory`, review replies `obsidian-review`,
 note frontmatter `drone-note/1`.
+
+Current-turn `drone-route-hint` (`details.domains`) and `drone-context-recall`
+(`data.recallGate.needVault`) entries take precedence over local navigation keywords. Plain Pi
+falls back to the local check when neither harness entry exists. A failed navigation appends a
+redacted `drone-knowledge-navigation` record with `{ v: 1, status: "error", errorKind }`, where
+`errorKind` is `prepare_failed`, `vault_unavailable` or `timeout`; it contains no prompt, Vault
+text, path or exception message.
 
 ## Not available in plain Pi
 

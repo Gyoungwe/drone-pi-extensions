@@ -2,6 +2,7 @@ import type { KnowledgeCategoryCounts } from "./category-count-cache.js";
 import type { KnowledgeBinding, KnowledgeConfigApi } from "./config.js";
 import { canRead, noteScope } from "./files.js";
 import type { GraphNeighbor } from "./graph-retrieval.js";
+import type { KnowledgeScopeMode } from "./index-search-scope.js";
 import type { KnowledgeRuntimeHost, KnowledgeWorkerMetadata, ProcessEventEmitter } from "./runtime-host.js";
 import type { SemanticSettingsApi } from "./semantic-settings.js";
 import type { KnowledgeServiceTransportFactory } from "./service-transport.js";
@@ -34,11 +35,15 @@ export interface KnowledgeNoteReadResult {
 
 export interface KnowledgeSearchHit {
 	path: string;
+	scope?: "project" | "shared";
+	matchedScope?: string;
+	projectId?: string;
 	title?: string;
 	kind?: string;
 	hash?: string;
 	text?: string;
 	rank?: number;
+	lexicalScore?: number;
 	score?: number;
 	fusionScore?: number;
 	retrieval?: string;
@@ -210,6 +215,8 @@ export interface KnowledgeSearchContextObject {
 export interface KnowledgeSearchOptions {
 	query: string;
 	context?: string | KnowledgeSearchContextObject | null;
+	scopeMode?: KnowledgeScopeMode;
+	projectAliases?: string[];
 	wikiOnly?: boolean;
 	explainerOnly?: boolean;
 	limit?: number;
@@ -219,6 +226,8 @@ export interface KnowledgeSearchOptions {
 export type KnowledgeSemanticCandidateProvider = (input: {
 	query: string;
 	project: string | null | undefined;
+	scopeMode?: KnowledgeScopeMode;
+	projectAliases?: string[];
 	limit: number;
 	vault: string;
 	signal: AbortSignal;

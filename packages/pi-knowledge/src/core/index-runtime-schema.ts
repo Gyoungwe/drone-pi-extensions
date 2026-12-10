@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementResultingChanges, StatementSync } from "node:sqlite";
+import type { KnowledgeScopeMode } from "./index-search-scope.js";
 import type { LinkResolverDatabase } from "./link-resolver.js";
 import { ensureNoteFilenameColumn } from "./note-filename.js";
 import { noteDisplayTitle } from "./note-title.js";
@@ -60,6 +61,8 @@ export type IndexRequestArgs = {
 	fingerprint?: string | null;
 	/** undefined keeps the 0.2 whole-Vault view where an op supports it; null means shared only. */
 	project?: string | null;
+	scopeMode?: KnowledgeScopeMode;
+	projectAliases?: string[];
 	path?: string;
 	paths: string[];
 	startLine?: number;

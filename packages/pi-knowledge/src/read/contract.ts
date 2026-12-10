@@ -31,15 +31,23 @@ export interface KnowledgeSearchInput {
 	/** The binding revision returned by overview, not the SQLite index revision. */
 	revision: number;
 	limit?: number;
+	/** Omitted preserves shared plus current-project search behavior. */
+	scopeMode?: "project-only" | "project-first" | "all";
+	/** Explicit project IDs or Vault-relative Projects/<id> paths; never inferred. */
+	projectAliases?: string[];
 }
 export interface KnowledgeSearchHit {
 	path: string;
+	scope?: "project" | "shared";
+	matchedScope?: string;
+	projectId?: string;
 	title: string;
 	kind: string;
 	hash: string;
 	text: string;
 	startLine: number;
 	endLine: number;
+	lexicalScore?: number;
 }
 export interface KnowledgeSearchResult {
 	query: string;

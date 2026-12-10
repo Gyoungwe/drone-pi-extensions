@@ -15,11 +15,15 @@ import { attachedWriter } from "./helpers/settings-config.js";
 // Pi runs hooks and lists tools in registration order, so a refactor must not reorder them.
 function recordingPi() {
 	const calls: string[] = [];
+	const entries: Array<{ customType: string; data: unknown }> = [];
 	const pi = {
 		on: (name: string) => calls.push(`on:${name}`),
 		registerTool: (tool: { name: string }) => calls.push(`tool:${tool.name}`),
 		registerCommand: (name: string) => calls.push(`command:${name}`),
-		appendEntry: () => calls.push("appendEntry"),
+		appendEntry: (customType: string, data: unknown) => {
+			calls.push("appendEntry");
+			entries.push({ customType, data });
+		},
 		sendMessage: () => calls.push("sendMessage"),
 		events: {
 			on: (name: string) => {
@@ -29,7 +33,7 @@ function recordingPi() {
 			emit: (name: string) => calls.push(`events.emit:${name}`),
 		},
 	};
-	return { pi, calls };
+	return { pi, calls, entries };
 }
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -126,4 +130,32 @@ it("keeps only the session base when no Vault is available", async () => {
 	]);
 	await expect(session.beforeStart({}, {})).resolves.toEqual({});
 	await expect(session.withTurnBinding({}, async () => "ran")).resolves.toBe("ran");
+});
+
+it("records a redacted navigation error when a knowledge turn has no bound Vault", async () => {
+	const { pi, entries } = recordingPi();
+	const session = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(pi);
+	cleanup.push(() => session.dispose());
+	const context = {
+		cwd: "/tmp/knowledge-navigation-test",
+		sessionId: "navigation-test",
+		sessionManager: {
+			getSessionId: () => "navigation-test",
+			getBranch: () => [{ type: "message", message: { role: "user", content: "查文献" } }],
+		},
+	} as Parameters<typeof session.beforeStart>[1];
+
+	const result = await session.beforeStart({ messageType: "user", prompt: "查文献" }, context);
+
+	expect(entries).toEqual([
+		{
+			customType: "drone-knowledge-navigation",
+			data: { v: 1, status: "error", errorKind: "vault_unavailable" },
+		},
+	]);
+	expect("message" in result ? result.message.details : undefined).toEqual({
+		v: 1,
+		status: "error",
+		errorKind: "vault_unavailable",
+	});
 });

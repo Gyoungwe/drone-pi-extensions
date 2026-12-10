@@ -70,22 +70,47 @@ export function createKnowledgeReadModel(owner: KnowledgeReadOwner) {
 				throw new Error("Knowledge binding changed; refresh before searching");
 			const service = await owner.services.getKnowledgeService(binding);
 			await service.request("reconcile");
-			const found = await service.request("search", { query: input.query, project, limit: input.limit ?? 6 });
+			const found = await service.request("search", {
+				query: input.query,
+				project,
+				limit: input.limit ?? 6,
+				scopeMode: input.scopeMode,
+				projectAliases: input.projectAliases,
+			});
 			return owner.config.withKnowledgeBinding(binding, () => ({
 				query: found.query,
 				revision: found.revision,
 				bindingRevision: binding.revision,
 				coverage: found.coverage,
 				complete: found.complete,
-				hits: found.hits.map(({ path, title, kind, hash, text, startLine, endLine }: KnowledgeSearchHit) => ({
-					path,
-					title,
-					kind,
-					hash,
-					text,
-					startLine,
-					endLine,
-				})),
+				hits: found.hits.map((hit: KnowledgeSearchHit) => {
+					const {
+						path,
+						scope,
+						matchedScope,
+						projectId,
+						title,
+						kind,
+						hash,
+						text,
+						startLine,
+						endLine,
+						lexicalScore,
+					} = hit;
+					return {
+						path,
+						scope,
+						matchedScope,
+						projectId,
+						title,
+						kind,
+						hash,
+						text,
+						startLine,
+						endLine,
+						lexicalScore,
+					};
+				}),
 			}));
 		});
 	}

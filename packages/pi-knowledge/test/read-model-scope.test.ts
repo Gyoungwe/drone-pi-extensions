@@ -92,6 +92,28 @@ it("scopes graph, links, categories, jobs and paged human reads through one actu
 		expect(jobs.nextOffset).toBe(1);
 		const allJobs = await reads.jobs({ revision: binding.revision, limit: 50 }, "alpha");
 		expect(allJobs.items.every((job) => job.scope === "shared" || job.scope === "alpha")).toBe(true);
+		const isolatedSearch = await reads.search(
+			{ query: "method", revision: binding.revision, scopeMode: "project-only" },
+			"beta",
+		);
+		expect(isolatedSearch.hits.map((hit) => hit.path)).toEqual([beta]);
+		expect(isolatedSearch.hits[0]).toMatchObject({
+			scope: "project",
+			matchedScope: "beta",
+			projectId: "beta",
+		});
+		expect(Number.isFinite(isolatedSearch.hits[0].lexicalScore)).toBe(true);
+		const aliasSearch = await reads.search(
+			{ query: "method", revision: binding.revision, scopeMode: "project-only", projectAliases: ["alpha"] },
+			"beta",
+		);
+		expect(aliasSearch.hits.map((hit) => hit.path).sort()).toEqual([alpha, beta].sort());
+		const projectFirst = await reads.search(
+			{ query: "method", revision: binding.revision, scopeMode: "project-first", limit: 2 },
+			"beta",
+		);
+		expect(projectFirst.hits.map((hit) => hit.path)).toEqual([beta, shared]);
+		expect(projectFirst.hits.map((hit) => hit.scope)).toEqual(["project", "shared"]);
 		const first = await reads.readNote({ path: alpha, revision: binding.revision }, "alpha");
 		if (first.missing) throw new Error("Expected indexed note");
 		expect(first).toMatchObject({

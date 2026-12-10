@@ -7,7 +7,13 @@ import {
 	type KnowledgePi,
 	LOCAL_FIRST_GUIDANCE,
 } from "./knowledge-interface-shared.js";
-import { ensureTurn, isKnowledgeRequest, prepare, probeNamedTopic } from "./knowledge-interface-turn.js";
+import {
+	ensureTurn,
+	isKnowledgeRequest,
+	prepare,
+	probeNamedTopic,
+	recordNavigationFailure,
+} from "./knowledge-interface-turn.js";
 
 /** Pi message_start / context / before_agent_start payload fields read here. */
 interface MessageStartEvent {
@@ -69,16 +75,18 @@ function turnQuery(s: Session, event: MessageStartEvent) {
 }
 
 /** Clears per-turn receipts so a drained follow-up never inherits the previous question's. */
-function resetMessageTurn(s: Session, query: string, continuation: boolean) {
+function resetMessageTurn(s: Session, query: string, continuation: boolean, ctx: Context) {
 	s.current = null;
 	s.bootstrap = null;
+	s.navigationErrorRecorded = false;
+	s.navigationErrorKind = null;
 	if (s.activeTopic && !continuation) s.activeTopic = null;
 	s.topicMemory = null;
 	s.explicitTopicProposal = false;
 	s.deliveryFooter = null;
 	s.explainerArchived = false;
 	s.toolInputs.clear();
-	s.turnKnowledgeRequested = isKnowledgeRequest(s, query, continuation);
+	s.turnKnowledgeRequested = isKnowledgeRequest(s, query, continuation, ctx);
 	s.turnBinding = null;
 	if (!s.turnKnowledgeRequested) s.api.invalidateKnowledgeUi();
 	s.toolBudget.reset();
@@ -100,17 +108,29 @@ async function onMessageStart(s: Session, event: MessageStartEvent, ctx: Context
 	const turn = turnQuery(s, event);
 	if (!turn) return;
 	const { query } = turn;
-	resetMessageTurn(s, query, continuesTopic(query, s.activeTopic));
-	if (!s.api.knowledgeAvailable()) return;
+	resetMessageTurn(s, query, continuesTopic(query, s.activeTopic), ctx);
+	if (!s.api.knowledgeAvailable()) {
+		if (s.turnKnowledgeRequested)
+			recordNavigationFailure(
+				s,
+				Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+			);
+		return;
+	}
 	try {
 		const binding = await bindTurn(s, ctx, query);
 		if (binding && s.turnKnowledgeRequested) {
 			s.api.beginKnowledgeFlow(ctx, binding);
 			s.specialists.begin(query);
 			await prepare(s, ctx, query);
+		} else if (!binding && s.turnKnowledgeRequested) {
+			recordNavigationFailure(
+				s,
+				Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+			);
 		}
-	} catch {
-		/* Turn preparation errors surface when a knowledge tool is called. */
+	} catch (error) {
+		recordNavigationFailure(s, error);
 	}
 }
 
@@ -227,7 +247,7 @@ function resetStartTurn(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	const newSession = s.sessionScopeId !== nextSessionId;
 	s.sessionScopeId = nextSessionId;
 	s.current = null;
-	s.bootstrap = null;
+	if (!s.navigationErrorRecorded) s.bootstrap = null;
 	if (newSession || (s.activeTopic && !continuesTopic(event.prompt || "", s.activeTopic)))
 		s.activeTopic = null;
 	s.topicMemory = null;
@@ -235,7 +255,7 @@ function resetStartTurn(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	s.deliveryFooter = null;
 	s.toolInputs.clear();
 	s.awaitingUserStart = true;
-	s.turnKnowledgeRequested = isKnowledgeRequest(s, event.prompt || "", startContinues(s, event.prompt));
+	s.turnKnowledgeRequested = isKnowledgeRequest(s, event.prompt || "", startContinues(s, event.prompt), ctx);
 	s.turnBinding = null;
 	if (!s.turnKnowledgeRequested) s.api.invalidateKnowledgeUi();
 	s.explainerArchived = false;
@@ -273,13 +293,39 @@ async function knowledgeStart(
 	};
 }
 
+function navigationFailure(s: Session) {
+	const packet = s.bootstrap;
+	return {
+		message: {
+			customType: "drone-knowledge-navigation",
+			display: false,
+			content:
+				packet?.content ||
+				"Knowledge navigation is unavailable. Do not claim the Vault was read or searched.",
+			...(packet?.details ? { details: packet.details } : {}),
+		},
+		guidance: "Knowledge navigation could not prepare. Do not claim the Vault was read or searched.",
+	};
+}
+
 async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	// Custom-message runs keep the current turn.
 	if (event.messageType === "custom") return {};
 	resetStartTurn(s, event, ctx);
-	if (!s.api.knowledgeAvailable()) return {};
+	if (!s.api.knowledgeAvailable()) {
+		if (!s.turnKnowledgeRequested) return {};
+		recordNavigationFailure(s, Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }));
+		return navigationFailure(s);
+	}
 	try {
 		const binding = await bindTurn(s, ctx, event.prompt);
+		if (!binding && s.turnKnowledgeRequested) {
+			recordNavigationFailure(
+				s,
+				Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+			);
+			return navigationFailure(s);
+		}
 		if (!binding || !s.turnKnowledgeRequested)
 			return {
 				guidance:
@@ -287,8 +333,9 @@ async function beforeStart(s: Session, event: KnowledgeStartEvent, ctx: Context)
 			};
 		return await knowledgeStart(s, event, ctx, binding);
 	} catch (error) {
+		recordNavigationFailure(s, error);
 		return {
-			guidance: `Knowledge preparation failed: ${(error as Error).message}. Do not claim the Vault was read or searched. Repair setup or explicitly explain the limitation.`,
+			...navigationFailure(s),
 		};
 	}
 }

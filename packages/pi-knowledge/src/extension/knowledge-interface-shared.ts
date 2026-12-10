@@ -40,7 +40,14 @@ export interface KnowledgeHookContext extends KnowledgeSessionContext, SessionId
 	ui: { select(title: string, options: string[]): Promise<string | undefined> };
 	sessionManager: {
 		getSessionId?: () => string | null | undefined;
-		getBranch(): { customType?: string; data?: unknown }[];
+		getBranch(): {
+			type?: string;
+			role?: string;
+			customType?: string;
+			data?: unknown;
+			details?: unknown;
+			message?: unknown;
+		}[];
 	};
 }
 

@@ -49,6 +49,7 @@ export interface KnowledgeBootstrap {
 	customType?: string;
 	display?: boolean;
 	timestamp?: number;
+	details?: { v: 1; status: "error"; errorKind: "prepare_failed" | "vault_unavailable" | "timeout" };
 	content: string;
 }
 
@@ -74,6 +75,8 @@ export interface KnowledgeSessionState extends Omit<KnowledgeSessionBase, "recov
 	deliveryFooter: string | null;
 	toolInputs: Map<string, KnowledgeToolArgs>;
 	turnKnowledgeRequested: boolean;
+	navigationErrorRecorded: boolean;
+	navigationErrorKind: "prepare_failed" | "vault_unavailable" | "timeout" | null;
 	turnBinding: KnowledgeBinding | null;
 	preparing: Promise<unknown> | null;
 	explainerArchived: boolean;
@@ -203,6 +206,8 @@ export function createSessionState(
 		deliveryFooter: null,
 		toolInputs: new Map(),
 		turnKnowledgeRequested: false,
+		navigationErrorRecorded: false,
+		navigationErrorKind: null,
 		turnBinding: null,
 		preparing: null,
 		explainerArchived: false,

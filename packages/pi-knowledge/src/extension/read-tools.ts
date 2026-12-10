@@ -25,6 +25,7 @@ export interface KnowledgeSearchParameters {
 	query: string;
 	wiki_only?: boolean;
 	limit?: number;
+	scope_mode?: "project-only" | "project-first" | "all";
 }
 export interface KnowledgeReadObserver<C extends KnowledgeReadContext, T extends KnowledgeReadTurn> {
 	updateFlow?(ctx: C, update: { phase: string; error?: string | null }): void;
@@ -157,13 +158,14 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 		name: "research_search_knowledge",
 		label: "Obsidian · 增量索引检索",
 		description:
-			"Search application-wide shared knowledge plus the current project. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
+			"Search current-project knowledge with an optional shared fallback policy. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
 		parameters: {
 			type: "object",
 			properties: {
 				query: { type: "string" },
 				wiki_only: { type: "boolean" },
 				limit: { type: "integer", minimum: 1, maximum: 12 },
+				scope_mode: { type: "string", enum: ["project-only", "project-first", "all"] },
 			},
 			required: ["query"],
 		},
@@ -183,6 +185,7 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 					query: p.query,
 					wikiOnly: p.wiki_only,
 					limit: p.limit,
+					scopeMode: p.scope_mode,
 					context: await searchContext?.(ctx, c),
 				});
 				observer?.noteSearch?.(ctx, found, !!p.wiki_only);

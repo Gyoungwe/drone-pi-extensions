@@ -20,6 +20,7 @@ import {
 	semanticScanDatabase,
 	type ValueRow,
 } from "./index-runtime-schema.js";
+import * as searchScope from "./index-search-scope.js";
 import { walkNotes } from "./index-walk.js";
 import { isVaultPass, runVaultPass } from "./kb-tidy-plan.js";
 import { createLinkResolver } from "./link-resolver.js";
@@ -474,45 +475,30 @@ export async function createKnowledgeIndexRuntime(
 			: args.explainerOnly
 				? "AND n.kind='explainer'"
 				: "AND n.kind!='explainer'";
-		// Keep selective FTS matches as the outer loop; a scope-first join probes FTS once per note.
-		const rows = rowsOf<Pick<StoredNote, "path" | "title" | "hash" | "kind" | "body"> & { rank: number }>(
-			db.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
-	    FROM search CROSS JOIN notes n ON n.id=search.rowid
-	    WHERE search MATCH ? AND (n.scope='shared' OR n.scope=?) ${kindFilter}
-	    ORDER BY rank,n.path LIMIT ?`),
-		).all(expression, args.project || "", limit * 2);
 		const hits = [];
 		let staleCandidates = 0;
-		for (const item of rows) {
-			if (hits.length >= limit) break;
-			let current;
-			try {
-				current = await updatePath(item.path);
-			} catch {
-				continue;
+		for (const scope of searchScope.searchQueries(args)) {
+			const rows = rowsOf<Pick<StoredNote, "path" | "title" | "hash" | "kind" | "body"> & { rank: number }>(
+				db.prepare(`SELECT n.path,n.title,n.hash,n.kind,n.body,bm25(search,6.0,1.0) rank
+	    FROM search CROSS JOIN notes n ON n.id=search.rowid
+	    WHERE search MATCH ? AND ${scope.where} ${kindFilter}
+	    ORDER BY rank,n.path LIMIT ?`),
+			).all(expression, ...scope.values, Math.min(24, Math.max(1, limit - hits.length) * 2));
+			for (const item of rows) {
+				if (hits.length >= limit) break;
+				let current;
+				try {
+					current = await updatePath(item.path);
+				} catch {
+					continue;
+				}
+				if (!current || current.hash !== item.hash) {
+					staleCandidates++;
+					continue;
+				}
+				hits.push(searchScope.makeSearchHit(item, current, args.query, tokenizeKnowledgeText(args.query)));
 			}
-			if (!current || current.hash !== item.hash) {
-				staleCandidates++;
-				continue;
-			} // never emit stale cached snippets
-			const lower = current.body.normalize("NFKC").toLowerCase();
-			const needle = String(args.query).normalize("NFKC").toLowerCase();
-			let at = lower.indexOf(needle);
-			if (at < 0)
-				at =
-					tokenizeKnowledgeText(args.query)
-						.map((t) => lower.indexOf(t))
-						.find((i) => i >= 0) ?? 0;
-			const startLine = Math.max(1, current.body.slice(0, at).split("\n").length - 2);
-			const part = snippet(current.body, { startLine, maxChars: 1600 });
-			hits.push({
-				path: item.path,
-				title: item.title,
-				hash: current.hash,
-				kind: item.kind,
-				rank: item.rank,
-				...part,
-			});
+			if (hits.length >= limit) break;
 		}
 		return {
 			query: args.query,
@@ -543,7 +529,7 @@ export async function createKnowledgeIndexRuntime(
 			let path;
 			try {
 				path = validateNote(candidate.path);
-				if (!canRead(path, args.project ?? null)) continue;
+				if (!searchScope.requestAllowsPath(path, args)) continue;
 			} catch {
 				continue;
 			}
@@ -707,7 +693,6 @@ export async function createKnowledgeIndexRuntime(
 	/** 1-hop neighbors (outgoing + backlinks) of seed notes for graph-augmented retrieval; scope-filtered. */
 	async function graphNeighbors(args: IndexRequestArgs) {
 		await flushDirty();
-		const project = args.project || "";
 		const seeds = (Array.isArray(args.paths) ? args.paths : []).slice(0, 6).map(String);
 		const per = Math.max(1, Math.min(12, Math.floor(args.perSeed || 8)));
 		type NeighborRow = Pick<StoredNote, "path" | "title" | "kind" | "hash" | "body" | "scope">;
@@ -716,9 +701,7 @@ export async function createKnowledgeIndexRuntime(
 		);
 		const visible = (row: NeighborRow | undefined): row is NeighborRow =>
 			Boolean(
-				row &&
-					(row.kind === "note" || row.kind === "wiki") &&
-					(row.scope === "shared" || row.scope === project),
+				row && (row.kind === "note" || row.kind === "wiki") && searchScope.requestAllowsPath(row.path, args),
 			);
 		const degreeOf = (path: string) => {
 			const name = leafName(path);
