@@ -1,22 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { BOT_EVENTS, requestSingle } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
+import { saveChildReceipt } from "../runtime/completion-gate.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { sha256File } from "../store/atomic.js";
-import { saveHandoff } from "../store/handoffs.js";
 import { recordSupervisorAskToItem } from "../store/items.js";
 import type {
 	EvidencePointer,
 	HandoffCandidate,
 	HandoffFinding,
-	HandoffRecord,
-	HandoffStep,
-	HandoffStepsSummary,
+	HandoffOutcome,
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
+import { parseReceiptFields } from "./bot-receipt-tools.js";
 import { handoffReportParameters } from "./handoff-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -96,6 +94,22 @@ function collectReviewedFiles(raw: unknown, cwd: string): ReviewedFileDigest[] {
 		if (digest) out.push({ path: absPath, sha256: digest });
 	}
 	return out;
+}
+
+function resolveReportOutcome(verdict: HandoffVerdict, outcome: unknown): HandoffOutcome {
+	if (outcome === "failed" && verdict === "pass")
+		throw new Error("A failed handoff cannot use verdict pass.");
+	if (outcome === "blocked" && verdict !== "blocked")
+		throw new Error("A blocked handoff must use verdict blocked.");
+	return verdict === "blocked" ? "blocked" : outcome === "failed" ? "failed" : "succeeded";
+}
+
+function parseOpenQuestions(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter(
+				(question): question is string => typeof question === "string" && question.trim().length > 0,
+			)
+		: [];
 }
 
 async function executeContactSupervisor(rawParams: unknown, ctx: ExtensionContext) {
@@ -181,78 +195,6 @@ export function makeContactSupervisorTool(): ToolDefinition {
 	};
 }
 
-async function buildHandoffRecord(options: {
-	pi: ExtensionAPI;
-	ctx: ExtensionContext;
-	verdict: HandoffVerdict;
-	summary: string;
-	evidence: EvidencePointer[];
-	findings: HandoffFinding[];
-	dropped: number;
-	candidates: HandoffCandidate[];
-	reviewedFiles: ReviewedFileDigest[];
-	itemId?: string;
-	steps?: HandoffStep[];
-	stepsSummary?: HandoffStepsSummary;
-}): Promise<HandoffRecord> {
-	const {
-		pi,
-		ctx,
-		verdict,
-		summary,
-		evidence,
-		findings,
-		dropped,
-		candidates,
-		reviewedFiles,
-		itemId,
-		steps,
-		stepsSummary,
-	} = options;
-	const sessionId = ctx.sessionManager.getSessionId();
-	const runCtx = getRuntimeState().runContexts.get(sessionId);
-	const isReview = runCtx?.botId === "review";
-	const bundledReview = Boolean(isReview && runCtx?.bot.bundled && runCtx?.bot.bundledVerified);
-	const handoffId = `ho-${randomUUID().slice(0, 10)}`;
-	const signReply = await requestSingle<{ signature?: string; keyId?: string }>(
-		pi.events,
-		BOT_EVENTS.handoffSign,
-		{
-			handoffId,
-			runId: runCtx?.runId ?? sessionId,
-			botId: runCtx?.botId ?? "unknown",
-			verdict,
-			isReview,
-			reviewedFiles,
-		},
-	);
-	const signed = Boolean(signReply.claimed && typeof signReply.value?.signature === "string");
-	return {
-		v: 1,
-		id: handoffId,
-		runId: runCtx?.runId ?? sessionId,
-		rootRunId: runCtx?.rootRunId ?? sessionId,
-		...(runCtx?.parentRunId ? { parentRunId: runCtx.parentRunId } : {}),
-		botId: runCtx?.botId ?? "unknown",
-		...(itemId ? { itemId } : {}),
-		isReview,
-		bundledReview,
-		verdict,
-		summary,
-		evidence,
-		findings,
-		droppedWithoutEvidence: dropped,
-		candidates,
-		reviewedFiles,
-		...(steps ? { steps } : {}),
-		...(stepsSummary ? { stepsSummary } : {}),
-		signed,
-		...(signed && signReply.value?.signature ? { signature: signReply.value.signature } : {}),
-		...(signed && signReply.value?.keyId ? { signatureKeyId: signReply.value.keyId } : {}),
-		createdAt: new Date().toISOString(),
-	};
-}
-
 async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: ExtensionContext) {
 	const params = (rawParams ?? {}) as Record<string, unknown>;
 	const verdict = params.verdict as HandoffVerdict;
@@ -262,7 +204,7 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 	const summary = typeof params.summary === "string" ? params.summary.trim() : "";
 	if (!summary) throw new Error("handoff_report requires a non-empty summary.");
 	const evidence = parseEvidence(params.evidence);
-	if (evidence.length === 0) {
+	if (evidence.length === 0 && verdict !== "blocked" && params.outcome === undefined) {
 		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
 	}
 	const { findings, dropped } = parseFindings(params.findings);
@@ -270,36 +212,26 @@ async function executeHandoffReport(pi: ExtensionAPI, rawParams: unknown, ctx: E
 	const reviewedFiles = collectReviewedFiles(params.reviewed_files, ctx.cwd);
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
-	const record = await buildHandoffRecord({
-		pi,
-		ctx,
+	const extras = parseReceiptFields(params, ctx.cwd);
+	const outcome = resolveReportOutcome(verdict, params.outcome);
+	const openQuestions = parseOpenQuestions(params.openQuestions);
+	const record = await saveChildReceipt(pi, ctx.sessionManager.getSessionId(), {
 		verdict,
+		outcome,
 		summary,
 		evidence,
 		findings,
-		dropped,
+		droppedWithoutEvidence: dropped,
 		candidates,
-		reviewedFiles,
-		itemId,
-		steps,
-		stepsSummary,
+		...extras,
+		reviewedFiles: extras.reviewedFiles ?? reviewedFiles,
+		...(typeof params.blockingReason === "string" ? { blockingReason: params.blockingReason } : {}),
+		...(openQuestions.length > 0 ? { openQuestions } : {}),
+		...(itemId ? { itemId } : {}),
+		...(steps ? { steps } : {}),
+		...(stepsSummary ? { stepsSummary } : {}),
 	});
-	const savedPath = saveHandoff(record, getPiBotsPaths().agentDir);
-	pi.events.emit(
-		BOT_EVENTS.eventEmit,
-		Object.freeze({
-			v: 1,
-			topic: "handoff.completed",
-			payload: {
-				handoffId: record.id,
-				runId: record.runId,
-				toBotId: record.botId,
-				verdict: record.verdict,
-				...(itemId ? { itemId } : {}),
-			},
-			sessionId: ctx.sessionManager.getSessionId(),
-		}),
-	);
+	const savedPath = `${getPiBotsPaths().handoffsDir}/${record.id}.json`;
 	const stepNote = stepsSummary?.incomplete ? ` [steps incomplete: ${stepsSummary.incompleteReason}]` : "";
 	return {
 		content: [

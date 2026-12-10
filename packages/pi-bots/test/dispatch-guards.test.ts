@@ -9,6 +9,7 @@ import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state
 import { readRunRecord } from "../src/store/runs.js";
 import type { BotDefinition, HandoffBrief } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
+import { reportSuccess } from "./lifecycle-test-helpers.js";
 
 const VALID_BRIEF: HandoffBrief = {
 	goal: "Inspect module",
@@ -153,6 +154,7 @@ it("dispatches single, continue, and chain via pi-bots:session.spawn/v1 with pro
 				sessionId: req.runContext.sessionId,
 				prompt: async (text: string) => {
 					lastPrompt = text;
+					await reportSuccess(host.pi, req.runContext.sessionId, `Done by ${req.botId}`);
 				},
 				getLastAssistantText: () => `Done by ${req.botId}: ${lastPrompt.slice(0, 30)}`,
 				getTokenUsage: () => 120,
@@ -207,7 +209,7 @@ it("dispatches chain mode sequentially", async () => {
 		req.reply({
 			session: {
 				sessionId: req.runContext.sessionId,
-				prompt: async () => undefined,
+				prompt: async () => reportSuccess(host.pi, req.runContext.sessionId, `Done by ${req.botId}`),
 				getLastAssistantText: () => `Done by ${req.botId}`,
 			},
 		});
@@ -261,15 +263,15 @@ it("reports conflict on duplicate subagent and cleans up RunContext on failure",
 			},
 		});
 	});
-	await expect(
-		must(host.tools.get("subagent")).execute(
-			"err",
-			{ bot: "failbot", task: "fail", brief: VALID_BRIEF },
-			new AbortController().signal,
-			undefined,
-			host.ctx,
-		),
-	).rejects.toThrow("boom");
+	const failed = await must(host.tools.get("subagent")).execute(
+		"err",
+		{ bot: "failbot", task: "fail", brief: VALID_BRIEF },
+		new AbortController().signal,
+		undefined,
+		host.ctx,
+	);
+	expect(failed.isError).toBe(true);
+	expect((failed.details as { outcome: string }).outcome).toBe("failed");
 	expect(getRuntimeState().runContexts.size).toBe(0);
 });
 
@@ -290,6 +292,7 @@ it("enforces maxParallelPerParent and maxPairRounds across root parallel/chain b
 				sessionId: req.runContext.sessionId,
 				prompt: async () => {
 					await new Promise((r) => setTimeout(r, 25));
+					await reportSuccess(host.pi, req.runContext.sessionId, "Done");
 				},
 				getLastAssistantText: () => "ok",
 			},
@@ -359,7 +362,7 @@ it("forwards child usage via pi.appendUsage and guards invalid or throwing sourc
 			req.reply({
 				session: {
 					sessionId: req.runContext.sessionId,
-					prompt: async () => undefined,
+					prompt: async () => reportSuccess(host.pi, req.runContext.sessionId, "Done"),
 					getLastAssistantText: () => "ok",
 					getTokenUsage: () => 230,
 					getUsageRecord,

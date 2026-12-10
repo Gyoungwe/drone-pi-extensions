@@ -1,4 +1,4 @@
-import type { SubagentActivityEvent, SubagentUpdateDetails } from "../types.js";
+import type { ActiveToolCall, SubagentActivityEvent, SubagentUpdateDetails } from "../types.js";
 
 const MAX_RECENT_ACTIVITIES = 12;
 const MAX_ACTIVE_TOOLS = 24;
@@ -18,6 +18,7 @@ export interface ChildActivitySession {
 export interface ChildActivitySnapshot {
 	stepCount: number;
 	currentAction?: string;
+	activeToolCall?: ActiveToolCall;
 	activity?: SubagentActivityEvent;
 	recentActivities: SubagentActivityEvent[];
 }
@@ -104,8 +105,12 @@ export function sanitizeActivityText(value: string, limit: number): string {
 interface ActivityState {
 	baseDetails: SubagentUpdateDetails;
 	onUpdate: (details: SubagentUpdateDetails, text: string) => void;
+	onActivity?: (snapshot: ChildActivitySnapshot) => void;
 	activities: SubagentActivityEvent[];
-	activeTools: Map<string, { startedAt: number; toolName: string; argsSummary: string }>;
+	activeTools: Map<
+		string,
+		{ startedAt: number; startedAtIso: string; toolName: string; argsSummary: string }
+	>;
 	throttleMs: number;
 	sequence: number;
 	stepCount: number;
@@ -128,11 +133,21 @@ function activityText(activity: SubagentActivityEvent): string {
 
 function snapshot(state: ActivityState): ChildActivitySnapshot {
 	const latest = state.activities.at(-1);
-	const currentTool = [...state.activeTools.values()].at(-1);
-	const currentAction = currentTool ? currentTool.argsSummary : latest ? activityText(latest) : undefined;
+	const currentTool = [...state.activeTools.entries()].at(-1);
+	const activeTool = currentTool?.[1];
+	const currentAction = activeTool ? activeTool.argsSummary : latest ? activityText(latest) : undefined;
 	return {
 		stepCount: state.stepCount,
 		...(currentAction ? { currentAction: clip(currentAction, MAX_MESSAGE_LENGTH) } : {}),
+		...(activeTool && currentTool
+			? {
+					activeToolCall: {
+						toolCallId: currentTool[0],
+						toolName: activeTool.toolName,
+						startedAt: activeTool.startedAtIso,
+					},
+				}
+			: {}),
 		...(latest ? { activity: { ...latest } } : {}),
 		recentActivities: state.activities.map((activity) => ({ ...activity })),
 	};
@@ -142,6 +157,7 @@ function publish(state: ActivityState): void {
 	const latest = state.activities.at(-1);
 	if (state.disposed || !latest) return;
 	state.onUpdate({ ...state.baseDetails, ...snapshot(state) }, activityText(latest));
+	state.onActivity?.(snapshot(state));
 }
 
 function flush(state: ActivityState): void {
@@ -196,7 +212,12 @@ function onToolStart(state: ActivityState, event: Record<string, unknown>): void
 	const argsSummary = summarizeToolArgs(toolName, event.args);
 	state.stepCount += 1;
 	state.activeTools.delete(toolCallId);
-	state.activeTools.set(toolCallId, { startedAt: performance.now(), toolName, argsSummary });
+	state.activeTools.set(toolCallId, {
+		startedAt: performance.now(),
+		startedAtIso: eventTime(),
+		toolName,
+		argsSummary,
+	});
 	if (state.activeTools.size > MAX_ACTIVE_TOOLS) {
 		const oldest = state.activeTools.keys().next().value;
 		if (oldest) state.activeTools.delete(oldest);
@@ -316,12 +337,14 @@ function onEvent(state: ActivityState, rawEvent: unknown): void {
 export function observeChildSessionActivity(
 	options: Pick<ActivityState, "baseDetails" | "onUpdate"> & {
 		session: ChildActivitySession;
+		onActivity?: ActivityState["onActivity"];
 		throttleMs?: number;
 	},
 ) {
 	const state: ActivityState = {
 		baseDetails: options.baseDetails,
 		onUpdate: options.onUpdate,
+		onActivity: options.onActivity,
 		activities: [],
 		activeTools: new Map(),
 		throttleMs: options.throttleMs ?? DEFAULT_UPDATE_THROTTLE_MS,

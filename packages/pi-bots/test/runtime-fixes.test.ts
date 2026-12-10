@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import piBotsReadOnly from "../src/index.readonly.js";
+import { saveChildReceipt } from "../src/runtime/completion-gate.js";
 import { resolveEffectiveBrief, validateBrief } from "../src/runtime/guards.js";
 import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { readRunRecord } from "../src/store/runs.js";
@@ -132,6 +133,11 @@ function setupReviewHost(prompts: string[]) {
 				sessionId: req.runContext.sessionId,
 				prompt: async (text: string) => {
 					prompts.push(text);
+					await saveChildReceipt(host.pi, req.runContext.sessionId, {
+						outcome: "succeeded",
+						verdict: "pass",
+						summary: "Looks good",
+					});
 				},
 				getLastAssistantText: () => "Looks good",
 			},

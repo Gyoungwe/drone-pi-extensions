@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
+import { saveChildReceipt } from "../src/runtime/completion-gate.js";
 import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { createFakeHost, must } from "./fake-host.js";
 
@@ -34,7 +35,14 @@ afterEach(() => {
 	rmSync(envState.workDir, { recursive: true, force: true });
 });
 
-function setupHost(botIds: string[], onSpawn: (botId: string, sessionId: string) => Record<string, unknown>) {
+function setupHost(
+	botIds: string[],
+	onSpawn: (
+		botId: string,
+		sessionId: string,
+		pi: ReturnType<typeof createFakeHost>["pi"],
+	) => Record<string, unknown>,
+) {
 	for (const id of botIds) {
 		writeFileSync(
 			join(envState.bundledDir, `${id}.md`),
@@ -48,7 +56,7 @@ function setupHost(botIds: string[], onSpawn: (botId: string, sessionId: string)
 	});
 	host.pi.events.on(BOT_EVENTS.sessionSpawn, (p) => {
 		const req = p as { runContext: { sessionId: string; botId: string }; reply: (v: unknown) => void };
-		req.reply({ session: onSpawn(req.runContext.botId, req.runContext.sessionId) });
+		req.reply({ session: onSpawn(req.runContext.botId, req.runContext.sessionId, host.pi) });
 	});
 	return host;
 }
@@ -115,12 +123,20 @@ it("aborts remaining chain steps with isError=true when an earlier step fails", 
 
 it("preserves prior completed steps and skips remaining steps when chain fails at step k", async () => {
 	const spawned: string[] = [];
-	const host = setupHost(["alpha", "beta", "gamma"], (botId, sessionId) => {
+	const host = setupHost(["alpha", "beta", "gamma"], (botId, sessionId, pi) => {
 		spawned.push(botId);
 		const failed = botId === "beta";
 		return {
 			sessionId,
-			prompt: async () => undefined,
+			prompt: async () => {
+				if (!failed) {
+					await saveChildReceipt(pi, sessionId, {
+						outcome: "succeeded",
+						verdict: "pass",
+						summary: `${botId} done`,
+					});
+				}
+			},
 			getLastAssistantText: () => (failed ? "" : `${botId} done`),
 			getLastStopReason: () => (failed ? "error" : "stop"),
 			getLastErrorMessage: () => (failed ? "step 2 stream error" : undefined),
@@ -181,18 +197,26 @@ it("stops chain immediately without running next step or reporting completed whe
 	);
 	expect(spawned).toEqual(["alpha"]);
 	expect(result.isError).toBeUndefined();
-	expect(result.content[0].type === "text" && result.content[0].text).toBe("Chain aborted.");
+	expect(result.content[0].type === "text" && result.content[0].text).toBe("Child session was aborted.");
 	const details = result.details as { mode: string; runs: Array<{ status: string }> };
 	expect(details.runs.map((r) => r.status)).toEqual(["aborted"]);
 });
 
 it("sets isError=true in parallel mode only when all runs fail", async () => {
 	let failAll = true;
-	const host = setupHost(["alpha", "beta"], (botId, sessionId) => {
+	const host = setupHost(["alpha", "beta"], (botId, sessionId, pi) => {
 		const shouldFail = failAll || botId === "alpha";
 		return {
 			sessionId,
-			prompt: async () => undefined,
+			prompt: async () => {
+				if (!shouldFail) {
+					await saveChildReceipt(pi, sessionId, {
+						outcome: "succeeded",
+						verdict: "pass",
+						summary: "beta ok",
+					});
+				}
+			},
 			getLastAssistantText: () => (shouldFail ? "" : "beta ok"),
 			getLastStopReason: () => (shouldFail ? "error" : "stop"),
 			getLastErrorMessage: () =>
@@ -226,9 +250,9 @@ it("sets isError=true in parallel mode only when all runs fail", async () => {
 		undefined,
 		host.ctx,
 	);
-	expect(partialRes.isError).toBeUndefined();
 	expect((partialRes.details as { runs: Array<{ status: string }> }).runs.map((r) => r.status)).toEqual([
 		"failed",
 		"completed",
 	]);
+	expect(partialRes.isError).toBeUndefined();
 });

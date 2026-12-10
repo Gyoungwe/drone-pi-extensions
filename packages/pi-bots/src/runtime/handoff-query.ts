@@ -1,6 +1,7 @@
 import { BOT_EVENTS, type EventBusLike, requestSingle } from "../events.js";
 import { findLatestReviewHandoff, verifyHandoffFiles } from "../store/handoffs.js";
 import type { HandoffQueryResult } from "../types.js";
+import { handoffSignaturePayload } from "../types-receipt.js";
 import { getRuntimeState } from "./state.js";
 
 async function resolveHandoffQuery(
@@ -34,13 +35,7 @@ async function resolveHandoffQuery(
 				runId: handoff.runId,
 				signature: handoff.signature,
 				signatureKeyId: handoff.signatureKeyId,
-				payload: {
-					id: handoff.id,
-					runId: handoff.runId,
-					botId: handoff.botId,
-					verdict: handoff.verdict,
-					reviewedFiles: handoff.reviewedFiles,
-				},
+				payload: handoffSignaturePayload(handoff),
 			},
 		);
 		if (verifyReply.claimed) {

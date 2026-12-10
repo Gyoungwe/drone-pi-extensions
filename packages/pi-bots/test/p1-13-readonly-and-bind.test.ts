@@ -103,6 +103,10 @@ it("rekeys RunContext BEFORE calling session.bindExtensions (even without UI) so
 	expect(registeredTools).toContain("contact_supervisor");
 	expect(registeredTools).toContain("handoff_report");
 	expect(registeredTools).toContain("subagent");
+	expect(registeredTools).not.toContain("subagent_send");
+	expect(registeredTools).not.toContain("subagent_stop");
+	expect(registeredTools).not.toContain("bot_report_done");
+	expect(registeredTools).not.toContain("bot_ask_parent");
 });
 
 it("exports explicit TypeBox properties for handoff_report evidence, findings, candidates, and steps", () => {

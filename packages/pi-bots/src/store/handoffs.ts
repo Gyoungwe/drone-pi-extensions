@@ -1,7 +1,8 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getPiBotsPaths } from "../paths.js";
-import type { CandidateStatus, HandoffRecord } from "../types.js";
+import type { CandidateStatus, HandoffRecord, HandoffRecordInput } from "../types.js";
+import { normalizeHandoffRecord, serializeHandoffRecord } from "../types-receipt.js";
 import { readJsonSafe, sha256File, writeFileAtomic } from "./atomic.js";
 
 export interface HandoffFilter {
@@ -17,14 +18,26 @@ function handoffPath(id: string, agentDir?: string): string {
 	return join(getPiBotsPaths(agentDir).handoffsDir, `${safeId}.json`);
 }
 
-export function saveHandoff(record: HandoffRecord, agentDir?: string): string {
+export function saveHandoff(record: HandoffRecordInput, agentDir?: string): string {
+	const source = record.v === 2 && record.signatureVersion === 1 ? serializeHandoffRecord(record) : record;
+	const normalized = normalizeHandoffRecord(source);
+	if (!normalized) throw new Error(`Invalid handoff record: ${record.id}`);
 	const filePath = handoffPath(record.id, agentDir);
-	writeFileAtomic(filePath, `${JSON.stringify(record, null, 2)}\n`);
+	writeFileAtomic(filePath, `${JSON.stringify(serializeHandoffRecord(normalized), null, 2)}\n`);
 	return filePath;
 }
 
+export function deleteHandoff(id: string, agentDir?: string): void {
+	try {
+		unlinkSync(handoffPath(id, agentDir));
+	} catch (error) {
+		if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return;
+		throw error;
+	}
+}
+
 export function readHandoff(id: string, agentDir?: string): HandoffRecord | undefined {
-	return readJsonSafe<HandoffRecord>(handoffPath(id, agentDir));
+	return normalizeHandoffRecord(readJsonSafe<unknown>(handoffPath(id, agentDir)));
 }
 
 export function listHandoffs(filter?: HandoffFilter, agentDir?: string): HandoffRecord[] {
@@ -36,8 +49,8 @@ export function listHandoffs(filter?: HandoffFilter, agentDir?: string): Handoff
 	const records: HandoffRecord[] = [];
 	const targetFile = filter?.filePath ? resolve(filter.filePath) : undefined;
 	for (const file of files) {
-		const record = readJsonSafe<HandoffRecord>(join(dir, file));
-		if (record?.v !== 1) continue;
+		const record = normalizeHandoffRecord(readJsonSafe<unknown>(join(dir, file)));
+		if (!record) continue;
 		if (filter?.runId && record.runId !== filter.runId) continue;
 		if (filter?.rootRunId && record.rootRunId !== filter.rootRunId) continue;
 		if (filter?.botId && record.botId !== filter.botId) continue;
