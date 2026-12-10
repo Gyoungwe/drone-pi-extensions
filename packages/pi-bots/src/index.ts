@@ -12,6 +12,7 @@ import { makeHandoffCandidatesTool } from "./tools/handoff-candidates.js";
 import { makeItemCloseTool, makeItemNoteTool, makeItemOpenTool, makeItemUpdateTool } from "./tools/items.js";
 import { makeBotProposeTool } from "./tools/propose.js";
 import { detectSubagentConflict, makeSubagentTool } from "./tools/subagent.js";
+import { makeSubagentControlTools } from "./tools/subagent-control.js";
 import { makeBotWaitTool } from "./tools/waits.js";
 import type { BotIdentityEntry } from "./types.js";
 
@@ -48,6 +49,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
  */
 export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeSubagentTool(pi));
+	for (const tool of makeSubagentControlTools(pi)) pi.registerTool(tool);
 	pi.registerTool(makeHandoffCandidatesTool(pi));
 	pi.registerTool(makeItemOpenTool());
 	pi.registerTool(makeItemUpdateTool());

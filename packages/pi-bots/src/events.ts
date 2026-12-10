@@ -16,6 +16,8 @@ export const BOT_EVENTS = Object.freeze({
 	itemAnswered: "pi-bots:item.answered/v1",
 	waitChanged: "pi-bots:wait.changed/v1",
 	waitTriggered: "pi-bots:wait.triggered/v1",
+	runState: "pi-bots:run.state/v1",
+	runSettled: "pi-bots:run.settled/v1",
 	eventEmit: "pi-bots:event.emit/v1",
 });
 
@@ -30,6 +32,12 @@ export interface EventBusLike {
 export interface RequestReplyResult<T> {
 	claimed: boolean;
 	value?: T;
+}
+
+export interface ChildSessionSpawnResult<THandle> {
+	session?: THandle;
+	sessionFile?: string;
+	resumeSessionFile?: string;
 }
 
 /**

@@ -81,3 +81,47 @@ export const handoffReportParameters = Type.Object(
 	},
 	{ additionalProperties: true },
 );
+
+const artifactSchema = Type.Object(
+	{
+		path: Type.String({ minLength: 1 }),
+		kind: Type.Optional(Type.String()),
+		summary: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+
+const checkSchema = Type.Object(
+	{
+		name: Type.String({ minLength: 1 }),
+		status: Type.Union([Type.Literal("passed"), Type.Literal("failed"), Type.Literal("skipped")]),
+		summary: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+
+export const botReportDoneParameters = Type.Object(
+	{
+		outcome: Type.Union([Type.Literal("succeeded"), Type.Literal("failed")]),
+		summary: Type.String({ minLength: 1 }),
+		verdict: Type.Optional(Type.Union([Type.Literal("pass"), Type.Literal("issue")])),
+		artifacts: Type.Optional(Type.Array(artifactSchema)),
+		checksRun: Type.Optional(Type.Array(checkSchema)),
+		reportPath: Type.Optional(Type.String({ minLength: 1 })),
+		nextAction: Type.Optional(Type.String()),
+		findings: Type.Optional(Type.Array(handoffFindingSchema)),
+		evidence: Type.Optional(Type.Array(evidencePointerSchema)),
+		reviewedFiles: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+	},
+	{ additionalProperties: false },
+);
+
+export const botAskParentParameters = Type.Object(
+	{
+		blockingReason: Type.String({ minLength: 1 }),
+		openQuestions: Type.Array(Type.String({ minLength: 1 })),
+		summary: Type.String({ minLength: 1 }),
+		nextAction: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);

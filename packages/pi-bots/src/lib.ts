@@ -3,6 +3,7 @@
  * Zero Pi SDK imports.
  */
 
+export type { ChildSessionSpawnResult } from "./events.js";
 export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
 export {
 	checkDispatchGuards,

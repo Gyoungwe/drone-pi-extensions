@@ -1,24 +1,8 @@
-import { randomUUID } from "node:crypto";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
-import { getPiBotsPaths } from "../paths.js";
-import { listHandoffs } from "../store/handoffs.js";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
-import type {
-	BotDefinition,
-	HandoffBrief,
-	HandoffVerdict,
-	RunBudget,
-	RunContext,
-	RunRecord,
-	RunStatus,
-	SubagentUpdateDetails,
-} from "../types.js";
-import { DEFAULT_RUN_BUDGET } from "../types.js";
-import { observeChildSessionActivity } from "./child-activity.js";
+import type { SubagentUpdateDetails } from "../types.js";
+import { type ChildActivitySnapshot, observeChildSessionActivity } from "./child-activity.js";
 import {
-	acquireSlot,
-	buildChildDispatchDetails,
 	buildChildPrompt,
 	type ChildSessionHandle,
 	cleanupChildDispatch,
@@ -26,375 +10,238 @@ import {
 	registerChildContext,
 	spawnChildSession,
 } from "./child-session.js";
-import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
+import { saveSystemReceipt } from "./completion-gate.js";
 import {
-	getOrCreateRootCounters,
-	getRuntimeState,
-	type RootRunCounters,
-	rekeyChildRuntimeContext,
-} from "./state.js";
+	type LiveDispatch,
+	rebindDispatchSession,
+	recordDispatchActivity,
+	registerLiveDispatch,
+	transitionDispatch,
+	unregisterLiveDispatch,
+} from "./dispatch-coordinator.js";
+import {
+	acquireSlotOrRollback,
+	type DispatchChildInput,
+	type PreparedDispatch,
+	prepareDispatch,
+	rollbackDispatchReservation,
+} from "./dispatch-plan.js";
+import { rekeyChildRuntimeContext } from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
-export interface DispatchChildInput {
-	pi: ExtensionAPI;
-	ctx: ExtensionContext;
-	targetBot: BotDefinition;
-	task: string;
-	displayTask?: string;
-	brief?: Partial<HandoffBrief>;
-	playbook?: string;
-	reviewFiles?: string[];
-	continueRunId?: string;
-	rootRunId?: string;
-	cwd?: string;
-	requiredTools?: string[];
-	source?: "interactive" | "channel" | "schedule";
-	signal?: AbortSignal;
-	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
-	budget?: RunBudget;
-}
+export type { DispatchChildOutcome } from "./dispatch-attempt.js";
+export type { DispatchChildInput } from "./dispatch-plan.js";
 
-export interface DispatchChildOutcome {
-	runId: string;
-	rootRunId: string;
-	parentRunId?: string;
-	status: RunStatus;
-	verdict?: HandoffVerdict;
-	handoffId?: string;
-	text: string;
-	tokenUsage: number;
-	details: SubagentUpdateDetails;
-}
+import {
+	buildOutcome,
+	createAttemptRunner,
+	type DispatchChildOutcome,
+	outcomeDetails,
+} from "./dispatch-attempt.js";
 
-interface PreparedDispatch {
-	runCtx: RunContext;
-	runRecord: RunRecord;
+export interface ChildDispatchController {
+	live: LiveDispatch;
 	baseDetails: SubagentUpdateDetails;
-	counters: RootRunCounters;
-	agentDir: string;
-	background: boolean;
-	effectiveBrief?: HandoffBrief;
-	previousSummary?: string;
+	settled: Promise<DispatchChildOutcome>;
 }
 
-function buildRunMetadata(options: {
-	input: DispatchChildInput;
-	parentSessionId: string;
-	callerBotId: string;
-	rootRunId: string;
-	parentRunId?: string;
-	callChain: string[];
-	depth: number;
-	round: number;
-	parentHasUser: boolean;
-	budget: RunBudget;
-	effectiveBrief?: HandoffBrief;
-}): { runCtx: RunContext; baseDetails: SubagentUpdateDetails; runRecord: RunRecord } {
-	const {
-		input,
-		parentSessionId,
-		callerBotId,
-		rootRunId,
-		parentRunId,
-		callChain,
-		depth,
-		round,
-		parentHasUser,
-		budget,
-		effectiveBrief,
-	} = options;
-	const runId = `run-${randomUUID().slice(0, 8)}`;
-	const cwd = input.cwd ?? input.ctx.cwd;
-	const runCtx: RunContext = {
-		runId,
-		rootRunId,
-		...(parentRunId ? { parentRunId } : {}),
-		sessionId: `child-${runId}`,
-		parentSessionId,
-		botId: input.targetBot.id,
-		bot: input.targetBot,
-		callChain: [...callChain, input.targetBot.id],
-		depth,
-		round,
-		effectivePermission: effectivePermission(input.targetBot, depth, parentHasUser),
-		parentHasUser,
-		cwd,
-		budget,
-	};
-	const baseDetails = buildChildDispatchDetails(
-		{
-			v: 1,
-			runId,
-			...(parentRunId ? { parentRunId } : {}),
-			rootRunId,
-			from: callerBotId,
-			to: input.targetBot.id,
-			depth,
-			round,
-			status: "running",
-			...(input.source ? { source: input.source } : {}),
-		},
-		{ ...input, brief: effectiveBrief },
-	);
-	const runRecord: RunRecord = {
-		v: 1,
-		runId,
-		rootRunId,
-		...(parentRunId ? { parentRunId } : {}),
-		sessionId: runCtx.sessionId,
-		parentSessionId,
-		from: callerBotId,
-		to: input.targetBot.id,
-		depth,
-		round,
-		status: "running",
-		cwd,
-		task: input.task,
-		...(effectiveBrief ? { brief: effectiveBrief } : {}),
-		...(input.source ? { source: input.source } : {}),
-		tokenUsage: 0,
-		startedAt: new Date().toISOString(),
-	};
-	return { runCtx, baseDetails, runRecord };
+function updateUsage(live: LiveDispatch, prepared: PreparedDispatch): void {
+	const tokenUsage = live.handle.getTokenUsage?.() ?? 0;
+	prepared.counters.totalTokens += tokenUsage;
+	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
+	const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+	live.record = { ...current, tokenUsage };
+	upsertRunRecord(live.record, live.agentDir);
 }
 
-function resolveValidatedBrief(input: DispatchChildInput): HandoffBrief | undefined {
-	const briefOpts = {
-		continueRunId: input.continueRunId,
-		playbook: input.playbook,
-		task: input.task,
-		reviewFiles: input.reviewFiles,
+function createLiveDispatch(input: DispatchChildInput, prepared: PreparedDispatch) {
+	const placeholder: ChildSessionHandle = {
+		sessionId: prepared.runRecord.sessionId,
+		prompt: async () => undefined,
 	};
-	const briefError = validateBrief(input.targetBot, input.brief, briefOpts);
-	if (briefError) throw new Error(briefError);
-	return resolveEffectiveBrief(input.brief, briefOpts);
+	const live: LiveDispatch = {
+		pi: input.pi,
+		record: prepared.runRecord,
+		handle: placeholder,
+		agentDir: prepared.agentDir,
+		stallAfterMs: input.stallAfterMs ?? 600_000,
+		cancelRequested: false,
+		resume: async (_text: string) => undefined,
+		stop: async () => undefined,
+	};
+	return { live, placeholder };
 }
 
-function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
-	const state = getRuntimeState();
-	const parentSessionId = input.ctx.sessionManager.getSessionId();
-	const parentRun = state.runContexts.get(parentSessionId);
-	const parentIdentity = state.sessionIdentities.get(parentSessionId);
-	const callerBotId = parentRun?.botId ?? parentIdentity?.botId ?? "main";
-	const callerBot = parentRun?.bot ?? parentIdentity?.bot;
-	const rootRunId = parentRun?.rootRunId ?? input.rootRunId ?? `root-${randomUUID().slice(0, 8)}`;
-	const parentRunId = parentRun?.runId;
-	const depth = (parentRun?.depth ?? 0) + 1;
-	const callChain = parentRun ? [...parentRun.callChain] : [callerBotId];
-	const counters = getOrCreateRootCounters(rootRunId);
-	const pairKey = `${callerBotId}->${input.targetBot.id}`;
-	const pairRoundCount = counters.pairRounds.get(pairKey) ?? 0;
-	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
-	const budget = input.budget ?? parentRun?.budget ?? DEFAULT_RUN_BUDGET;
-
-	const effectiveBrief = resolveValidatedBrief(input);
-	const guardError = checkDispatchGuards({
-		callerBotId,
-		callerBot,
-		targetBot: input.targetBot,
-		callChain,
-		depth,
-		totalRuns: counters.totalRuns,
-		activeInParent,
-		pairRoundCount,
-		totalTokens: counters.totalTokens,
-		requiredTools: input.requiredTools,
-		budget,
-	});
-	if (guardError) throw new Error(guardError);
-
-	const round = pairRoundCount + 1;
-	const background = input.source === "channel" || input.source === "schedule";
-	const parentHasUser = parentRun ? false : input.ctx.hasUI && !background;
-	const agentDir = getPiBotsPaths().agentDir;
-	const previousRun = input.continueRunId ? readRunRecord(input.continueRunId, agentDir) : undefined;
-
-	counters.totalRuns += 1;
-	counters.pairRounds.set(pairKey, round);
-	counters.activeByParent.set(parentSessionId, activeInParent + 1);
-	state.activeByParent.set(parentSessionId, activeInParent + 1);
-
-	const { runCtx, baseDetails, runRecord } = buildRunMetadata({
-		input,
-		parentSessionId,
-		callerBotId,
-		rootRunId,
-		parentRunId,
-		callChain,
-		depth,
-		round,
-		parentHasUser,
-		budget,
-		effectiveBrief,
-	});
-	return {
+async function prepareChildSession(
+	input: DispatchChildInput,
+	prepared: PreparedDispatch,
+	live: LiveDispatch,
+	onActivity: (snapshot: ChildActivitySnapshot) => void,
+): Promise<ReturnType<typeof observeChildSessionActivity>> {
+	const { runCtx, runRecord, baseDetails, agentDir } = prepared;
+	upsertRunRecord(runRecord, agentDir);
+	input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
+	registerChildContext(input.pi, input.ctx, input.targetBot, runCtx);
+	const handle = await spawnChildSession({
+		pi: input.pi,
+		ctx: input.ctx,
 		runCtx,
-		runRecord,
-		baseDetails,
-		counters,
+		promptSegments: [input.targetBot.prompt],
+		continueRunId: input.continueRunId,
+		resumeSessionFile: prepared.resumeSessionFile,
 		agentDir,
-		background,
-		effectiveBrief,
-		previousSummary: previousRun?.summary,
+	});
+	live.handle = handle;
+	rekeyChildRuntimeContext(runCtx.sessionId, handle.sessionId, runCtx);
+	rebindDispatchSession(live, handle.sessionId, handle.sessionFile);
+	registerLiveDispatch(live);
+	await transitionDispatch(live, "running", {
+		sessionId: handle.sessionId,
+		sessionFile: handle.sessionFile,
+		lastActivityAt: new Date().toISOString(),
+	});
+	return observeChildSessionActivity({
+		session: handle,
+		baseDetails: outcomeDetails(live.record, baseDetails),
+		onUpdate: (details, text) => input.onUpdate?.({ ...details, revision: live.record.revision }, text),
+		onActivity,
+	});
+}
+
+function createFinisher(
+	live: LiveDispatch,
+	prepared: PreparedDispatch,
+	activity: () => ReturnType<typeof observeChildSessionActivity> | undefined,
+	slot: Awaited<ReturnType<typeof acquireSlotOrRollback>>,
+): () => Promise<void> {
+	let cleaned = false;
+	return async () => {
+		if (cleaned) return;
+		cleaned = true;
+		activity()?.flush();
+		activity()?.unsubscribe();
+		updateUsage(live, prepared);
+		unregisterLiveDispatch(prepared.runCtx.runId);
+		await cleanupChildDispatch(
+			live.handle,
+			prepared.runCtx,
+			live.record.sessionId,
+			prepared.counters,
+			slot.release,
+		);
 	};
 }
 
-function finalizeOutcome(
+async function cleanupLaunchFailure(
 	input: DispatchChildInput,
 	prepared: PreparedDispatch,
-	actualSessionId: string,
-	childHandle: ChildSessionHandle,
-	activity?: ReturnType<typeof observeChildSessionActivity>,
-): DispatchChildOutcome {
-	const { runCtx, runRecord, baseDetails, counters, agentDir } = prepared;
-	const latestHandoff = listHandoffs({ runId: runCtx.runId }, agentDir)[0];
-	const tokenUsage = childHandle.getTokenUsage?.() ?? 0;
-	counters.totalTokens += tokenUsage;
-	forwardChildUsageToParent(input.pi, childHandle, input.targetBot.id);
-	const stopReason = childHandle.getLastStopReason?.();
-	const errorMsg = childHandle.getLastErrorMessage?.();
-	const aborted = Boolean(input.signal?.aborted || stopReason === "aborted");
-	const hasError =
-		!aborted &&
-		!latestHandoff &&
-		(stopReason === "error" || (typeof errorMsg === "string" && errorMsg.trim().length > 0));
-	const status: RunStatus = aborted ? "aborted" : hasError ? "failed" : "completed";
-	const rawText = latestHandoff?.summary ?? childHandle.getLastAssistantText?.() ?? "";
-	const text = hasError ? (errorMsg?.trim() || rawText || "Subagent session failed").slice(0, 2000) : rawText;
-	const finalDetails: SubagentUpdateDetails = {
-		...baseDetails,
-		...activity?.snapshot(),
-		status,
-		...(latestHandoff ? { verdict: latestHandoff.verdict, handoffId: latestHandoff.id } : {}),
-	};
-	upsertRunRecord(
-		{
-			...runRecord,
-			sessionId: actualSessionId,
-			status,
-			...(latestHandoff ? { verdict: latestHandoff.verdict, handoffId: latestHandoff.id } : {}),
-			summary: text.slice(0, 2000),
-			tokenUsage,
-			finishedAt: new Date().toISOString(),
-		},
-		agentDir,
-	);
-	input.onUpdate?.(
-		finalDetails,
-		text || (status === "failed" ? "Subagent session failed" : `Completed ${input.targetBot.name}`),
-	);
-	return {
-		runId: runCtx.runId,
-		rootRunId: runCtx.rootRunId,
-		...(runCtx.parentRunId ? { parentRunId: runCtx.parentRunId } : {}),
-		status,
-		...(latestHandoff ? { verdict: latestHandoff.verdict, handoffId: latestHandoff.id } : {}),
-		text,
-		tokenUsage,
-		details: finalDetails,
-	};
-}
-
-function rollbackDispatchReservation(prepared: PreparedDispatch): void {
-	const { runCtx, baseDetails, counters } = prepared;
-	const state = getRuntimeState();
-	const remaining = Math.max(0, (state.activeByParent.get(runCtx.parentSessionId) ?? 1) - 1);
-	state.activeByParent.set(runCtx.parentSessionId, remaining);
-	counters.activeByParent.set(runCtx.parentSessionId, remaining);
-	counters.totalRuns = Math.max(0, counters.totalRuns - 1);
-	const pairKey = `${baseDetails.from}->${runCtx.botId}`;
-	const prevRounds = Math.max(0, (counters.pairRounds.get(pairKey) ?? 1) - 1);
-	counters.pairRounds.set(pairKey, prevRounds);
-}
-
-async function acquireSlotOrRollback(
-	input: DispatchChildInput,
-	prepared: PreparedDispatch,
-): Promise<Awaited<ReturnType<typeof acquireSlot>>> {
-	let slot: Awaited<ReturnType<typeof acquireSlot>>;
-	try {
-		slot = await acquireSlot(input.pi.events, prepared.runCtx.runId, prepared.background);
-	} catch (error) {
-		rollbackDispatchReservation(prepared);
-		throw error;
+	live: LiveDispatch,
+	placeholder: ChildSessionHandle,
+	activity: ReturnType<typeof observeChildSessionActivity> | undefined,
+	slot: Awaited<ReturnType<typeof acquireSlotOrRollback>>,
+	error: unknown,
+): Promise<void> {
+	const message = errorMessage(error);
+	if (live.handle !== placeholder) {
+		if (live.record.state === "running") {
+			await saveSystemReceipt(live, {
+				outcome: input.signal?.aborted ? "cancelled" : "failed",
+				summary: message,
+				errorType: error instanceof Error ? error.name : "Error",
+				lastOutput: live.handle.getLastAssistantText?.(),
+			});
+		}
+		activity?.unsubscribe();
+		await cleanupChildDispatch(
+			live.handle,
+			prepared.runCtx,
+			live.handle.sessionId,
+			prepared.counters,
+			slot.release,
+		);
+		return;
 	}
-	if (!slot.granted) {
-		rollbackDispatchReservation(prepared);
-		throw new Error(slot.reason ?? "No slot available.");
-	}
-	return slot;
+	upsertRunRecord(prepared.runRecord, prepared.agentDir);
+	registerLiveDispatch(live);
+	await transitionDispatch(live, "running");
+	await saveSystemReceipt(live, {
+		outcome: input.signal?.aborted ? "cancelled" : "failed",
+		summary: message,
+		errorType: error instanceof Error ? error.name : "Error",
+	});
+	unregisterLiveDispatch(prepared.runCtx.runId);
+	rollbackDispatchReservation(prepared);
+	await slot.release();
 }
 
-export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
+export async function launchChildBot(input: DispatchChildInput): Promise<ChildDispatchController> {
 	const prepared = prepareDispatch(input);
-	const { runCtx, runRecord, baseDetails, counters, agentDir, effectiveBrief, previousSummary } = prepared;
 	const slot = await acquireSlotOrRollback(input, prepared);
-
-	let childHandle: ChildSessionHandle | undefined;
+	const { live, placeholder } = createLiveDispatch(input, prepared);
 	let activity: ReturnType<typeof observeChildSessionActivity> | undefined;
-	let actualSessionId = runCtx.sessionId;
-	const onAbort = () => {
-		void childHandle?.abort?.();
-	};
-	input.signal?.addEventListener("abort", onAbort, { once: true });
-
+	let resolveSettled: (outcome: DispatchChildOutcome) => void = () => undefined;
+	const settled = new Promise<DispatchChildOutcome>((resolve) => {
+		resolveSettled = resolve;
+	});
+	const finish = createFinisher(live, prepared, () => activity, slot);
 	try {
 		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before spawn.");
-		upsertRunRecord(runRecord, agentDir);
-		input.onUpdate?.(baseDetails, `Dispatched ${input.targetBot.name} (${runCtx.runId})`);
-		registerChildContext(input.pi, input.ctx, input.targetBot, runCtx);
-		const promptSegments = input.targetBot.prompt ? [input.targetBot.prompt] : [];
-		childHandle = await spawnChildSession({
-			pi: input.pi,
-			ctx: input.ctx,
-			runCtx,
-			promptSegments,
-			continueRunId: input.continueRunId,
-			agentDir,
+		activity = await prepareChildSession(input, prepared, live, (snapshot) => {
+			void recordDispatchActivity(live, {
+				lastActivityAt: new Date().toISOString(),
+				activeToolCall: snapshot.activeToolCall,
+				stepCount: snapshot.stepCount,
+			});
 		});
-		actualSessionId = childHandle.sessionId;
-		rekeyChildRuntimeContext(runCtx.sessionId, actualSessionId, runCtx);
-		activity = observeChildSessionActivity({
-			session: childHandle,
-			baseDetails,
-			onUpdate: (details, text) => input.onUpdate?.(details, text),
-		});
-		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before prompt.");
-		await childHandle.prompt(
+		if (input.signal?.aborted) {
+			await live.handle.abort?.();
+			throw new Error("Subagent dispatch aborted during child session spawn.");
+		}
+		const runAttempt = createAttemptRunner({ input, prepared, live, finish, resolveSettled });
+		live.resume = async (text) => void runAttempt(text);
+		live.stop = async () => {
+			live.cancelRequested = true;
+			await saveSystemReceipt(live, { outcome: "cancelled", summary: "Child run was explicitly cancelled." });
+			await live.handle.abort?.();
+			await finish();
+			resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle));
+		};
+		void runAttempt(
 			buildChildPrompt({
 				bot: input.targetBot,
 				task: input.task,
-				brief: effectiveBrief,
+				brief: prepared.effectiveBrief,
 				playbook: input.playbook,
 				reviewFiles: input.reviewFiles,
-				previousSummary,
+				previousSummary: prepared.previousSummary,
 				source: input.source,
 			}),
 		);
-		activity.flush();
-		return finalizeOutcome(input, prepared, actualSessionId, childHandle, activity);
+		return { live, baseDetails: prepared.baseDetails, settled };
 	} catch (error) {
-		const status: RunStatus = input.signal?.aborted ? "aborted" : "failed";
-		const message = errorMessage(error);
-		upsertRunRecord(
-			{
-				...runRecord,
-				sessionId: actualSessionId,
-				status,
-				summary: message,
-				finishedAt: new Date().toISOString(),
-			},
-			agentDir,
-		);
-		activity?.flush();
-		input.onUpdate?.({ ...baseDetails, ...activity?.snapshot(), status }, message);
+		await cleanupLaunchFailure(input, prepared, live, placeholder, activity, slot, error);
 		throw error;
-	} finally {
-		input.signal?.removeEventListener("abort", onAbort);
-		try {
-			activity?.unsubscribe();
-		} finally {
-			await cleanupChildDispatch(childHandle, runCtx, actualSessionId, counters, slot.release);
-		}
 	}
+}
+
+function boundedWait(input: DispatchChildInput): number {
+	if (input.waitMode === "async" || input.waitMs === 0) return 0;
+	return Math.min(120_000, Math.max(0, input.waitMs ?? 90_000));
+}
+
+export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
+	const controller = await launchChildBot(input);
+	const waitMs = boundedWait(input);
+	if (waitMs === 0)
+		return buildOutcome(controller.live.record, controller.baseDetails, controller.live.handle);
+	let timeout: ReturnType<typeof setTimeout> | number | undefined;
+	const timeoutResult = new Promise<undefined>((resolve) => {
+		timeout = setTimeout(resolve, waitMs);
+	});
+	const settled = await Promise.race([controller.settled, timeoutResult]);
+	if (timeout) clearTimeout(timeout);
+	if (settled) return settled;
+	const run = readRunRecord(controller.live.record.runId, controller.live.agentDir) ?? controller.live.record;
+	controller.live.record = run;
+	return buildOutcome(run, controller.baseDetails, controller.live.handle);
 }

@@ -3,6 +3,7 @@ import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./runtime/guards.j
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
+import { makeBotAskParentTool, makeBotReportDoneTool } from "./tools/bot-receipt-tools.js";
 import { makeContactSupervisorTool, makeHandoffReportTool } from "./tools/child-tools.js";
 import { makeItemListTool, makeItemShowTool } from "./tools/items.js";
 import { makeBotRosterTool } from "./tools/roster.js";
@@ -36,6 +37,8 @@ export default function piBotsReadOnly(pi: ExtensionAPI) {
 		if (!existingNames.has("handoff_report")) {
 			pi.registerTool(makeHandoffReportTool(pi));
 		}
+		if (!existingNames.has("bot_report_done")) pi.registerTool(makeBotReportDoneTool(pi));
+		if (!existingNames.has("bot_ask_parent")) pi.registerTool(makeBotAskParentTool(pi));
 		if (runCtx.botId !== "review" && !existingNames.has(SUBAGENT_TOOL_NAME)) {
 			pi.registerTool(makeSubagentTool(pi));
 		}

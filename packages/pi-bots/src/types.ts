@@ -45,82 +45,28 @@ export interface HandoffBrief {
 	report: string;
 }
 
-export type HandoffVerdict = "pass" | "issue" | "blocked";
+export type {
+	CandidateStatus,
+	EvidencePointer,
+	HandoffArtifact,
+	HandoffCandidate,
+	HandoffCheck,
+	HandoffFinding,
+	HandoffOutcome,
+	HandoffRecord,
+	HandoffRecordInput,
+	HandoffRecordV1,
+	HandoffReportSource,
+	HandoffStep,
+	HandoffStepStatus,
+	HandoffStepsSummary,
+	HandoffVerdict,
+	ReviewedFileDigest,
+} from "./types-receipt.js";
 
-export interface EvidencePointer {
-	path: string;
-	lineStart?: number;
-	lineEnd?: number;
-	quote?: string;
-	note?: string;
-}
+import type { HandoffOutcome, HandoffRecord, HandoffVerdict } from "./types-receipt.js";
 
-export interface HandoffFinding {
-	message: string;
-	evidence: EvidencePointer[];
-}
-
-export type CandidateStatus = "pending" | "adopted" | "rejected";
-
-export interface HandoffCandidate {
-	id: string;
-	kind: string;
-	title: string;
-	summary: string;
-	payload?: Record<string, unknown>;
-	evidence?: EvidencePointer[];
-	status: CandidateStatus;
-	decisionNote?: string;
-}
-
-export interface ReviewedFileDigest {
-	path: string;
-	sha256: string;
-}
-
-export type HandoffStepStatus = "done" | "skipped" | "blocked";
-
-export interface HandoffStep {
-	n: number;
-	status: HandoffStepStatus;
-	note?: string;
-}
-
-export interface HandoffStepsSummary {
-	reported: number;
-	done: number;
-	skipped: number;
-	blocked: number;
-	expected?: number;
-	missingSteps?: number[];
-	incomplete: boolean;
-	incompleteReason?: string;
-}
-
-export interface HandoffRecord {
-	v: 1;
-	id: string;
-	runId: string;
-	rootRunId: string;
-	parentRunId?: string;
-	botId: string;
-	itemId?: string;
-	isReview: boolean;
-	bundledReview: boolean;
-	verdict: HandoffVerdict;
-	summary: string;
-	evidence: EvidencePointer[];
-	findings: HandoffFinding[];
-	droppedWithoutEvidence: number;
-	candidates: HandoffCandidate[];
-	reviewedFiles: ReviewedFileDigest[];
-	steps?: HandoffStep[];
-	stepsSummary?: HandoffStepsSummary;
-	signed: boolean;
-	signature?: string;
-	signatureKeyId?: string;
-	createdAt: string;
-}
+export type RunState = "queued" | "running" | "needs_input" | "paused" | "finished" | "cancelled";
 
 export interface HandoffQueryResult {
 	found: boolean;
@@ -134,6 +80,12 @@ export interface HandoffQueryResult {
 
 export type RunStatus = "running" | "completed" | "failed" | "aborted";
 
+export interface ActiveToolCall {
+	toolCallId: string;
+	toolName: string;
+	startedAt: string;
+}
+
 export interface RunRecord {
 	v: 1;
 	runId: string;
@@ -146,6 +98,16 @@ export interface RunRecord {
 	depth: number;
 	round: number;
 	status: RunStatus;
+	state: RunState;
+	revision: number;
+	dispatchId?: string;
+	sessionFile?: string;
+	outcome?: HandoffOutcome;
+	lastActivityAt?: string;
+	activeToolCall?: ActiveToolCall;
+	stalledSince?: string;
+	nudgeCount?: number;
+	stepCount?: number;
 	verdict?: HandoffVerdict;
 	handoffId?: string;
 	cwd: string;
@@ -168,6 +130,7 @@ export interface RunBudget {
 
 export interface RunContext {
 	runId: string;
+	dispatchId: string;
 	rootRunId: string;
 	parentRunId?: string;
 	sessionId: string;
@@ -198,6 +161,13 @@ export interface SubagentActivityEvent {
 export interface SubagentUpdateDetails {
 	v: 1;
 	runId: string;
+	dispatchId?: string;
+	sessionId?: string;
+	sessionFile?: string;
+	state?: RunState;
+	outcome?: HandoffOutcome;
+	revision?: number;
+	lastActivityAt?: string;
 	parentRunId?: string;
 	rootRunId: string;
 	from: string;

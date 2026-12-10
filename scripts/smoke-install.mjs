@@ -123,6 +123,10 @@ try {
 	]);
 	const piBots = await discoverInstalled("pi-bots", [
 		"subagent",
+		"subagent_send",
+		"subagent_status",
+		"subagent_wait",
+		"subagent_stop",
 		"handoff_candidates",
 		"item_open",
 		"item_update",

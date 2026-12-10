@@ -16,12 +16,16 @@ export interface SubagentTaskItem {
 	playbook?: string;
 	review_files?: string[];
 	continue?: string;
+	sessionId?: string;
+	resumeSessionFile?: string;
 	cwd?: string;
 	required_tools?: string[];
 }
 
 export interface SubagentParams extends SubagentTaskItem {
 	mode?: "single" | "parallel" | "chain";
+	waitMode?: "async" | "bounded" | "sync";
+	waitMs?: number;
 	tasks?: SubagentTaskItem[];
 }
 
@@ -47,6 +51,8 @@ const TASK_ITEM_SCHEMA = {
 		playbook: { type: "string" },
 		review_files: { type: "array", items: { type: "string" } },
 		continue: { type: "string" },
+		sessionId: { type: "string" },
+		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
 		required_tools: { type: "array", items: { type: "string" } },
 	},
@@ -63,8 +69,15 @@ const SUBAGENT_PARAMETERS = {
 		playbook: { type: "string" },
 		review_files: { type: "array", items: { type: "string" } },
 		mode: { type: "string", enum: ["single", "parallel", "chain"] },
+		waitMode: { type: "string", enum: ["async", "bounded", "sync"] },
+		waitMs: { type: "integer", minimum: 0, maximum: 120_000 },
 		tasks: { type: "array", items: TASK_ITEM_SCHEMA },
 		continue: { type: "string", description: "Finished runId to follow up on." },
+		sessionId: {
+			type: "string",
+			description: "Resume an existing child session id when supported by the host.",
+		},
+		resumeSessionFile: { type: "string", description: "Resume the same persisted child session file." },
 		cwd: { type: "string" },
 		required_tools: { type: "array", items: { type: "string" } },
 	},
@@ -110,6 +123,8 @@ async function runSingleTask(options: {
 	rootRunId?: string;
 	signal?: AbortSignal;
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
+	waitMode?: SubagentParams["waitMode"];
+	waitMs?: number;
 }): Promise<DispatchChildOutcome> {
 	const botQuery = (options.item.bot ?? options.item.agent ?? "").trim();
 	if (!botQuery) throw new Error('subagent requires a "bot" (or "agent") identifier.');
@@ -127,11 +142,15 @@ async function runSingleTask(options: {
 		playbook: options.item.playbook,
 		reviewFiles: options.item.review_files,
 		continueRunId: options.item.continue,
+		sessionId: options.item.sessionId,
+		resumeSessionFile: options.item.resumeSessionFile,
 		rootRunId: options.rootRunId,
 		cwd: options.item.cwd,
 		requiredTools: options.item.required_tools,
 		signal: options.signal,
 		onUpdate: options.onUpdate,
+		waitMode: options.waitMode,
+		waitMs: options.waitMs,
 	});
 }
 
@@ -142,6 +161,8 @@ async function runParallelTasks(options: {
 	batchRootRunId: string;
 	signal?: AbortSignal;
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
+	waitMode?: SubagentParams["waitMode"];
+	waitMs?: number;
 }) {
 	const outcomes = await Promise.all(
 		options.tasks.map((item) =>
@@ -152,6 +173,8 @@ async function runParallelTasks(options: {
 				rootRunId: options.batchRootRunId,
 				signal: options.signal,
 				onUpdate: options.emitProgress,
+				waitMode: options.waitMode,
+				waitMs: options.waitMs,
 			}),
 		),
 	);
@@ -160,7 +183,7 @@ async function runParallelTasks(options: {
 		content: [
 			{
 				type: "text" as const,
-				text: outcomes.map((o) => `[${o.details.to} ${o.runId}] ${o.text || o.status}`).join("\n\n"),
+				text: outcomes.map((outcome) => `[${outcome.details.to}] ${formatOutcome(outcome)}`).join("\n\n"),
 			},
 		],
 		details: { v: 1, mode: "parallel", runs: outcomes.map((o) => o.details) },
@@ -175,6 +198,8 @@ async function runChainTasks(options: {
 	batchRootRunId: string;
 	signal?: AbortSignal;
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
+	waitMode?: SubagentParams["waitMode"];
+	waitMs?: number;
 }) {
 	const chainOutcomes: DispatchChildOutcome[] = [];
 	let previousOutput = "";
@@ -191,6 +216,8 @@ async function runChainTasks(options: {
 			rootRunId: options.batchRootRunId,
 			signal: options.signal,
 			onUpdate: options.emitProgress,
+			waitMode: options.waitMode,
+			waitMs: options.waitMs,
 		});
 		chainOutcomes.push(outcome);
 		if (outcome.status === "failed") {
@@ -207,12 +234,26 @@ async function runChainTasks(options: {
 		? "Chain failed."
 		: last?.status === "aborted"
 			? "Chain aborted."
-			: "Chain completed.";
+			: last?.state === "running"
+				? `Chain step ${last.runId} is still running; remaining steps were not dispatched.`
+				: "Chain completed.";
 	return {
-		content: [{ type: "text" as const, text: last?.text || fallbackText }],
+		content: [
+			{ type: "text" as const, text: last?.state === "running" ? fallbackText : last?.text || fallbackText },
+		],
 		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
 		...(chainFailed ? { isError: true } : {}),
 	};
+}
+
+function formatOutcome(outcome: DispatchChildOutcome): string {
+	if (outcome.state === "running") {
+		return `Child remains running in the background (${outcome.dispatchId}, run ${outcome.runId}, session ${outcome.sessionId}). It will report when finished or blocked; do not sleep-poll.`;
+	}
+	if (outcome.state === "needs_input") {
+		return `Child needs input (run ${outcome.runId}, session ${outcome.sessionId}): ${outcome.text}`;
+	}
+	return outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
 }
 
 async function executeSubagent(options: {
@@ -239,11 +280,11 @@ async function executeSubagent(options: {
 			item: params,
 			signal: options.signal,
 			onUpdate: emitProgress,
+			waitMode: params.waitMode,
+			waitMs: params.waitMs,
 		});
 		return {
-			content: [
-				{ type: "text" as const, text: outcome.text || `Run ${outcome.runId} finished (${outcome.status}).` },
-			],
+			content: [{ type: "text" as const, text: formatOutcome(outcome) }],
 			details: outcome.details,
 			...(outcome.status === "failed" ? { isError: true } : {}),
 		};
@@ -259,6 +300,8 @@ async function executeSubagent(options: {
 			batchRootRunId,
 			signal: options.signal,
 			emitProgress,
+			waitMode: params.waitMode,
+			waitMs: params.waitMs,
 		});
 	}
 	return runChainTasks({
@@ -268,6 +311,8 @@ async function executeSubagent(options: {
 		batchRootRunId,
 		signal: options.signal,
 		emitProgress,
+		waitMode: params.waitMode,
+		waitMs: params.waitMs,
 	});
 }
 
@@ -276,7 +321,7 @@ export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
 		name: SUBAGENT_TOOL_NAME,
 		label: "Bots · subagent",
 		description:
-			"Dispatch one or more bots (single, parallel, chain, or continue a finished runId) under depth, cycle, and budget guardrails.",
+			"Dispatch bots with a short bounded wait by default. Use waitMode=async for immediate handles; a running result continues in the background. Use subagent_status or subagent_wait only when needed, and subagent_send to continue the same live child; do not sleep-poll.",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },

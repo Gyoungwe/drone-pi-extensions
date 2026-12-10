@@ -21,7 +21,7 @@ Everything works without configuration:
 
 - **Agent directory**: defaults to `~/.pi/agent` (override with `PI_CODING_AGENT_DIR`).
 - **Bot definitions**: discovered from `agents/*.md` in user/project directories (project directories require a trusted project) plus package-contributed directories collected via `pi-bots:agents.dirs/v1`.
-- **Tool exposure**: all tools belong to namespace `pi-bots`. Core dispatch/handoff tools (`subagent`, `bot_roster`, `handoff_report`, `contact_supervisor`) stay `exposure: "direct"`, while low-frequency ledger/management tools (`handoff_candidates`, `item_*`, `bot_wait`, `bot_propose`) use `exposure: "deferred"` (discoverable via `tool_search` / `codemode`).
+- **Tool exposure**: all tools belong to namespace `pi-bots`. Core dispatch/handoff tools (`subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `bot_report_done`, `bot_ask_parent`, `bot_roster`, `handoff_report`, `contact_supervisor`) stay `exposure: "direct"`, while low-frequency ledger/management tools (`handoff_candidates`, `item_*`, `bot_wait`, `bot_propose`) use `exposure: "deferred"` (discoverable via `tool_search` / `codemode`).
 
 ## Data Directory
 
@@ -29,19 +29,24 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 
 - `handoffs/<id>.json` — atomic handoff records written by `handoff_report` (with optional `steps` / `stepsSummary`)
 - `runs.json` — run index for subagent dispatches
+- `child-sessions/` — isolated persistent Pi transcripts used by the native fallback
 - `items.json` — persistent research items & "needs you" ledger with optimistic locking (`version`)
 - `waits.json` — one-shot event/deadline waits (`once: true`)
 
 ## Subagent activity
 
-The `subagent` tool keeps its v1 result shape and sends live child-session progress through tool `onUpdate` details. Updates add optional `stepCount`, `currentAction`, `task`, `brief`, `reviewFiles`, `activity`, and `recentActivities` fields. Each activity has `seq`, `kind`, optional `toolCallId`, `toolName`, `argsSummary` or `text`, `status`, `occurredAt`, and optional `durationMs`. Activity events contain bounded tool summaries or user-visible assistant text; sensitive argument keys and credential-like values are redacted, thinking content is excluded, and the recent list is capped at 12 events. Tool update bursts are coalesced for 300 ms; starts, ends, and terminal updates are sent immediately.
+The `subagent` tool defaults to a bounded 90-second wait and returns a live run handle when the child continues; `waitMode: "async"` or `waitMs: 0` returns immediately. Wait limits never cancel a child. `subagent_send` steers or resumes the same session, `subagent_status` reads active state and the latest receipt, `subagent_wait` waits at most 90 seconds, and `subagent_stop` explicitly cancels a run.
+
+Child runs persist `sessionId`, `sessionFile`, lifecycle state, outcome, revision, activity time, and active tool metadata in `runs.json`. The native fallback creates transcripts under `child-sessions/`; a child may resume a session by its persisted file. A child must call `bot_report_done` when finished or `bot_ask_parent` when it needs input. If an assistant turn ends without a report, the extension nudges once and then records `stopped_without_report` instead of treating free text as completion.
+
+Activity updates add optional `stepCount`, `currentAction`, `task`, `brief`, `reviewFiles`, `activity`, and `recentActivities` fields. Each activity has `seq`, `kind`, optional `toolCallId`, `toolName`, `argsSummary` or `text`, `status`, `occurredAt`, and optional `durationMs`. Activity events contain bounded tool summaries or user-visible assistant text; sensitive argument keys and credential-like values are redacted, thinking content is excluded, and the recent list is capped at 12 events. Tool update bursts are coalesced for 300 ms; starts, ends, and terminal updates are sent immediately. A 10-minute quiet period marks a run stalled only when no tool call is active; it never kills the session.
 
 ## Entries, Tools & Commands
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. |
-| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
+| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, `bot_report_done`, `bot_ask_parent`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
 | `dist/lib.mjs` (package `"."`) | Pi-free library: types, event topic constants, guard helpers, and store exports. |
 | `dist/store.mjs` (package `"./store"`) | Pi-free read-only store subpath: bot roster (`readBotRoster`), handoffs (`readHandoff`, `listHandoffs`, `findLatestReviewHandoff`, `verifyHandoffFiles`), run records (`readRunRecord`, `listRunRecords`), research items (`readItems`, `readItem`, `VersionConflictError`), waits (`readWaits`, `readWait`, `listArmedWaits`, `matchWaitFilter`), `BOT_PROPOSAL_CUSTOM_TYPE`, and paths (`getPiBotsPaths`). |
 
@@ -53,12 +58,13 @@ All requests follow [PI-EXTENSION-CONVENTIONS.md](../../docs/PI-EXTENSION-CONVEN
 - `pi-bots:bundled.verify/v1` — ask host to verify bundled bot digest (unclaimed: trust bundled dir).
 - `pi-bots:approval.confirm/v1` — ask host to render first-use approval card (unclaimed: `ctx.ui.confirm`).
 - `pi-bots:slot/v1` — acquire/release global concurrency slot (unclaimed: local semaphore).
-- `pi-bots:session.spawn/v1` — ask host to spawn child `AgentSession` (forwards `mcpServers`; unclaimed native fallback loads full extensions for writable non-`review` bots and restricts `review`/read-only bots to `**/*.readonly.*`, picking only declared `mcpServers`).
+- `pi-bots:session.spawn/v1` — ask host to spawn or resume a child `AgentSession`, returning its live handle and optional `sessionFile`; unclaimed native fallback loads full extensions for writable non-`review` bots, restricts `review`/read-only bots to `**/*.readonly.*`, picks only declared `mcpServers`, and persists transcripts in `child-sessions/`.
 - `pi-bots:handoff.sign/v1` & `pi-bots:handoff.verify/v1` — sign/verify handoff records (unclaimed: `signed: false`).
 - `pi-bots:handoff.query/v1` — answered by `pi-bots` for delivery gate queries.
 - `pi-bots:candidate.adopt/v1` — delegate confirmed candidate adoption to owner packages (unclaimed: error).
 - `pi-bots:item.answered/v1` — emitted when `/items` or `/item answer` records a human decision.
 - `pi-bots:wait.changed/v1` — emitted when `bot_wait` creates or cancels a one-shot wait.
+- `pi-bots:run.state/v1` & `pi-bots:run.settled/v1` — run lifecycle and completion/block/cancel receipts for host synchronization and parent wake-up.
 - `pi-bots:event.emit/v1` & `pi-bots:wait.triggered/v1` — internal event bus for firing one-shot waits (including `handoff.completed` emitted after `handoff_report`).
 - `pi-core:memory.context` — answered by `pi-bots` with branded `bot:<id>` identity.
 
