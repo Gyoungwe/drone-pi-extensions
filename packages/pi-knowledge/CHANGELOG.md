@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 (2026-12-10)
+
+- Added explicit `scopeMode` (`project-only` | `project-first` | `all`), validated `projectAliases`, and hit `scope` / `matchedScope` / `projectId` / `lexicalScore` across lexical search, semantic candidates, hydration, graph expansion, and `pi-knowledge:read` (T925e, #168).
+- Added sanitized `drone-knowledge-navigation` error telemetry (`prepare_failed` | `vault_unavailable` | `timeout`) and consumed current-turn harness `drone-route-hint` / `drone-context-recall` signals while preserving standalone pure-Pi fallback.
+
 ## 1.3.0 (2026-12-09)
 
 - Added Vault dynamic category registry (`.pi/knowledge-categories.json`) with core 10 seed categories, two-way category discovery (`frontmatter.category` → `type` → folder → filename), anti-fragmentation collision & synonym normalization, atomic merge/note rewrite guards, read-only `categories` query, `pi-knowledge:categories` write topic, and pure Pi tool `knowledge_manage_categories` (T910a, #162).
