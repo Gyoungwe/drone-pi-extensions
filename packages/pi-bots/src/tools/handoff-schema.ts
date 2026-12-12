@@ -68,6 +68,9 @@ export const checkSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const executionDescription =
+	"Execution status, not the review conclusion. For a completed negative or qualified review use succeeded + issue (outcome + verdict). Use failed only if execution itself failed.";
+
 export const handoffReportParameters = Type.Object(
 	{
 		verdict: Type.Union([Type.Literal("pass"), Type.Literal("issue"), Type.Literal("blocked")], {
@@ -99,7 +102,9 @@ export const handoffReportParameters = Type.Object(
 			Type.Integer({ minimum: 1, description: "Expected total number of playbook steps" }),
 		),
 		outcome: Type.Optional(
-			Type.Union([Type.Literal("succeeded"), Type.Literal("failed"), Type.Literal("blocked")]),
+			Type.Union([Type.Literal("succeeded"), Type.Literal("failed"), Type.Literal("blocked")], {
+				description: executionDescription,
+			}),
 		),
 		artifacts: Type.Optional(Type.Array(artifactSchema)),
 		checksRun: Type.Optional(Type.Array(checkSchema)),
@@ -113,7 +118,9 @@ export const handoffReportParameters = Type.Object(
 
 export const botReportDoneParameters = Type.Object(
 	{
-		outcome: Type.Union([Type.Literal("succeeded"), Type.Literal("failed")]),
+		outcome: Type.Union([Type.Literal("succeeded"), Type.Literal("failed")], {
+			description: executionDescription,
+		}),
 		summary: Type.String({ minLength: 1 }),
 		verdict: Type.Optional(Type.Union([Type.Literal("pass"), Type.Literal("issue")])),
 		artifacts: Type.Optional(Type.Array(artifactSchema)),

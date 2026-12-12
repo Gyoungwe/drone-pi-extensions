@@ -13,10 +13,16 @@ import {
 	readWait,
 	verifyHandoffFiles,
 } from "../src/store.js";
+import { botReportDoneParameters, handoffReportParameters } from "../src/tools/handoff-schema.js";
 import type { HandoffStepsSummary, WaitRecord } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
 const TEST_ROOT = "/tmp/T781/steps-report";
+it("distinguishes a completed negative review from an execution failure", () => {
+	for (const schema of [handoffReportParameters, botReportDoneParameters]) {
+		expect(schema.properties.outcome.description).toContain("succeeded + issue");
+	}
+});
 const envState = {
 	prevAgentDir: process.env.PI_CODING_AGENT_DIR,
 	prevHome: process.env.HOME,
