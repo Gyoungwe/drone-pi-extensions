@@ -1,5 +1,7 @@
 # `@gyoungwe/pi-bots`
 
+Explicit single dispatches need `task` plus a `brief` with string fields `goal`, `scope`, `acceptance`, `verify` and `report`. During the child prompt the readonly bundle delegates receipt submission to the active parent gate; the parent retains the dispatch handle and checks identity and revision before settlement.
+
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-bots-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-bots-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
 Pure Pi extension for bot definitions (`agents/*.md`), guarded `subagent` dispatch, structured handoff reports, `/bot` commands, persistent research items/waits, and `pi-core:memory.context` identity responses. Works standalone in plain Pi without any Drone host dependency; Drone `v0.35.0` bundles this release automatically.

@@ -12,6 +12,7 @@ import {
 	SEARCHERS,
 } from "./literature-providers.js";
 import { type AssertUrl, createPublicHttpClient, DEFAULT_HTTP_TIMEOUT_MS } from "./public-http.js";
+import { abstracts, doiPattern, metadataFetch, publicQuery } from "./public-index.js";
 
 /**
  * `literature_search` (T769c, T811c): searches OpenAlex, Crossref, PubMed, Europe PMC,
@@ -80,6 +81,14 @@ function normalize(
 	return { query, providers, limit, from, to, enrichIcite: params.enrichIcite === true };
 }
 
+function searchClient(ports: LiteratureSearchPorts, signal?: AbortSignal) {
+	return createPublicHttpClient(
+		{ fetch: ports.fetch, assertUrl: ports.assertUrl, timeoutMs: DEFAULT_HTTP_TIMEOUT_MS },
+		signal,
+		"pi-research literature_search",
+	);
+}
+
 export async function literatureSearch(
 	params: LiteratureSearchParams,
 	signal?: AbortSignal,
@@ -87,11 +96,7 @@ export async function literatureSearch(
 ) {
 	const { providers, enrichIcite, ...q } = normalize(params);
 	const endpoints = { ...LITERATURE_ENDPOINTS, ...ports.endpoints };
-	const client = createPublicHttpClient(
-		{ fetch: ports.fetch, assertUrl: ports.assertUrl, timeoutMs: DEFAULT_HTTP_TIMEOUT_MS },
-		signal,
-		"pi-research literature_search",
-	);
+	const client = searchClient(ports, signal);
 	const ctx = {
 		biorxivApiBase: ports.biorxivApiEndpoint ?? BIORXIV_API_ENDPOINT,
 		s2ApiKey: ports.s2ApiKey ?? process.env.S2_API_KEY,
@@ -102,6 +107,7 @@ export async function literatureSearch(
 			const base = { provider, query: q.query, years, limit: q.limit };
 			try {
 				const answer = await SEARCHERS[provider](client, endpoints[provider], q, ctx);
+				if (provider === "pubmed" && ports.fetch === metadataFetch) await abstracts(client, answer.hits);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "ok",
@@ -163,20 +169,22 @@ export async function literatureSearch(
 	});
 }
 
+const indexes = ["pubmed", "crossref"] as const;
 const parameters = {
 	type: "object",
 	properties: {
-		query: { type: "string", description: "Search words, preprint DOI, or PMIDs (for icite)." },
+		query: {
+			type: "string",
+			description: "Public keywords or a bare DOI only. Never include private content.",
+		},
 		source: {
 			type: "string",
-			enum: [...LITERATURE_PROVIDERS],
+			enum: indexes,
 			description: "Single database shorthand (alternative to providers).",
 		},
 		providers: {
 			type: "array",
-			items: { type: "string", enum: [...LITERATURE_PROVIDERS] },
-			description:
-				"Databases to search (default: openalex, crossref, pubmed). Also supports europepmc, biorxiv, medrxiv, preprint, arxiv, semanticscholar, icite.",
+			items: { type: "string", enum: indexes },
 		},
 		years: {
 			type: "object",
@@ -190,11 +198,6 @@ const parameters = {
 			maximum: MAX_LIMIT,
 			description: `Hits per provider (default ${DEFAULT_LIMIT}).`,
 		},
-		enrichIcite: {
-			type: "boolean",
-			description:
-				"When true, enrich hits that have a PMID with NIH iCite citation metrics (RCR, percentile, APT).",
-		},
 	},
 	required: ["query"],
 	additionalProperties: false,
@@ -206,10 +209,24 @@ export function registerLiteratureSearchTool(pi: { registerTool(tool: object): v
 		label: "Literature Search",
 		...WEB_READ,
 		description:
-			"Search OpenAlex, Crossref, PubMed, Europe PMC, bioRxiv/medRxiv preprints, arXiv, Semantic Scholar and NIH iCite (key-free public APIs). Returns structured hits with one search receipt per provider, optional preprint-to-journal DOI resolution, and optional NIH iCite RCR/APT enrichment.",
-		promptSnippet: "literature_search({query, source?, providers?, years?: {from, to}, enrichIcite?})",
+			"Search public PubMed and Crossref metadata only. Cite only DOI fields returned in hits. Report missing records explicitly; never invent identifiers.",
+		promptSnippet: "literature_search({query, source?, providers?, years?: {from, to}, limit?})",
 		parameters,
-		execute: (_id: string, params: LiteratureSearchParams, signal?: AbortSignal) =>
-			literatureSearch(params, signal),
+		execute: (_id: string, params: LiteratureSearchParams, signal?: AbortSignal) => {
+			const query = publicQuery(params.query);
+			const providers = doiPattern.test(query)
+				? ["crossref" as const]
+				: params.providers?.length
+					? params.providers
+					: params.source
+						? [params.source]
+						: [...indexes];
+			if (providers.some((item) => item !== "pubmed" && item !== "crossref") || params.enrichIcite)
+				throw Error("Only PubMed and Crossref are available");
+			return literatureSearch({ query, providers, years: params.years, limit: params.limit }, signal, {
+				...defaultPorts,
+				fetch: metadataFetch,
+			});
+		},
 	});
 }

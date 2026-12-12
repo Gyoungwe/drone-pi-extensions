@@ -158,12 +158,20 @@ function emitReceipt(pi: ExtensionAPI, sessionId: string, record: HandoffRecord)
 	});
 }
 
+const receiptKey = Symbol.for("pi-bots.receipt-writers.v1");
+type Writer = (pi: ExtensionAPI, input: ChildReceiptInput) => Promise<HandoffRecord>;
+const registry = globalThis as typeof globalThis & { [receiptKey]?: Map<string, Writer> };
+registry[receiptKey] ??= new Map<string, Writer>();
+const writers = registry[receiptKey];
+
 export async function saveChildReceipt(
 	pi: ExtensionAPI,
 	sessionId: string,
 	input: ChildReceiptInput,
 ): Promise<HandoffRecord> {
 	const identity = getRunIdentity(sessionId);
+	const writer = writers.get(sessionId);
+	if (!identity.live && writer) return writer(pi, input);
 	if (identity.live && (identity.live.cancelRequested || identity.live.record.state !== "running")) {
 		throw new Error("This child run is no longer accepting receipts.");
 	}
@@ -254,6 +262,26 @@ export async function runCompletionGate(
 	live: LiveDispatch,
 	prompt: string,
 ): Promise<HandoffRecord | undefined> {
+	const { sessionId, dispatchId, runId } = live.record;
+	const writer: Writer = async (pi, input) => {
+		if (
+			getRunIdentity(sessionId).live !== live ||
+			live.record.dispatchId !== dispatchId ||
+			live.record.runId !== runId ||
+			live.record.sessionId !== sessionId
+		)
+			throw new Error("Child dispatch changed before receipt.");
+		return saveChildReceipt(pi, sessionId, input);
+	};
+	writers.set(sessionId, writer);
+	try {
+		return await promptAndCheck(live, prompt);
+	} finally {
+		if (writers.get(sessionId) === writer) writers.delete(sessionId);
+	}
+}
+
+async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<HandoffRecord | undefined> {
 	const priorHandoffId =
 		listHandoffs({ runId: live.record.runId }, live.agentDir)[0]?.id ?? live.record.handoffId;
 	try {

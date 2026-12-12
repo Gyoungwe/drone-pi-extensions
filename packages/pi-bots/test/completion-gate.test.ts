@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import { runCompletionGate, saveChildReceipt } from "../src/runtime/completion-gate.js";
 import {
@@ -74,6 +74,20 @@ function setup(prompt: (text: string) => Promise<void>) {
 	registerLiveDispatch(live);
 	return { host, live };
 }
+
+it("settles the parent gate from a separately loaded readonly module", async () => {
+	vi.resetModules();
+	const child = await import("../src/runtime/completion-gate.js");
+	const { host, live } = setup(async () => {
+		await child.saveChildReceipt(host.pi, "child-session", {
+			outcome: "succeeded",
+			verdict: "pass",
+			summary: "Verified",
+		});
+	});
+	const receipt = await runCompletionGate(live, "Inspect");
+	expect(live.record).toMatchObject({ state: "finished", outcome: "succeeded", handoffId: receipt?.id });
+});
 
 it("nudges once and accepts a structured report on the same child session", async () => {
 	let calls = 0;
