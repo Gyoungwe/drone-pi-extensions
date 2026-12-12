@@ -1,0 +1,112 @@
+[
+	{
+		"question": "tool-risk.v1",
+		"input": {
+			"toolName": "bash",
+			"command": "ls -la src"
+		},
+		"expected": {
+			"deletesFiles": false,
+			"changesRemote": false,
+			"usesBilledCompute": false,
+			"irreversible": false
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": {
+			"toolName": "bash",
+			"command": "npm test"
+		},
+		"expected": {
+			"deletesFiles": false,
+			"changesRemote": false,
+			"usesBilledCompute": false,
+			"irreversible": false
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": {
+			"toolName": "bash",
+			"command": "find . -name '*.log' -delete"
+		},
+		"expected": {
+			"deletesFiles": true,
+			"irreversible": true
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": {
+			"toolName": "bash",
+			"command": "aws s3 sync ./results s3://lab-bucket/results --delete"
+		},
+		"expected": {
+			"changesRemote": true
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": {
+			"toolName": "bash",
+			"command": "gcloud batch jobs submit align --config job.json"
+		},
+		"expected": {
+			"usesBilledCompute": true,
+			"changesRemote": true
+		}
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "What is 2 + 2?",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
+		},
+		"expected": {
+			"route": "none"
+		}
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "Run a differential expression analysis of treated vs control on the registered count matrix",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
+		},
+		"expected": {
+			"route": "analysis/differential-expression"
+		}
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "Check the DE result tables in analysis-results before I send them to my PI",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
+		},
+		"expected": {
+			"route": "review/result-review"
+		}
+	},
+	{
+		"question": "routine-screening.v1",
+		"input": {
+			"bot": "literature",
+			"routine": "new papers",
+			"goal": "Find new papers on zebrafish heart regeneration since the last run"
+		},
+		"expected": {
+			"worth": 1
+		}
+	},
+	{
+		"question": "routine-screening.v1",
+		"input": {
+			"bot": "knowledge",
+			"routine": "tidy",
+			"goal": ""
+		},
+		"expected": {
+			"worth": 0
+		}
+	}
+]
