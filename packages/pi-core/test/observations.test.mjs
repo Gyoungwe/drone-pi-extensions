@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
 	copyProjectMemories,
 	importObservations,
@@ -97,12 +97,41 @@ it("keeps the final body after the former 16k budget in the same block", async (
 	expect(bulk).toContain("global tail");
 });
 
-it("does not save a cancelled or dismissed proposal or fall back to raw messages", async () => {
+it.each([
+	["host/fast", "host", "fast"],
+	[undefined, "local", "small"],
+])("uses the summary model with host setting %s", async (setting, provider, id) => {
+	const h = await setup();
+	if (setting)
+		h.events.on("pi-harness:summary-model/v1", (req) => {
+			if (req.v === 1) req.answer({ summaryModel: setting });
+		});
+	const find = vi.spyOn(h.ctx.modelRegistry, "find");
+	await h.propose();
+	expect(find).toHaveBeenCalledWith(provider, id);
+	expect(h.entries[0].data.suggestedContent).toBe("Always use TSV.");
+});
+
+it("offers redacted originals for review and explains missing configuration once", async () => {
 	const h = await setup();
 	h.pi.getSettings = () => ({});
+	const notify = vi.spyOn(h.ctx.ui, "notify");
 	await h.propose();
-	expect(h.entries).toHaveLength(0);
-	h.pi.getSettings = () => ({ "pi-core": { summaryModel: "local/small" } });
+	await h.fire("agent_end", {
+		messages: [
+			{ role: "user", content: "TSV token=privateValue" },
+			{ role: "assistant", content: "OK" },
+		],
+	});
+	expect(h.entries).toHaveLength(2);
+	expect(h.entries[0].data.suggestedContent).toContain("Remember to use TSV.");
+	expect(h.entries[1].data.suggestedContent).toContain("TSV [redacted]");
+	expect(notify.mock.calls.filter(([msg]) => msg.includes("pi-core.summaryModel"))).toHaveLength(1);
+	expect(memoryBulkPrompt(h.project, null, null)).toBe("");
+});
+
+it("does not save a cancelled or dismissed proposal", async () => {
+	const h = await setup();
 	await h.propose();
 	h.ctx.ui.select = async () => undefined;
 	await h.review();

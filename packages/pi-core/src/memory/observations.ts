@@ -43,15 +43,13 @@ async function writable(pi: ExtensionAPI, ctx: ExtensionContext) {
 function summaryModel(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const settings = pi.getSettings() as { "pi-core"?: { summaryModel?: string } };
 	let ref = settings["pi-core"]?.summaryModel;
-	let enabled = true;
-	pi.events.emit("drone:harness/model-settings/v1", {
+	pi.events.emit("pi-harness:summary-model/v1", {
 		v: 1,
-		answer: (answer: { summaryModel?: string; jev?: { memoryWriteGate?: boolean } }) => {
-			ref = answer.summaryModel ?? ref;
-			enabled = answer.jev?.memoryWriteGate !== false;
+		answer: ({ summaryModel }: { summaryModel?: string }) => {
+			if (summaryModel?.trim()) ref = summaryModel.trim();
 		},
 	});
-	if (!enabled || typeof ref !== "string") return;
+	if (typeof ref !== "string") return;
 	const slash = ref.indexOf("/");
 	if (slash > 0) return ctx.modelRegistry.find(ref.slice(0, slash), ref.slice(slash + 1));
 }
@@ -73,10 +71,11 @@ function parseDraft(text: string) {
 	return { suggestedTitle, suggestedContent };
 }
 
-async function propose(pi: ExtensionAPI, ctx: ExtensionContext, turn: string) {
-	if (!(await writable(pi, ctx)).length) return;
-	const model = summaryModel(pi, ctx);
-	if (!model) return;
+async function summarize(
+	ctx: ExtensionContext,
+	model: NonNullable<ReturnType<typeof summaryModel>>,
+	turn: string,
+) {
 	const result = await ctx.modelRegistry.complete(
 		model,
 		{
@@ -87,12 +86,36 @@ async function propose(pi: ExtensionAPI, ctx: ExtensionContext, turn: string) {
 		{ maxTokens: 600, signal: AbortSignal.timeout(20000) },
 	);
 	if (result.stopReason !== "stop") return;
-	const draft = parseDraft(textOf(result.content));
+	return parseDraft(textOf(result.content));
+}
+
+async function propose(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	turn: { prompt: string; answer: string; tools: unknown[] },
+	warned: Set<string>,
+) {
+	if (!(await writable(pi, ctx)).length) return;
+	const model = summaryModel(pi, ctx);
+	const draft = model
+		? await summarize(ctx, model, JSON.stringify(turn))
+		: {
+				suggestedTitle: turn.prompt.replace(/\s+/gu, " ").slice(0, 100),
+				suggestedContent: [turn.prompt, turn.answer].join("\n\n").slice(0, 2000),
+			};
 	if (!draft || !(await writable(pi, ctx)).length) return;
 	const previous = pending(ctx);
 	if (previous?.name === draft.suggestedTitle && previous.body === draft.suggestedContent) return;
 	pi.appendEntry(proposal, { v: 1, traceId: randomUUID(), ...draft });
-	if (ctx.hasUI) ctx.ui.notify(`Memory proposal · /memory-review — ${draft.suggestedTitle}`, "info");
+	if (!ctx.hasUI) return;
+	const id = ctx.sessionManager.getSessionId();
+	if (!model && !warned.has(id)) {
+		warned.add(id);
+		ctx.ui.notify(
+			"摘要模型未配置或不可用，已将脱敏后的对话原文放入 /memory-review 待审核。可设置 pi-core.summaryModel（提供商/模型）。",
+			"warning",
+		);
+	} else if (model) ctx.ui.notify(`Memory proposal · /memory-review — ${draft.suggestedTitle}`, "info");
 }
 
 function pending(ctx: ExtensionContext) {
@@ -116,8 +139,7 @@ async function review(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const layers = await writable(pi, ctx);
 	if (!layers.length) return;
 	const item = pending(ctx);
-	if (!item)
-		return ctx.ui.notify("No memory proposal. Configure pi-core.summaryModel (provider/model).", "info");
+	if (!item) return ctx.ui.notify("No pending memory proposal.", "info");
 	const choice = await ctx.ui.select(`${item.name}\n\n${item.body}`, [...layers, "discard"]);
 	if (!choice) return;
 	const layer = layers.find((value) => value === choice);
@@ -138,6 +160,7 @@ async function review(pi: ExtensionAPI, ctx: ExtensionContext) {
 }
 
 export function registerObservations(pi: ExtensionAPI) {
+	const warned = new Set<string>();
 	pi.on("tool_result", async (event, ctx) => {
 		if (!event.isError && !["bash", "write", "edit"].includes(event.toolName)) return;
 		if (!(await writable(pi, ctx)).length) return;
@@ -164,7 +187,7 @@ export function registerObservations(pi: ExtensionAPI) {
 			.slice(last + 1)
 			.flatMap((m) => (m.role === "toolResult" ? [{ name: m.toolName, failed: m.isError }] : []))
 			.slice(-12);
-		await propose(pi, ctx, JSON.stringify({ prompt, answer, tools }));
+		await propose(pi, ctx, { prompt, answer, tools }, warned);
 	});
 	pi.registerCommand("memory-review", {
 		description: "Review the latest proposed memory and choose project or global",
