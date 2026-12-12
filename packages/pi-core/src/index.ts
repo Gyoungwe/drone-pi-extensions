@@ -3,8 +3,10 @@ import { registerCoreCommands } from "./commands.js";
 import { requestMemoryIdentity } from "./memory/context.js";
 import { memoryDirs } from "./memory/locations.js";
 import { migrateLegacyMemory } from "./memory/migrate.js";
+import { registerObservations } from "./memory/observations.js";
 import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
 import { makeMemorySaveTool } from "./memory/tool.js";
+import { registerProjectSpace } from "./project-space.js";
 import { readCoreSettings } from "./settings.js";
 import { makeTodoTool } from "./tools/todo.js";
 import { registerTodoReminder } from "./tools/todo-reminder.js";
@@ -25,6 +27,7 @@ function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
  */
 export default function piCore(pi: ExtensionAPI) {
 	registerCoreCommands(pi);
+	registerObservations(pi);
 	pi.registerTool(makeTodoTool(pi));
 	registerTodoReminder(pi);
 	pi.registerTool(makeMemorySaveTool(pi));
@@ -37,6 +40,7 @@ export default function piCore(pi: ExtensionAPI) {
 				"warning",
 			);
 	});
+	registerProjectSpace(pi);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!ctx.isProjectTrusted()) return;
 		if (hasDurableMemorySection(event.systemPrompt)) return;

@@ -11,6 +11,7 @@ on:
           - pi-analysis
           - pi-bots
           - pi-core
+          - pi-fastbrain
           - pi-discovery
           - pi-evidence
           - pi-inquiry

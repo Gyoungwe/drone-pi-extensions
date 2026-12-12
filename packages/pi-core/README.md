@@ -9,6 +9,15 @@ Task authorization and progress for long jobs, structured questions to the user,
 task list, and long-term memory in two layers (project and global). Works in plain Pi; Drone
 loads the same package and adds its harness through the topics below.
 
+## Project goals
+
+On each `before_agent_start`, the full entry checks `ctx.isProjectTrusted()` and reads
+`<cwd>/.pi/project-space.json` directly, without a host project roster. For example,
+`{"v":1,"goal":"Prepare figures","items":[{"id":"a","title":"Label axes","status":"todo","updatedAt":1}]}`.
+The `drone-project-space` prompt section contains the goal and up to eight open items
+(in progress first, then pending), including completion criteria, within 1,200 characters.
+Missing, invalid or symlinked files are ignored. The read-only bot entry does not add this section.
+
 ## Install and configure in plain Pi
 
 Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
@@ -27,11 +36,16 @@ Everything works without configuration. Optional settings (`~/.pi/agent/settings
 |---|---|---|---|
 | `replyLanguage` | `PI_CORE_REPLY_LANGUAGE` | English | `zh` adds Chinese to pi-core's own messages. |
 | `containerRuntime` | `PI_CORE_CONTAINER_RUNTIME` | none | A registered container runtime; `/pi-core-example analysis` needs one. |
+| `summaryModel` | — | unset | Lightweight `provider/model` for a trusted turn’s optional proposal. Review with `/memory-review`, choose project, global or discard. The synchronous `pi-harness:summary-model/v1` request (`{ v: 1, answer({ summaryModel }) }`) takes precedence over this setting. Without a usable model, proposals contain redacted, length-limited conversation text and the UI explains this once per session. |
 | `globalMemoryDir` | `PI_CORE_GLOBAL_MEMORY_DIR` | `<agentDir>/pi-core/memory` | Global memory directory. |
 
 The 0.x names `DRONE_REPLY_LANGUAGE` and `DRONE_CONTAINER_RUNTIME` are
 still read when the new name is unset, with a warning; they go away in 2.0. `DRONE_KNOWLEDGE_DIR`
 is no longer read: the Vault binding comes from pi-knowledge (`pi-knowledge:read`).
+
+Trusted turns append tool metadata as `pi-core.observation.v1` without raw commands or output. With a configured summary model, `agent_end` can append a `pi-core.memory-proposal.v1` draft. Review the latest pending draft with `/memory-review`. Confirmation verifies the written body and title before appending `pi-core.memory-resolution.v1`. Cancel leaves the draft pending. Both entries inject all permitted bodies together, so large memory collections consume more context.
+
+The package root exposes `importObservations(location, source, rows)` for an offline migration. Use a stable source identifier per layer and project. Repeating an identical batch verifies existing files, while conflicting files stop the import. `projectMemoryCount(path)` previews a project move and `copyProjectMemories(source, target)` copies and verifies entries without overwriting conflicting content.
 
 Data: project memory in `<project>/.pi/pi-core/memory/` (trusted projects only), global memory in
 `<agentDir>/pi-core/memory/`. On the first session start the 0.x directories `<project>/.pi/memory/`
