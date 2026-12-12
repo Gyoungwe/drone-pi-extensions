@@ -26,6 +26,7 @@
 	"pi": {
 		"extensions": [
 			"./dist/index.mjs",
+			"./dist/agy.provider.mjs",
 			"./dist/index.readonly.mjs"
 		]
 	},
