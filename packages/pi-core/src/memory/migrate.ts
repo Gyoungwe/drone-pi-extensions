@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, parse } from "node:path";
-import { contentHash, isEntryFile } from "./entries.js";
+import { contentHash, isEntryFile, parseMemory } from "./entries.js";
 import { atomicWrite, rebuildMemoryIndex } from "./files.js";
-import { MIGRATION_MARKER } from "./locations.js";
+import { MIGRATION_MARKER, memoryDirs } from "./locations.js";
 
 export interface MigrationRecord {
 	source: string;
@@ -19,7 +19,15 @@ function freeName(dir: string, file: string): string {
 }
 
 function entryFiles(dir: string): string[] {
-	return existsSync(dir) ? readdirSync(dir).filter(isEntryFile).sort() : [];
+	return existsSync(dir)
+		? readdirSync(dir)
+				.filter(isEntryFile)
+				.sort()
+				.map((file) => {
+					if (!lstatSync(join(dir, file)).isFile()) throw new Error(`Invalid memory entry: ${file}`);
+					return file;
+				})
+		: [];
 }
 
 /**
@@ -34,6 +42,14 @@ export function migrateLegacyMemory(legacy: string, dir: string): "done" | "migr
 	const sources = entryFiles(legacy);
 	if (!sources.length) return "none";
 	mkdirSync(dir, { recursive: true });
+	const records = copyEntries(legacy, dir, sources);
+	atomicWrite(
+		join(dir, MIGRATION_MARKER),
+		`${JSON.stringify({ v: 1, source: legacy, migratedAt: new Date().toISOString(), count: records.length, files: records }, null, 2)}\n`,
+	);
+	return "migrated";
+}
+function copyEntries(legacy: string, dir: string, sources: string[]) {
 	const present = new Map(
 		entryFiles(dir).map((file) => [contentHash(readFileSync(join(dir, file), "utf8")), file]),
 	);
@@ -53,9 +69,40 @@ export function migrateLegacyMemory(legacy: string, dir: string): "done" | "migr
 	if (records.length !== sources.length || records.some((record) => !copied.has(record.sha256)))
 		throw new Error(`memory migration from ${legacy} did not verify; the marker was not written`);
 	rebuildMemoryIndex(dir);
-	atomicWrite(
-		join(dir, MIGRATION_MARKER),
-		`${JSON.stringify({ v: 1, source: legacy, migratedAt: new Date().toISOString(), count: records.length, files: records }, null, 2)}\n`,
+	return records;
+}
+
+function projectDirs(projectPath: string) {
+	const paths = memoryDirs({ layer: "project", projectPath });
+	for (const path of [
+		join(projectPath, ".pi"),
+		join(projectPath, ".pi", "pi-core"),
+		paths.dir,
+		paths.legacy,
+	]) {
+		if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+			throw new Error(`Linked memory path: ${path}`);
+	}
+	return paths;
+}
+
+/** Preview never writes. A copy preserves authors, sources and content bytes. */
+export function projectMemoryCount(projectPath: string) {
+	const { legacy, dir } = projectDirs(projectPath);
+	const paths = existsSync(join(dir, MIGRATION_MARKER)) ? [dir] : [legacy, dir];
+	return paths.flatMap((path) =>
+		entryFiles(path).filter((file) => parseMemory(readFileSync(join(path, file), "utf8"))),
+	).length;
+}
+export function copyProjectMemories(source: string, target: string) {
+	const from = projectDirs(source);
+	const to = projectDirs(target);
+	migrateLegacyMemory(from.legacy, from.dir);
+	const files = entryFiles(from.dir).filter((file) =>
+		parseMemory(readFileSync(join(from.dir, file), "utf8")),
 	);
-	return "migrated";
+	if (!files.length) return 0;
+	migrateLegacyMemory(to.legacy, to.dir);
+	mkdirSync(to.dir, { recursive: true });
+	return copyEntries(from.dir, to.dir, files).length;
 }

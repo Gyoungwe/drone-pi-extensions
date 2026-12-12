@@ -18,6 +18,7 @@ export type { MemoryAccess, MemoryIdentity } from "./memory/context.js";
 export { MEMORY_CHANGED_TOPIC, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./memory/context.js";
 export type { MemoryClaim, MemorySource, MemorySourceKind, MemoryType } from "./memory/entries.js";
 export { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
+export { importObservations, type ObservationRow } from "./memory/import.js";
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export type { MemoryRevision } from "./memory/revisions.js";
 export type { MemoryChange, MemoryEntryView, MemorySourceQuery } from "./memory/store.js";
@@ -107,3 +108,5 @@ export function findMemoriesBySource(
 ): { v: 1; layer: MemoryLayer; matches: MemoryEntryView[] } {
 	return { v: 1, layer: location.layer, matches: openMemoryLayer(location).findBySource(query) };
 }
+
+export { copyProjectMemories, projectMemoryCount } from "./memory/migrate.js";

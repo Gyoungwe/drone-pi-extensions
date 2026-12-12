@@ -7,7 +7,7 @@ import { type MemoryLocation, MIGRATION_MARKER, memoryDirs } from "./locations.j
 export const MAX_PROJECT_INDEX_LINES = 150;
 export const MAX_GLOBAL_INDEX_LINES = 50;
 export const DURABLE_MEMORY_MARKER = "<!-- drone:durable-memory -->";
-export const DEFAULT_BULK_MEMORY_MAX_CHARS = 16_000;
+export const DEFAULT_BULK_MEMORY_MAX_CHARS = Number.MAX_SAFE_INTEGER;
 
 export interface MemoryBulkPromptOptions {
 	maxChars?: number;
@@ -101,7 +101,7 @@ export function hasDurableMemorySection(systemPrompt: string): boolean {
 
 /**
  * Bulk durable memory block for the system prompt: reads all permitted project and global entries
- * with titles, metadata and full bodies in one block, capped by a character budget.
+ * with titles, metadata and full bodies in one block, optionally bounded by the caller.
  */
 export function memoryBulkPrompt(
 	projectPath: string,
@@ -110,16 +110,18 @@ export function memoryBulkPrompt(
 	options?: MemoryBulkPromptOptions,
 ): string {
 	const access = identity?.access ?? {};
+	const active = (entry: MemoryFile) =>
+		!entry.sources?.some((s) => s.kind === "note" && s.ref.startsWith("sqlite:") && s.label === "promoted");
 	const projectEntries =
 		access.project === "off"
 			? []
-			: sortEntries(listMemoryDir(readableDir({ layer: "project", projectPath })));
+			: sortEntries(listMemoryDir(readableDir({ layer: "project", projectPath })).filter(active));
 	const globalEntries =
 		access.global === "off"
 			? []
 			: sortEntries(
-					listMemoryDir(readableDir({ layer: "global", globalDir })).filter((entry) =>
-						isOwnedGlobalEntry(identity, entry.author),
+					listMemoryDir(readableDir({ layer: "global", globalDir })).filter(
+						(entry) => active(entry) && isOwnedGlobalEntry(identity, entry.author),
 					),
 				);
 	const total = projectEntries.length + globalEntries.length;
