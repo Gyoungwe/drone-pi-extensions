@@ -9,6 +9,15 @@ Task authorization and progress for long jobs, structured questions to the user,
 task list, and long-term memory in two layers (project and global). Works in plain Pi; Drone
 loads the same package and adds its harness through the topics below.
 
+## Project goals
+
+On each `before_agent_start`, the full entry checks `ctx.isProjectTrusted()` and reads
+`<cwd>/.pi/project-space.json` directly, without a host project roster. For example,
+`{"v":1,"goal":"Prepare figures","items":[{"id":"a","title":"Label axes","status":"todo","updatedAt":1}]}`.
+The `drone-project-space` prompt section contains the goal and up to eight open items
+(in progress first, then pending), including completion criteria, within 1,200 characters.
+Missing, invalid or symlinked files are ignored. The read-only bot entry does not add this section.
+
 ## Install and configure in plain Pi
 
 Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
