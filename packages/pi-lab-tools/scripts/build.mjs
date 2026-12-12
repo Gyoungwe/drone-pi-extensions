@@ -6,7 +6,7 @@ await buildPackageEntries({
 	root: resolve(import.meta.dirname, ".."),
 	label: "pi-lab-tools",
 	generator: "packages/pi-lab-tools/scripts/build.mjs",
-	entries: ["index", "index.readonly", "lib"],
+	entries: ["index", "agy.provider", "index.readonly", "lib"],
 	esbuildOptions: { minify: true, keepNames: true, external: ["@earendil-works/*"] },
 	normalizeNodeModulesInputs: true,
 	forbidPiEntries: new Set(["dist/lib.mjs"]),

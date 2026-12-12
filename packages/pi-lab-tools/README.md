@@ -62,3 +62,15 @@ npm run --workspace @gyoungwe/pi-lab-tools check
 ```
 
 `check` runs `tsc` (`tsconfig.json` and `tsconfig.build.json`), deterministic `build:check` (including the read-only entry write/process import guard) & `build`, `vitest run`, and `scripts/smoke.mjs` (packed tarball install and Pi resource loader verification). At the repository root, `npm run smoke:pi-cli-extensions` verifies real Pi CLI installation and tool loading.
+
+## Antigravity
+
+独立入口 `dist/agy.provider.mjs` 注册 `antigravity`。使用 Pi 1.7+ 和 agy 1.3.5+（支持 auto 模式和自定义 agent 排除内置工具）。先运行 `agy login`，用 `pi -e ./dist/agy.provider.mjs --list-models antigravity` 查看模型。按绝对路径 `AGY_BIN`、PATH、用户目录 .local/bin 查找。目录来自 `agy models`，读取失败时仅提供 CLI 默认模型。额度用尽可运行 `agy usage`。
+
+每轮从临时工作目录启动无工具 agent，禁用 slash 扩展和 MCP 继承。模型通过 `<pi_tool>` 请求当前 Pi 工具，实际执行仍由 Pi 校验、审批。只在同一进程、同一会话和模型且上条回复 ID 匹配时续聊，其他情况重传 Pi 上下文。仅支持文本输入。
+
+宿主可同步应答 `pi-lab-tools:agy-profile:v1`，返回 `home`、`geminiDir`、`appDataDir` 路径。`pi-lab-tools:agy-login:v1` 传入 Pi OAuth 回调，仅接收本地登录标记。未应答时使用用户自己的 agy 环境。
+
+agy 版本探测、目录查询和推理仅继承 PATH、HOME、LANG、LC_*（排除含 INSPECT 或凭据字样的键）、TMPDIR、USER、SHELL。强制 AGY_CLI_DISABLE_AUTO_UPDATE=1。宿主提供隔离配置时覆盖 HOME、GEMINI_HOME、ANTIGRAVITY_APP_DATA_DIR，并设置 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1。
+
+在本包源码目录运行 `node --experimental-strip-types scripts/verify-agy-tools.mjs`（Node 22.23，已登录且有额度）。它沿用推理的完整权限启动参数和禁用工具的 agent，在临时目录请求写入 probe.txt，退出时清理。仅当 init.tools 为空数组、agy 成功报告无工具、未观察到工具事件或额外文件时通过。验证会消耗一次请求，单次通过无法保证所有版本或工具都不可用。
