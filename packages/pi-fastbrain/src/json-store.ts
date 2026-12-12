@@ -56,8 +56,8 @@ function enqueue<T>(path: string, op: () => Promise<T>): Promise<T> {
 	const prev = queues.get(key) ?? Promise.resolve();
 	const next = prev.then(op, op); // 前序失败不影响本次执行
 	const settled = next.then(
-		() => {},
-		() => {},
+		() => undefined,
+		() => undefined,
 	);
 	queues.set(key, settled);
 	void settled.then(() => {
@@ -245,10 +245,4 @@ export class JsonStore<T> {
 	writeSync(value: T): void {
 		this.writeInternalSync(value);
 	}
-
-	/**
-	 * 实例无持有资源（队列在模块级、settle 后自动清理），dispose 为契约占位：
-	 * 供未来加 watcher/句柄时对齐调用方生命周期，当前调用是安全的 no-op。
-	 */
-	dispose(): void {}
 }

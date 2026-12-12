@@ -14,7 +14,7 @@ import {
 	type StoredDecisionSettings,
 } from "./store.js";
 
-type LocalLayaConnectionResult = DecisionModelConnectionResult;
+type LocalLayaConnectionResult = DecisionModelConnectionResult & { message?: string };
 export interface LocalLayaRuntime {
 	getWorkerPid(): number | null;
 	getStatus(): Promise<LocalLayaStatusView>;

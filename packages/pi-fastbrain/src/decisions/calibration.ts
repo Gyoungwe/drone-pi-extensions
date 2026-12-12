@@ -1,3 +1,4 @@
+import { isCorpusEntry } from "./corpus-schema.js";
 import type { CorpusEntryV1, CorpusEntryV2 } from "./corpus-store.js";
 import type { DecisionPoint } from "./decision-point.js";
 import {
@@ -217,7 +218,8 @@ export function parseCalibrationFile(rawText: string): CalibrationSample[] {
 				throw new Error(`Corpus line ${index} has no input`);
 			}
 			if (parsed.v === 2 && hasHashedInput(parsed.input as Record<string, unknown>)) continue;
-			const expected = deriveExpectedFromCorpus(parsed as unknown as CorpusEntryV1 | CorpusEntryV2);
+			if (!isCorpusEntry(parsed)) throw new Error("Invalid calibration corpus entry");
+			const expected = deriveExpectedFromCorpus(parsed);
 			if (!expected) continue;
 			samples.push({
 				question: parsed.question,

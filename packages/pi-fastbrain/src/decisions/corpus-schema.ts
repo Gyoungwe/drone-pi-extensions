@@ -195,7 +195,7 @@ function isCorpusVerdicts(value: Record<string, unknown>): boolean {
 	);
 }
 
-function isCorpusEntry(value: unknown): value is CorpusEntry {
+export function isCorpusEntry(value: unknown): value is CorpusEntry {
 	if (!isRecord(value) || (value.v !== 1 && value.v !== 2)) return false;
 	if (typeof value.traceId !== "string" || typeof value.t !== "string") return false;
 	if (typeof value.question !== "string" || !isDecisionQuestionId(value.question)) return false;

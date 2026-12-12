@@ -1,7 +1,13 @@
 import { build } from "esbuild";
 
 await build({
-	entryPoints: ["src/index.ts", "src/status.readonly.ts", "src/config.ts"],
+	entryPoints: [
+		"src/index.ts",
+		"src/status.readonly.ts",
+		"src/config.ts",
+		"src/calibrate.ts",
+		"src/service.ts",
+	],
 	outdir: "dist",
 	platform: "node",
 	format: "esm",

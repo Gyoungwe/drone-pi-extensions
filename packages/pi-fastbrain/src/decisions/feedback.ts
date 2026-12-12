@@ -4,16 +4,17 @@ import { parseCorpusEvent, parseOutcomeEvent } from "./parser.js";
 
 type EventBus = ExtensionAPI["events"];
 interface Feedback {
+	enabled: () => boolean;
 	decisionModel: DecisionPoint;
 }
 const MAX_PENDING_CAPTURES = 256;
-const DECISION_CORPUS_CHANNEL = "drone:harness/decision-corpus/v1";
-const RECALL_OUTCOME_CHANNEL = "drone:harness/recall-outcome/v1";
-export function listen(bus: EventBus, decisionModel: DecisionPoint) {
+const DECISION_CORPUS_CHANNEL = "pi-fastbrain:corpus/v1";
+const RECALL_OUTCOME_CHANNEL = "pi-fastbrain:outcome/v1";
+export function listen(bus: EventBus, decisionModel: DecisionPoint, enabled: () => boolean) {
 	const pending = new Map<string, Promise<unknown>>();
 	const off = [
-		onCorpusChannel(bus, { decisionModel }, pending),
-		onOutcomeChannel(bus, { decisionModel }, pending),
+		onCorpusChannel(bus, { decisionModel, enabled }, pending),
+		onOutcomeChannel(bus, { decisionModel, enabled }, pending),
 	];
 	return () => {
 		for (const remove of off) remove();
@@ -26,6 +27,7 @@ function onCorpusChannel(
 	pendingCaptures: Map<string, Promise<unknown>>,
 ): () => void {
 	return bus.on(DECISION_CORPUS_CHANNEL, (raw) => {
+		if (!deps.enabled()) return;
 		const record = parseCorpusEvent(raw);
 		const recordExternal = deps.decisionModel?.recordExternalDecision;
 		if (!record || !recordExternal) return;
@@ -51,6 +53,7 @@ function onOutcomeChannel(
 	pendingCaptures: Map<string, Promise<unknown>>,
 ): () => void {
 	return bus.on(RECALL_OUTCOME_CHANNEL, (raw) => {
+		if (!deps.enabled()) return;
 		const parsed = parseOutcomeEvent(raw);
 		const recordOutcome = deps.decisionModel?.recordOutcome;
 		if (!parsed || !recordOutcome) return;
