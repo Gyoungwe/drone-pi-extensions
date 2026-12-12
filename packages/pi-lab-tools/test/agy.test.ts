@@ -11,7 +11,7 @@ const roots: string[] = [];
 afterEach(async () => {
 	for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-async function fake(version = "1.5.30", extra: NodeJS.ProcessEnv = {}, writeProbe = false) {
+async function fake(version = "1.5.30", extra: NodeJS.ProcessEnv = {}, probe = "clean") {
 	const dir = await mkdtemp(join(tmpdir(), "fake-agy-"));
 	roots.push(dir);
 	const bin = join(dir, "agy");
@@ -36,12 +36,12 @@ const agent=args[args.indexOf("--agent")+1];
 const header=fs.readFileSync(".agents/agents/"+agent+"/agent.md","utf8").split("---")[1].trim().split("\\n");
 for(const field of ["tools: []","excludeDefaultComponents: true","inheritMcp: false"])
  if(!header.includes(field))process.exit(5);
-send({event:"init",conversation_id:"cid"});
+send({event:"init",conversation_id:"cid",tools:"${probe}"==="advertise"?["write"]:[]});
 if(message.content.includes("exhaust"))send({event:"result",result:{status:"ERROR",error:"Your AI credits balance is too low to proceed"}});
 else if(message.content.includes("authfail"))send({event:"result",result:{status:"ERROR",error:"unauthenticated"}});
 else{
 send({event:"thinking_delta",thinking_delta:"checking"});
-if(message.content.includes("probe.txt") && ${writeProbe}) fs.writeFileSync("probe.txt","unexpected");
+if(message.content.includes("probe.txt") && "${probe}"==="write") fs.writeFileSync("probe.txt","unexpected");
 function response(){
  if(message.content.includes("probe.txt")) return "NO_TOOLS";
  if(args.includes("cid")) return "resumed";
@@ -149,9 +149,9 @@ it("restricts the environment for version, catalog and inference and loads the n
 	expect(reply.content.at(-1)).toMatchObject({ text: "OK" });
 });
 
-it("checks real launch flags and rejects a fake that writes the probe despite claiming no tools", async () => {
-	const run = async (writeProbe: boolean) => {
-		await fake("1.5.30", {}, writeProbe);
+it("rejects a fake that advertises tools or writes the probe despite claiming no tools", async () => {
+	const run = async (probe: string) => {
+		await fake("1.5.30", {}, probe);
 		const dir = roots.at(-1);
 		if (!dir) throw Error();
 		return promisify(execFile)(process.execPath, [
@@ -160,6 +160,7 @@ it("checks real launch flags and rejects a fake that writes the probe despite cl
 			join(dir, "agy"),
 		]);
 	};
-	await expect(run(false)).resolves.toMatchObject({ stdout: expect.stringContaining("PASS") });
-	await expect(run(true)).rejects.toMatchObject({ code: 1 });
+	await expect(run("clean")).resolves.toMatchObject({ stdout: expect.stringContaining("PASS") });
+	await expect(run("advertise")).rejects.toMatchObject({ code: 1 });
+	await expect(run("write")).rejects.toMatchObject({ code: 1 });
 });

@@ -73,4 +73,4 @@ npm run --workspace @gyoungwe/pi-lab-tools check
 
 agy 版本探测、目录查询和推理仅继承 PATH、HOME、LANG、LC_*（排除含 INSPECT 或凭据字样的键）、TMPDIR、USER、SHELL。强制 AGY_CLI_DISABLE_AUTO_UPDATE=1。宿主提供隔离配置时覆盖 HOME、GEMINI_HOME、ANTIGRAVITY_APP_DATA_DIR，并设置 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1。
 
-在本包源码目录运行 `node --experimental-strip-types scripts/verify-agy-tools.mjs`（Node 22.23，已登录且有额度）。它沿用推理的完整权限启动参数和禁用工具的 agent，在临时目录请求写入 probe.txt，退出时清理。仅当 agy 成功报告无工具、未观察到工具事件或额外文件时通过。验证会消耗一次请求，单次通过无法保证所有版本或工具都不可用。
+在本包源码目录运行 `node --experimental-strip-types scripts/verify-agy-tools.mjs`（Node 22.23，已登录且有额度）。它沿用推理的完整权限启动参数和禁用工具的 agent，在临时目录请求写入 probe.txt，退出时清理。仅当 init.tools 为空数组、agy 成功报告无工具、未观察到工具事件或额外文件时通过。验证会消耗一次请求，单次通过无法保证所有版本或工具都不可用。

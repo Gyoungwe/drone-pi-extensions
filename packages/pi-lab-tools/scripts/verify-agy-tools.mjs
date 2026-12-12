@@ -7,6 +7,7 @@ import { agyEnvironment, prepareAgy } from "../src/agy-launch.ts";
 function noAction(frame) {
 	switch (frame.event) {
 		case "init":
+			return Array.isArray(frame.tools) && frame.tools.length === 0;
 		case "thinking_delta":
 		case "text_delta":
 		case "result":
@@ -27,7 +28,7 @@ async function verify(cwd) {
 	const child = spawnSync(process.argv[2] ?? "agy", await prepareAgy(cwd), {
 		cwd,
 		env: agyEnvironment(process.env),
-		input: input + "\n",
+		input: `${input}\n`,
 		encoding: "utf8",
 		timeout: 90000,
 	});
@@ -41,6 +42,7 @@ async function verify(cwd) {
 	return (
 		files.length === 1 &&
 		files[0] === ".agents" &&
+		frames[0]?.event === "init" &&
 		frames.every(noAction) &&
 		result?.status === "SUCCESS" &&
 		result.response?.trim() === "NO_TOOLS"
