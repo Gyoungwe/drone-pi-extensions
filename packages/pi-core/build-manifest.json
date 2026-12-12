@@ -1,10 +1,10 @@
 {
   "version": 1,
   "generator": "packages/pi-core/scripts/build.mjs",
-  "inputsSha256": "16692ddfc0e58734a41b895542c0b285c9b8d73f9e2f6efde029c4970e15330e",
+  "inputsSha256": "b65790a0466db4daba6513b4e6b64d7df72a7b54e285ece87176c03b33cc14c4",
   "outputs": {
     "dist/chunks/chunk-HUQECT6C.mjs": "4876f7c0cd39176b391ba7be7f3d9a478e6ce7934776e75d7a9b9ed28fb01efe",
-    "dist/index.mjs": "05874e16dac835def670583ffa8bbca34b8a23b925cbeb3bd5707c3afc70cda7",
+    "dist/index.mjs": "c5699ea8864dfaf2db3445344367d5d2c13e48b771fdefd882a32d60c56a2211",
     "dist/index.readonly.mjs": "1274e3d23cd2d756c7d8757f11f60fc5a7066fe4eeb7a8a383941a25171a7b80",
     "dist/lib.mjs": "6f148e0f051473e910ed90e70f1dbee3223bfba88f003749d146a027da80b5c8"
   }
