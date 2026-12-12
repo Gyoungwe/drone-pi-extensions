@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { agyEnvironment, type Profile } from "./agy-launch.js";
 import { agyStream } from "./agy-stream.js";
 
 async function executable(env: NodeJS.ProcessEnv) {
@@ -50,15 +51,10 @@ function model(id: string, name: string) {
 }
 
 type OAuth = NonNullable<ProviderConfig["oauth"]>;
-interface Profile {
-	home: string;
-	geminiDir: string;
-	appDataDir: string;
-}
-
 export async function agyConfig(env: NodeJS.ProcessEnv, profile?: Profile, login?: OAuth["login"]) {
 	const bin = await executable(env);
-	const version = bin ? await query(bin, "--version", env) : "";
+	const childEnv = agyEnvironment(env, profile);
+	const version = bin ? await query(bin, "--version", childEnv) : "";
 	const match = /(\d+)\.(\d+)\.(\d+)/u.exec(version);
 	const supported =
 		match &&
@@ -66,19 +62,6 @@ export async function agyConfig(env: NodeJS.ProcessEnv, profile?: Profile, login
 			(Number(match[1]) === 1 &&
 				(Number(match[2]) > 3 || (Number(match[2]) === 3 && Number(match[3]) >= 5))));
 	const issue = !bin ? "未安装 agy" : !supported ? "请升级 agy 至 1.3.5 或更高版本" : "";
-	const childEnv = {
-		...env,
-		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
-		...(profile
-			? {
-					HOME: profile.home,
-					USERPROFILE: profile.home,
-					GEMINI_HOME: profile.geminiDir,
-					ANTIGRAVITY_APP_DATA_DIR: profile.appDataDir,
-					AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-				}
-			: {}),
-	};
 	async function catalog() {
 		if (!bin || issue) return [];
 		const rows = (await query(bin, "models", childEnv)).split("\n").flatMap((row) => {

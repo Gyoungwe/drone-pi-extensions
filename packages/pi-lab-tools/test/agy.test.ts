@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import { agyConfig } from "../src/agy.provider.js";
@@ -9,7 +11,7 @@ const roots: string[] = [];
 afterEach(async () => {
 	for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-async function fake(version = "1.5.30") {
+async function fake(version = "1.5.30", extra: NodeJS.ProcessEnv = {}, writeProbe = false) {
 	const dir = await mkdtemp(join(tmpdir(), "fake-agy-"));
 	roots.push(dir);
 	const bin = join(dir, "agy");
@@ -17,18 +19,36 @@ async function fake(version = "1.5.30") {
 		bin,
 		`#!/usr/bin/env node
 const args=process.argv.slice(2);
+const fs=require("node:fs");
+if(${Boolean(extra.LC_TEST)}){
+ for(const key of ["LC_INSPECT","LC_preInspectPost","OPENAI_API_KEY","GEMINI_API_KEY","DRONE_PRIVATE","AGY_BIN","AGY_SECRET","NODE_OPTIONS","LC_API_KEY"])
+  if(key in process.env) process.exit(3);
+ for(const key of ["PATH","HOME","LANG","LC_ALL","LC_TEST","USER","TMPDIR","SHELL"])
+  if(!process.env[key]) process.exit(4);
+}
 if(args[0]==="--version")console.log("${version}");
 else if(args[0]==="models")console.log("hydrogen\\tHydrogen");
 else{
 const send=data=>console.log(JSON.stringify(data));
 const {event,message}=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
 if(event!=="user"||!message.content||!args.includes("--dangerously-skip-permissions")||!args.includes("--agent"))process.exit(2);
+const agent=args[args.indexOf("--agent")+1];
+const header=fs.readFileSync(".agents/agents/"+agent+"/agent.md","utf8").split("---")[1].trim().split("\\n");
+for(const field of ["tools: []","excludeDefaultComponents: true","inheritMcp: false"])
+ if(!header.includes(field))process.exit(5);
 send({event:"init",conversation_id:"cid"});
 if(message.content.includes("exhaust"))send({event:"result",result:{status:"ERROR",error:"Your AI credits balance is too low to proceed"}});
 else if(message.content.includes("authfail"))send({event:"result",result:{status:"ERROR",error:"unauthenticated"}});
 else{
 send({event:"thinking_delta",thinking_delta:"checking"});
-const text=args.includes("cid")?"resumed":message.content.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"a"}}</pi_tool>':"OK";
+if(message.content.includes("probe.txt") && ${writeProbe}) fs.writeFileSync("probe.txt","unexpected");
+function response(){
+ if(message.content.includes("probe.txt")) return "NO_TOOLS";
+ if(args.includes("cid")) return "resumed";
+ if(message.content.includes("callbot")) return '<pi_tool>{"name":"bot","arguments":{"id":"a"}}</pi_tool>';
+ return "OK";
+}
+const text=response();
 send({event:"text_delta",text_delta:text.slice(0,2)});
 send({event:"text_delta",text_delta:text.slice(2)});
 send({event:"result",result:{status:"SUCCESS",conversation_id:"cid",response:text}});
@@ -36,7 +56,7 @@ send({event:"result",result:{status:"SUCCESS",conversation_id:"cid",response:tex
 }`,
 		{ mode: 0o700 },
 	);
-	return agyConfig({ AGY_BIN: bin, PATH: process.env.PATH });
+	return agyConfig({ AGY_BIN: bin, PATH: process.env.PATH, ...extra });
 }
 const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
 it("streams deltas once and resumes only its own conversation", async () => {
@@ -102,4 +122,44 @@ it("leaves host login state with Pi OAuth so logout cannot fall back to a static
 	);
 	expect(config.apiKey).toBeDefined();
 	expect(isolated.apiKey).toBeUndefined();
+});
+
+it("restricts the environment for version, catalog and inference and loads the no-tools agent", async () => {
+	const config = await fake("1.5.30", {
+		HOME: "/tmp",
+		LANG: "C",
+		LC_ALL: "C",
+		LC_TEST: "yes",
+		TMPDIR: tmpdir(),
+		USER: "user",
+		SHELL: "/bin/sh",
+		LC_INSPECT: "deny",
+		LC_preInspectPost: "deny",
+		OPENAI_API_KEY: "deny",
+		GEMINI_API_KEY: "deny",
+		DRONE_PRIVATE: "deny",
+		AGY_SECRET: "deny",
+		NODE_OPTIONS: "",
+		LC_API_KEY: "deny",
+	});
+	const model = config.models[0];
+	expect(model?.id).toBe("hydrogen");
+	if (!model) throw Error();
+	const reply = await config.streamSimple(model, normalizeContext({ messages: [user("hello")] })).result();
+	expect(reply.content.at(-1)).toMatchObject({ text: "OK" });
+});
+
+it("checks real launch flags and rejects a fake that writes the probe despite claiming no tools", async () => {
+	const run = async (writeProbe: boolean) => {
+		await fake("1.5.30", {}, writeProbe);
+		const dir = roots.at(-1);
+		if (!dir) throw Error();
+		return promisify(execFile)(process.execPath, [
+			"--experimental-strip-types",
+			"scripts/verify-agy-tools.mjs",
+			join(dir, "agy"),
+		]);
+	};
+	await expect(run(false)).resolves.toMatchObject({ stdout: expect.stringContaining("PASS") });
+	await expect(run(true)).rejects.toMatchObject({ code: 1 });
 });

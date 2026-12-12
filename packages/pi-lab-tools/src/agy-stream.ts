@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,25 +14,11 @@ import {
 	type Tool,
 } from "@earendil-works/pi-ai";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { prepareAgy } from "./agy-launch.js";
 
 type Stream = NonNullable<ProviderConfig["streamSimple"]>;
 type Request = Parameters<Stream>;
 const marker = "<pi_tool>";
-// The CLI only generates text. Never give it the project or native executors.
-const agent = `---
-name: pi-model
-description: Pi inference only
-mainAgent: true
-subagent: false
-inheritMcp: false
-excludeDefaultComponents: true
-tools: []
----
-# Instructions
-Answer the Pi transcript. Never execute actions. To request a tool return ONLY
-<pi_tool>{"name":"tool_name","arguments":{}}</pi_tool>
-using a declared tool. Wait for Pi's tool result before continuing.`;
-
 export function diagnostic(message: string) {
 	if (/quota|credits balance|429|resource.exhausted|rate.limit|usage limit/iu.test(message))
 		return "Antigravity 额度不足或已达上限，请用 agy usage 查看恢复时间。";
@@ -169,23 +155,7 @@ async function run(
 	});
 	const payload = { event: "user", message: { role: "user", content: prompt } };
 	const input = (await options?.onPayload?.(payload, model)) ?? payload;
-	const dir = join(cwd, ".agents", "agents", "pi-model");
-	await mkdir(dir, { recursive: true });
-	await writeFile(join(dir, "agent.md"), agent, { mode: 0o600 });
-	const args = [
-		"--agent",
-		"pi-model",
-		"--settings",
-		JSON.stringify({ trustedWorkspaces: [cwd] }),
-		"--disable-slash-commands",
-		"--mode",
-		"auto",
-		"--dangerously-skip-permissions",
-		"--input-format",
-		"stream-json",
-		"--output-format",
-		"stream-json",
-	];
+	const args = await prepareAgy(cwd);
 	if (model.id !== "default") args.push("--model", model.id);
 	if (options?.reasoning && !/-(?:low|medium|high|xhigh|max|none)$/u.test(model.id))
 		args.push("--effort", options.reasoning === "minimal" ? "low" : options.reasoning);
