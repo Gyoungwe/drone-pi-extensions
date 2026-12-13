@@ -43,13 +43,7 @@ export function outputKind(text: string): SandboxRunOutput["contentKind"] {
 	return "raw";
 }
 
-export function boundedUtf8(text: string, maximum: number): string {
-	const bytes = Buffer.from(text);
-	if (bytes.length <= maximum) return text;
-	let end = maximum;
-	while (end > 0 && (bytes.readUInt8(end) & 0xc0) === 0x80) end -= 1;
-	return bytes.subarray(0, end).toString("utf8");
-}
+export { boundedUtf8 } from "./utf8.js";
 
 export function commandProcess(): ContainerProcess {
 	return (command, args, options) =>

@@ -14,6 +14,8 @@ const AGENT_SHELL_MUTATION_RE =
 const REVIEW_ALLOWED_TOOLS = new Set([
 	"handoff_report",
 	"contact_supervisor",
+	"bot_report",
+	"bot_reply",
 	"read",
 	"grep",
 	"find",

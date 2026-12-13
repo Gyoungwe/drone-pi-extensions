@@ -166,7 +166,7 @@ async function crossref(get: GetJson, base: string, q: LiteratureQuery): Promise
 				venue: text(list(work["container-title"])[0]),
 				doi: bareDoi(work.DOI),
 				abstract: text(work.abstract)
-					?.replace(/<[^>]+>/g, "")
+					?.replaceAll(/<[^>]+>/g, "")
 					.slice(0, 3000),
 				url: text(work.URL),
 			};

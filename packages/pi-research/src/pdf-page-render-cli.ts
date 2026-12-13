@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, parse, resolve } from "node:path";
+import { extname, isAbsolute, parse, resolve } from "node:path";
 import { promisify } from "node:util";
+import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { contained } from "./evidence-sources.js";
 import {
 	getPdfCliFallbackBridge,
@@ -251,54 +252,14 @@ function validateCliFallbackPages(raw: unknown): number[] | undefined {
 	return out;
 }
 
-const SENSITIVE_SYSTEM_ROOTS = [
-	"/etc",
-	"/private/etc",
-	"/var/run",
-	"/private/var/run",
-	"/proc",
-	"/sys",
-	"/dev",
-	"/system",
-	"/library/keychains",
-];
-const SENSITIVE_HOME_REL_PATHS = [
-	".ssh",
-	".aws",
-	".gnupg",
-	".config",
-	".kube",
-	".docker",
-	".netrc",
-	".npmrc",
-	join("Library", "Keychains"),
-	join(".pi", "agent", "auth.json"),
-];
-const WINDOWS_SENSITIVE_ROOT_RE = /^[a-z]:\/(?:windows|programdata)(?:\/|$)/iu;
-
-function normalizePosixLower(pathValue: string): string {
-	return pathValue.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
-}
-
-function isWithinSensitivePrefix(root: string, target: string): boolean {
-	const normRoot = normalizePosixLower(root);
-	const normTarget = normalizePosixLower(target);
-	return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
-}
-
 function isFilesystemRoot(resolvedPath: string): boolean {
 	const parsed = parse(resolvedPath);
 	return parsed.root !== "" && resolvedPath === parsed.root;
 }
 
 export async function isSensitivePdfPath(realPath: string, customHome?: string): Promise<boolean> {
-	const slashPath = realPath.replaceAll("\\", "/");
-	if (WINDOWS_SENSITIVE_ROOT_RE.test(slashPath)) return true;
-	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isWithinSensitivePrefix(root, realPath))) return true;
 	const canonicalHome = customHome ?? (await realpath(homedir()).catch(() => resolve(homedir())));
-	return SENSITIVE_HOME_REL_PATHS.some((rel) =>
-		isWithinSensitivePrefix(resolve(canonicalHome, rel), realPath),
-	);
+	return isSensitivePath(realPath, canonicalHome);
 }
 
 async function hasPdfHeader(resolvedFile: string): Promise<boolean> {

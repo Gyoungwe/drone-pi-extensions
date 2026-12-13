@@ -14,7 +14,10 @@ await withPackedInstall(
 		assert.equal(packageJson.dependencies, undefined);
 		assert.deepEqual(tools.map((tool) => tool.definition.name).sort(), [
 			"bot_propose",
+			"bot_reply",
+			"bot_report",
 			"bot_roster",
+			"bot_send",
 			"bot_wait",
 			"handoff_candidates",
 			"item_close",

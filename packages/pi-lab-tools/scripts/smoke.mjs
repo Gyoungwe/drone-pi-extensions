@@ -45,6 +45,10 @@ try {
 				"ssh",
 				"ssh_hosts",
 				"ssh_probe",
+				"task_cancel",
+				"task_list",
+				"task_read",
+				"task_start",
 			]);
 			const lib = await import(pathToFileURL(join(packageDir, "dist/lib.mjs")).href);
 			assert.equal("default" in lib, false, "dist/lib.mjs must not export default");

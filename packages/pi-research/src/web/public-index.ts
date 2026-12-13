@@ -51,7 +51,7 @@ export async function abstracts(client: PublicHttpClient, hits: LiteratureHit[])
 		if (hit)
 			hit.abstract = Array.from(
 				article.matchAll(/<AbstractText\b[^>]*>([\s\S]*?)<\/AbstractText>/g),
-				(match) => match[1]?.replace(/<[^>]+>/g, ""),
+				(match) => match[1]?.replaceAll(/<[^>]+>/g, ""),
 			)
 				.join(" ")
 				.slice(0, 3000);

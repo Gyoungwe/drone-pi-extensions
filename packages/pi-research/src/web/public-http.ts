@@ -1,3 +1,4 @@
+import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
 import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
 
 /**
@@ -83,26 +84,8 @@ async function fetchGuarded(
 	}
 }
 
-async function readBoundedText(response: Response, maxBytes: number, url: URL): Promise<string> {
-	const reader = response.body?.getReader();
-	if (!reader) return "";
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > maxBytes) {
-				await reader.cancel();
-				throw new Error(`Response from ${url.host} exceeded ${maxBytes} bytes limit`);
-			}
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	return new TextDecoder().decode(Buffer.concat(chunks));
+function readBoundedText(response: Response, maxBytes: number, url: URL) {
+	return readLimitedText(response, maxBytes, `Response from ${url.host} exceeded ${maxBytes} bytes limit`);
 }
 
 export function createPublicHttpClient(

@@ -1,3 +1,4 @@
+import { boundedUtf8 as truncateUtf8Bytes } from "@gyoungwe/node-runtime/utf8";
 import type { KernelLanguage } from "./domain/kernel-types.js";
 
 export const SENTINEL_PREFIX = "__DRONE_REPL_DONE_";
@@ -76,12 +77,7 @@ export function buildCellCommand(language: KernelLanguage, code: string, token: 
 	return `.drone_exec(${JSON.stringify(hex)}, ${JSON.stringify(token)})\n`;
 }
 
-export function truncateUtf8Bytes(input: string, maxBytes: number): string {
-	const limit = Math.max(0, Math.trunc(maxBytes));
-	if (Buffer.byteLength(input, "utf8") <= limit) return input;
-	const buf = Buffer.from(input, "utf8").subarray(0, limit);
-	return buf.toString("utf8").replace(/\uFFFD$/u, "");
-}
+export { truncateUtf8Bytes };
 
 export function cleanReplStderr(raw: string): string {
 	return raw

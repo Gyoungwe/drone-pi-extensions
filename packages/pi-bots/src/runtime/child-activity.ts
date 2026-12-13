@@ -32,14 +32,14 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 
 function clip(value: string, limit: number): string {
-	const compact = value.replace(/\s+/g, " ").trim();
+	const compact = value.replaceAll(/\s+/g, " ").trim();
 	return compact.length > limit ? `${compact.slice(0, limit - 1)}…` : compact;
 }
 
 function redactText(value: string): string {
 	return value
-		.replace(CREDENTIAL_VALUE, "[redacted]")
-		.replace(CREDENTIAL_ASSIGNMENT, "credential=[redacted]");
+		.replaceAll(CREDENTIAL_VALUE, "[redacted]")
+		.replaceAll(CREDENTIAL_ASSIGNMENT, "credential=[redacted]");
 }
 
 function safeValue(value: unknown, depth = 0): string {

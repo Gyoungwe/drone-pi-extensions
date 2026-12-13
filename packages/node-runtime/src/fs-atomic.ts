@@ -1,14 +1,22 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export interface AtomicWriteOptions {
+	readonly dirMode?: number;
+	readonly exactMode?: boolean;
+	readonly windowsRetry?: boolean;
 	readonly mkdir?: boolean;
 	readonly mode?: number;
 	readonly flag?: string;
 	readonly verify?: boolean;
 	readonly verifyError?: string;
+}
+
+interface AsyncOptions extends AtomicWriteOptions {
+	readonly beforeCommit?: () => Promise<void>;
+	readonly renameImpl?: (from: string, to: string) => Promise<void>;
 }
 
 export interface AtomicJsonWriteOptions extends AtomicWriteOptions {
@@ -27,30 +35,43 @@ const checkEqual = (actual: string | Buffer, expected: string | Uint8Array, path
 	if (!ok) throw new Error(err ?? `Atomic write verification failed for ${path}`);
 };
 
-const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY"]);
-const MAX_RENAME_RETRIES = 3;
+interface RenameOptions extends Pick<AsyncOptions, "renameImpl" | "windowsRetry"> {
+	retryAccessDenied?: boolean;
+	attempts?: number;
+	delayMs?: number;
+}
 
-async function renameWithRetry(src: string, dst: string): Promise<void> {
-	for (let attempt = 0; ; attempt += 1) {
+function retryDelay(error: unknown, attempt: number, options: RenameOptions): number {
+	const code = (error as NodeJS.ErrnoException | undefined)?.code;
+	const windows = options.windowsRetry;
+	if (windows && process.platform !== "win32") throw error;
+	if (code !== "EPERM" && code !== "EBUSY" && !(code === "EACCES" && (windows || options.retryAccessDenied)))
+		throw error;
+	if (attempt >= (options.attempts ?? (windows ? 6 : 4))) throw error;
+	return windows ? 10 * 2 ** (attempt - 1) : (options.delayMs ?? 15) * attempt;
+}
+
+export async function renameWithRetry(src: string, dst: string, options: RenameOptions = {}) {
+	const move = options.renameImpl ?? rename;
+	for (let attempt = 1; ; attempt++) {
 		try {
-			await rename(src, dst);
+			await move(src, dst);
 			return;
 		} catch (error) {
-			const code = (error as NodeJS.ErrnoException | undefined)?.code;
-			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= MAX_RENAME_RETRIES) throw error;
-			await new Promise((resolveDelay) => setTimeout(resolveDelay, 15 * (attempt + 1)));
+			const delay = retryDelay(error, attempt, options);
+			await new Promise((resolve) => setTimeout(resolve, delay));
 		}
 	}
 }
 
-function renameSyncWithRetry(src: string, dst: string): void {
-	for (let attempt = 0; ; attempt += 1) {
+function renameSyncWithRetry(src: string, dst: string, options: AtomicWriteOptions) {
+	for (let attempt = 1; ; attempt++) {
 		try {
 			renameSync(src, dst);
 			return;
 		} catch (error) {
-			const code = (error as NodeJS.ErrnoException | undefined)?.code;
-			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= MAX_RENAME_RETRIES) throw error;
+			const delay = retryDelay(error, attempt, options);
+			if (options.windowsRetry) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
 		}
 	}
 }
@@ -58,15 +79,21 @@ function renameSyncWithRetry(src: string, dst: string): void {
 export async function writeFileAtomic(
 	filePath: string,
 	content: string | Uint8Array,
-	options: AtomicWriteOptions = {},
+	options: AsyncOptions = {},
 ): Promise<void> {
-	if (options.mkdir) await mkdir(dirname(filePath), { recursive: true });
+	if (options.mkdir) await mkdir(dirname(filePath), { recursive: true, mode: options.dirMode });
 	const tmp = tempPath(filePath);
 	try {
 		await writeFile(tmp, content, optsFor(content, options));
-		await renameWithRetry(tmp, filePath);
+		if (options.exactMode && options.mode !== undefined) await chmod(tmp, options.mode);
+		await options.beforeCommit?.();
+		await renameWithRetry(tmp, filePath, options);
 	} catch (error) {
-		await unlink(tmp).catch(() => undefined);
+		try {
+			await rm(tmp, { force: true });
+		} catch (cleanup) {
+			throw new AggregateError([error, cleanup], "Atomic write and temporary cleanup failed");
+		}
 		throw error;
 	}
 	if (options.verify) {
@@ -80,16 +107,17 @@ export function writeFileAtomicSync(
 	content: string | Uint8Array,
 	options: AtomicWriteOptions = {},
 ): void {
-	if (options.mkdir) mkdirSync(dirname(filePath), { recursive: true });
+	if (options.mkdir) mkdirSync(dirname(filePath), { recursive: true, mode: options.dirMode });
 	const tmp = tempPath(filePath);
 	try {
 		writeFileSync(tmp, content, optsFor(content, options));
-		renameSyncWithRetry(tmp, filePath);
+		if (options.exactMode && options.mode !== undefined) chmodSync(tmp, options.mode);
+		renameSyncWithRetry(tmp, filePath, options);
 	} catch (error) {
 		try {
 			rmSync(tmp, { force: true });
-		} catch {
-			// Best-effort cleanup.
+		} catch (cleanup) {
+			throw new AggregateError([error, cleanup], "Atomic write and temporary cleanup failed");
 		}
 		throw error;
 	}

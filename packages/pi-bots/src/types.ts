@@ -45,6 +45,7 @@ export interface HandoffBrief {
 	report: string;
 }
 
+export type { BotMessageEnvelope, BotMessageKind } from "./types-envelope.js";
 export type {
 	CandidateStatus,
 	EvidencePointer,
@@ -290,6 +291,7 @@ export interface PiBotsStorePaths {
 	runsFile: string;
 	itemsFile: string;
 	waitsFile: string;
+	messagesFile: string;
 	userAgentsDir: string;
 }
 

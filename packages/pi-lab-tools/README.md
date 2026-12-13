@@ -1,5 +1,7 @@
 # @gyoungwe/pi-lab-tools
 
+The AGY provider uses the native Pi loader’s `@earendil-works/pi-ai` peer. For direct Node imports install both Pi peers at matching versions (tested with 1.7.0).
+
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-lab-tools-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-lab-tools-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
 Pure Pi extension providing remote SSH execution, public biological database queries, bioinformatics environment inspection and registry management (`conda`, `mamba`, `micromamba`, `uv`, `venv`, `system`), chat image display, and declarative bulk RNA-seq compute route planning.
@@ -32,8 +34,10 @@ Configuration notes:
   - `bio_db` (`domain.bio-databases`, `deferred`, `readOnlyHint: true`): read-only queries against NCBI E-utilities, GEO, UniProtKB, Ensembl, ENA/SRA (including `action: "samplesheet"` for GEO/SRA -> ENA -> `nf-core/rnaseq` v3.14+ CSV preview), NCBI Datasets v2 genomes (`datasets`), NCBI Taxonomy v2 (`taxonomy`), GBIF Species v1 (`gbif`), and BOLD v5 DNA barcodes (`bold`).
   - `show_image` (`domain.figures-presentation`, `direct`, `readOnlyHint: true`)
   - `compute_route` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
+  - `task_list` & `task_read` (`domain.data-compute`, `deferred`, `readOnlyHint: true`): inspect background tasks and read UTF-8 paginated sanitized output logs.
 - `dist/index.mjs` (full `pi.extensions` entry: execution, write, and session hooks):
   - `ssh` (`domain.data-compute`, `deferred`, fail-closed remote approval)
+  - `task_start` & `task_cancel` (`domain.data-compute`, `deferred`): launch background commands locally in an isolated process group (`detached: true`) or via remote connector/SSH, and cancel only the target task's process group.
   - `bio_environment` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `bio_env_registry` (`domain.data-compute`, `deferred`, persists to `<agentDir>/pi-lab-tools/bio-envs.json`)
   - `omics_fetch` (`domain.data-compute`, `deferred`, trusted-workspace only): `manifest` (GEO/SRA -> ENA `ena-runs.json` + `samplesheet.csv`), `fastq` (HTTP `Range` resumable download + streaming MD5 check + local `samplesheet.csv`), and `genome` (NCBI Datasets v2 `GET`-only ZIP + `PK\x03\x04` check + SHA-256 `dataset-receipt.json`).
@@ -46,6 +50,8 @@ Configuration notes:
 |---|---|---|
 | `pi-lab-tools:ssh-hosts/v1` | `{ v: 1, claim(), reply(hosts) }` | Reads `<agentDir>/drone/compute/hosts.json` and `~/.ssh/config` read-only. |
 | `pi-lab-tools:remote-policy/v1` | `{ v: 1, tool, command, host, cwd?, sessionId?, claim(), reply(verdict) }` | Warns on dangerous command patterns and asks via `ctx.ui.confirm`; fails closed when `!ctx.hasUI` or declined. |
+| `pi-lab-tools:task.updated/v1` | `{ v: 1, kind, taskId, title, host, status, startedAt, finishedAt?, elapsedMs, exitCode?, outputPreview? }` | Notification-only; works silently in plain Pi with no listener. |
+| `pi-lab-tools:task.remote/v1` | `{ v: 1, taskId, title, host, command, cwd?, timeoutSeconds?, claim(), reply(handle) }` | Falls back to registered `ssh_hosts` execution with fail-closed remote policy approval. |
 
 ## Session Entries
 
@@ -54,6 +60,7 @@ Configuration notes:
 ## Data Directory
 
 - `<agentDir>/pi-lab-tools/bio-envs.json` (with read-only fallback to legacy `<agentDir>/drone/environments.json` and `<agentDir>/environments.json`).
+- `<agentDir>/pi-lab-tools/tasks/<taskId>/{meta.json,output.log}` (sanitized background task metadata and output logs).
 
 ## Verification
 
@@ -64,6 +71,8 @@ npm run --workspace @gyoungwe/pi-lab-tools check
 `check` runs `tsc` (`tsconfig.json` and `tsconfig.build.json`), deterministic `build:check` (including the read-only entry write/process import guard) & `build`, `vitest run`, and `scripts/smoke.mjs` (packed tarball install and Pi resource loader verification). At the repository root, `npm run smoke:pi-cli-extensions` verifies real Pi CLI installation and tool loading.
 
 ## Antigravity
+
+支持 agy 1.5.30 的 `step_update.agent_response` 文本增量。只有 CLI 返回思考内容时才发送 Pi 思考事件；仅有 `thinking_tokens` 计数时不生成思考文本。
 
 独立入口 `dist/agy.provider.mjs` 注册 `antigravity`。使用 Pi 1.7+ 和 agy 1.3.5+（支持 auto 模式和自定义 agent 排除内置工具）。先运行 `agy login`，用 `pi -e ./dist/agy.provider.mjs --list-models antigravity` 查看模型。按绝对路径 `AGY_BIN`、PATH、用户目录 .local/bin 查找。目录来自 `agy models`，读取失败时仅提供 CLI 默认模型。额度用尽可运行 `agy usage`。
 

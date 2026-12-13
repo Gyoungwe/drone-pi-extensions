@@ -49,8 +49,12 @@ function response(){
  return "OK";
 }
 const text=response();
-send({event:"text_delta",text_delta:text.slice(0,2)});
-send({event:"text_delta",text_delta:text.slice(2)});
+if(message.content.includes("nested")){
+ for(const text_delta of text) send({event:"step_update",step_update:{step_type:"agent_response",text_delta}});
+}else{
+ send({event:"text_delta",text_delta:text.slice(0,2)});
+ send({event:"text_delta",text_delta:text.slice(2)});
+}
 send({event:"result",result:{status:"SUCCESS",conversation_id:"cid",response:text}});
 }
 }`,
@@ -79,6 +83,15 @@ it("streams deltas once and resumes only its own conversation", async () => {
 	expect(
 		(await config.streamSimple(model, context, { sessionId: "two" }).result()).content.at(-1),
 	).toMatchObject({ text: "OK" });
+});
+it("streams agy 1.5 agent_response chunks without repeating the final result", async () => {
+	const config = await fake();
+	const model = config.models[0];
+	if (!model) throw Error();
+	const stream = config.streamSimple(model, normalizeContext({ messages: [user("nested")] }));
+	const chunks = [];
+	for await (const event of stream) if (event.type === "text_delta") chunks.push(event.delta);
+	expect(chunks).toEqual(["O", "K"]);
 });
 it("returns a tool request without executing it", async () => {
 	const config = await fake();

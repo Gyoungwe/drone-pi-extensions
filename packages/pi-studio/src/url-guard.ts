@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
 import {
 	normalizeHostname,
 	requestPinnedHttps,
@@ -55,37 +56,8 @@ export function assertSafeHttpsUrl(rawUrl: string, base?: URL): URL {
 	return parsed;
 }
 
-async function readStreamLimited(response: Response, maxBytes: number): Promise<string> {
-	const declared = Number(response.headers.get("content-length") ?? "0");
-	if (Number.isFinite(declared) && declared > maxBytes) {
-		await response.body?.cancel().catch(() => undefined);
-		throw new Error(`Remote file exceeds ${maxBytes} byte limit (${declared} bytes)`);
-	}
-	if (!response.body) {
-		const buf = await response.arrayBuffer();
-		if (buf.byteLength > maxBytes)
-			throw new Error(`Remote file exceeds ${maxBytes} byte limit (${buf.byteLength} bytes)`);
-		return Buffer.from(buf).toString("utf8");
-	}
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (!value) continue;
-			total += value.byteLength;
-			if (total > maxBytes) {
-				await reader.cancel().catch(() => undefined);
-				throw new Error(`Remote file exceeds ${maxBytes} byte limit`);
-			}
-			chunks.push(value);
-		}
-		return Buffer.concat(chunks, total).toString("utf8");
-	} finally {
-		reader.releaseLock();
-	}
+function readStreamLimited(response: Response, maxBytes: number) {
+	return readLimitedText(response, maxBytes, `Remote file exceeds ${maxBytes} byte limit`, true);
 }
 
 export async function fetchSafeHttpsText(

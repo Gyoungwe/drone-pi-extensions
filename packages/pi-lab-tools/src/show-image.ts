@@ -1,10 +1,11 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { Type } from "@gyoungwe/node-runtime/schema";
+import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { FIGURES_PRESENTATION_NAMESPACE, type ShowImageDetails } from "./contracts.js";
 
 /** Per-image size limit: base64 in details is persisted in session logs and sent to the UI. */
@@ -64,43 +65,8 @@ interface LoadedImage {
 	readonly size: number;
 }
 
-const SENSITIVE_SYSTEM_ROOTS = [
-	"/etc",
-	"/private/etc",
-	"/var/run",
-	"/private/var/run",
-	"/proc",
-	"/sys",
-	"/dev",
-	"/system",
-	"/library/keychains",
-];
-const SENSITIVE_HOME_REL_PATHS = [
-	".ssh",
-	".aws",
-	".gnupg",
-	".config",
-	".kube",
-	".docker",
-	".netrc",
-	".npmrc",
-	join("Library", "Keychains"),
-	join(".pi", "agent", "auth.json"),
-];
-const WINDOWS_SENSITIVE_ROOT_RE = /^[a-z]:\/(?:windows|programdata)(?:\/|$)/iu;
-
-function isWithinSensitivePrefix(root: string, target: string): boolean {
-	const normRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
-	const normTarget = target.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
-	return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
-}
-
 export function isSensitiveImagePath(realPath: string, canonicalHome: string = homedir()): boolean {
-	if (WINDOWS_SENSITIVE_ROOT_RE.test(realPath.replaceAll("\\", "/"))) return true;
-	if (SENSITIVE_SYSTEM_ROOTS.some((root) => isWithinSensitivePrefix(root, realPath))) return true;
-	return SENSITIVE_HOME_REL_PATHS.some((rel) =>
-		isWithinSensitivePrefix(resolve(canonicalHome, rel), realPath),
-	);
+	return isSensitivePath(realPath, canonicalHome);
 }
 
 function matchesImageMagic(buf: Buffer, mimeType: string): boolean {
