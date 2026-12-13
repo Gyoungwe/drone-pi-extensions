@@ -25,8 +25,10 @@ export interface TaskRunnerOptions {
 	ctx?: RemoteContextLike;
 }
 
+const MAX_SAFE_PID = 0x7fff_ffff;
+
 function isSafeTargetPid(pid: number): boolean {
-	return Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid;
+	return Number.isSafeInteger(pid) && pid > 1 && pid <= MAX_SAFE_PID && pid !== process.pid;
 }
 
 export function killProcessGroup(pid: number, signal: NodeJS.Signals): void {

@@ -20,6 +20,7 @@ import {
 	listTaskRecords,
 	readTaskOutputPage,
 	readTaskRecord,
+	taskMetaPath,
 	taskOutputPath,
 } from "../src/tasks/store-readonly.js";
 import { makeTaskCancelTool, makeTaskStartTool } from "../src/tasks/tools.js";
@@ -74,9 +75,21 @@ it("rejects negative, non-integer, NaN, and control-char parameters in task_read
 		readTool.execute("r-tail-float", { taskId, tailBytes: 128.5 }, undefined, undefined, makeCtx()),
 	).rejects.toThrow(/tailBytes/i);
 	await expect(
+		readTool.execute("r-tail-nan", { taskId, tailBytes: Number.NaN }, undefined, undefined, makeCtx()),
+	).rejects.toThrow(/tailBytes/i);
+	await expect(
 		readTool.execute("r-ctrl", { taskId: `${taskId}\n\u0000bad` }, undefined, undefined, makeCtx()),
 	).rejects.toThrow(/invalid taskId/i);
-	expect(() => readTaskOutputPage("../../etc/hosts", {}, testDirs.agentDir)).toThrow(/invalid taskId/i);
+	for (const badId of [
+		"../../etc/hosts",
+		"foo/bar",
+		"foo\\bar",
+		"task\u0000bad",
+		"task\u001bbad",
+		"a".repeat(81),
+	]) {
+		expect(() => readTaskOutputPage(badId, {}, testDirs.agentDir)).toThrow(/invalid taskId/i);
+	}
 });
 
 it("sanitizes JSON-quoted secrets and chunk-split secrets on disk and on task_read", async () => {
@@ -114,18 +127,52 @@ it("sanitizes JSON-quoted secrets and chunk-split secrets on disk and on task_re
 	expect(page.details.nextCursor).toBe(page.details.totalBytes);
 });
 
-it("never signals pid <= 1 or current process pid in killProcessGroup and isProcessGroupAlive", () => {
+it("never signals unsafe pids or tampered meta.json pids in killProcessGroup, isProcessGroupAlive, and cancelBackgroundTask", async () => {
 	const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
 	try {
-		killProcessGroup(0, "SIGTERM");
-		killProcessGroup(1, "SIGTERM");
-		killProcessGroup(-5, "SIGTERM");
-		killProcessGroup(process.pid, "SIGTERM");
+		const unsafePids: number[] = [
+			0,
+			1,
+			-1,
+			-5,
+			Number.NaN,
+			1.5,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+			0x8000_0000,
+			0x1_0000_0001,
+			process.pid,
+		];
+		for (const badPid of unsafePids) {
+			killProcessGroup(badPid, "SIGTERM");
+			expect(isProcessGroupAlive(badPid)).toBe(false);
+		}
 		expect(killSpy).not.toHaveBeenCalled();
 
-		expect(isProcessGroupAlive(0)).toBe(false);
-		expect(isProcessGroupAlive(1)).toBe(false);
-		expect(isProcessGroupAlive(process.pid)).toBe(false);
+		// Tampered persisted meta.json records with dangerous PIDs must never trigger process.kill
+		const tamperedPids: unknown[] = [1, 0, -1, process.pid, 0x1_0000_0001, 1.5, "1"];
+		for (let i = 0; i < tamperedPids.length; i += 1) {
+			const tid = `task-tamper-${i}`;
+			const metaFile = taskMetaPath(tid, testDirs.agentDir);
+			mkdirSync(join(metaFile, ".."), { recursive: true });
+			writeFileSync(
+				metaFile,
+				JSON.stringify({
+					v: 1,
+					taskId: tid,
+					title: "Tampered",
+					host: "local",
+					command: "echo hi",
+					cwd: testDirs.workDir,
+					pid: tamperedPids[i],
+					status: "running",
+					startedAt: new Date().toISOString(),
+				}),
+				"utf8",
+			);
+			const res = await cancelBackgroundTask(tid, { agentDir: testDirs.agentDir });
+			expect(res.summary.status).toBe("cancelled");
+		}
 		expect(killSpy).not.toHaveBeenCalled();
 	} finally {
 		killSpy.mockRestore();

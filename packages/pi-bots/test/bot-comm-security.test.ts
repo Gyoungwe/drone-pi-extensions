@@ -203,26 +203,58 @@ it("rejects mismatched messageId and requestId in bot_reply", async () => {
 
 it("redacts prefixed env secrets, CLI flags, non-HTTP credential URLs, control chars, and artifact URLs", async () => {
 	const raw =
-		"OPENAI_API_KEY=live_secret_98765 DB_PASSWORD=hunter2 --token my_cli_tok_123 postgres://dbuser:dbpass@db.internal/app \u001b[31m\u0007alert";
+		"OPENAI_API_KEY=live_secret_98765 DB_PASSWORD=hunter2 --token=eq_tok_111 --api-key=eq_key_222 --api_key sp_key_333 --access-token sp_tok_444 --token my_cli_tok_123 ssh://gituser:sshpass@git.internal/repo ftp://ftpuser:ftppass@files.internal/data postgres://dbuser:dbpass@db.internal/app \u001b[31m\u0007\u0000alert";
 	const summary = normalizeSingleLineSummary(raw);
-	expect(summary).not.toContain("live_secret_98765");
-	expect(summary).not.toContain("hunter2");
-	expect(summary).not.toContain("my_cli_tok_123");
-	expect(summary).not.toContain("dbpass");
-	expect(summary).not.toContain("\u001b");
-	expect(summary).not.toContain("\u0007");
+	for (const leaked of [
+		"live_secret_98765",
+		"hunter2",
+		"eq_tok_111",
+		"eq_key_222",
+		"sp_key_333",
+		"sp_tok_444",
+		"my_cli_tok_123",
+		"sshpass",
+		"ftppass",
+		"dbpass",
+		"\u001b",
+		"\u0007",
+		"\u0000",
+	]) {
+		expect(summary).not.toContain(leaked);
+	}
 
-	const body = sanitizeBotText(raw);
-	expect(body).not.toContain("live_secret_98765");
-	expect(body).not.toContain("hunter2");
-	expect(body).not.toContain("my_cli_tok_123");
-	expect(body).not.toContain("dbpass");
+	const body = sanitizeBotText(`${raw}\nline2`);
+	for (const leaked of [
+		"live_secret_98765",
+		"hunter2",
+		"eq_tok_111",
+		"eq_key_222",
+		"sp_key_333",
+		"sp_tok_444",
+		"my_cli_tok_123",
+		"sshpass",
+		"ftppass",
+		"dbpass",
+		"\u001b",
+		"\u0007",
+		"\u0000",
+	]) {
+		expect(body).not.toContain(leaked);
+	}
+	expect(body).toContain("\nline2");
 
 	const artifacts = sanitizeBotArtifacts([
-		{ path: "https://alice:topsecret@example.com/report.html", summary: "GITHUB_TOKEN=abc1234567" },
+		{
+			path: "https://alice:topsecret@example.com/report.html\u001b[31m\u0007",
+			summary: "GITHUB_TOKEN=abc1234567",
+		},
+		{ path: "ftp://bob:ftppass@files.internal/out.csv", summary: "ok" },
 	]);
 	expect(artifacts?.[0]?.path).not.toContain("topsecret");
+	expect(artifacts?.[0]?.path).not.toContain("\u001b");
+	expect(artifacts?.[0]?.path).not.toContain("\u0007");
 	expect(artifacts?.[0]?.summary).not.toContain("abc1234567");
+	expect(artifacts?.[1]?.path).not.toContain("ftppass");
 
 	const host = createFakeHost({ cwd: envState.tempDir, sessionId: "sess-ev" });
 	piBots(host.pi);

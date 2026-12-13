@@ -28,7 +28,8 @@ const CREDENTIAL_VALUE_RE =
 const URL_CRED_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu;
 const CREDENTIAL_ASSIGNMENT_RE =
 	/\b[A-Za-z0-9_.-]*(?:token|secret|pass(?:word|wd)|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
-const CREDENTIAL_FLAG_RE = /(?:--?(?:password|passwd|token|secret|api-key))\s+(?:"[^"]*"|'[^']*'|\S+)/giu;
+const CREDENTIAL_FLAG_RE =
+	/(?:--?[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[-_]?key|credential))(?:\s+|=)(?:"[^"]*"|'[^']*'|\S+)/giu;
 const PATH_TOKEN_RE = /(?:~\/[A-Za-z0-9._~+-]+|\/[A-Za-z0-9._-]+)(?:\/[A-Za-z0-9._~+-]+)*/gu;
 
 function stripControlChars(value: string): string {
@@ -49,13 +50,13 @@ function redactSensitivePaths(text: string, home = homedir()): string {
 	});
 }
 
-/** Redacts credentials and sensitive filesystem paths while preserving line breaks. */
+/** Redacts credentials, control characters, and sensitive filesystem paths while preserving line breaks. */
 export function sanitizeBotText(value: string, home = homedir()): string {
-	const redacted = value
+	const redacted = stripControlChars(value)
 		.replaceAll(URL_CRED_RE, "$1[redacted]@")
 		.replaceAll(CREDENTIAL_VALUE_RE, "[redacted]")
-		.replaceAll(CREDENTIAL_ASSIGNMENT_RE, "credential=[redacted]")
-		.replaceAll(CREDENTIAL_FLAG_RE, "--secret [redacted]");
+		.replaceAll(CREDENTIAL_FLAG_RE, "--secret [redacted]")
+		.replaceAll(CREDENTIAL_ASSIGNMENT_RE, "credential=[redacted]");
 	return redactSensitivePaths(redacted, home).trim();
 }
 
