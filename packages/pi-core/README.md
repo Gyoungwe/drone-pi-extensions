@@ -166,6 +166,9 @@ required for `project`), runs synchronously in the host's process and acts as th
 | `undoMemoryRevision(location, revisionId)` | `MemoryChange` |
 | `memoryHistory(location, file?)` | `{v:1, layer, revisions: MemoryRevision[]}` (newest last) |
 | `findMemoriesBySource(location, {ref, kind?})` | `{v:1, layer, matches: MemoryEntryView[]}` |
+| `usageStatsPath(agentDir?)` | `<agentDir>/drone/usage-stats.json` (defaults to `~/.pi/agent/drone/usage-stats.json`) |
+| `readUsageStats(filePath?, maxEntries?)` | `{version:1, skills, tools, ui}` aggregate usage counters (rejects symlinks) |
+| `recordUsageStat(category, name, options?)` | Atomically increments `skills` / `tools` / `ui` counter (`0o600`, lockfile, bounded cap, zero prompts/paths) |
 
 `MemoryEntryView` is `{file, name, description, type, body, author, claim, sources, externallyModified, hash}`;
 `MemoryChange` is the `pi-core:memory.changed` payload without `sessionId`/`projectPath`. Entries the

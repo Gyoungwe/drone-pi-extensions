@@ -5,6 +5,8 @@ import {
 	shouldRecordResearchReceipt,
 } from "./receipt-journal-policy.js";
 
+export { normalizeKnowledgeToolName } from "./receipt-journal-policy.js";
+
 export interface ResearchJournalWorkspace {
 	obsidianVault?: string | null;
 	knowledgeBindingRevision?: number | null;

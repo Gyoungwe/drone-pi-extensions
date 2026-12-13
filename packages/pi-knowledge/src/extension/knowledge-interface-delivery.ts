@@ -54,9 +54,17 @@ export function registerTurnObservers(s: Session) {
 	pi.on("tool_result", (event: ResearchToolResultEvent) => guardResearchToolResult(event));
 	pi.on("tool_execution_start", (event: KnowledgeToolEvent, ctx: Context) => {
 		if (knowledgeTool(event.toolName)) promoteKnowledgeTurn(s, ctx);
-		if (event.toolName === "research_summarize_run" || event.toolName === "research_propose_wiki_update")
+		if (
+			event.toolName === "research_summarize_run" ||
+			event.toolName === "knowledge_wiki" ||
+			event.toolName === "research_propose_wiki_update"
+		)
 			s.toolInputs.set(event.toolCallId, event.args || {});
-		if (event.toolName === "research_propose_wiki_update") s.explicitTopicProposal = true; // avoid a duplicate auto candidate in the same parallel batch
+		if (
+			event.toolName === "research_propose_wiki_update" ||
+			(event.toolName === "knowledge_wiki" && event.args?.action === "propose")
+		)
+			s.explicitTopicProposal = true; // avoid a duplicate auto candidate in the same parallel batch
 	});
 	pi.on("tool_execution_end", (event: KnowledgeToolEvent, ctx: Context) => onToolExecutionEnd(s, event, ctx));
 }
@@ -90,14 +98,18 @@ async function onToolExecutionEnd(s: Session, event: KnowledgeToolEvent, ctx: Co
 	s.api.noteKnowledgeOperation(ctx, event);
 	const args = s.toolInputs.get(event.toolCallId) || {};
 	s.toolInputs.delete(event.toolCallId);
-	if (event.toolName === "research_archive_explainer") {
+	if (event.toolName === "knowledge_explainer" || event.toolName === "research_archive_explainer") {
 		if (!event.isError && event.result?.details?.knowledge_status === "written") {
 			s.explainerArchived = true;
 			appendFooter(s, `Show Me：已归档到知识库 ${event.result.details.note}；属于展示层，不作为科学证据。`);
 		}
 		return;
 	}
-	if (event.toolName === "research_propose_wiki_update" && !event.isError) {
+	if (
+		(event.toolName === "research_propose_wiki_update" ||
+			(event.toolName === "knowledge_wiki" && args.action === "propose")) &&
+		!event.isError
+	) {
 		s.explicitTopicProposal = true;
 		return;
 	}
@@ -255,7 +267,7 @@ async function archiveAutoExplainer(
 			answer,
 		});
 		s.explainerArchived = archived.knowledge_status === "written";
-		await observeOperation(s, ctx, "research_archive_explainer", `specialist:${answer.id}`, archived);
+		await observeOperation(s, ctx, "knowledge_explainer", `specialist:${answer.id}`, archived);
 		appendFooter(s, `Show Me：讲解员已生成并归档到 ${archived.note}；展示层，不是科学证据。`);
 	} catch (error) {
 		appendFooter(s, "Show Me：讲解员已返回，但产物归档未完成；请查看错误后继续。");

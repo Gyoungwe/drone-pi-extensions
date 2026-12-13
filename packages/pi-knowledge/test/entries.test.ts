@@ -61,7 +61,13 @@ function fakePi() {
 type Tool = { execute: (...args: unknown[]) => Promise<unknown> };
 const run = (tool: Tool | undefined, ctx: unknown) => {
 	if (!tool) throw new Error("tool is not registered");
-	return tool.execute("call", { id: "topic", expected_revision: 0 }, undefined, undefined, ctx);
+	return tool.execute(
+		"call",
+		{ action: "update", id: "topic", expected_revision: 0 },
+		undefined,
+		undefined,
+		ctx,
+	);
 };
 
 const agent = { dir: "" };
@@ -83,7 +89,7 @@ describe("two entries share one session", () => {
 			for (const entry of order === "full first" ? entries.reverse() : entries) entry(host.pi as never);
 			await host.emit("session_start");
 			expect(host.notices).toEqual([]);
-			const tool = host.tools.get("research_update_topic");
+			const tool = host.tools.get("knowledge_topic");
 			expect(tool).toBeDefined();
 			for (const [name, registered] of host.tools) {
 				expect(registered.exposure, name).toBe("deferred");
@@ -99,7 +105,7 @@ describe("two entries share one session", () => {
 		const host = fakePi();
 		piKnowledgeReadOnly(host.pi as never);
 		await host.emit("session_start");
-		expect([...host.tools.keys()]).not.toContain("research_update_topic");
+		expect([...host.tools.keys()]).not.toContain("knowledge_topic");
 		expect([...host.tools.keys()]).not.toContain("knowledge_cloud_sync");
 		expect(host.commands.has("obsidian-review")).toBe(false);
 		for (const tool of host.tools.values()) expect(tool.annotations).toMatchObject({ readOnlyHint: true });
@@ -111,9 +117,7 @@ describe("two entries share one session", () => {
 		piKnowledge(host.pi as never);
 		await host.emit("session_start");
 		expect(host.notices).toEqual([MISSING_READONLY_ENTRY]);
-		await expect(run(host.tools.get("research_update_topic"), host.ctx)).rejects.toThrow(
-			MISSING_READONLY_ENTRY,
-		);
+		await expect(run(host.tools.get("knowledge_topic"), host.ctx)).rejects.toThrow(MISSING_READONLY_ENTRY);
 	});
 
 	it("refuses an impostor that answers the attach topic first", async () => {
@@ -128,7 +132,7 @@ describe("two entries share one session", () => {
 		piKnowledge(host.pi as never);
 		await host.emit("session_start");
 		expect(host.notices[0]).toContain("answered more than once");
-		await expect(run(host.tools.get("research_update_topic"), host.ctx)).rejects.toThrow("more than once");
+		await expect(run(host.tools.get("knowledge_topic"), host.ctx)).rejects.toThrow("more than once");
 	});
 });
 
@@ -157,7 +161,7 @@ describe("session.attach handle is single-use", () => {
 		piKnowledge(host.pi as never);
 		await host.emit("session_start");
 		expect(host.notices[0]).toContain("already given to another requester");
-		await expect(run(host.tools.get("research_update_topic"), host.ctx)).rejects.toThrow(
+		await expect(run(host.tools.get("knowledge_topic"), host.ctx)).rejects.toThrow(
 			"already given to another requester",
 		);
 		await host.emit("session_shutdown");

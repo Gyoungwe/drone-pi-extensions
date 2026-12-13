@@ -6,7 +6,7 @@ evidence to its parent instead of writing.
 ## Wiki updates
 
 1. Read the underlying evidence notes and the existing target page first.
-2. Call `research_propose_wiki_update` with a Vault-relative `.md` target, a title, the
+2. Call `knowledge_wiki` (`action="propose"`) with a Vault-relative `.md` target, a title, the
    proposed Markdown, a rationale and 1–12 distinct `source_paths` read this turn. Invented
    references and a Wiki-only evidence chain are rejected.
    - Shared knowledge: `Wiki/<page>.md`. Project-specific: `Projects/<project>/Wiki/<page>.md`.
@@ -15,7 +15,7 @@ evidence to its parent instead of writing.
    with exact before/after history (`status=applied`). A page with human edits, or any page
    in `strict` mode, stays pending.
 4. Pending candidates live outside the Vault and are not searchable knowledge.
-   `research_wiki_review_status` lists or previews them; only the user's `/obsidian-review`
+   `knowledge_wiki` (`action="review_status"`) lists or previews them; only the user's `/obsidian-review`
    applies, rejects or undoes (`/obsidian-review undo <id>`). A changed binding, target,
    source or preview invalidates an approval.
 5. Limits: 24,000 characters per candidate, 12 sources, 100 pending candidates per Vault,
@@ -31,17 +31,16 @@ model review; never describe them as human-verified.
 
 ## Topic memory
 
-`research_update_topic` and `research_archive_topic` change bounded topic metadata with an
+`knowledge_topic` (`action="update"` or `"archive"`) changes bounded topic metadata with an
 explicit `expected_revision`. They never edit notes or evidence.
 
 ## Maintenance
 
 Only when the user asks, or a status tool reports work pending:
 
-- `research_knowledge_status`: real index coverage, changed files, pending reviews.
-- `research_maintain_knowledge`: `reconcile` (inventory) or `refresh-navigation` (a bounded
-  batch of deterministic navigation updates). It never calls a model or rewrites Wiki.
-- `knowledge_health_check` → `knowledge_tidy_plan`: stage a tidy plan (frontmatter,
+- `knowledge_status`: real index coverage, changed files, pending reviews (pass `action="health"` for health check).
+- `knowledge_maintain`: `reconcile` (inventory), `refresh-navigation` (a bounded
+  batch of deterministic navigation updates), or `tidy_plan` (stage a tidy plan for frontmatter,
   encoding, link syntax, moves). Applying a plan is the user's decision in the host UI;
   plain Pi has no batch-move port, so moves stay suggestions.
 - `knowledge_cloud_sync`: WebDAV `status`, `probe`, `initialize`, `preview`, then

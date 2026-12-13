@@ -2,7 +2,6 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import {
 	findLiveDispatch,
 	listLiveDispatches,
-	sendToDispatch,
 	stopDispatch,
 	waitForDispatch,
 } from "../runtime/dispatch-coordinator.js";
@@ -47,7 +46,7 @@ function latestReceipt(runId: string) {
 	};
 }
 
-function statusDetails(record: RunRecord) {
+export function statusDetails(record: RunRecord) {
 	return {
 		runId: record.runId,
 		dispatchId: record.dispatchId,
@@ -79,20 +78,6 @@ function requiredQuery(query: Query): Query {
 		throw new Error("Provide runId, dispatchId, or sessionId.");
 	}
 	return query;
-}
-
-async function executeSend(raw: unknown) {
-	const params = (raw ?? {}) as Record<string, unknown>;
-	const query = requiredQuery(parseQuery(params));
-	const message = typeof params.message === "string" ? params.message.trim() : "";
-	if (!message) throw new Error("message is required.");
-	const live = findLiveDispatch(query);
-	if (!live) throw new Error("No live child session matched that run.");
-	const sender = params.sender === "user" ? "user" : "parent";
-	const record = await sendToDispatch(live, message, sender);
-	if (!record)
-		throw new Error(`Run ${live.record.runId} is not accepting messages in state ${live.record.state}.`);
-	return toolResult(statusDetails(record));
 }
 
 async function executeStatus(raw: unknown) {
@@ -127,72 +112,40 @@ async function executeStop(raw: unknown) {
 	return toolResult(statusDetails(live.record));
 }
 
-function makeTool(
-	name: string,
-	label: string,
-	description: string,
-	properties: Record<string, unknown>,
-	required: string[],
-	execute: (raw: unknown) => Promise<ReturnType<typeof toolResult>>,
-): ToolDefinition {
+async function executeControl(raw: unknown) {
+	const params = (raw ?? {}) as Record<string, unknown>;
+	const action = params.action;
+	if (action === "status") return executeStatus(params);
+	if (action === "wait") return executeWait(params);
+	if (action === "stop") return executeStop(params);
+	throw new Error(`Unsupported subagent_control action: ${String(action)}`);
+}
+
+export function makeSubagentControlTool(_pi: ExtensionAPI): ToolDefinition {
 	return {
-		name,
-		label,
-		description,
+		name: "subagent_control",
+		label: "Bots · control",
+		description: "Inspect (status), wait (<=90s), or cancel (stop) child bot runs. Do not sleep-poll.",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
-		annotations: { readOnlyHint: false, destructiveHint: name === "subagent_stop", openWorldHint: false },
-		parameters: { type: "object", properties, required, additionalProperties: false },
-		execute: async (_id, raw) => execute(raw),
+		annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+		parameters: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["status", "wait", "stop"] },
+				runId: { type: "string" },
+				runIds: { type: "array", items: { type: "string" } },
+				dispatchId: { type: "string" },
+				sessionId: { type: "string" },
+				waitMs: { type: "integer", minimum: 0, maximum: 90_000 },
+			},
+			required: ["action"],
+			additionalProperties: false,
+		},
+		execute: async (_id, raw) => executeControl(raw),
 	};
 }
 
-export function makeSubagentControlTools(_pi: ExtensionAPI): ToolDefinition[] {
-	const identifiers = {
-		runId: { type: "string" },
-		dispatchId: { type: "string" },
-		sessionId: { type: "string" },
-	};
-	return [
-		makeTool(
-			"subagent_send",
-			"Bots · send",
-			"Send a parent or user message to the same live child session.",
-			{
-				...identifiers,
-				message: { type: "string" },
-				sender: { type: "string", enum: ["parent", "user"] },
-			},
-			["message"],
-			executeSend,
-		),
-		makeTool(
-			"subagent_status",
-			"Bots · status",
-			"Read one child run or list live child runs. Do not poll with sleep.",
-			identifiers,
-			[],
-			executeStatus,
-		),
-		makeTool(
-			"subagent_wait",
-			"Bots · wait",
-			"Wait up to 90 seconds for a run to finish or request input; timeout does not stop it.",
-			{
-				runId: { type: "string" },
-				runIds: { type: "array", items: { type: "string" } },
-				waitMs: { type: "integer", minimum: 0, maximum: 90_000 },
-			},
-			[],
-			executeWait,
-		),
-		makeTool(
-			"subagent_stop",
-			"Bots · stop",
-			"Explicitly cancel a child run and save a cancelled receipt.",
-			identifiers,
-			[],
-			executeStop,
-		),
-	];
+export function makeSubagentControlTools(pi: ExtensionAPI): ToolDefinition[] {
+	return [makeSubagentControlTool(pi)];
 }

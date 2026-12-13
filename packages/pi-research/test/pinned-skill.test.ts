@@ -10,6 +10,8 @@ const skillsDir = resolve(import.meta.dirname, "../skills");
 const workflowDir = join(skillsDir, "research-workflow");
 /** Tools the skill may name that other suite packages own (pi-knowledge, pi-core). */
 const OTHER_PACKAGE_TOOLS = [
+	"knowledge_search",
+	"knowledge_read",
 	"research_search_knowledge",
 	"research_read_knowledge",
 	"research_check_answer",

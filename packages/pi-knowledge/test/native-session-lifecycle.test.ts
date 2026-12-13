@@ -41,9 +41,7 @@ async function fixture(execute?: (...args: any[]) => Promise<any>) {
 		{
 			registerTool: (pi: any, definition: any) =>
 				pi.registerTool(
-					execute && definition.name === "research_knowledge_status"
-						? { ...definition, execute }
-						: definition,
+					execute && definition.name === "knowledge_search" ? { ...definition, execute } : definition,
 				),
 		},
 		(input) => acquireKnowledgeWriterLease(input, join(root, "leases"), root),
@@ -104,8 +102,8 @@ it("revokes this session's pending preparation and does not publish a late navig
 	const unsubscribe = value.owner.ui.subscribeKnowledgeUi((event: unknown) => changes.push(event));
 	try {
 		const pending = value.tools
-			.get("research_prepare_knowledge")!
-			.execute("prepare", {}, undefined, undefined, value.ctx);
+			.get("knowledge_status")!
+			.execute("prepare", { action: "prepare" }, undefined, undefined, value.ctx);
 		await started.promise;
 		let closed = false;
 		const closing = value.native.dispose().then(() => {
@@ -121,7 +119,7 @@ it("revokes this session's pending preparation and does not publish a late navig
 		expect(value.handshakes).toEqual([]);
 		expect(() =>
 			value.tools
-				.get("research_read_knowledge")!
+				.get("knowledge_read")!
 				.execute("read", { path: "Home.md" }, undefined, undefined, value.ctx),
 		).toThrow("session has been disposed");
 	} finally {
@@ -187,8 +185,8 @@ for (const cause of ["shutdown", "upstream"] as const) {
 		const upstream = new AbortController();
 		try {
 			const pending = value.tools
-				.get("research_knowledge_status")!
-				.execute("status", {}, upstream.signal, undefined, value.ctx);
+				.get("knowledge_search")!
+				.execute("search", { query: "status" }, upstream.signal, undefined, value.ctx);
 			const rejection = expect(pending).rejects.toThrow(
 				cause === "shutdown" ? "session has been disposed" : "user stop",
 			);

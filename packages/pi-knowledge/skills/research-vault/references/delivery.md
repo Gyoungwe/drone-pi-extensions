@@ -25,7 +25,7 @@ Vault.
 
 ## Specialists
 
-`research_delegate_knowledge` sends bounded work to an isolated navigator, evidence curator,
+`knowledge_delegate` sends bounded work to an isolated navigator, evidence curator,
 Wiki editor or Show Me explainer, running on the session's model (or
 `pi-knowledge.specialistModel`). Each child gets only its task and selected notes: no parent
 history, shell, network, raw writes or further delegation. Results are compact, unverified
@@ -37,9 +37,9 @@ subagents. A Wiki delegation needs a target and parent-read sources.
 
 When the user asks to understand a paper or software, use the loaded `research-show-me`
 skill (or a user-installed `show-me`) to write one focused explainer under the results root
-after reading the sources. `research_archive_explainer` files it under
+after reading the sources. `knowledge_explainer` (`action="archive"`) files it under
 `Library/Explainers/<topic-id>.md` with 1–12 evidence paths read this turn; it needs a host
-explainer publisher, and plain Pi reports it as not configured. `research_search_explainers`
+explainer publisher, and plain Pi reports it as not configured. `knowledge_explainer` (`action="search"`)
 finds earlier ones. Explainers are presentation only: never cite one instead of its sources.
 
 ## Finishing

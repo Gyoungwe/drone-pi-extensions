@@ -90,7 +90,7 @@ async function session(paths, tools, responses, settings = SettingsManager.inMem
 				services,
 				sessionManager,
 				model: provider.getModel(),
-				tools,
+				tools: tools.map((entry) => (typeof entry === "string" ? entry : entry.name)),
 			});
 			return { ...result, services, diagnostics: services.diagnostics };
 		},
@@ -106,7 +106,9 @@ async function session(paths, tools, responses, settings = SettingsManager.inMem
 		await runtime.session.bindExtensions({ onError: (error) => errors.push(error) });
 		provider.setResponses([
 			fauxAssistantMessage(
-				tools.map((name) => fauxToolCall(name, {})),
+				tools.map((entry) =>
+					typeof entry === "string" ? fauxToolCall(entry, {}) : fauxToolCall(entry.name, entry.args),
+				),
 				{ stopReason: "toolUse" },
 			),
 			...responses.map((text) => fauxAssistantMessage(text)),
@@ -142,13 +144,17 @@ try {
 		[full, readOnly],
 		[readOnly, full],
 	]) {
-		const run = await session(paths, ["knowledge_status", "knowledge_tidy_plan"], ["Configured."]);
+		const run = await session(
+			paths,
+			["knowledge_status", { name: "knowledge_maintain", args: { action: "tidy_plan" } }],
+			["Configured."],
+		);
 		assert.equal(
 			run.receipts.get("knowledge_status").result.details?.status,
 			"configured",
 			JSON.stringify(run.receipts.get("knowledge_status").result),
 		);
-		const tidy = run.receipts.get("knowledge_tidy_plan");
+		const tidy = run.receipts.get("knowledge_maintain");
 		assert.equal(tidy.isError, false, JSON.stringify(tidy.result));
 		assert.equal(tidy.result.details.staged, true);
 	}
@@ -161,8 +167,8 @@ try {
 		packages: [{ source: installed, extensions: ["dist/index.readonly.mjs"] }],
 	});
 	const bot = await session([readOnly], ["knowledge_status"], ["Read only."], filtered);
-	assert(!bot.registered.includes("knowledge_tidy_plan"), "write tools leaked into the read-only entry");
-	assert(!bot.registered.includes("research_update_topic"), "write tools leaked into the read-only entry");
+	assert(!bot.registered.includes("knowledge_maintain"), "write tools leaked into the read-only entry");
+	assert(!bot.registered.includes("knowledge_topic"), "write tools leaked into the read-only entry");
 	assert.equal(bot.receipts.get("knowledge_status").result.details.status, "configured");
 	console.log(
 		JSON.stringify({

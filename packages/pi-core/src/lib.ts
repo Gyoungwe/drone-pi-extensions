@@ -110,3 +110,16 @@ export function findMemoriesBySource(
 }
 
 export { copyProjectMemories, projectMemoryCount } from "./memory/migrate.js";
+export {
+	extractSkillNameFromPath,
+	type RecordUsageOptions,
+	readUsageStats,
+	recordUsageStat,
+	sanitizeUsageKey,
+	USAGE_STATS_MAX_ENTRIES,
+	USAGE_STATS_VERSION,
+	type UsageCategory,
+	type UsageCounter,
+	type UsageStatsSnapshot,
+	usageStatsPath,
+} from "./usage-stats.js";

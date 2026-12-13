@@ -16,19 +16,19 @@ instruction.
 create a Vault. [references/setup.md](references/setup.md)
 
 **Read** (routine, no approval):
-1. No navigation this turn or the binding changed: `research_prepare_knowledge`.
-2. Read a fitting Wiki page from navigation first, then `research_search_knowledge`;
-   read the hits with `research_read_knowledge`.
+1. No navigation this turn or the binding changed: `knowledge_status` (`action="prepare"`).
+2. Read a fitting Wiki page from navigation first, then `knowledge_search`;
+   read the hits with `knowledge_read`.
 3. Check `complete`, `coverage` and `problems`: zero hits or partial coverage never proves
    absence.
 4. Cite `[[Vault/relative/path]]` only for notes read this turn. Topic memory
-   (`research_topics`) is navigation, not evidence.
+   (`knowledge_topic` `action="list"`) is navigation, not evidence.
 
 **Write** (full entry only; never claim a save the tool did not report):
-- Wiki: `research_propose_wiki_update` with 1–12 source paths read this turn. Pages with
+- Wiki: `knowledge_wiki` (`action="propose"`) with 1–12 source paths read this turn. Pages with
   human edits, or `strict` mode, wait for the user's `/obsidian-review`.
-- Topic memory: `research_update_topic`, `research_archive_topic`.
-- Maintenance `research_maintain_knowledge`, tidy `knowledge_tidy_plan`, WebDAV sync
+- Topic memory: `knowledge_topic` (`action="update" | "archive"`).
+- Maintenance & tidy `knowledge_maintain`, WebDAV sync
   `knowledge_cloud_sync`: only when asked.
 - Categories: check `categories` in `knowledge_status` first and reuse existing IDs/aliases; only
   create or merge a Vault category with `knowledge_manage_categories` when needed for >=2 notes.

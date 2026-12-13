@@ -141,6 +141,11 @@ function formatReportResult(
 			handoffId: receipt.id,
 			outcome: receipt.outcome,
 			verdict: receipt.verdict,
+			isReview: receipt.isReview,
+			signed: receipt.signed,
+			droppedWithoutEvidence: dropped,
+			candidateCount,
+			...(receipt.stepsSummary ? { stepsSummary: receipt.stepsSummary } : {}),
 			summary: envelope.summary,
 			envelope,
 		},
@@ -214,8 +219,10 @@ export async function executeUnifiedReport(
 	) {
 		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
 	}
-	const { findings, dropped } = parseFindings(params.findings, mode === "handoff_report");
-	const candidates = mode === "handoff_report" ? parseCandidates(params.candidates) : [];
+	const callerBotId = resolveCallerBotId(sessionId);
+	const requireEvidence = mode === "handoff_report" || callerBotId === "review";
+	const { findings, dropped } = parseFindings(params.findings, requireEvidence);
+	const candidates = parseCandidates(params.candidates);
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
 	const receipt = await saveChildReceipt(pi, sessionId, {
@@ -242,8 +249,7 @@ export function makeBotReportTool(pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "bot_report",
 		label: "Bots · report",
-		description:
-			"Submit a unified completion or stage report with explicit outcome, single-line summary, optional verdict, and artifacts.",
+		description: "Submit structured completion, failure, or blocker receipt.",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

@@ -9,14 +9,14 @@ import {
 	findLiveDispatch,
 	resetDispatchesForTests,
 	stopDispatch,
-	waitForDispatch,
 } from "../src/runtime/dispatch-coordinator.js";
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { listHandoffs } from "../src/store/handoffs.js";
 import { readRunRecord } from "../src/store/runs.js";
 import { makeBotAskParentTool, makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
 import { makeHandoffReportTool } from "../src/tools/child-tools.js";
-import { makeSubagentControlTools } from "../src/tools/subagent-control.js";
+import { makeSubagentTool } from "../src/tools/subagent.js";
+import { makeSubagentControlTool } from "../src/tools/subagent-control.js";
 import type { BotDefinition } from "../src/types.js";
 import { createFakeHost } from "./fake-host.js";
 
@@ -96,7 +96,7 @@ function runContext(sessionId = "existing-session") {
 	};
 }
 
-it("registers receipt write tools in the full entry for child sessions", async () => {
+it("registers unified bot_report and bot_reply without legacy receipt duplicates", async () => {
 	const host = createFakeHost({
 		cwd: testState.activeDirectory,
 		sessionId: "writable-child",
@@ -105,8 +105,10 @@ it("registers receipt write tools in the full entry for child sessions", async (
 	piBots(host.pi);
 	await host.emitHook("session_start", {});
 
-	expect(host.tools.has("bot_report_done")).toBe(true);
-	expect(host.tools.has("bot_ask_parent")).toBe(true);
+	expect(host.tools.has("bot_report")).toBe(true);
+	expect(host.tools.has("bot_reply")).toBe(true);
+	expect(host.tools.has("bot_report_done")).toBe(false);
+	expect(host.tools.has("bot_ask_parent")).toBe(false);
 });
 
 it("returns a bounded running handle without aborting the child at the wait limit", async () => {
@@ -240,7 +242,7 @@ it("does not stall or abort a live tool call", async () => {
 	await stopDispatch(activeLive);
 });
 
-it("keeps a blocked child session and resumes it in place after subagent_send", async () => {
+it("keeps a blocked child session and resumes it in place via subagent sessionId follow-up", async () => {
 	const host = createFakeHost({ cwd: testState.activeDirectory, sessionId: "parent-two" });
 	let promptCount = 0;
 	let abortCalls = 0;
@@ -282,30 +284,29 @@ it("keeps a blocked child session and resumes it in place after subagent_send", 
 		ctx: host.ctx,
 		targetBot: bot(),
 		task: "retrieve source",
-		brief: {
-			goal: "Retrieve source",
-			scope: "Local",
-			acceptance: "Source is found",
-			verify: "Check artifact",
-			report: "Structured receipt",
-		},
+		brief: ACTIVITY_BRIEF,
 		waitMode: "bounded",
 		waitMs: 1000,
 	});
 	expect(blocked.state).toBe("needs_input");
 	const live = findLiveDispatch({ runId: blocked.runId });
 	if (!live) throw new Error("Expected blocked child session to remain registered.");
-	const sendTool = makeSubagentControlTools(host.pi).find((tool) => tool.name === "subagent_send");
-	if (!sendTool) throw new Error("Expected subagent_send control tool.");
-	await sendTool.execute(
+	const subagentTool = makeSubagentTool(host.pi);
+	await subagentTool.execute(
 		"send",
-		{ runId: blocked.runId, message: "Use the mirror", sender: "parent" },
+		{ sessionId: childSessionId, task: "Use the mirror", sender: "parent" },
 		new AbortController().signal,
 		undefined,
 		host.ctx,
 	);
-	const resumed = await waitForDispatch({ runId: blocked.runId }, 1000);
-
+	const waited = await makeSubagentControlTool(host.pi).execute(
+		"wait",
+		{ action: "wait", runId: blocked.runId, waitMs: 1000 },
+		new AbortController().signal,
+		undefined,
+		host.ctx,
+	);
+	const resumed = (waited.details as Array<Record<string, unknown>>)[0];
 	expect(resumed).toMatchObject({ state: "finished", outcome: "succeeded", sessionId: childSessionId });
 	expect(promptCount).toBe(2);
 	expect(abortCalls).toBe(0);

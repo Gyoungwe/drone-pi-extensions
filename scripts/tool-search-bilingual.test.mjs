@@ -14,7 +14,7 @@ const ASCII_ALIAS_RE = /^[a-z][a-z0-9_-]*$/;
 
 const BILINGUAL_QUERIES = [
 	// 10 Chinese scientific queries (including all 4 previously failing queries from Item #433)
-	{ lang: "zh", query: "搜索知识库笔记", expectedAny: ["knowledge_search", "research_search_knowledge"] },
+	{ lang: "zh", query: "搜索知识库笔记", expectedAny: ["knowledge_search"] },
 	{ lang: "zh", query: "差异表达分析复现核验", expectedAny: ["evidence_verify_replay"] },
 	{ lang: "zh", query: "查询研究待办事项", expectedAny: ["item_list", "workbench_status"] },
 	{ lang: "zh", query: "核验引文 DOI 真假", expectedAny: ["citation_verify"] },
@@ -28,7 +28,7 @@ const BILINGUAL_QUERIES = [
 	{
 		lang: "en",
 		query: "search Obsidian knowledge vault notes",
-		expectedAny: ["knowledge_search", "research_search_knowledge"],
+		expectedAny: ["knowledge_search"],
 	},
 	{ lang: "en", query: "verify citation DOI hallucination retraction", expectedAny: ["citation_verify"] },
 	{ lang: "en", query: "search PubMed Crossref literature", expectedAny: ["literature_search"] },
@@ -100,7 +100,24 @@ function buildPi19Catalog(defs) {
 test("all deferred tools have Chinese scientific keywords and collision-free ASCII namespace aliases", async () => {
 	const defs = await loadDeferredTools();
 	const catalog = buildPi19Catalog(defs);
-	assert.ok(catalog.tools.length >= 100, `expected >= 100 deferred tools, got ${catalog.tools.length}`);
+	assert.ok(catalog.tools.length >= 90, `expected >= 90 deferred tools, got ${catalog.tools.length}`);
+	const toolNames = new Set(catalog.tools.map((tool) => tool.name));
+	for (const retired of [
+		"research_search_knowledge",
+		"research_knowledge_status",
+		"research_topics",
+		"research_resume_topic",
+		"research_update_topic",
+		"research_archive_topic",
+		"research_search_explainers",
+		"research_archive_explainer",
+	]) {
+		assert.equal(
+			toolNames.has(retired),
+			false,
+			`retired duplicate/fragment tool still registered: ${retired}`,
+		);
+	}
 	const missingCn = catalog.tools.filter((tool) => !CJK_RE.test(tool.description)).map((tool) => tool.name);
 	assert.deepEqual(missingCn, [], `deferred tools missing Chinese keywords: ${missingCn.join(", ")}`);
 

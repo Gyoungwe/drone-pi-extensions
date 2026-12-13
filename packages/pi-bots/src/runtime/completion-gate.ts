@@ -21,7 +21,7 @@ import { findLiveDispatch, type LiveDispatch, settleDispatch } from "./dispatch-
 import { getRuntimeState } from "./state.js";
 
 const AUTO_NUDGE =
-	"If you have completed the task, call bot_report_done with a structured receipt. If blocked and you need a decision, call bot_ask_parent with the reason and questions. Do not exit silently.";
+	"If you have completed the task, call bot_report with outcome=succeeded (or failed) and a structured summary. If blocked and you need a decision, call bot_report with outcome=blocked, blockingReason, and openQuestions. Do not exit silently.";
 
 function isDispatchCancelled(live: LiveDispatch): boolean {
 	return Boolean(live.cancelRequested || live.record.outcome === "cancelled");

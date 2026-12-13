@@ -72,25 +72,15 @@ async function dependencies(available: boolean): Promise<KnowledgeInterfaceDepen
 
 const BASE = ["events.on:pi-knowledge:host.context-evicted", "on:session_tree", "on:session_shutdown"];
 
-const READ_TOOLS = [
-	"tool:research_prepare_knowledge",
-	"tool:research_topics",
-	"tool:research_resume_topic",
-	"tool:research_read_knowledge",
-	"tool:research_restore_evidence",
-	"tool:research_search_knowledge",
-	"tool:research_search_explainers",
-	"tool:research_knowledge_status",
-];
+const READ_TOOLS = ["tool:knowledge_read", "tool:knowledge_search"];
 
 /** Returned to the full entry through the session handle, never registered by the interface. */
 const WRITE_TOOLS = [
-	"research_update_topic",
-	"research_archive_topic",
-	"research_maintain_knowledge",
-	"research_delegate_knowledge",
-	"research_archive_explainer",
-	"research_propose_wiki_update",
+	"knowledge_topic",
+	"knowledge_maintain",
+	"knowledge_delegate",
+	"knowledge_explainer",
+	"knowledge_wiki",
 ];
 
 const OBSERVERS = ["on:tool_result", "on:tool_execution_start", "on:tool_execution_end"];
@@ -100,19 +90,14 @@ it("registers the read side in order and hands write tools and the review comman
 	const { pi, calls } = recordingPi();
 	const session = createKnowledgeInterface(await dependencies(true)).registerKnowledgeInterface(pi);
 	cleanup.push(() => session.dispose());
-	expect(calls).toEqual([
-		...BASE,
-		...OBSERVERS,
-		...READ_TOOLS,
-		"tool:research_wiki_review_status",
-		...LIFECYCLE,
-	]);
+	expect(calls).toEqual([...BASE, ...OBSERVERS, ...READ_TOOLS, ...LIFECYCLE]);
 	expect(session.writeTools.map((tool) => tool.name)).toEqual(WRITE_TOOLS);
 	expect(session.commands.map((command) => command.name)).toEqual(["obsidian-review"]);
 	expect(Object.keys(session).sort()).toEqual([
 		"beforeStart",
 		"commands",
 		"dispose",
+		"prepare",
 		"setupCompleted",
 		"withTurnBinding",
 		"writeTools",
@@ -128,6 +113,7 @@ it("keeps only the session base when no Vault is available", async () => {
 		"beforeStart",
 		"commands",
 		"dispose",
+		"prepare",
 		"setupCompleted",
 		"withTurnBinding",
 		"writeTools",

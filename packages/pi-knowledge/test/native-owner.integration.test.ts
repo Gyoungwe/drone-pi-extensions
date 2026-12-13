@@ -83,7 +83,7 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 					services,
 					sessionManager,
 					model: provider.getModel(),
-					tools: ["knowledge_status", "research_knowledge_status"],
+					tools: ["knowledge_status"],
 				});
 				return { ...result, services, diagnostics: services.diagnostics };
 			},
@@ -102,16 +102,12 @@ it("real SDK sessions share one writer while publication proofs and same-workspa
 	try {
 		vi.stubEnv("PI_KNOWLEDGE_DIR", ""); // Explicit owners must not fall back to process configuration.
 		a.provider.setResponses([
-			fauxAssistantMessage(
-				[fauxToolCall("knowledge_status", {}), fauxToolCall("research_knowledge_status", {})],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("knowledge_status", {})], { stopReason: "toolUse" }),
 			fauxAssistantMessage("The requested index status was reported."),
 		]);
 		await a.runtime.session.prompt("Report index status.");
 		expect([...a.receipts].sort((left, right) => left.tool.localeCompare(right.tool))).toEqual([
 			{ tool: "knowledge_status", error: false },
-			{ tool: "research_knowledge_status", error: false },
 		]);
 		expect(a.errors).toEqual([]);
 		expect(startedWorkers).toBe(1);

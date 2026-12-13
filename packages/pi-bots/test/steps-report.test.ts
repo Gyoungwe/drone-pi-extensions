@@ -96,12 +96,13 @@ describe("T769g handoff_report.steps validation", () => {
 		await childHost.emitHook("session_start", {});
 		const artifactFile = join(envState.cwd, "de.tsv");
 		writeFileSync(artifactFile, "gene\tlog2fc\nTP53\t2.1\n");
-		const handoffReport = must(childHost.tools.get("handoff_report"), "handoff_report");
+		const handoffReport = must(childHost.tools.get("bot_report"), "bot_report");
 
 		await expect(
 			handoffReport.execute(
 				"ho-bad-1",
 				{
+					outcome: "succeeded",
 					verdict: "pass",
 					summary: "Bad step number",
 					evidence: [{ path: artifactFile }],
@@ -117,6 +118,7 @@ describe("T769g handoff_report.steps validation", () => {
 			handoffReport.execute(
 				"ho-bad-2",
 				{
+					outcome: "succeeded",
 					verdict: "pass",
 					summary: "Bad step status",
 					evidence: [{ path: artifactFile }],
@@ -160,10 +162,11 @@ describe("T769g handoff_report.steps and handoff.completed wait integration", ()
 		);
 		expect(listArmedWaits(envState.agentDir)).toHaveLength(1);
 
-		const handoffReport = must(childHost.tools.get("handoff_report"), "handoff_report");
+		const handoffReport = must(childHost.tools.get("bot_report"), "bot_report");
 		const reportRes = await handoffReport.execute(
 			"ho-ok-1",
 			{
+				outcome: "succeeded",
 				verdict: "issue",
 				summary: "Completed steps 1, 3; step 4 blocked; step 2 missed",
 				evidence: [{ path: artifactFile, lineStart: 1, lineEnd: 2 }],

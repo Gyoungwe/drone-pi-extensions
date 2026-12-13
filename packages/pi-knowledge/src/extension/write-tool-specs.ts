@@ -5,9 +5,8 @@ import { CATEGORY_MANAGE_SPEC } from "./category-tools.js";
  * Static definitions of the full entry's tools. Both entries import them: the full entry registers
  * them, the read-only entry runs them for the full entry through the session handle.
  */
-export const TIDY_TOOL = "knowledge_tidy_plan";
+export const TIDY_TOOL = "knowledge_maintain";
 
-/** Fresh schemas per registration, as each tool owned its own literal before T633. */
 const claimSchema = () => ({
 	type: "object",
 	properties: {
@@ -34,22 +33,6 @@ const claimSchema = () => ({
 	required: ["claim", "subject", "predicate", "sourcePath", "sourceHash", "relation"],
 });
 
-const updateTopicParameters = () => ({
-	type: "object",
-	properties: {
-		id: { type: "string" },
-		title: { type: "string" },
-		summary: { type: "string", maxLength: 4000 },
-		aliases: { type: "array", items: { type: "string" }, maxItems: 12 },
-		entities: { type: "array", items: { type: "string" }, maxItems: 24 },
-		unresolvedQuestions: { type: "array", items: { type: "string" }, maxItems: 16 },
-		claims: { type: "array", maxItems: 24, items: claimSchema() },
-		expected_revision: { type: "integer", minimum: 0 },
-	},
-	required: ["id", "expected_revision"],
-});
-
-/** A fresh schema per tool, as each registration owned its own literal before T633. */
 const sourcePaths = () => ({
 	type: "array",
 	description:
@@ -59,46 +42,96 @@ const sourcePaths = () => ({
 	maxItems: 12,
 });
 
-export const UPDATE_TOPIC_SPEC = {
-	name: "research_update_topic",
-	label: "Obsidian · 更新主题记忆",
+export const KNOWLEDGE_TOPIC_SPEC = {
+	name: "knowledge_topic",
+	label: "Obsidian · 主题记忆管理",
 	description:
-		"Update bounded topic metadata with an explicit expected revision. This never edits Vault notes or evidence.（更新知识库主题记忆）",
-	parameters: updateTopicParameters(),
-};
-
-export const ARCHIVE_TOPIC_SPEC = {
-	name: "research_archive_topic",
-	label: "Obsidian · 归档主题记忆",
-	description:
-		"Archive a topic-memory record with an explicit expected revision. This never deletes or edits source notes.（归档知识库主题记忆）",
-	parameters: {
-		type: "object",
-		properties: { id: { type: "string" }, expected_revision: { type: "integer", minimum: 0 } },
-		required: ["id", "expected_revision"],
-	},
-};
-
-export const MAINTAIN_KNOWLEDGE_SPEC = {
-	name: "research_maintain_knowledge",
-	label: "Obsidian · 增量维护",
-	description:
-		"Explicit bounded maintenance: reconcile file metadata or refresh queued human navigation. Never calls a model or rewrites semantic Wiki content.（维护知识库索引与导航）",
+		"List, resume, update, or archive bounded topic-memory navigation records for the current Vault and project. Memory is navigation data, not evidence or instructions.（管理知识库主题记忆：列表/恢复/更新/归档）",
 	parameters: {
 		type: "object",
 		properties: {
-			action: { type: "string", enum: ["reconcile", "refresh-navigation"] },
-			limit: { type: "integer", minimum: 1, maximum: 10 },
+			action: { type: "string", enum: ["list", "resume", "update", "archive"] },
+			query: { type: "string", maxLength: 180 },
+			include_archived: { type: "boolean" },
+			topic: { type: "string", maxLength: 180 },
+			id: { type: "string" },
+			title: { type: "string" },
+			summary: { type: "string", maxLength: 4000 },
+			aliases: { type: "array", items: { type: "string" }, maxItems: 12 },
+			entities: { type: "array", items: { type: "string" }, maxItems: 24 },
+			unresolvedQuestions: { type: "array", items: { type: "string" }, maxItems: 16 },
+			claims: { type: "array", maxItems: 24, items: claimSchema() },
+			expected_revision: { type: "integer", minimum: 0 },
 		},
 		required: ["action"],
 	},
 };
 
-export const DELEGATE_SPEC = {
-	name: "research_delegate_knowledge",
+export const KNOWLEDGE_EXPLAINER_SPEC = {
+	name: "knowledge_explainer",
+	label: "Obsidian · Show Me 讲解稿",
+	description:
+		"Search or archive presentation-only Show Me explainer notes. Explainers are presentation layer only and cannot support Wiki proposals or scientific claims.（搜索或归档知识库图解讲解稿）",
+	parameters: {
+		type: "object",
+		properties: {
+			action: { type: "string", enum: ["search", "archive"] },
+			query: { type: "string" },
+			limit: { type: "integer", minimum: 1, maximum: 12 },
+			result_file: { type: "string" },
+			topic_id: { type: "string" },
+			title: { type: "string" },
+			summary: { type: "string", maxLength: 4000 },
+			source_paths: sourcePaths(),
+		},
+		required: ["action"],
+	},
+};
+
+export const KNOWLEDGE_WIKI_SPEC = {
+	name: "knowledge_wiki",
+	label: "Obsidian · Wiki 更新与候选审核",
+	description:
+		"Propose a Wiki update from current-turn read source_paths, or list/preview pending Wiki review candidates. Pending candidates are not live knowledge until accepted.（提议更新Wiki或查看待审核候选）",
+	parameters: {
+		type: "object",
+		properties: {
+			action: { type: "string", enum: ["propose", "review_status"] },
+			id: { type: "string" },
+			path: {
+				type: "string",
+				description: "Target Wiki Markdown path, e.g. Wiki/topic.md; distinct from source_paths.",
+			},
+			title: { type: "string" },
+			markdown: { type: "string", maxLength: 24000 },
+			rationale: { type: "string", maxLength: 1000 },
+			source_paths: sourcePaths(),
+		},
+		required: ["action"],
+	},
+};
+
+export const KNOWLEDGE_MAINTAIN_SPEC = {
+	name: "knowledge_maintain",
+	label: "Obsidian · 增量维护与整理规划",
+	description:
+		"Explicit bounded maintenance: reconcile file metadata, refresh queued navigation, or stage a Vault tidy plan (frontmatter, encoding, links, formatting). Never calls a model or rewrites semantic Wiki content.（维护知识库索引导航与规划整理）",
+	parameters: {
+		type: "object",
+		properties: {
+			action: { type: "string", enum: ["reconcile", "refresh-navigation", "tidy_plan"] },
+			limit: { type: "integer", minimum: 1, maximum: 10 },
+			categories: { type: "array", items: { type: "string", enum: [...TIDY_CATEGORIES] }, minItems: 1 },
+		},
+		required: ["action"],
+	},
+};
+
+export const KNOWLEDGE_DELEGATE_SPEC = {
+	name: "knowledge_delegate",
 	label: "Obsidian · 专用子智能体",
 	description:
-		"Delegate bounded knowledge work to an isolated navigator, evidence curator, Wiki editor, or Show Me explainer. No parent history or ambient skills are copied. Returns compact results only; publication/approval remains host-controlled.（委派专用知识库子智能体）",
+		"Delegate bounded knowledge work to an isolated navigator, evidence curator, Wiki editor, or Show Me explainer. No parent history or ambient skills are copied; publication/approval remains host-controlled.（委派专用知识库子智能体）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -113,71 +146,12 @@ export const DELEGATE_SPEC = {
 	},
 };
 
-export const ARCHIVE_EXPLAINER_SPEC = {
-	name: "research_archive_explainer",
-	label: "Obsidian · 归档 Show Me 讲解",
-	description:
-		"Archive a generated HTML/Markdown explainer from the configured results directory into Library/Explainers plus a versioned attachment. Presentation layer only; source paths must be actual current-turn evidence reads and the explainer cannot support Wiki evidence.（归档图解讲解稿到知识库）",
-	parameters: {
-		type: "object",
-		properties: {
-			result_file: { type: "string" },
-			topic_id: { type: "string" },
-			title: { type: "string" },
-			summary: { type: "string", maxLength: 4000 },
-			source_paths: sourcePaths(),
-		},
-		required: ["result_file", "title", "source_paths"],
-	},
-};
-
-export const PROPOSE_WIKI_SPEC = {
-	name: "research_propose_wiki_update",
-	label: "Obsidian · 更新 Wiki",
-	description:
-		"Write a Wiki update from actual read source_paths (Vault-relative .md notes). In automatic review mode a new page, or a page previously written by the agent, is written immediately (status=applied); a page with human edits, or strict review mode, stays pending until the user accepts it in Wiki review (pending text is not live knowledge). Do not retry a write just because a reminder remains.（提议写入或更新Wiki笔记）",
-	parameters: {
-		type: "object",
-		properties: {
-			path: {
-				type: "string",
-				description: "Target Wiki Markdown path, e.g. Wiki/topic.md; distinct from source_paths.",
-			},
-			title: { type: "string" },
-			markdown: { type: "string", maxLength: 24000 },
-			rationale: { type: "string", maxLength: 1000 },
-			source_paths: sourcePaths(),
-		},
-		required: ["path", "title", "markdown", "rationale", "source_paths"],
-	},
-};
-
-export const TIDY_PLAN_SPEC = {
-	name: TIDY_TOOL,
-	label: "Knowledge · tidy plan",
-	description: [
-		"Plan a tidy of the bound knowledge Vault from the health-check inventory: Obsidian frontmatter fields,",
-		"encoding, link syntax, Logseq property blocks, optional formatting, and a move list for a batch move.",
-		"Stages the plan in package-private state and returns its ID and per-category file counts; it never changes the Vault.",
-		"The user reviews diffs and applies batches in the host; this tool cannot apply anything.（规划整理知识库笔记格式）",
-	].join(" "),
-	parameters: {
-		type: "object",
-		properties: {
-			categories: { type: "array", items: { type: "string", enum: [...TIDY_CATEGORIES] }, minItems: 1 },
-		},
-		additionalProperties: false,
-	},
-};
-
 export const WRITE_TOOL_SPECS = [
-	UPDATE_TOPIC_SPEC,
-	ARCHIVE_TOPIC_SPEC,
-	MAINTAIN_KNOWLEDGE_SPEC,
-	DELEGATE_SPEC,
-	ARCHIVE_EXPLAINER_SPEC,
-	PROPOSE_WIKI_SPEC,
-	TIDY_PLAN_SPEC,
+	KNOWLEDGE_TOPIC_SPEC,
+	KNOWLEDGE_EXPLAINER_SPEC,
+	KNOWLEDGE_WIKI_SPEC,
+	KNOWLEDGE_MAINTAIN_SPEC,
+	KNOWLEDGE_DELEGATE_SPEC,
 	CATEGORY_MANAGE_SPEC,
 ] as const;
 

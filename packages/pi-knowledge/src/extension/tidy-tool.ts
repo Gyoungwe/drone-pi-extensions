@@ -1,7 +1,7 @@
 import { result } from "../core/extension-helpers.js";
 import type { TidyCategory } from "../core/kb-tidy-catalog.js";
 
-import { TIDY_PLAN_SPEC } from "./write-tool-specs.js";
+import { KNOWLEDGE_MAINTAIN_SPEC } from "./write-tool-specs.js";
 
 export { TIDY_TOOL } from "./write-tool-specs.js";
 
@@ -16,7 +16,7 @@ export interface TidyToolInput {
  */
 export function tidyPlanTool(run: (input: TidyToolInput, context: unknown) => Promise<object>) {
 	return {
-		...TIDY_PLAN_SPEC,
+		...KNOWLEDGE_MAINTAIN_SPEC,
 		async execute(
 			_id: string,
 			input: TidyToolInput,

@@ -291,7 +291,7 @@ async function requireSearchWikiRead(
 	if (options.wikiOnly || options.explainerOnly || deps.config.settings().reviewMode !== "strict") return;
 	if (!(await service.ensureCurrentWikiRead(ticket, cwd, state, query)))
 		throw new Error(
-			"Read a current linked or discovered Wiki page with research_read_knowledge before searching evidence. Wiki discovery search is still allowed.",
+			"Read a current linked or discovered Wiki page with knowledge_read before searching evidence. Wiki discovery search is still allowed.",
 		);
 }
 

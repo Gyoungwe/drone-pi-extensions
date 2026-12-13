@@ -138,16 +138,19 @@ it("writes handoff_report with evidence filtering, unsigned query, and sha256 mu
 	piBotsReadOnly(childHost.pi);
 	await childHost.emitHook("session_start", {});
 
-	expect(childHost.tools.has("handoff_report")).toBe(true);
-	expect(childHost.tools.has("contact_supervisor")).toBe(true);
+	expect(childHost.tools.has("bot_report")).toBe(true);
+	expect(childHost.tools.has("bot_reply")).toBe(true);
+	expect(childHost.tools.has("handoff_report")).toBe(false);
+	expect(childHost.tools.has("contact_supervisor")).toBe(false);
 	expect(childHost.tools.has("subagent")).toBe(false);
 	expect(
 		(await childHost.emitHook("tool_call", { toolName: "write", input: { path: "x.txt" } }))[0],
 	).toMatchObject({ block: true });
 
-	const res = await must(childHost.tools.get("handoff_report")).execute(
+	const res = await must(childHost.tools.get("bot_report")).execute(
 		"ho-1",
 		{
+			outcome: "succeeded",
 			verdict: "pass",
 			summary: "Verified analysis output",
 			evidence: [{ path: "result.txt", lineStart: 1, quote: "original" }],
@@ -258,9 +261,10 @@ async function seedCandidateHandoff(
 	});
 	piBotsReadOnly(childHost.pi);
 	await childHost.emitHook("session_start", {});
-	await must(childHost.tools.get("handoff_report")).execute(
+	await must(childHost.tools.get("bot_report")).execute(
 		"h-cand",
 		{
+			outcome: "succeeded",
 			verdict: "pass",
 			summary: "Found",
 			evidence: [{ path: "p.pdf" }],

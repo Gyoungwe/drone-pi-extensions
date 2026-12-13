@@ -23,7 +23,7 @@ Everything works without configuration:
 
 - **Agent directory**: defaults to `~/.pi/agent` (override with `PI_CODING_AGENT_DIR`).
 - **Bot definitions**: discovered from `agents/*.md` in user/project directories (project directories require a trusted project) plus package-contributed directories collected via `pi-bots:agents.dirs/v1`.
-- **Tool exposure**: all tools belong to namespace `pi-bots`. Core dispatch/handoff tools (`subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `bot_report_done`, `bot_ask_parent`, `bot_roster`, `handoff_report`, `contact_supervisor`) stay `exposure: "direct"`, while low-frequency ledger/management tools (`handoff_candidates`, `item_*`, `bot_wait`, `bot_propose`) use `exposure: "deferred"` (discoverable via `tool_search` / `codemode`).
+- **Tool exposure**: all tools belong to namespace `pi-bots`. Five orthogonal core dispatch/comm primitives (`subagent`, `subagent_control`, `bot_send`, `bot_reply`, `bot_report`) stay `exposure: "direct"`, while low-frequency roster/ledger/management tools (`bot_roster`, `handoff_candidates`, `item_*`, `bot_wait`, `bot_propose`) use `exposure: "deferred"` (discoverable via `tool_search` / `codemode`).
 
 ## Data Directory
 
@@ -38,7 +38,7 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 
 ## Subagent activity
 
-The `subagent` tool defaults to a bounded 90-second wait and returns a live run handle when the child continues; `waitMode: "async"` or `waitMs: 0` returns immediately. Wait limits never cancel a child. `subagent_send` steers or resumes the same session, `subagent_status` reads active state and the latest receipt, `subagent_wait` waits at most 90 seconds, and `subagent_stop` explicitly cancels a run.
+The `subagent` tool defaults to a bounded 90-second wait and returns a live run handle when the child continues; `waitMode: "async"` or `waitMs: 0` returns immediately. Wait limits never cancel a child. Pass `sessionId` (or `runId`/`dispatchId`) to `subagent` to follow up a live child session in place, and use `subagent_control` (`action: "status" | "wait" | "stop"`) to inspect, wait (<=90s), or cancel runs.
 
 Completed reviews that find issues report `outcome: succeeded` and `verdict: issue`. The execution outcome is independent of the review conclusion; reserve `failed` for execution failures.
 
@@ -50,8 +50,8 @@ Activity updates add optional `stepCount`, `currentAction`, `task`, `brief`, `re
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `bot_send`, `bot_reply`, `bot_report`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. It adds `bot_report_done` and `bot_ask_parent` (thin aliases of `bot_report`) at `session_start` in writable child sessions. |
-| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, `bot_report`, `bot_reply`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
+| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `subagent_control`, `bot_send`, `bot_reply`, `bot_report`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot`, `/items`, `/item answer`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`, deferred) at load time, plus child-session tools (`bot_report`, `bot_reply`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
 | `dist/lib.mjs` (package `"."`) | Pi-free library: types, event topic constants, guard helpers, and store exports. |
 | `dist/store.mjs` (package `"./store"`) | Pi-free read-only store subpath: bot roster (`readBotRoster`), handoffs (`readHandoff`, `listHandoffs`, `findLatestReviewHandoff`, `verifyHandoffFiles`), run records (`readRunRecord`, `listRunRecords`), research items (`readItems`, `readItem`, `VersionConflictError`), waits (`readWaits`, `readWait`, `listArmedWaits`, `matchWaitFilter`), `BOT_PROPOSAL_CUSTOM_TYPE`, and paths (`getPiBotsPaths`). |
 

@@ -3,26 +3,25 @@
 ## Reading order
 
 1. A session receives a bounded navigation packet (`Home.md`, `Wiki/Index.md`, the current
-   project's context). Call `research_prepare_knowledge` when it is absent, outdated, or the
+   project's context). Call `knowledge_status` (`action="prepare"`) when it is absent, outdated, or the
    binding changed.
-2. Read a relevant linked Wiki page with `research_read_knowledge`, including its human
+2. Read a relevant linked Wiki page with `knowledge_read`, including its human
    review, limits, disputes and evidence links. If navigation has no usable topic, find Wiki
-   pages with `research_search_knowledge` (`wiki_only=true`). Never create a page just to
+   pages with `knowledge_search` (`wiki_only=true`). Never create a page just to
    satisfy this order.
-3. Search evidence with `research_search_knowledge` (shared knowledge plus the current
-   project, one incremental index). `knowledge_search` is the plain search over the bound
-   Vault.
-4. Read the specific ranges you will cite. The first chunk of `research_read_knowledge`
+3. Search evidence with `knowledge_search` (shared knowledge plus the current
+   project, one incremental index).
+4. Read the specific ranges you will cite. The first chunk of `knowledge_read`
    also returns outgoing links and backlinks.
 5. Successful zero hits, partial indexing, oversized or unreadable files and a failed
    service are different outcomes; check `complete`, `coverage` and `problems` and say which
    one you saw.
-6. Pending evidence and Wiki-review jobs (`research_knowledge_status`) mean new evidence may
+6. Pending evidence and Wiki-review jobs (`knowledge_status`) mean new evidence may
    not be in the Wiki prose yet; follow the evidence.
 7. A cached result is not the same as content still in context; reread when needed.
-   `research_restore_evidence` recovers one evicted window once.
+   `knowledge_read` (`receipt_id`) recovers one evicted window once.
 
-Topic memory (`research_topics`, `research_resume_topic`) helps you find where you left
+Topic memory (`knowledge_topic` `action="list" | "resume"`) helps you find where you left
 off; sources must be reread this turn before claims.
 
 ## Automatic versus strict mode

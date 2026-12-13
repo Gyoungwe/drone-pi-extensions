@@ -100,9 +100,11 @@ it("rekeys RunContext BEFORE calling session.bindExtensions (even without UI) so
 	expect(seenRunCtxDuringBind?.botId).toBe("analysis");
 	expect(seenRunCtxDuringBind?.sessionId).toBe(actualSessionId);
 	expect(getRuntimeState().runContexts.has("synthetic-child-id")).toBe(false);
-	expect(registeredTools).toContain("contact_supervisor");
-	expect(registeredTools).toContain("handoff_report");
+	expect(registeredTools).toContain("bot_report");
+	expect(registeredTools).toContain("bot_reply");
 	expect(registeredTools).toContain("subagent");
+	expect(registeredTools).not.toContain("contact_supervisor");
+	expect(registeredTools).not.toContain("handoff_report");
 	expect(registeredTools).not.toContain("subagent_send");
 	expect(registeredTools).not.toContain("subagent_stop");
 	expect(registeredTools).not.toContain("bot_report_done");

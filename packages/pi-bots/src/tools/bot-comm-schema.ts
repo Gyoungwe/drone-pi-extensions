@@ -1,104 +1,67 @@
-import { Type } from "@gyoungwe/node-runtime/schema";
-import { artifactSchema, checkSchema } from "./handoff-schema.js";
-
-const evidencePointerSchema = Type.Object(
-	{
-		path: Type.String({ minLength: 1 }),
-		lineStart: Type.Optional(Type.Integer({ minimum: 1 })),
-		lineEnd: Type.Optional(Type.Integer({ minimum: 1 })),
-		quote: Type.Optional(Type.String()),
-		note: Type.Optional(Type.String()),
+const compactArtifactSchema = {
+	type: "object",
+	properties: {
+		path: { type: "string", minLength: 1 },
+		kind: { type: "string" },
+		summary: { type: "string" },
 	},
-	{ additionalProperties: true },
-);
+	required: ["path"],
+	additionalProperties: false,
+};
 
-const findingSchema = Type.Object(
-	{
-		message: Type.String({ minLength: 1 }),
-		evidence: Type.Optional(Type.Array(evidencePointerSchema)),
+export const botSendParameters = {
+	type: "object",
+	properties: {
+		to: { type: "string", minLength: 1 },
+		type: { type: "string", enum: ["handoff", "question", "status"] },
+		subject: { type: "string", minLength: 1 },
+		summary: { type: "string", minLength: 1 },
+		body: { type: "string", minLength: 1 },
+		dispatchId: { type: "string" },
+		childSessionId: { type: "string" },
+		runId: { type: "string" },
+		requestId: { type: "string" },
+		artifacts: { type: "array", items: compactArtifactSchema },
 	},
-	{ additionalProperties: true },
-);
+	required: ["to", "type", "subject", "summary", "body"],
+	additionalProperties: false,
+};
 
-const stepSchema = Type.Object(
-	{
-		n: Type.Integer({ minimum: 1 }),
-		status: Type.Union([Type.Literal("done"), Type.Literal("skipped"), Type.Literal("blocked")]),
-		note: Type.Optional(Type.String()),
+export const botReplyParameters = {
+	type: "object",
+	properties: {
+		messageId: { type: "string" },
+		requestId: { type: "string" },
+		summary: { type: "string", minLength: 1 },
+		body: { type: "string", minLength: 1 },
+		artifacts: { type: "array", items: compactArtifactSchema },
 	},
-	{ additionalProperties: true },
-);
+	required: ["summary", "body"],
+	additionalProperties: false,
+};
 
-export const botSendParameters = Type.Object(
-	{
-		to: Type.String({
-			minLength: 1,
-			description: "Target peer bot ID or live child bot dispatchId/sessionId/runId",
-		}),
-		type: Type.Union([Type.Literal("handoff"), Type.Literal("question"), Type.Literal("status")], {
-			description: "Message kind: handoff, question, or status",
-		}),
-		subject: Type.String({ minLength: 1, description: "Short subject line for the message" }),
-		summary: Type.String({
-			minLength: 1,
-			description: "Single-line summary (<=140 chars, no newlines) for compact receipt rendering",
-		}),
-		body: Type.String({ minLength: 1, description: "Detailed message body or follow-up instructions" }),
-		dispatchId: Type.Optional(Type.String({ minLength: 1, description: "Target live child dispatchId" })),
-		childSessionId: Type.Optional(Type.String({ minLength: 1, description: "Target live child sessionId" })),
-		runId: Type.Optional(Type.String({ minLength: 1, description: "Target live child runId" })),
-		requestId: Type.Optional(Type.String({ minLength: 1, description: "Optional request correlation ID" })),
-		artifacts: Type.Optional(Type.Array(artifactSchema)),
+export const botReportParameters = {
+	type: "object",
+	properties: {
+		outcome: { type: "string", enum: ["succeeded", "failed", "blocked"] },
+		summary: { type: "string" },
+		body: { type: "string" },
+		verdict: { type: "string", enum: ["pass", "issue", "blocked"] },
+		to: { type: "string" },
+		artifacts: { type: "array", items: { type: "object" } },
+		checksRun: { type: "array", items: { type: "object" } },
+		reportPath: { type: "string" },
+		blockingReason: { type: "string" },
+		openQuestions: { type: "array", items: { type: "string" } },
+		nextAction: { type: "string" },
+		evidence: { type: "array", items: { type: "object" } },
+		findings: { type: "array", items: { type: "object" } },
+		candidates: { type: "array", items: { type: "object" } },
+		reviewedFiles: { type: "array", items: { type: "string" } },
+		steps: { type: "array", items: { type: "object" } },
+		expectedSteps: { type: "integer" },
+		itemId: { type: "string" },
 	},
-	{ additionalProperties: false },
-);
-
-export const botReplyParameters = Type.Object(
-	{
-		messageId: Type.Optional(
-			Type.String({ minLength: 1, description: "ID of the message being replied to" }),
-		),
-		requestId: Type.Optional(
-			Type.String({ minLength: 1, description: "Request ID of the question/handoff being replied to" }),
-		),
-		summary: Type.String({
-			minLength: 1,
-			description: "Single-line reply summary (<=140 chars, no newlines)",
-		}),
-		body: Type.String({ minLength: 1, description: "Detailed reply content" }),
-		artifacts: Type.Optional(Type.Array(artifactSchema)),
-	},
-	{ additionalProperties: false },
-);
-
-export const botReportParameters = Type.Object(
-	{
-		outcome: Type.Union([Type.Literal("succeeded"), Type.Literal("failed"), Type.Literal("blocked")], {
-			description: "Required execution outcome: succeeded, failed, or blocked",
-		}),
-		summary: Type.String({
-			minLength: 1,
-			description: "Single-line completion or stage summary (<=140 chars, no newlines)",
-		}),
-		body: Type.Optional(Type.String({ description: "Optional detailed report body" })),
-		verdict: Type.Optional(
-			Type.Union([Type.Literal("pass"), Type.Literal("issue"), Type.Literal("blocked")], {
-				description: "Optional verdict (defaults from outcome)",
-			}),
-		),
-		to: Type.Optional(Type.String({ minLength: 1, description: "Optional recipient bot ID" })),
-		artifacts: Type.Optional(Type.Array(artifactSchema)),
-		checksRun: Type.Optional(Type.Array(checkSchema)),
-		reportPath: Type.Optional(Type.String({ minLength: 1 })),
-		blockingReason: Type.Optional(Type.String()),
-		openQuestions: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-		nextAction: Type.Optional(Type.String()),
-		evidence: Type.Optional(Type.Array(evidencePointerSchema)),
-		findings: Type.Optional(Type.Array(findingSchema)),
-		reviewedFiles: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-		steps: Type.Optional(Type.Array(stepSchema)),
-		expectedSteps: Type.Optional(Type.Integer({ minimum: 1 })),
-		itemId: Type.Optional(Type.String()),
-	},
-	{ additionalProperties: false },
-);
+	required: ["outcome", "summary"],
+	additionalProperties: false,
+};

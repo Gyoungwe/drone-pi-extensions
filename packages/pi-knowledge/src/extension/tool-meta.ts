@@ -23,8 +23,8 @@ const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, op
 
 /** Annotations of the full entry's tools; anything not listed here is a plain write. */
 export const WRITE_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
-	research_propose_wiki_update: { ...WRITE, destructiveHint: true },
-	research_delegate_knowledge: { ...WRITE, openWorldHint: true },
+	knowledge_wiki: { ...WRITE, destructiveHint: true },
+	knowledge_delegate: { ...WRITE, openWorldHint: true },
 	knowledge_cloud_sync: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
 

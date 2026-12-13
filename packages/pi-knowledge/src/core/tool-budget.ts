@@ -54,7 +54,7 @@ export function createToolBudget(options: ToolBudgetOptions = {}): ToolBudget {
 			message: overRepeat
 				? `Repeated ${kind} (${normalized || "empty"}) ${seen} times; stop looping and answer from what you have.`
 				: `Knowledge ${kind} budget exhausted (${kind === "read" ? reads : searches}/${kind === "read" ? maxReads : maxSearches}). Synthesize an answer now.`,
-			next: "Write the final answer from already-read evidence. Do not call research_read_knowledge or research_search_knowledge again this turn.",
+			next: "Write the final answer from already-read evidence. Do not call knowledge_read or knowledge_search again this turn.",
 		};
 	}
 	return { reset, consume, snapshot: () => ({ reads, searches }) };

@@ -80,16 +80,16 @@ pair with `drone-harness` to activate the domain automatically.
 
 | Entry | Tools | Annotations |
 |---|---|---|
-| read-only | `knowledge_status`, `knowledge_search`, `knowledge_health_check`, `research_prepare_knowledge`, `research_topics`, `research_resume_topic`, `research_read_knowledge`, `research_restore_evidence`, `research_search_knowledge`, `research_search_explainers`, `research_knowledge_status`, `research_wiki_review_status` | `readOnlyHint: true` |
-| full | `research_update_topic`, `research_archive_topic`, `research_maintain_knowledge`, `research_archive_explainer`, `knowledge_tidy_plan` | write |
-| full | `research_propose_wiki_update` | write, `destructiveHint` (may apply automatically) |
-| full | `research_delegate_knowledge` | write, `openWorldHint` (calls a model) |
+| read-only | `knowledge_status`, `knowledge_search`, `knowledge_read` | `readOnlyHint: true` |
+| full | `knowledge_topic`, `knowledge_explainer`, `knowledge_maintain`, `knowledge_manage_categories` | write |
+| full | `knowledge_wiki` | write, `destructiveHint` (may apply automatically) |
+| full | `knowledge_delegate` | write, `openWorldHint` (calls a model) |
 | full | `knowledge_cloud_sync` | write, `destructiveHint`, `openWorldHint` |
 
 Commands: `/pi-knowledge-init` (read-only entry), `/obsidian-review [id]` and
 `/obsidian-review undo [id]` (full entry; the user confirms each apply, reject or undo).
 
-`research_search_knowledge` accepts `scope_mode`: `project-only` returns only the current project,
+`knowledge_search` accepts `scope_mode`: `project-only` returns only the current project,
 `project-first` ranks project notes before shared notes and uses shared notes only when project hits
 do not fill the requested limit, and `all` searches every indexed scope. Omitting it keeps the
 existing shared-plus-current-project behavior. The `pi-knowledge:read` search input also accepts

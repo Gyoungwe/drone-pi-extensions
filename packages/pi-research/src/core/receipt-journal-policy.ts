@@ -7,6 +7,8 @@ export const CORE_RESEARCH_RECEIPT_TOOLS = [
 	"webfetch",
 	"fetch_content",
 	"web_search",
+	"knowledge_read",
+	"knowledge_search",
 	"research_read_knowledge",
 	"research_search_knowledge",
 	"research_verify_literature",
@@ -14,6 +16,12 @@ export const CORE_RESEARCH_RECEIPT_TOOLS = [
 	"research_archive_source",
 	"read",
 ] as const;
+
+export function normalizeKnowledgeToolName(toolName: string | undefined): string | undefined {
+	if (toolName === "knowledge_search") return "research_search_knowledge";
+	if (toolName === "knowledge_read") return "research_read_knowledge";
+	return toolName;
+}
 
 export type CoreResearchReceiptTool = (typeof CORE_RESEARCH_RECEIPT_TOOLS)[number];
 
