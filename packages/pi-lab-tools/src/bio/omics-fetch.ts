@@ -112,7 +112,7 @@ export function makeOmicsFetchTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		description:
-			"Download public omics manifests, resumable MD5-verified FASTQ files (with nf-core/rnaseq samplesheet.csv), or NCBI Datasets v2 genome ZIP packages into a trusted workspace.",
+			"Download public omics manifests, resumable MD5-verified FASTQ files (with nf-core/rnaseq samplesheet.csv), or NCBI Datasets v2 genome ZIP packages into a trusted workspace.（下载GEO/SRA测序数据与参考基因组）",
 		promptSnippet:
 			"omics_fetch({mode?:manifest|fastq|genome, accession, outputDir, runAccessions?, maxRuns?, strandedness?, includeAnnotationTypes?})",
 		parameters: omicsFetchParams,

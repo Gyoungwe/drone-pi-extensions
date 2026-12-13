@@ -172,7 +172,7 @@ export function registerWebSearchTool(pi: { registerTool(tool: object): void; ge
 		label: "Web Search",
 		...WEB_READ,
 		description:
-			"Search the web through the configured search model (pi-research.searchModel, default deepseek/deepseek-flash) and return a short answer with source links ({title, url, snippet}) per query. Only the query and filters are sent. Reports status not-configured when the model or its credentials are missing.",
+			"Search the web through the configured search model (pi-research.searchModel, default deepseek/deepseek-flash) and return a short answer with source links ({title, url, snippet}) per query. Only the query and filters are sent. Reports status not-configured when the model or its credentials are missing.（联网搜索网页与最新科研资讯）",
 		promptSnippet: "web_search({query}) or web_search({queries:[...]})",
 		parameters,
 		execute: (

@@ -19,12 +19,23 @@ import { makeStatusTool } from "../src/tools/status.ts";
 import { branded, memoryHost } from "./memory-helpers.mjs";
 
 async function runBeforeAgentStart(host, systemPrompt = "Base system prompt") {
-	let current = systemPrompt;
+	const sections = {};
 	for (const handler of host.handlers.get("before_agent_start") ?? []) {
-		const res = await handler({ type: "before_agent_start", systemPrompt: current }, host.ctx);
-		if (res?.systemPrompt) current = res.systemPrompt;
+		const res = await handler(
+			{
+				type: "before_agent_start",
+				get systemPrompt() {
+					const extras = Object.values(sections);
+					return extras.length ? `${systemPrompt}\n\n${extras.join("\n\n")}` : systemPrompt;
+				},
+				systemPromptOptions: { sections },
+			},
+			host.ctx,
+		);
+		expect(res?.systemPrompt).toBeUndefined();
 	}
-	return current;
+	const extras = Object.values(sections);
+	return extras.length ? `${systemPrompt}\n\n${extras.join("\n\n")}` : systemPrompt;
 }
 
 test("pi-core set_status (defaultActive: false) and workbench_status (deferred) stay out of default active tools", async () => {
@@ -137,14 +148,11 @@ test("before_agent_start injects bulk memory in full & readonly entries without 
 	);
 
 	piCore(h.pi);
-	await h.start();
-	const mainPrompt = await runBeforeAgentStart(h, "System base");
-	expect(mainPrompt).toContain(DURABLE_MEMORY_MARKER);
-	expect(mainPrompt).toContain("Always run FastQC before trimming.");
-
 	piCoreReadOnly(h.pi);
 	await h.start();
 	const combinedPrompt = await runBeforeAgentStart(h, "System base");
+	expect(combinedPrompt).toContain(DURABLE_MEMORY_MARKER);
+	expect(combinedPrompt).toContain("Always run FastQC before trimming.");
 	expect(combinedPrompt.split(DURABLE_MEMORY_MARKER).length - 1).toBe(1);
 
 	const hostMarked = `System base\n\n${DURABLE_MEMORY_MARKER}\nHost memory`;

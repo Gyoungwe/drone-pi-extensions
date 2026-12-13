@@ -114,12 +114,13 @@ const captureTool: ToolDefinition = {
 	name: "evidence_capture",
 	label: "Evidence · capture",
 	description:
-		"Hash verified analysis outputs inside the trusted workspace, persist optional executionReceipt, validate the manifest and capsule, and atomically write evidence-manifest.json, evidence-checkpoint.json, and evidence-capsule.json.",
+		"Hash verified analysis outputs inside the trusted workspace, persist optional executionReceipt, validate the manifest and capsule, and atomically write evidence-manifest.json, evidence-checkpoint.json, and evidence-capsule.json.（捕获分析证据与胶囊）",
 	annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 	namespace: {
 		name: "domain.writing-review",
 		description:
-			"Writing and review evidence capture: hashes verified outputs and writes validated manifests and capsules.",
+			"Writing and review evidence capture: hashes verified outputs and writes validated manifests and capsules (证据捕获/复现核验).",
+		aliases: ["证据", "复现", "核验", "审稿", "evidence", "replay"],
 	},
 	exposure: "deferred",
 	parameters: captureParameters,
@@ -132,11 +133,13 @@ const freezePlanTool: ToolDefinition = {
 	name: "evidence_freeze_plan",
 	label: "Evidence · freeze analysis plan",
 	description:
-		"Validate a bio study & statistical analysis plan, compute its deterministic SHA-256 freeze digest, and atomically write and verify analysis-plan.json inside the trusted workspace.",
+		"Validate a bio study & statistical analysis plan, compute its deterministic SHA-256 freeze digest, and atomically write and verify analysis-plan.json inside the trusted workspace.（冻结统计分析计划）",
 	annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 	namespace: {
 		name: "domain.writing-review",
-		description: "Writing and review evidence capture: freezes analysis plans before heavy compute runs.",
+		description:
+			"Writing and review evidence capture: freezes analysis plans before heavy compute runs (冻结分析计划/证据).",
+		aliases: ["证据", "复现", "核验", "审稿", "evidence", "replay"],
 	},
 	exposure: "deferred",
 	parameters: freezePlanParameters,

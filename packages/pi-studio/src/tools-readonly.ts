@@ -123,7 +123,7 @@ export function makeStudioCheckTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Search-before-build capability resource preflight: scans local Pi skills, MCP configs, and installed packages, checks Node 22/ES2024 native replacements, and recommends the minimal reusable capability resource carrier (skill, pi-extension, mcp, or hook).",
+			"Search-before-build capability resource preflight: scans local Pi skills, MCP configs, and installed packages, checks Node 22/ES2024 native replacements, and recommends the minimal reusable capability resource carrier (skill, pi-extension, mcp, or hook).（检索已有技能与扩展能力）",
 		promptSnippet: "studio_check({query, cwd?, packagesToCheck?})",
 		parameters: studioCheckParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioCheckDetails>> => {
@@ -148,7 +148,7 @@ export function makeStudioVerifyTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Deterministic quality and security gate for skills, pure Pi extensions, MCP stdio servers, and hooks.",
+			"Deterministic quality and security gate for skills, pure Pi extensions, MCP stdio servers, and hooks.（校验技能与扩展安全质量）",
 		promptSnippet: "studio_verify({targetKind: 'skill'|'pi-extension'|'mcp'|'hook', path?, mcp?})",
 		parameters: studioVerifyParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<StudioVerifyDetails>> => {

@@ -49,7 +49,7 @@ export function makeComputeRouteTool(): ToolDefinition<typeof computeRouteParams
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Translate a supported bulk RNA-seq request into a structured, reviewable execution route. Declaration-only: never opens SSH, runs commands, submits jobs, or approves a host.",
+			"Translate a supported bulk RNA-seq request into a structured, reviewable execution route. Declaration-only: never opens SSH, runs commands, submits jobs, or approves a host.（规划转录组算力执行路径）",
 		promptSnippet:
 			"compute_route({intent, samplesheet?, hostAlias?, profile?, genome?, strandedness?, remoteWorkDir?, outdir?, resources?, executionMode?})",
 		parameters: computeRouteParams,

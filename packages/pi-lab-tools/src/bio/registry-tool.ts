@@ -286,7 +286,7 @@ export function makeEnvRegistryTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		description:
-			"Manage analysis environments (conda, mamba, micromamba, uv, venv, system) across sessions, locally or on registered SSH hosts. Persists metadata in <agentDir>/pi-lab-tools/bio-envs.json.",
+			"Manage analysis environments (conda, mamba, micromamba, uv, venv, system) across sessions, locally or on registered SSH hosts. Persists metadata in <agentDir>/pi-lab-tools/bio-envs.json.（管理Conda与生信软件环境）",
 		promptSnippet:
 			"bio_env_registry({action:list|find|record|verify|forget|provision, host?, name?, manager?, tools?, packages?, pythonVersion?, channels?})",
 		parameters: envRegistryParams,

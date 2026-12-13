@@ -244,7 +244,7 @@ export function makeBotProposeTool(pi: ExtensionAPI): ToolDefinition {
 		name: "bot_propose",
 		label: "Bots · propose bot",
 		description:
-			"Propose a new user bot definition as a read-only draft card without writing to disk. Users save it via /bot create.",
+			"Propose a new user bot definition as a read-only draft card without writing to disk. Users save it via /bot create.（草拟新智能体角色配置）",
 		parameters: {
 			type: "object",
 			properties: {

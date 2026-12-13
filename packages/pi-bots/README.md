@@ -10,7 +10,7 @@ Pure Pi extension for bot definitions (`agents/*.md`), guarded `subagent` dispat
 
 Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry).
 
-- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.7.0 <2.0.0` (uses Pi 1.7 `before_agent_start` union events, `agent_settled`, `DefaultResourceLoader` `extensionsOverride`, and `createAgentSession`).
+- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.9.0 <2.0.0` (uses Pi 1.9 `systemPromptOptions.sections`, `appendUsage`, `before_agent_start` union events, `agent_settled`, `DefaultResourceLoader` `extensionsOverride`, and `createAgentSession`).
 
 ```sh
 gh release download pi-bots-v0.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-bots-0.1.0.tgz'

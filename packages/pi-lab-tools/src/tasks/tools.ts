@@ -78,7 +78,7 @@ export function makeTaskStartTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		description:
-			"Start a background command locally (isolated process group) or on a configured remote host with a human-readable title.",
+			"Start a background command locally (isolated process group) or on a configured remote host with a human-readable title.（启动后台计算任务）",
 		promptSnippet: 'task_start({title, command, host?: "local" | "<alias>", cwd?, timeoutSeconds?})',
 		parameters: taskStartParams,
 		execute: async (_id, input, _signal, _update, ctx): Promise<AgentToolResult<TaskStartDetails>> => {
@@ -128,7 +128,7 @@ export function makeTaskCancelTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 		description:
-			"Cancel a running background task by terminating only its isolated process group (idempotent for finished tasks).",
+			"Cancel a running background task by terminating only its isolated process group (idempotent for finished tasks).（取消运行中的后台任务）",
 		promptSnippet: "task_cancel({taskId})",
 		parameters: taskCancelParams,
 		execute: async (_id, input): Promise<AgentToolResult<TaskCancelDetails>> => {

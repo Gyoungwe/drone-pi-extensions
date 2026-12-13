@@ -20,7 +20,7 @@ Missing, invalid or symlinked files are ignored. The read-only bot entry does no
 
 ## Install and configure in plain Pi
 
-Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.9.0 <2.0.0` (uses Pi 1.9 `systemPromptOptions.sections` to preserve Prompt Cache).
 
 ```sh
 gh release download pi-core-v1.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-core-1.1.0.tgz'

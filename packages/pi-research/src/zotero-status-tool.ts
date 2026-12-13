@@ -57,7 +57,7 @@ export function registerZoteroStatusTool(pi: ZoteroStatusPi, fetchImpl: typeof f
 		name: "research_zotero_status",
 		label: "Zotero literature status",
 		...READ_ONLY_REMOTE,
-		description: `Read-only: report whether Zotero desktop is reachable and which write channels are available. ${ZOTERO_LIMITS}`,
+		description: `Read-only: report whether Zotero desktop is reachable and which write channels are available. ${ZOTERO_LIMITS}（检查Zotero文献库连接状态）`,
 		parameters: { type: "object", properties: {}, additionalProperties: false },
 		execute: async (_id: string, _params: unknown, signal?: AbortSignal) => {
 			const { env, harness } = await zoteroCredentials(pi);

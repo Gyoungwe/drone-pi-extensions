@@ -64,13 +64,12 @@ export function forwardChildUsageToParent(
 	childHandle: { getUsageRecord?: () => ChildUsageRecord | undefined },
 	targetBotId: string,
 ): void {
-	const appendUsage = (pi as { appendUsage?: (entry: Record<string, unknown>) => void }).appendUsage;
-	if (typeof appendUsage !== "function") return;
+	if (typeof pi.appendUsage !== "function") return;
 	try {
 		const record = sanitizeUsageRecord(childHandle.getUsageRecord?.());
 		if (!record) return;
 		const note = typeof targetBotId === "string" ? targetBotId.trim() : "";
-		appendUsage.call(pi, {
+		pi.appendUsage({
 			kind: "subagent",
 			provider: record.provider,
 			model: record.model,

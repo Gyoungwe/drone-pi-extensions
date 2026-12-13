@@ -45,8 +45,15 @@ export default function fastbrain(pi: ExtensionAPI) {
 			.decide({ question: "bot-dispatch.v1", input: { request: e.prompt } })
 			.catch(() => undefined);
 		const route = result?.verdicts.route?.value;
-		if (result?.source === "model" && route && route !== "none")
-			return { systemPrompt: `${e.systemPrompt}\nSuggested research route: ${route}` };
+		if (result?.source === "model" && route && route !== "none") {
+			return {
+				message: {
+					customType: "pi-fastbrain-route",
+					content: `Suggested research route: ${route}`,
+					display: false,
+				},
+			};
+		}
 	});
 	registerCommand(pi, localLaya, classifier.refresh);
 	pi.on("session_shutdown", async () => {

@@ -48,7 +48,7 @@ export function makeItemOpenTool(): ToolDefinition {
 	return {
 		name: "item_open",
 		label: "Bots · item open",
-		description: "Open a new persistent research item in the items ledger.",
+		description: "Open a new persistent research item in the items ledger.（新建研究待办事项）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -88,7 +88,7 @@ export function makeItemUpdateTool(): ToolDefinition {
 		name: "item_update",
 		label: "Bots · item update",
 		description:
-			"Update an existing research item with optimistic locking (expectedVersion must match current version).",
+			"Update an existing research item with optimistic locking (expectedVersion must match current version).（更新研究待办事项状态）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -138,7 +138,7 @@ export function makeItemNoteTool(): ToolDefinition {
 	return {
 		name: "item_note",
 		label: "Bots · item note",
-		description: "Append a progress note/comment to an existing research item.",
+		description: "Append a progress note/comment to an existing research item.（添加研究事项进展备注）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -171,7 +171,8 @@ export function makeItemCloseTool(): ToolDefinition {
 	return {
 		name: "item_close",
 		label: "Bots · item close",
-		description: "Close a research item as done or cancelled with optimistic locking.",
+		description:
+			"Close a research item as done or cancelled with optimistic locking.（关闭完成研究待办事项）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -209,7 +210,7 @@ export function makeItemListTool(): ToolDefinition {
 	return {
 		name: "item_list",
 		label: "Bots · item list",
-		description: "List research items from the ledger (read-only).",
+		description: "List research items from the ledger (read-only).（查询研究待办事项列表）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -242,7 +243,7 @@ export function makeItemShowTool(): ToolDefinition {
 	return {
 		name: "item_show",
 		label: "Bots · item show",
-		description: "Show full details of a single research item by id (read-only).",
+		description: "Show full details of a single research item by id (read-only).（查询单条研究待办详情）",
 		parameters: {
 			type: "object",
 			properties: {

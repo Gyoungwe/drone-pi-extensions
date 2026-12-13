@@ -301,7 +301,7 @@ export function makeSshProbeTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
 		description:
-			"Probe a remote SSH host's reachability, OS/arch, CPU cores, memory, and root disk usage via a single read-only OpenSSH command, and record the snapshot to local host state.",
+			"Probe a remote SSH host's reachability, OS/arch, CPU cores, memory, and root disk usage via a single read-only OpenSSH command, and record the snapshot to local host state.（探测远程服务器资源状态）",
 		promptSnippet: "ssh_probe({host, username?, port?, timeoutSeconds?})",
 		parameters: sshProbeParams,
 		execute: (_toolCallId, rawParams, signal, _onUpdate, ctx) =>

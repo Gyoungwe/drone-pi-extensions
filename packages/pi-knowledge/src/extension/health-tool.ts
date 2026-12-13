@@ -24,7 +24,7 @@ export function registerHealthTool(pi: { registerTool(tool: object): void }, run
 		description: [
 			"Read-only health check of the bound knowledge Vault. Returns whole-Vault counts per category",
 			"and one page of findings (path, reason, consequence, whether the first tidy release can fix it).",
-			"section=index-problems pages through every index read failure instead.",
+			"section=index-problems pages through every index read failure instead.（知识库笔记健康体检）",
 		].join(" "),
 		parameters: {
 			type: "object",

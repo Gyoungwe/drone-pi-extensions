@@ -101,7 +101,7 @@ export function researchLoopTool(
 		executionMode: "sequential",
 		...WRITES_WORKSPACE,
 		description:
-			"Start, inspect or complete a tracked research run. Fast mode uses local search, read and identity verification followed by complete with structured claim_bindings. Escalate explicitly when needed. The host advances evidence from observed tools and supplies source hashes and read receipt IDs. result_slug determines the topic ID.",
+			"Start, inspect or complete a tracked research run. Fast mode uses local search, read and identity verification followed by complete with structured claim_bindings. Escalate explicitly when needed. The host advances evidence from observed tools and supplies source hashes and read receipt IDs. result_slug determines the topic ID.（启动与追踪深度调研闭环）",
 		parameters: TOOL_PARAMETERS,
 		execute: (_id, params, _signal, _update, ctx) =>
 			ports.run(() => executeLoopTool(ports, loop, journalFor(ctx), params as LoopParams, ctx)),

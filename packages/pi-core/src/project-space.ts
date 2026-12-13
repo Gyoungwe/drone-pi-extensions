@@ -131,10 +131,16 @@ export function registerProjectSpace(pi: ExtensionAPI) {
 		const block = await loadContext(ctx.cwd);
 		if (!block) return;
 		const options = event.systemPromptOptions;
-		if (options?.sections && options.forceSystemPrompt === undefined) {
+		if (options?.sections) {
 			options.sections["drone-project-space"] = block;
 			return;
 		}
-		return { systemPrompt: `${event.systemPrompt}\n\n${block}` };
+		return {
+			message: {
+				customType: "pi-core-project-space",
+				content: block,
+				display: false,
+			},
+		};
 	});
 }

@@ -1,6 +1,6 @@
 # @gyoungwe/pi-lab-tools
 
-The AGY provider uses the native Pi loader’s `@earendil-works/pi-ai` peer. For direct Node imports install both Pi peers at matching versions (tested with 1.7.0).
+The AGY provider uses the native Pi loader’s `@earendil-works/pi-ai` peer. For direct Node imports install both Pi peers at matching versions (tested with 1.9.0).
 
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-lab-tools-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-lab-tools-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
@@ -12,7 +12,7 @@ Works standalone in plain Pi without any Drone host dependency; Drone `v0.35.0` 
 
 Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry).
 
-- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+- **Peer dependency**: `@earendil-works/pi-coding-agent`: `>=1.9.0 <2.0.0` (uses Pi 1.9 `systemPromptOptions.sections` to preserve Prompt Cache).
 
 ```sh
 gh release download pi-lab-tools-v0.1.0 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-lab-tools-0.1.0.tgz'

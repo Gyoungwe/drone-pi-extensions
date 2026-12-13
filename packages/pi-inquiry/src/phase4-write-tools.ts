@@ -24,7 +24,7 @@ export function phase4WriteTools(): ToolDefinition[] {
 			name: "experiment_ledger_record",
 			label: "Inquiry · experiment ledger record",
 			description:
-				"Record a hypothesis-experiment attempt (including positive, negative, inconclusive, or failed outcomes with negativeFindingNote) into the workspace JSONL ledger.",
+				"Record a hypothesis-experiment attempt (including positive, negative, inconclusive, or failed outcomes with negativeFindingNote) into the workspace JSONL ledger.（记录假设实验与阴性结论）",
 			parameters: {
 				type: "object",
 				properties: {
@@ -52,7 +52,7 @@ export function phase4WriteTools(): ToolDefinition[] {
 			name: "provenance_graph_record",
 			label: "Inquiry · provenance graph record",
 			description:
-				"Record literature, hypothesis/plan, analysis capsule, and manuscript claim nodes with directed edges in the workspace unified provenance graph.",
+				"Record literature, hypothesis/plan, analysis capsule, and manuscript claim nodes with directed edges in the workspace unified provenance graph.（写入文献与论文结论溯源边）",
 			parameters: {
 				type: "object",
 				properties: {

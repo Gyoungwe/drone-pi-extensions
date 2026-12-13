@@ -8,7 +8,8 @@ import type { ReadInput, WriteInput } from "./runtime-schema.js";
 export const namespace = {
 	name: "domain.research-planning",
 	description:
-		"Research planning and workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns",
+		"Research planning and workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns (研究计划/实验账本/溯源图谱)",
+	aliases: ["计划", "账本", "实验记录", "溯源", "inquiry", "ledger"],
 };
 type Run = (
 	context: ExtensionToolContext,
@@ -27,7 +28,7 @@ export function readTool(runtime: InquiryRuntime, run: Run): ToolDefinition {
 		name: "inquiry_read",
 		label: "Inquiry · read",
 		description:
-			"Read this workspace's Inquiry ledger. status: binding and availability; snapshot, listDecisions, pendingReruns, cleanupDryRun; artifactProvenance (id); planPromotion (taskId, runId) before inquiry_promote_run; inspect: the SQLite file before binding. Records are asserted data, not execution proofs.",
+			"Read this workspace's Inquiry ledger. status: binding and availability; snapshot, listDecisions, pendingReruns, cleanupDryRun; artifactProvenance (id); planPromotion (taskId, runId) before inquiry_promote_run; inspect: the SQLite file before binding. Records are asserted data, not execution proofs.（查询研究账本与决策状态）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -174,7 +175,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_bind",
 		description:
-			"Bind this workspace's Inquiry ledger (<project>/.pi/pi-inquiry, or the pi-inquiry.dir setting) and take the single-writer lease. Existing SQLite data needs acknowledgeExistingData: true.",
+			"Bind this workspace's Inquiry ledger (<project>/.pi/pi-inquiry, or the pi-inquiry.dir setting) and take the single-writer lease. Existing SQLite data needs acknowledgeExistingData: true.（绑定工作区研究账本）",
 		parameters: {
 			type: "object",
 			properties: { acknowledgeExistingData: { type: "boolean" } },
@@ -191,7 +192,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_record",
 		description:
-			"Record one ledger entry (artifact, finding, question, attempt or decision; schema in the pi-inquiry README). Asserted data, not host provenance.",
+			"Record one ledger entry (artifact, finding, question, attempt or decision; schema in the pi-inquiry README). Asserted data, not host provenance.（记录研究发现与假设条目）",
 		parameters: inquiryRecordParameters,
 		annotations: write,
 		input: (params) =>
@@ -203,7 +204,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_decision",
 		description:
-			"Change a recorded decision: revoke, confirm or review (each with a reason), or associate artifactIds.",
+			"Change a recorded decision: revoke, confirm or review (each with a reason), or associate artifactIds.（确认或撤销研究决策）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -227,7 +228,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_rerun",
 		description:
-			"Rerun a reproducible artifact (submit, by artifact id) or collect a submitted rerun (collect, by rerun id). Needs the harness compute tool; plain Pi reports it unavailable.",
+			"Rerun a reproducible artifact (submit, by artifact id) or collect a submitted rerun (collect, by rerun id). Needs the harness compute tool; plain Pi reports it unavailable.（重跑可复现分析产物）",
 		parameters: {
 			type: "object",
 			properties: { action: { enum: ["submit", "collect"] }, id: text },
@@ -242,7 +243,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_promote_run",
 		description:
-			"Move a finished task run's deliverables into results/ and update results/index.json, exactly as reviewed with inquiry_read planPromotion (pass its planSha256).",
+			"Move a finished task run's deliverables into results/ and update results/index.json, exactly as reviewed with inquiry_read planPromotion (pass its planSha256).（归档实验结果到交付目录）",
 		parameters: {
 			type: "object",
 			properties: { taskId: text, runId: text, planSha256: text },
@@ -260,7 +261,7 @@ const specs: WriteSpec[] = [
 	{
 		name: "inquiry_recover",
 		description:
-			"Recover the ledger file: reconcile an interrupted write by SHA, or restoreOriginal to put back the bytes found at binding time.",
+			"Recover the ledger file: reconcile an interrupted write by SHA, or restoreOriginal to put back the bytes found at binding time.（恢复损坏的研究账本）",
 		parameters: {
 			type: "object",
 			properties: { action: { enum: ["reconcile", "restoreOriginal"] } },

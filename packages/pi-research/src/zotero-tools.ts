@@ -103,7 +103,7 @@ export function registerZoteroWriteTools(pi: ZoteroPi, fetchImpl: typeof fetch =
 		name: "research_zotero_save",
 		label: "Save one paper to Zotero",
 		...WRITES_REMOTE,
-		description: `Write ONE bibliographic item into the user's Zotero library, keyed by exact DOI. Dedups by DOI first (an existing item is reused, nothing is written); otherwise asks the user once, writes once and reads the item back by DOI. Never deletes, merges or retries; never ask the user for confirmation in chat. ${LIMITS}`,
+		description: `Write ONE bibliographic item into the user's Zotero library, keyed by exact DOI. Dedups by DOI first (an existing item is reused, nothing is written); otherwise asks the user once, writes once and reads the item back by DOI. Never deletes, merges or retries; never ask the user for confirmation in chat. ${LIMITS}（保存论文文献到Zotero库）`,
 		parameters: ZOTERO_SAVE_PARAMETERS,
 		execute: async (
 			_id: string,
@@ -123,7 +123,7 @@ export function registerZoteroWriteTools(pi: ZoteroPi, fetchImpl: typeof fetch =
 		name: "research_zotero_update",
 		label: "Update an existing Zotero item",
 		...CHANGES_REMOTE,
-		description: `Change ONE existing item in the user's Zotero library (collection, PDF link, local PDF). Identify it by zotero_key or exact DOI; asks the user once before writing, then reads the item back. Never deletes or retries. Without a write channel it returns status=blocked with the reason; never ask for a key in chat. ${LIMITS}`,
+		description: `Change ONE existing item in the user's Zotero library (collection, PDF link, local PDF). Identify it by zotero_key or exact DOI; asks the user once before writing, then reads the item back. Never deletes or retries. Without a write channel it returns status=blocked with the reason; never ask for a key in chat. ${LIMITS}（更新Zotero文献条目与PDF附件）`,
 		parameters: ZOTERO_UPDATE_PARAMETERS,
 		execute: async (
 			_id: string,

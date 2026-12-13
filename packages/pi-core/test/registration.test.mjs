@@ -79,8 +79,8 @@ describe("commands", () => {
 		piCore(pi);
 		piCoreReadOnly(pi);
 		const doctor = buildDoctorReport(pi);
-		expect(doctor).toMatchObject({ status: "pass", host: { version: "1.7.0" } });
-		expect(buildDoctorReport({ getAllTools: () => [], getCommands: () => [] }, "1.7.0").status).toBe(
+		expect(doctor).toMatchObject({ status: "pass", host: { version: "1.9.0" } });
+		expect(buildDoctorReport({ getAllTools: () => [], getCommands: () => [] }, "1.9.0").status).toBe(
 			"blocked",
 		);
 		expect(buildDoctorReport(pi, "2.0.0").checks.find((check) => check.id === "pi-host-version").status).toBe(

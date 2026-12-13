@@ -65,7 +65,7 @@ export function makeStudioImportTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		description:
-			"Fail-closed two-stage importer for external/local Skills (owner/repo@skill, GitHub URL, HTTPS SKILL.md, local dir) and workspace script wrappers (.py/.R/.sh -> .pi/extensions/<name>.ts).",
+			"Fail-closed two-stage importer for external/local Skills (owner/repo@skill, GitHub URL, HTTPS SKILL.md, local dir) and workspace script wrappers (.py/.R/.sh -> .pi/extensions/<name>.ts).（导入外部技能或脚本封装）",
 		promptSnippet:
 			"studio_import({mode: 'preview'|'apply', sourceKind: 'skill'|'script-wrapper', source, scope?, name?, expectedSha256?})",
 		parameters: studioImportParams,
@@ -141,7 +141,7 @@ export function makeStudioDistillSkillTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		description:
-			"Fail-closed skill distillation flywheel: requires replayVerified===true, reviewVerdict==='pass', valid 64-hex capsuleSha256, user confirmation, and description<=350 chars before writing .agents/skills/<slug>/SKILL.md and running static verification.",
+			"Fail-closed skill distillation flywheel: requires replayVerified===true, reviewVerdict==='pass', valid 64-hex capsuleSha256, user confirmation, and description<=350 chars before writing .agents/skills/<slug>/SKILL.md and running static verification.（将复现流程提炼为科研技能）",
 		promptSnippet:
 			"studio_distill_skill({slug, description, capsuleSha256, replayVerified, reviewVerdict, steps, environmentDeps?, qcAssertions?})",
 		parameters: studioDistillParams,

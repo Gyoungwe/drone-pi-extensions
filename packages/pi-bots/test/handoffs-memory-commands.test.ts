@@ -199,13 +199,16 @@ it("handles /bot use, /bot run, store readBotRoster, and handoff_candidates adop
 	const botCmd = must(host.commands.get("bot"));
 	await botCmd.handler("use literature", host.ctx);
 	expect(host.entries.some((e) => e.customType === "pi-bots:identity")).toBe(true);
+	const sections: Record<string, string> = {};
 	const promptCustom = await host.emitHook("before_agent_start", {
 		type: "before_agent_start",
 		messageType: "custom",
 		message: { customType: "test", content: "wake" },
 		systemPrompt: "BASE",
+		systemPromptOptions: { sections },
 	});
-	expect((promptCustom[0] as { systemPrompt: string }).systemPrompt).toContain("Lit role.");
+	expect(promptCustom[0]).toBeUndefined();
+	expect(sections["pi-bots"]).toContain("Lit role.");
 
 	host.pi.events.on(BOT_EVENTS.sessionSpawn, (p) => {
 		const req = p as { runContext: { sessionId: string }; reply: (v: unknown) => void };

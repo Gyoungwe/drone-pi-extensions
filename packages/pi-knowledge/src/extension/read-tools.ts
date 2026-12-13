@@ -95,7 +95,7 @@ export function createKnowledgePrepareTool<C extends KnowledgeReadContext>({
 		name: "research_prepare_knowledge",
 		label: "Obsidian · 读取导航与项目背景",
 		description:
-			"Read the current application Vault navigation before search. Refresh after a Vault/navigation change. Does not rewrite notes.",
+			"Read the current application Vault navigation before search. Refresh after a Vault/navigation change. Does not rewrite notes.（读取知识库目录导航）",
 		parameters: { type: "object", properties: {} },
 		execute: async (
 			_id: string,
@@ -136,7 +136,7 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 		name: "research_read_knowledge",
 		label: "Obsidian · 阅读 Wiki / 证据片段",
 		description:
-			"Read a bounded Markdown range, version and human review from shared/current-project knowledge. The first chunk also returns outgoing links and backlinks (related notes) so you can navigate without extra searches. Does not follow symlinks.",
+			"Read a bounded Markdown range, version and human review from shared/current-project knowledge. The first chunk also returns outgoing links and backlinks (related notes) so you can navigate without extra searches. Does not follow symlinks.（阅读知识库笔记与双链）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -248,7 +248,7 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 		name: "research_search_knowledge",
 		label: "Obsidian · 增量索引检索",
 		description:
-			"Search current-project knowledge with an optional shared fallback policy. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.",
+			"Search current-project knowledge with an optional shared fallback policy. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.（搜索项目知识库笔记）",
 		parameters: SEARCH_PARAMETERS,
 		execute: (
 			_id: string,

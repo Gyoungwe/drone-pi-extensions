@@ -333,7 +333,7 @@ export function makeSshTool(options: SshToolOptions = {}): ToolDefinition<typeof
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		description:
-			"Run one remote command over OpenSSH using the local SSH agent or an identity under ~/.ssh. Fail-closed: every command is evaluated by host policy or user confirmation before connecting. No shell, no stdin, no password prompt; output is capped at 128 KiB.",
+			"Run one remote command over OpenSSH using the local SSH agent or an identity under ~/.ssh. Fail-closed: every command is evaluated by host policy or user confirmation before connecting. No shell, no stdin, no password prompt; output is capped at 128 KiB.（远程SSH执行命令）",
 		promptSnippet: "ssh({host, command, username?, workdir?, timeoutSeconds?})",
 		promptGuidelines: [
 			"SSH commands require host policy approval or user confirmation before connecting.",

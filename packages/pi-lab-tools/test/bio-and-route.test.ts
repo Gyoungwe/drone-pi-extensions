@@ -165,8 +165,10 @@ describe("bio hooks", () => {
 
 		const beforeStart = hooks.get("before_agent_start");
 		if (!beforeStart) throw new Error("expected before_agent_start hook");
-		const promptResult = beforeStart({ systemPrompt: "BASE" }) as { systemPrompt: string };
-		expect(promptResult.systemPrompt).toContain('remote host "cluster-gpu"');
+		const sections: Record<string, string> = {};
+		const promptResult = beforeStart({ systemPrompt: "BASE", systemPromptOptions: { sections } });
+		expect(promptResult).toBeUndefined();
+		expect(sections["pi-lab-tools"]).toContain('remote host "cluster-gpu"');
 	});
 });
 

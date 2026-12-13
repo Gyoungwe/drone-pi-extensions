@@ -210,7 +210,7 @@ export function registerFetchContentTool(
 		label: "Fetch Content",
 		...WEB_READ,
 		description:
-			"Fetch one public web page (http/https) and return its readable text as markdown, without navigation and footer boilerplate. GitHub file pages are fetched as raw source. Refuses private, loopback and link-local addresses, also after redirects. Binary content (PDF, images, archives) is not extracted.",
+			"Fetch one public web page (http/https) and return its readable text as markdown, without navigation and footer boilerplate. GitHub file pages are fetched as raw source. Refuses private, loopback and link-local addresses, also after redirects. Binary content (PDF, images, archives) is not extracted.（抓取公开网页正文转Markdown）",
 		promptSnippet: "fetch_content({url})",
 		parameters,
 		execute: (_id: string, params: { url: string; maxChars?: number }, signal?: AbortSignal) =>

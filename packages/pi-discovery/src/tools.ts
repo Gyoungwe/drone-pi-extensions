@@ -21,7 +21,8 @@ import { listRecords, readOverview } from "./runtime-workspace.js";
 export const namespace = {
 	name: "domain.data-compute",
 	description:
-		"Data and compute pipelines: discovery journals, exploration plans and creator-owned logical kernels for sandboxed Python/R runs",
+		"Data and compute pipelines: discovery journals, exploration plans and creator-owned logical kernels for sandboxed Python/R runs (生信算力/沙箱内核/探索日志)",
+	aliases: ["生信", "算力", "内核", "沙箱", "slurm", "ssh", "compute"],
 };
 type Run = NativeHost["run"];
 const result = (value: unknown) => {
@@ -59,7 +60,7 @@ export function readTools(access: ReturnType<typeof createWorkspaceAccess>, run:
 		{
 			name: "discovery_status",
 			label: "Discovery · status",
-			description: "Read this workspace's discovery binding and journal counts.",
+			description: "Read this workspace's discovery binding and journal counts.（查看探索日志绑定状态）",
 			parameters: emptySchema,
 			annotations: readOnly,
 			invoke: () => readOverview(access, HANDLE),
@@ -68,7 +69,7 @@ export function readTools(access: ReturnType<typeof createWorkspaceAccess>, run:
 			name: "discovery_list_records",
 			label: "Discovery · records",
 			description:
-				"List up to 32 records of one discovery journal; observations are not scientific validation.",
+				"List up to 32 records of one discovery journal; observations are not scientific validation.（列出探索日志记录）",
 			parameters: recordsSchema,
 			annotations: readOnly,
 			invoke: list,
@@ -76,7 +77,7 @@ export function readTools(access: ReturnType<typeof createWorkspaceAccess>, run:
 		{
 			name: "discovery_search_records",
 			label: "Discovery · search",
-			description: "Search one discovery journal by text (up to 32 records).",
+			description: "Search one discovery journal by text (up to 32 records).（检索探索日志文本）",
 			parameters: recordsSchema,
 			annotations: readOnly,
 			invoke: list,
@@ -94,7 +95,7 @@ function workspaceSpecs(
 			name: "discovery_bind_workspace",
 			label: "Discovery · bind",
 			description:
-				"Bind this workspace's discovery journals (<project>/.pi/pi-discovery, or the pi-discovery.dir setting) and take the writer lease. Existing journals need acknowledgeExistingData: true.",
+				"Bind this workspace's discovery journals (<project>/.pi/pi-discovery, or the pi-discovery.dir setting) and take the writer lease. Existing journals need acknowledgeExistingData: true.（绑定工作区探索日志）",
 			parameters: bindingSchema,
 			annotations: write,
 			invoke: async (input, signal) => {
@@ -108,7 +109,8 @@ function workspaceSpecs(
 		{
 			name: "discovery_create_plan",
 			label: "Discovery · plan",
-			description: "Save a ranked exploration plan. Does not execute code or certify scientific validity.",
+			description:
+				"Save a ranked exploration plan. Does not execute code or certify scientific validity.（保存排序探索方案）",
 			parameters: planSchema,
 			annotations: write,
 			invoke: (input) => runtime.createPlan(input as never),
@@ -117,7 +119,7 @@ function workspaceSpecs(
 			name: "discovery_record_inquiry",
 			label: "Discovery · Inquiry",
 			description:
-				"Record a discovery question and attempt in this workspace's Inquiry ledger (needs pi-inquiry, bound). Records stay asserted data.",
+				"Record a discovery question and attempt in this workspace's Inquiry ledger (needs pi-inquiry, bound). Records stay asserted data.（向研究账本记录探索尝试）",
 			parameters: inquirySchema,
 			annotations: write,
 			invoke: (input) => runtime.recordInquiry(input as unknown as DiscoveryLedgerInput),
@@ -130,7 +132,8 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 		{
 			name: "discovery_list_kernels",
 			label: "Discovery · logical kernel",
-			description: "List this workspace's logical kernels and execution intents with their ownership.",
+			description:
+				"List this workspace's logical kernels and execution intents with their ownership.（列出沙箱计算内核）",
 			parameters: emptySchema,
 			annotations: write,
 			invoke: () => runtime.listKernels(),
@@ -139,7 +142,7 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 			name: "discovery_create_kernel",
 			label: "Discovery · logical kernel",
 			description:
-				"Create a creator-owned logical kernel and budget; no container starts. Execution still needs a cached exact image and approval.",
+				"Create a creator-owned logical kernel and budget; no container starts. Execution still needs a cached exact image and approval.（创建沙箱计算内核）",
 			parameters: kernelSchema,
 			annotations: write,
 			invoke: (input) => runtime.createKernel(input as never),
@@ -148,7 +151,7 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 			name: "discovery_execute_kernel",
 			label: "Discovery · logical kernel",
 			description:
-				"Run code in your own logical kernel after per-run approval (local container, or the harness compute tool).",
+				"Run code in your own logical kernel after per-run approval (local container, or the harness compute tool).（在沙箱内核运行Python或R代码）",
 			parameters: kernelExecuteSchema,
 			annotations: { ...write, openWorldHint: true },
 			invoke: (input, signal) => runtime.executeKernel(input as { sessionId: string; code: string }, signal),
@@ -157,7 +160,7 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 			name: "discovery_export_script",
 			label: "Discovery · export script",
 			description:
-				"Export succeeded cells of your own logical kernel into a clean deterministic runs/<runDir>/pipeline.{py,R} and execution-history.json with SHA-256 digests (automatically omits failed/blocked cells).",
+				"Export succeeded cells of your own logical kernel into a clean deterministic runs/<runDir>/pipeline.{py,R} and execution-history.json with SHA-256 digests (automatically omits failed/blocked cells).（导出可复现分析脚本）",
 			parameters: kernelIdSchema,
 			annotations: write,
 			invoke: (input, signal) => runtime.exportScript(input as { sessionId: string }, signal),
@@ -165,7 +168,7 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 		{
 			name: "discovery_close_kernel",
 			label: "Discovery · logical kernel",
-			description: "Close your own logical kernel after its owned cleanup.",
+			description: "Close your own logical kernel after its owned cleanup.（关闭清理沙箱内核）",
 			parameters: kernelIdSchema,
 			annotations: write,
 			invoke: (input, signal) => runtime.closeKernel(input as { sessionId: string }, signal),
@@ -173,7 +176,8 @@ function kernelSpecs(runtime: DiscoveryRuntime): Spec[] {
 		{
 			name: "discovery_reconcile_executions",
 			label: "Discovery · logical kernel",
-			description: "Persist verified receipts and observed kernel closures of your own executions.",
+			description:
+				"Persist verified receipts and observed kernel closures of your own executions.（同步沙箱执行回执）",
 			parameters: emptySchema,
 			annotations: write,
 			invoke: (_input, signal) => runtime.reconcile(signal),
@@ -187,7 +191,7 @@ function executionSpecs(ports: RuntimePorts): Spec[] {
 			name: "discovery_execution_environment",
 			label: "Discovery · execution",
 			description:
-				"Show the configured cached Python/R image IDs (runs the container CLI; never pulls) and any harness compute tool.",
+				"Show the configured cached Python/R image IDs (runs the container CLI; never pulls) and any harness compute tool.（查看容器镜像与执行环境）",
 			parameters: emptySchema,
 			annotations: write,
 			invoke: () => ports.call("execution.describe", null),
@@ -195,7 +199,7 @@ function executionSpecs(ports: RuntimePorts): Spec[] {
 		{
 			name: "discovery_execution_receipt",
 			label: "Discovery · execution",
-			description: "Read this session's own execution receipt; missing is not closed.",
+			description: "Read this session's own execution receipt; missing is not closed.（读取沙箱执行回执）",
 			parameters: requestSchema,
 			annotations: write,
 			invoke: (input) => ports.call("execution.receipt", input),
@@ -203,7 +207,8 @@ function executionSpecs(ports: RuntimePorts): Spec[] {
 		{
 			name: "discovery_cancel_execution",
 			label: "Discovery · execution",
-			description: "Cancel your accepted execution, wait for owned cleanup and return its terminal receipt.",
+			description:
+				"Cancel your accepted execution, wait for owned cleanup and return its terminal receipt.（取消运行中的沙箱任务）",
 			parameters: requestSchema,
 			annotations: { ...write, destructiveHint: true },
 			invoke: (input) => ports.call("execution.cancel", input),

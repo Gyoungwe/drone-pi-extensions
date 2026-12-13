@@ -325,7 +325,7 @@ export function registerCitationVerifyTool(pi: { registerTool(tool: object): voi
 		label: "Citation Verify",
 		...WEB_READ,
 		description:
-			"Cross-verify 1–25 citations against Crossref, OpenAlex and Europe PMC for fake/hallucinated DOIs (404), metadata mismatches (title, firstAuthor, year, volume, issue, pages), and retraction/concern/erratum notices.",
+			"Cross-verify 1–25 citations against Crossref, OpenAlex and Europe PMC for fake/hallucinated DOIs (404), metadata mismatches (title, firstAuthor, year, volume, issue, pages), and retraction/concern/erratum notices.（核验引文DOI真假与撤稿状态）",
 		promptSnippet: "citation_verify({citations: [{doi?, pmid?, title?, firstAuthor?, year?}]})",
 		parameters,
 		execute: (_id: string, params: { citations: CitationInput[] }, signal?: AbortSignal) =>

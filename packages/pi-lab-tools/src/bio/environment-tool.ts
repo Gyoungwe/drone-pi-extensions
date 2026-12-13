@@ -54,7 +54,7 @@ export function makeBioEnvironmentTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 		description:
-			"Inspect where bioinformatics analyses can run: OS/arch/shell/WSL/GPU, installed tools with versions, conda/mamba/uv managers, container runtimes, CPUs/RAM/disk, and registered analysis environments. Omit host for local; pass a host alias to inspect over SSH (subject to fail-closed remote approval).",
+			"Inspect where bioinformatics analyses can run: OS/arch/shell/WSL/GPU, installed tools with versions, conda/mamba/uv managers, container runtimes, CPUs/RAM/disk, and registered analysis environments. Omit host for local; pass a host alias to inspect over SSH (subject to fail-closed remote approval).（检查生信分析环境与GPU硬件）",
 		promptSnippet: "bio_environment({host?})",
 		parameters: bioEnvParams,
 		execute: async (_id, input, signal, _update, ctx): Promise<AgentToolResult<BioEnvironment>> => {
