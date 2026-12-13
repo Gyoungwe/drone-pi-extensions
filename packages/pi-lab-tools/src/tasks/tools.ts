@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "@gyoungwe/node-runtime/schema";
 import { type BackgroundTaskStatus, DATA_COMPUTE_NAMESPACE } from "../contracts.js";
@@ -81,12 +82,17 @@ export function makeTaskStartTool(
 		promptSnippet: 'task_start({title, command, host?: "local" | "<alias>", cwd?, timeoutSeconds?})',
 		parameters: taskStartParams,
 		execute: async (_id, input, _signal, _update, ctx): Promise<AgentToolResult<TaskStartDetails>> => {
+			const effectiveHost = input.host?.trim() || "local";
+			const resolvedCwd =
+				effectiveHost === "local" && input.cwd
+					? resolve(ctx?.cwd ?? process.cwd(), input.cwd)
+					: (input.cwd ?? ctx?.cwd);
 			const record = await startBackgroundTask(
 				{
 					title: input.title,
 					command: input.command,
 					host: input.host,
-					cwd: input.cwd ?? ctx?.cwd,
+					cwd: resolvedCwd,
 					timeoutSeconds: input.timeoutSeconds,
 					sessionId: ctx?.sessionManager?.getSessionId?.(),
 				},

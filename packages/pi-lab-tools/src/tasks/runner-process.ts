@@ -25,7 +25,12 @@ export interface TaskRunnerOptions {
 	ctx?: RemoteContextLike;
 }
 
+function isSafeTargetPid(pid: number): boolean {
+	return Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid;
+}
+
 export function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
+	if (!isSafeTargetPid(pid)) return;
 	if (process.platform !== "win32") {
 		try {
 			process.kill(-pid, signal);
@@ -42,6 +47,7 @@ export function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
 }
 
 export function isProcessGroupAlive(pid: number): boolean {
+	if (!isSafeTargetPid(pid)) return false;
 	try {
 		process.kill(process.platform !== "win32" ? -pid : pid, 0);
 		return true;
@@ -69,6 +75,7 @@ export async function tryRemoteConnector(
 	if (!events) return undefined;
 	let claimed = false;
 	let replyPromise: Promise<TaskRemoteStartHandle> | undefined;
+	let resolveReply: ((handle: TaskRemoteStartHandle | Promise<TaskRemoteStartHandle>) => void) | undefined;
 	const request: TaskRemoteStartRequest = {
 		v: 1,
 		taskId: record.taskId,
@@ -78,11 +85,19 @@ export async function tryRemoteConnector(
 		cwd: record.cwd,
 		...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
 		claim: () => {
+			if (claimed) return;
 			claimed = true;
+			replyPromise = new Promise<TaskRemoteStartHandle>((resolveHandle) => {
+				resolveReply = (value) => resolveHandle(Promise.resolve(value));
+			});
 		},
 		reply: (handle) => {
-			claimed = true;
-			replyPromise = Promise.resolve(handle);
+			if (!claimed) {
+				claimed = true;
+				replyPromise = Promise.resolve(handle);
+				return;
+			}
+			resolveReply?.(handle);
 		},
 	};
 	events.emit(LAB_TOOLS_TASK_REMOTE_TOPIC, request);
@@ -103,18 +118,16 @@ export async function buildRemoteSshSpawn(
 	if (!matched) {
 		throw new Error(`task_start: remote host "${host}" is not registered in ssh_hosts.`);
 	}
-	if (options.ctx) {
-		await approveRemoteCommand({
-			tool: "ssh",
-			host: matched.alias,
-			command,
-			details: [`host: ${matched.alias}`, `command: ${sanitizeTaskTitle(command, 200, options.home)}`],
-			ctx: options.ctx,
-			events: options.events,
-			confirm: options.confirm,
-			policy: options.policy,
-		});
-	}
+	await approveRemoteCommand({
+		tool: "ssh",
+		host: matched.alias,
+		command,
+		details: [`host: ${matched.alias}`, `command: ${sanitizeTaskTitle(command, 200, options.home)}`],
+		ctx: options.ctx,
+		events: options.events,
+		confirm: options.confirm,
+		policy: options.policy,
+	});
 	const targetHost = matched.endpoint ?? matched.alias;
 	const destination = matched.user ? `${matched.user}@${targetHost}` : targetHost;
 	const args = ["-o", "BatchMode=yes"];

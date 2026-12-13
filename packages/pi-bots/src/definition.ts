@@ -23,6 +23,7 @@ const WRITE_TOOL_NAMES = new Set([
 	"item_update",
 	"item_note",
 	"item_close",
+	"bot_send",
 	"bot_wait",
 	"handoff_candidates",
 	"memory_save",

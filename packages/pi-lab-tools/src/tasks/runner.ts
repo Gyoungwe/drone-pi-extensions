@@ -19,7 +19,9 @@ import {
 	validateTaskWorkdir,
 } from "./runner-process.js";
 import {
+	assertValidTaskId,
 	computeElapsedMs,
+	hasControlChars,
 	type PersistedTaskRecord,
 	readTaskRecord,
 	sanitizeTaskText,
@@ -46,6 +48,7 @@ interface LiveTaskEntry {
 	agentDir?: string;
 	events?: EventBusLike;
 	cancelRequested: boolean;
+	cancelPromise?: Promise<void>;
 	settled: boolean;
 	exited: Promise<void>;
 	resolveExited: () => void;
@@ -188,6 +191,7 @@ function createLiveEntry(
 		entry.timeoutTimer = setTimeout(() => {
 			if (entry.settled) return;
 			appendSanitizedOutput(entry, `\n[timeout after ${timeoutSeconds}s]\n`, home);
+			void Promise.resolve(entry.remoteCancel?.()).catch(() => undefined);
 			if (entry.child?.pid) killProcessGroup(entry.child.pid, "SIGKILL");
 			finalizeTask(entry, "failed", null, true);
 		}, timeoutSeconds * 1000);
@@ -196,40 +200,74 @@ function createLiveEntry(
 	return entry;
 }
 
+function persistAndRegisterLiveEntry(
+	record: PersistedTaskRecord,
+	options: TaskRunnerOptions,
+	timeoutSeconds: number | undefined,
+	home: string,
+): LiveTaskEntry {
+	writeMeta(record, options.agentDir);
+	writeFileAtomicSync(taskOutputPath(record.taskId, options.agentDir), "", { mkdir: true, verify: false });
+	return createLiveEntry(record, options, timeoutSeconds, home);
+}
+
+function prepareTaskRecord(
+	input: StartTaskInput,
+	home: string,
+): { record: PersistedTaskRecord; rawCommand: string } {
+	const host = (input.host?.trim() || "local").trim();
+	if (hasControlChars(host)) throw new Error("task_start: host must not contain control characters.");
+	if (input.cwd !== undefined && hasControlChars(input.cwd)) {
+		throw new Error("task_start: cwd must not contain control characters.");
+	}
+	if (
+		input.timeoutSeconds !== undefined &&
+		(typeof input.timeoutSeconds !== "number" ||
+			!Number.isSafeInteger(input.timeoutSeconds) ||
+			input.timeoutSeconds < 1 ||
+			input.timeoutSeconds > 86_400)
+	) {
+		throw new Error("task_start: timeoutSeconds must be an integer between 1 and 86400.");
+	}
+	const title = sanitizeTaskTitle(input.title, 120, home);
+	if (!title) throw new Error("task_start: title is required.");
+	const rawCommand = input.command.trim();
+	if (!rawCommand) throw new Error("task_start: command is required.");
+	const cwd =
+		host === "local"
+			? validateTaskWorkdir(input.cwd ?? process.cwd(), home)
+			: sanitizeTaskTitle(input.cwd ?? ".", 512, home) || ".";
+	return {
+		rawCommand,
+		record: {
+			v: 1,
+			taskId: `task-${randomUUID().slice(0, 10)}`,
+			title,
+			host,
+			command: sanitizeTaskTitle(rawCommand, 300, home),
+			cwd,
+			...(input.sessionId ? { sessionId: input.sessionId } : {}),
+			status: "running",
+			startedAt: new Date().toISOString(),
+		},
+	};
+}
+
 export async function startBackgroundTask(
 	input: StartTaskInput,
 	options: TaskRunnerOptions = {},
 ): Promise<PersistedTaskRecord> {
 	const home = options.home ?? homedir();
-	const host = (input.host?.trim() || "local").trim();
-	const title = sanitizeTaskTitle(input.title, 120, home);
-	if (!title) throw new Error("task_start: title is required.");
-	const rawCommand = input.command.trim();
-	if (!rawCommand) throw new Error("task_start: command is required.");
-	const cwd = host === "local" ? validateTaskWorkdir(input.cwd ?? process.cwd(), home) : (input.cwd ?? ".");
-	const taskId = `task-${randomUUID().slice(0, 10)}`;
-	const record: PersistedTaskRecord = {
-		v: 1,
-		taskId,
-		title,
-		host,
-		command: sanitizeTaskTitle(rawCommand, 300, home),
-		cwd,
-		...(input.sessionId ? { sessionId: input.sessionId } : {}),
-		status: "running",
-		startedAt: new Date().toISOString(),
-	};
-	writeMeta(record, options.agentDir);
-	writeFileAtomicSync(taskOutputPath(taskId, options.agentDir), "", { mkdir: true, verify: false });
-	const entry = createLiveEntry(record, options, input.timeoutSeconds, home);
+	const { record, rawCommand } = prepareTaskRecord(input, home);
 
-	if (host === "local") {
+	if (record.host === "local") {
 		const isWin = process.platform === "win32";
 		const bin = isWin ? "cmd.exe" : "/bin/sh";
 		const args = isWin ? ["/d", "/s", "/c", rawCommand] : ["-c", rawCommand];
+		const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
 		attachChildLifecycle(
 			entry,
-			spawn(bin, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] }),
+			spawn(bin, args, { cwd: record.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] }),
 			home,
 		);
 		return entry.record;
@@ -237,6 +275,7 @@ export async function startBackgroundTask(
 
 	const remoteHandle = await tryRemoteConnector(options.events, record, rawCommand, input.timeoutSeconds);
 	if (remoteHandle) {
+		const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
 		entry.remoteCancel = remoteHandle.cancel;
 		remoteHandle.done?.then(
 			(res) => {
@@ -259,7 +298,8 @@ export async function startBackgroundTask(
 		return entry.record;
 	}
 
-	const { bin, args } = await buildRemoteSshSpawn(host, rawCommand, options);
+	const { bin, args } = await buildRemoteSshSpawn(record.host, rawCommand, options);
+	const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
 	attachChildLifecycle(entry, spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] }), home);
 	return entry.record;
 }
@@ -268,10 +308,11 @@ export async function cancelBackgroundTask(
 	taskId: string,
 	options: { events?: EventBusLike; agentDir?: string } = {},
 ): Promise<{ summary: ReturnType<typeof toTaskSummary>; alreadyTerminal: boolean }> {
-	const live = getLiveRegistry().get(taskId);
+	const safeTaskId = assertValidTaskId(taskId);
+	const live = getLiveRegistry().get(safeTaskId);
 	if (!live) {
-		const stored = readTaskRecord(taskId, options.agentDir);
-		if (!stored) throw new Error(`Task not found: ${taskId}`);
+		const stored = readTaskRecord(safeTaskId, options.agentDir);
+		if (!stored) throw new Error(`Task not found: ${safeTaskId}`);
 		if (stored.status !== "running") return { summary: toTaskSummary(stored), alreadyTerminal: true };
 		if (stored.pid) killProcessGroup(stored.pid, "SIGTERM");
 		const updated: PersistedTaskRecord = {
@@ -287,26 +328,33 @@ export async function cancelBackgroundTask(
 	if (live.settled || live.record.status !== "running") {
 		return { summary: toTaskSummary(live.record), alreadyTerminal: true };
 	}
+	if (live.cancelPromise) {
+		await live.cancelPromise;
+		return { summary: toTaskSummary(live.record), alreadyTerminal: true };
+	}
 	live.cancelRequested = true;
-	const pid = live.child?.pid;
-	if (live.remoteCancel) await live.remoteCancel();
-	if (pid) {
-		killProcessGroup(pid, "SIGTERM");
-		const deadline = Date.now() + CANCEL_ESCALATE_MS;
-		while (Date.now() < deadline && isProcessGroupAlive(pid)) {
-			await new Promise((r) => setTimeout(r, 25));
-		}
-		if (isProcessGroupAlive(pid)) {
-			killProcessGroup(pid, "SIGKILL");
-			const killDeadline = Date.now() + 250;
-			while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
-				await new Promise((r) => setTimeout(r, 20));
+	live.cancelPromise = (async () => {
+		const pid = live.child?.pid;
+		if (live.remoteCancel) await live.remoteCancel();
+		if (pid) {
+			killProcessGroup(pid, "SIGTERM");
+			const deadline = Date.now() + CANCEL_ESCALATE_MS;
+			while (Date.now() < deadline && isProcessGroupAlive(pid)) {
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			if (isProcessGroupAlive(pid)) {
+				killProcessGroup(pid, "SIGKILL");
+				const killDeadline = Date.now() + 250;
+				while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
+					await new Promise((r) => setTimeout(r, 20));
+				}
 			}
 		}
-	}
-	live.child?.stdout?.destroy();
-	live.child?.stderr?.destroy();
-	finalizeTask(live, "cancelled", live.child?.exitCode ?? null);
+		live.child?.stdout?.destroy();
+		live.child?.stderr?.destroy();
+		finalizeTask(live, "cancelled", live.child?.exitCode ?? null);
+	})();
+	await live.cancelPromise;
 	return { summary: toTaskSummary(live.record), alreadyTerminal: false };
 }
 

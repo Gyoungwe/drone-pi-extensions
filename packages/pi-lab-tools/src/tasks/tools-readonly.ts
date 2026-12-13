@@ -2,6 +2,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { Type } from "@gyoungwe/node-runtime/schema";
 import { type BackgroundTaskSummary, DATA_COMPUTE_NAMESPACE } from "../contracts.js";
 import {
+	assertValidTaskId,
 	listTaskRecords,
 	readTaskOutputPage,
 	readTaskRecord,
@@ -109,11 +110,12 @@ export function makeTaskReadTool(
 		promptSnippet: "task_read({taskId, cursor?, tailBytes?})",
 		parameters: taskReadParams,
 		execute: async (_id, input): Promise<AgentToolResult<TaskReadDetails>> => {
-			const record = readTaskRecord(input.taskId, options.agentDir);
-			if (!record) throw new Error(`Task not found: ${input.taskId}`);
+			const taskId = assertValidTaskId(input.taskId);
+			const record = readTaskRecord(taskId, options.agentDir);
+			if (!record) throw new Error(`Task not found: ${taskId}`);
 			const summary = toTaskSummary(record);
 			const page = readTaskOutputPage(
-				input.taskId,
+				taskId,
 				{ cursor: input.cursor, tailBytes: input.tailBytes },
 				options.agentDir,
 			);

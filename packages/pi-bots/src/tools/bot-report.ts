@@ -6,7 +6,7 @@ import { saveChildReceipt } from "../runtime/completion-gate.js";
 import { saveBotMessage } from "../store/messages.js";
 import type { BotMessageEnvelope, HandoffOutcome, HandoffRecord, HandoffVerdict } from "../types.js";
 import { normalizeSingleLineSummary, sanitizeBotArtifacts, sanitizeBotText } from "../types-envelope.js";
-import { resolveCallerBotId } from "./bot-comm.js";
+import { assertNotForgedSender, resolveCallerBotId } from "./bot-comm.js";
 import {
 	asRecord,
 	parseCandidates,
@@ -80,6 +80,9 @@ function resolveModeOutcomeAndVerdict(
 	if (outcome === "failed" && verdict === "pass") throw new Error("A failed report cannot use verdict pass.");
 	if (outcome === "blocked" && verdict !== "blocked") {
 		throw new Error("A blocked report must use verdict blocked.");
+	}
+	if (verdict === "blocked" && outcome !== "blocked") {
+		throw new Error("Verdict blocked requires outcome blocked.");
 	}
 	return { outcome, verdict };
 }
@@ -155,7 +158,8 @@ function buildReportEnvelope(
 		typeof params.body === "string" && params.body.trim() ? params.body : rawSummary,
 	);
 	const from = resolveCallerBotId(sessionId);
-	const to = typeof params.to === "string" && params.to.trim() ? params.to.trim() : "main";
+	const to =
+		typeof params.to === "string" && params.to.trim() ? normalizeSingleLineSummary(params.to, 80) : "main";
 	const artifacts = sanitizeBotArtifacts(receipt.artifacts);
 	return saveBotMessage({
 		id: `msg-${randomUUID().slice(0, 10)}`,
@@ -180,6 +184,8 @@ export async function executeUnifiedReport(
 	mode: UnifiedReportMode,
 ) {
 	const params = asRecord(raw);
+	const sessionId = ctx.sessionManager.getSessionId();
+	assertNotForgedSender(params, resolveCallerBotId(sessionId), mode);
 	const { outcome, verdict } = resolveModeOutcomeAndVerdict(mode, params);
 	const rawSummary = typeof params.summary === "string" ? params.summary.trim() : "";
 	if (!rawSummary) {
@@ -212,7 +218,6 @@ export async function executeUnifiedReport(
 	const candidates = mode === "handoff_report" ? parseCandidates(params.candidates) : [];
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
-	const sessionId = ctx.sessionManager.getSessionId();
 	const receipt = await saveChildReceipt(pi, sessionId, {
 		verdict,
 		outcome,

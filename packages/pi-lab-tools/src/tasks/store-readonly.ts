@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonSafe } from "@gyoungwe/node-runtime/json-guard";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { boundedUtf8 } from "@gyoungwe/node-runtime/utf8";
@@ -38,13 +39,32 @@ const MIN_TAIL_BYTES = 64;
 const MAX_TITLE_LENGTH = 120;
 
 const SECRET_ASSIGN_RE =
-	/\b[A-Za-z0-9_.-]*(?:token|password|passwd|secret|api[-_]?key|authorization)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
+	/\b[A-Za-z0-9_.-]*(?:token|password|passwd|secret|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
 const SECRET_FLAG_RE = /(?:--?(?:password|passwd|token|secret|api-key))\s+(?:"[^"]*"|'[^']*'|\S+)/giu;
 const URL_CRED_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu;
 const KNOWN_TOKEN_RE =
-	/\b(?:Bearer\s+[A-Za-z0-9._~+/-]+=*|Basic\s+[A-Za-z0-9+/=]{12,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,})/giu;
+	/\b(?:Bearer\s+[A-Za-z0-9._~+/-]+=*|Basic\s+[A-Za-z0-9+/=]{12,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AIza[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,})/giu;
 const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu;
 const PATH_TOKEN_RE = /(?:~\/[A-Za-z0-9._~+-]+|\/[A-Za-z0-9._-]+)(?:\/[A-Za-z0-9._~+-]+)*/gu;
+
+function stripControlChars(value: string): string {
+	let out = "";
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+			out += value[i];
+		}
+	}
+	return out;
+}
+
+export function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
 
 export function resolveTasksDir(agentDirOverride?: string): string {
 	const agentDir = resolvePiAgentDir(process.env, agentDirOverride);
@@ -79,7 +99,7 @@ export function sanitizeTaskText(value: string, home = homedir()): string {
 
 /** Normalizes a task title or command preview into a concise single-line sanitized string. */
 export function sanitizeTaskTitle(value: string, maxLength = MAX_TITLE_LENGTH, home = homedir()): string {
-	const compact = sanitizeTaskText(value, home)
+	const compact = stripControlChars(sanitizeTaskText(value, home))
 		.replaceAll(/[\r\n\t]+/gu, " ")
 		.replaceAll(/\s+/gu, " ")
 		.trim();
@@ -97,10 +117,10 @@ export function computeElapsedMs(startedAt: string, finishedAt?: string): number
 export function toTaskSummary(record: PersistedTaskRecord): BackgroundTaskSummary {
 	return {
 		taskId: record.taskId,
-		title: record.title,
+		title: sanitizeTaskTitle(record.title, MAX_TITLE_LENGTH),
 		host: record.host,
-		command: record.command,
-		cwd: record.cwd,
+		command: sanitizeTaskTitle(record.command, 300),
+		cwd: sanitizeTaskTitle(record.cwd, 512),
 		status: record.status,
 		startedAt: record.startedAt,
 		...(record.finishedAt ? { finishedAt: record.finishedAt } : {}),
@@ -110,7 +130,14 @@ export function toTaskSummary(record: PersistedTaskRecord): BackgroundTaskSummar
 }
 
 function isValidTaskId(taskId: string): boolean {
-	return /^[A-Za-z0-9._-]{3,80}$/u.test(taskId);
+	return /^[A-Za-z0-9._-]{3,80}$/u.test(taskId) && !taskId.includes("..");
+}
+
+export function assertValidTaskId(taskId: unknown): string {
+	if (typeof taskId !== "string" || !isValidTaskId(taskId)) {
+		throw new Error("Invalid taskId.");
+	}
+	return taskId;
 }
 
 export function readTaskRecord(taskId: string, agentDirOverride?: string): PersistedTaskRecord | undefined {
@@ -135,8 +162,16 @@ export function listTaskRecords(
 		const rec = readTaskRecord(entry.name, agentDirOverride);
 		if (!rec) continue;
 		if (options.status === "running" && rec.status !== "running") continue;
-		if (options.cwd && rec.cwd !== options.cwd) continue;
 		if (options.sessionId && rec.sessionId && rec.sessionId !== options.sessionId) continue;
+		const sameSession = Boolean(options.sessionId && rec.sessionId === options.sessionId);
+		if (
+			options.cwd &&
+			!sameSession &&
+			rec.cwd !== options.cwd &&
+			!(rec.host === "local" && isPathWithin(rec.cwd, options.cwd))
+		) {
+			continue;
+		}
 		records.push(rec);
 	}
 	return records.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -148,38 +183,61 @@ function alignUtf8Start(buffer: Buffer, offset: number): number {
 	return pos;
 }
 
+function alignUtf8End(buffer: Buffer, start: number, maxEnd: number): number {
+	let end = Math.max(start, Math.min(buffer.length, maxEnd));
+	if (end < buffer.length) {
+		while (end > start && (buffer.readUInt8(end) & 0xc0) === 0x80) end -= 1;
+	}
+	return end;
+}
+
 export function readTaskOutputPage(
 	taskId: string,
 	options: { cursor?: number; tailBytes?: number } = {},
 	agentDirOverride?: string,
 ): TaskOutputPage {
+	assertValidTaskId(taskId);
+	if (
+		options.cursor !== undefined &&
+		(typeof options.cursor !== "number" || !Number.isSafeInteger(options.cursor) || options.cursor < 0)
+	) {
+		throw new Error("task_read: cursor must be a non-negative integer.");
+	}
+	if (
+		options.tailBytes !== undefined &&
+		(typeof options.tailBytes !== "number" ||
+			!Number.isSafeInteger(options.tailBytes) ||
+			options.tailBytes < MIN_TAIL_BYTES ||
+			options.tailBytes > MAX_TAIL_BYTES)
+	) {
+		throw new Error(
+			`task_read: tailBytes must be an integer between ${MIN_TAIL_BYTES} and ${MAX_TAIL_BYTES}.`,
+		);
+	}
 	const file = taskOutputPath(taskId, agentDirOverride);
 	if (!existsSync(file)) {
 		return { output: "", cursor: 0, nextCursor: 0, totalBytes: 0, hasMore: false, truncated: false };
 	}
-	const limit = Math.min(
-		MAX_TAIL_BYTES,
-		Math.max(MIN_TAIL_BYTES, Math.trunc(options.tailBytes ?? DEFAULT_TAIL_BYTES)),
-	);
+	const limit = options.tailBytes ?? DEFAULT_TAIL_BYTES;
 	const rawBytes = readFileSync(file);
-	const totalBytes = statSync(file).size;
+	const totalBytes = rawBytes.length;
 	if (options.cursor !== undefined) {
 		const start = alignUtf8Start(rawBytes, options.cursor);
-		const sliceStr = rawBytes.subarray(start, Math.min(rawBytes.length, start + limit + 4)).toString("utf8");
-		const output = boundedUtf8(sliceStr, limit);
-		const nextCursor = Math.min(totalBytes, start + Buffer.byteLength(output, "utf8"));
+		const rawEnd = alignUtf8End(rawBytes, start, Math.min(totalBytes, start + limit));
+		const rawSlice = rawBytes.subarray(start, rawEnd).toString("utf8");
+		const output = boundedUtf8(sanitizeTaskText(rawSlice), limit);
 		return {
 			output,
 			cursor: start,
-			nextCursor,
+			nextCursor: rawEnd,
 			totalBytes,
-			hasMore: nextCursor < totalBytes,
-			truncated: nextCursor < totalBytes,
+			hasMore: rawEnd < totalBytes,
+			truncated: rawEnd < totalBytes,
 		};
 	}
-	const rawStart = Math.max(0, rawBytes.length - limit);
-	const start = alignUtf8Start(rawBytes, rawStart);
-	const output = boundedUtf8(rawBytes.subarray(start).toString("utf8"), limit);
+	const start = alignUtf8Start(rawBytes, Math.max(0, totalBytes - limit));
+	const rawSlice = rawBytes.subarray(start).toString("utf8");
+	const output = boundedUtf8(sanitizeTaskText(rawSlice), limit);
 	return {
 		output,
 		cursor: start,

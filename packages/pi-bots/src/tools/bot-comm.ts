@@ -19,6 +19,12 @@ export function resolveCallerBotId(sessionId: string): string {
 	return state.runContexts.get(sessionId)?.botId ?? state.sessionIdentities.get(sessionId)?.botId ?? "main";
 }
 
+export function assertNotForgedSender(params: Record<string, unknown>, from: string, toolName: string): void {
+	if (typeof params.from === "string" && params.from.trim() && params.from.trim() !== from) {
+		throw new Error(`Cannot forge sender identity in ${toolName}.`);
+	}
+}
+
 function isCallerReadOnly(sessionId: string): boolean {
 	const state = getRuntimeState();
 	return (
@@ -83,7 +89,7 @@ async function deliverToLiveChild(
 	if (isCallerReadOnly(sessionId)) {
 		throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
 	}
-	if (live.record.parentSessionId && live.record.parentSessionId !== sessionId) {
+	if (!live.record.parentSessionId || live.record.parentSessionId !== sessionId) {
 		throw new Error("Blocked: cannot send instructions to a child bot owned by another parent session.");
 	}
 	const delivered = await sendToDispatch(live, `[${input.kind}] ${input.subject}\n${input.body}`, "parent");
@@ -129,13 +135,17 @@ async function deliverToLiveChild(
 
 export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: ExtensionContext) {
 	const params = asRecord(raw);
-	const to = requiredString(params, "to");
+	const sessionId = ctx.sessionManager.getSessionId();
+	if (isCallerReadOnly(sessionId)) {
+		throw new Error("Blocked: read-only review bot cannot invoke bot_send.");
+	}
+	const from = resolveCallerBotId(sessionId);
+	assertNotForgedSender(params, from, "bot_send");
+	const to = normalizeSingleLineSummary(requiredString(params, "to"), 80);
 	const kind = typeof params.type === "string" ? params.type.trim() : "";
 	if (!VALID_SEND_TYPES.has(kind)) {
 		throw new Error('bot_send type must be "handoff", "question", or "status".');
 	}
-	const sessionId = ctx.sessionManager.getSessionId();
-	const from = resolveCallerBotId(sessionId);
 	const subject = normalizeSingleLineSummary(requiredString(params, "subject"));
 	const summary = normalizeSingleLineSummary(requiredString(params, "summary"));
 	const body = sanitizeBotText(requiredString(params, "body"));
@@ -188,14 +198,15 @@ export async function executeBotReply(pi: ExtensionAPI, raw: unknown, ctx: Exten
 	const params = asRecord(raw);
 	const sessionId = ctx.sessionManager.getSessionId();
 	const from = resolveCallerBotId(sessionId);
-	if (typeof params.from === "string" && params.from.trim() && params.from.trim() !== from) {
-		throw new Error("Cannot forge sender identity in bot_reply.");
-	}
+	assertNotForgedSender(params, from, "bot_reply");
 	const messageId = typeof params.messageId === "string" ? params.messageId.trim() : "";
 	const requestId = typeof params.requestId === "string" ? params.requestId.trim() : "";
 	if (!messageId && !requestId) throw new Error("bot_reply requires messageId or requestId.");
 	const target = messageId ? readBotMessage(messageId) : findBotMessageByRequestId(requestId);
 	if (!target) throw new Error("Reply target message not found.");
+	if (messageId && requestId && target.requestId !== requestId && target.id !== requestId) {
+		throw new Error("bot_reply messageId and requestId refer to different messages.");
+	}
 	if (target.kind !== "question" && target.kind !== "handoff") {
 		throw new Error(`bot_reply can only reply to a question or handoff message (got ${target.kind}).`);
 	}

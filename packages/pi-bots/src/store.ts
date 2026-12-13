@@ -24,7 +24,6 @@ export {
 	findBotMessageByRequestId,
 	listBotMessages,
 	readBotMessage,
-	saveBotMessage,
 } from "./store/messages.js";
 export { listRunRecords, type RunFilter, readRunRecord } from "./store/runs.js";
 export {
