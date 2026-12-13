@@ -5,6 +5,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { type Static, Type } from "@gyoungwe/node-runtime/schema";
+import { boundedUtf8 } from "@gyoungwe/node-runtime/utf8";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
 import {
 	approveRemoteCommand,
@@ -220,8 +221,8 @@ export function runLocalSsh(args: string[], options: SshRunnerOptions): Promise<
 			clearTimeout(timer);
 			options.signal?.removeEventListener("abort", abort);
 			resolveResult({
-				stdout: Buffer.concat(stdout).toString("utf8"),
-				stderr: Buffer.concat(stderr).toString("utf8"),
+				stdout: decodeOutput(stdout, stdoutState.truncated),
+				stderr: decodeOutput(stderr, stderrState.truncated),
 				exitCode,
 				timedOut,
 				truncated: stdoutState.truncated || stderrState.truncated,
@@ -230,10 +231,13 @@ export function runLocalSsh(args: string[], options: SshRunnerOptions): Promise<
 	});
 }
 
+function decodeOutput(chunks: Buffer[], truncated: boolean): string {
+	return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.concat(chunks), { stream: truncated });
+}
+
 function truncateText(value: string, maxBytes = MAX_SSH_OUTPUT_BYTES): { text: string; truncated: boolean } {
-	const buf = Buffer.from(value, "utf8");
-	if (buf.byteLength <= maxBytes) return { text: value, truncated: false };
-	return { text: buf.subarray(0, maxBytes).toString("utf8"), truncated: true };
+	if (Buffer.byteLength(value) <= maxBytes) return { text: value, truncated: false };
+	return { text: boundedUtf8(value, maxBytes), truncated: true };
 }
 
 function formatOutput(result: SshRunnerResult): { text: string; truncated: boolean } {

@@ -10,9 +10,9 @@ const observation = "pi-core.observation.v1";
 
 function clean(text: string) {
 	return text
-		.replace(/<private>[\s\S]*?(?:<\/private>|$)/giu, " ")
+		.replaceAll(/<private>[\s\S]*?(?:<\/private>|$)/giu, " ")
 
-		.replace(
+		.replaceAll(
 			/(?:Bearer\s+|(?:pass(?:word|wd)|token|secret|api[_-]?key)\s*[:=]\s*|sk-|gh[pousr]_)[^\s]+/giu,
 			"[redacted]",
 		)
@@ -64,7 +64,7 @@ function parseDraft(text: string) {
 	}
 	if (!parsed || typeof parsed !== "object" || !("title" in parsed) || !("body" in parsed)) return;
 	if (typeof parsed.title !== "string" || typeof parsed.body !== "string") return;
-	const suggestedTitle = clean(parsed.title).replace(/\s+/gu, " ");
+	const suggestedTitle = clean(parsed.title).replaceAll(/\s+/gu, " ");
 	const suggestedContent = clean(parsed.body);
 	if (!suggestedTitle || !suggestedContent || suggestedTitle.length > 160 || suggestedContent.length > 2000)
 		return;
@@ -100,7 +100,7 @@ async function propose(
 	const draft = model
 		? await summarize(ctx, model, JSON.stringify(turn))
 		: {
-				suggestedTitle: turn.prompt.replace(/\s+/gu, " ").slice(0, 100),
+				suggestedTitle: turn.prompt.replaceAll(/\s+/gu, " ").slice(0, 100),
 				suggestedContent: [turn.prompt, turn.answer].join("\n\n").slice(0, 2000),
 			};
 	if (!draft || !(await writable(pi, ctx)).length) return;

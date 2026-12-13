@@ -1,5 +1,7 @@
 # @gyoungwe/pi-lab-tools
 
+The AGY provider uses the native Pi loader’s `@earendil-works/pi-ai` peer. For direct Node imports install both Pi peers at matching versions (tested with 1.7.0).
+
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-lab-tools-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-lab-tools-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
 Pure Pi extension providing remote SSH execution, public biological database queries, bioinformatics environment inspection and registry management (`conda`, `mamba`, `micromamba`, `uv`, `venv`, `system`), chat image display, and declarative bulk RNA-seq compute route planning.

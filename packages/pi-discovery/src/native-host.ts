@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { pendingCalls } from "@gyoungwe/node-runtime/pending-calls";
 import { filePath, read } from "./native-state.js";
 import type { RuntimePorts } from "./runtime-ports.js";
 
@@ -124,7 +125,7 @@ export function createNativeHost(
 ) {
 	const calls = new AsyncLocalStorage<NativeCaller>(),
 		abort = new AbortController(),
-		pending = new Set<Promise<unknown>>();
+		pending = pendingCalls();
 	const capabilities: RuntimePorts = {
 		async call(name, input, signal) {
 			const actual = calls.getStore();
@@ -167,12 +168,7 @@ export function createNativeHost(
 			caller.signal.throwIfAborted();
 			return result;
 		})();
-		pending.add(running);
-		void running.then(
-			() => pending.delete(running),
-			() => pending.delete(running),
-		);
-		return running;
+		return pending.track(running);
 	};
 	return {
 		capabilities,
@@ -181,7 +177,7 @@ export function createNativeHost(
 		current: () => calls.getStore(),
 		async close(reason: string) {
 			abort.abort(new Error(reason));
-			await Promise.allSettled([...pending]);
+			await pending.drain();
 		},
 	};
 }

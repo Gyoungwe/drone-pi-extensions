@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-codi
 import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
 import { isRecord } from "@gyoungwe/node-runtime/json-guard";
 import { canonicalizePath } from "@gyoungwe/node-runtime/path-safety";
+import { pendingCalls } from "@gyoungwe/node-runtime/pending-calls";
 import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
 import type { RootDescription, RuntimePorts } from "./ports.js";
 
@@ -185,7 +186,7 @@ export function createNativeHost(
 ) {
 	const calls = new AsyncLocalStorage<Caller>(),
 		abort = new AbortController(),
-		pending = new Set<Promise<unknown>>();
+		pending = pendingCalls();
 	const capabilities: RuntimePorts = {
 		async call(name, input, signal) {
 			const parent = calls.getStore();
@@ -228,12 +229,7 @@ export function createNativeHost(
 			await liveCaller(caller, abort.signal);
 			return calls.run(caller, () => execute(caller));
 		})();
-		pending.add(running);
-		void running.then(
-			() => pending.delete(running),
-			() => pending.delete(running),
-		);
-		return running;
+		return pending.track(running);
 	};
 	return {
 		capabilities,
@@ -246,7 +242,7 @@ export function createNativeHost(
 		signal: abort.signal,
 		async close(reason: string) {
 			abort.abort(new Error(reason));
-			await Promise.allSettled([...pending]);
+			await pending.drain();
 		},
 	};
 }

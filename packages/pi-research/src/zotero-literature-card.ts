@@ -1,3 +1,5 @@
+import { receiptTone as statusTone } from "@gyoungwe/node-runtime/receipt-tone";
+
 interface ZoteroWriteReceipt {
 	doi?: string | null;
 	title?: string | null;
@@ -8,43 +10,9 @@ interface ZoteroWriteReceipt {
 	fulltextStatus?: string;
 }
 
-const OK = new Set([
-	"verified",
-	"saved",
-	"reused",
-	"both-verified",
-	"attachment-indexed-not-read",
-	"applied",
-	"written",
-	"note-written",
-	"summary-written",
-	"explainer-archived",
-	"setup-complete",
-	"已保存",
-	"archived",
-	"found",
-	"ready",
-]);
-const ERROR = new Set([
-	"failed",
-	"identity-mismatch",
-	"missing",
-	"blocked",
-	"cancelled",
-	"not-found",
-	"error",
-]);
-const MUTED = new Set(["unknown", "unavailable", "pending"]);
 const ZOTERO_KEY = /^[A-Z0-9]{8}$/;
 const CHANNEL_LABEL: Record<string, string> = { connector: "连接器", web: "Web API" };
 const clip = (value: string | null | undefined, max: number) => (value ? value.slice(0, max) : null);
-
-function statusTone(status: string) {
-	if (OK.has(status)) return "ok";
-	if (ERROR.has(status)) return "error";
-	if (MUTED.has(status)) return "muted";
-	return "warn";
-}
 
 function writeCardFields(receipt: ZoteroWriteReceipt, zoteroKey: string | null) {
 	const zoteroStatus =

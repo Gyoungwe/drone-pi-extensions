@@ -211,7 +211,7 @@ function inspectDataviewJsLine(
 	const oldPaths: string[] = [];
 	for (const match of lineText.matchAll(JS_QUOTED_PATH)) {
 		const literal = match[2] ?? "";
-		const unquoted = unescapeDqlQuoted(literal).replace(/^["']|["']$/gu, "");
+		const unquoted = unescapeDqlQuoted(literal).replaceAll(/^["']|["']$/gu, "");
 		const norm = normalizeFolder(unquoted);
 		if (!norm) continue;
 		const hitsMap = lookup.exact.has(norm) || lookup.lower.has(norm.toLowerCase());

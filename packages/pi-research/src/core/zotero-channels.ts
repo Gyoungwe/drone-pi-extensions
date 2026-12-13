@@ -1,3 +1,4 @@
+import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
 import { zoteroLibraryPath } from "./zotero-library.js";
 
 /**
@@ -19,8 +20,7 @@ export function timeoutSignal(ms: number, signal?: AbortSignal) {
 }
 
 export async function readJson(response: Response, limit = 2 * 1024 * 1024): Promise<any> {
-	const body = await response.text();
-	if (body.length > limit) throw new Error("Zotero response too large; outcome remains unknown.");
+	const body = await readLimitedText(response, limit, "Zotero response too large; outcome remains unknown.");
 	if (!body.trim()) return null;
 	try {
 		return JSON.parse(body);
