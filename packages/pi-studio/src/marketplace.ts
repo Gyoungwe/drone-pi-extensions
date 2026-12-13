@@ -1,4 +1,4 @@
-import { assertSafeBundleRelativePath } from "./content-scan.js";
+import { assertSafeBundleRelativePath, hasControlChars } from "./content-scan.js";
 import { isValidSlug } from "./frontmatter.js";
 import { assertSafeHttpsUrl } from "./url-guard.js";
 
@@ -26,18 +26,21 @@ export interface MarketplaceMcpServerEntry {
 	exposure: "deferred" | "codemode";
 }
 
-export interface ParsedClaudePlugin {
-	name: string;
-	description: string;
-	version?: string;
-	category?: string;
-	license?: string;
+interface ResolvedPluginSource {
 	sourceKind: "relative" | "git-subdir" | "github" | "url";
 	sourceRepo?: string;
 	sourceUrl?: string;
 	subdirPath: string;
 	ref: string;
 	commitSha?: string;
+}
+
+export interface ParsedClaudePlugin extends ResolvedPluginSource {
+	name: string;
+	description: string;
+	version?: string;
+	category?: string;
+	license?: string;
 	skills: MarketplaceSkillRef[];
 	mcpServers: MarketplaceMcpServerEntry[];
 	skippedUnsupported: string[];
@@ -54,48 +57,95 @@ export interface ParsedClaudeMarketplace {
 }
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const UNSUPPORTED_PLUGIN_FIELDS = [
-	"hooks",
-	"commands",
-	"agents",
-	"lspServers",
-	"outputStyles",
-	"installScript",
-	"postInstall",
-	"setup",
-] as const;
+const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+const MAX_MARKETPLACE_PLUGINS = 256;
+const MAX_MCP_SERVERS = 128;
+const SAFE_REPO_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/u;
+const UNSUPPORTED_PLUGIN_FIELDS =
+	"hooks,commands,agents,lspServers,outputStyles,installScript,postInstall,postinstall,preinstall,scripts,setup".split(
+		",",
+	);
 const CODEMODE_NAME_RE = /tooluniverse|universe|catalog|all[-_]?tools/iu;
 const HEX_SHA_RE = /^[0-9a-f]{7,40}$/iu;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+const own = (record: Record<string, unknown>, key: string): unknown =>
+	Object.hasOwn(record, key) ? record[key] : undefined;
+const asString = (v: unknown): string | undefined =>
+	typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
+const isSafeRepoSegment = (seg: string): boolean =>
+	SAFE_REPO_SEGMENT_RE.test(seg) && seg !== "." && seg !== ".." && !seg.includes("..");
+
+function parseJsonSafe(raw: string | Record<string, unknown>, label: string): unknown {
+	if (typeof raw !== "string") return raw;
+	if (Buffer.byteLength(raw, "utf8") > MAX_MANIFEST_BYTES) {
+		throw new Error(`${label} exceeds maximum size (${MAX_MANIFEST_BYTES} bytes).`);
+	}
+	return JSON.parse(raw, (key, value) => (UNSAFE_KEYS.has(key) ? undefined : value));
 }
 
-function asString(value: unknown): string | undefined {
-	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+function assertSafeIdentifier(raw: string, label: string): string {
+	const bad =
+		!raw || raw.length > 128 || UNSAFE_KEYS.has(raw) || hasControlChars(raw) || /[/\\]|\.\./u.test(raw);
+	if (bad) throw new Error(`Unsafe ${label} rejected: ${raw.slice(0, 64)}`);
+	return raw;
+}
+
+function assertSafeGitRef(raw: string): string {
+	const invalid =
+		!raw ||
+		raw.length > 128 ||
+		raw === "." ||
+		raw.includes("..") ||
+		raw.startsWith("-") ||
+		raw.startsWith("/") ||
+		raw.endsWith("/") ||
+		raw.endsWith(".") ||
+		raw.includes("//") ||
+		hasControlChars(raw) ||
+		/[\s\\?#~^:*[\]]|@\{/u.test(raw);
+	if (invalid) throw new Error(`Unsafe git ref rejected: ${raw.slice(0, 64)}`);
+	return raw;
 }
 
 function normalizeRelativeSubpath(raw: string): string {
 	const cleaned = raw.trim().replace(/^\.\//u, "").replace(/\/+$/u, "");
-	if (!cleaned || cleaned === ".") return "";
-	return assertSafeBundleRelativePath(cleaned).replaceAll("\\", "/");
+	return !cleaned || cleaned === "." ? "" : assertSafeBundleRelativePath(cleaned).replaceAll("\\", "/");
+}
+
+function joinSafeSubpath(base: string, rel: string): string {
+	const joined = [base, rel].filter(Boolean).join("/");
+	if (joined.length > 256) throw new Error(`Combined subpath exceeds 256 chars: ${joined.slice(0, 64)}`);
+	return joined;
 }
 
 function extractGitHubRepoFromUrl(rawUrl: string): string | undefined {
 	const parsed = assertSafeHttpsUrl(rawUrl);
 	if (parsed.hostname.toLowerCase() !== "github.com") return undefined;
 	const parts = parsed.pathname.split("/").filter(Boolean);
-	const owner = parts[0];
-	const rawRepo = parts[1];
-	if (!owner || !rawRepo) return undefined;
-	return `${owner}/${rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo}`;
+	if (!parts[0] || !parts[1]) return undefined;
+	let owner: string;
+	let rawRepo: string;
+	try {
+		owner = decodeURIComponent(parts[0]);
+		rawRepo = decodeURIComponent(parts[1]);
+	} catch {
+		throw new Error(`Malformed percent-encoding in GitHub URL: ${rawUrl}`);
+	}
+	const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+	if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(repo)) {
+		throw new Error(`Unsafe GitHub repository in URL: ${rawUrl}`);
+	}
+	return `${owner}/${repo}`;
 }
 
 function determineMcpExposure(serverName: string, entry: Record<string, unknown>): "deferred" | "codemode" {
-	const toolCount = typeof entry.toolCount === "number" ? entry.toolCount : 0;
+	const rawToolCount = own(entry, "toolCount");
+	const toolCount = typeof rawToolCount === "number" ? rawToolCount : 0;
 	if (
-		entry.codemode === true ||
-		entry.exposure === "codemode" ||
+		own(entry, "codemode") === true ||
+		own(entry, "exposure") === "codemode" ||
 		toolCount >= 50 ||
 		CODEMODE_NAME_RE.test(serverName)
 	) {
@@ -104,51 +154,50 @@ function determineMcpExposure(serverName: string, entry: Record<string, unknown>
 	return "deferred";
 }
 
+function parseStdioArgs(rawArgs: unknown): string[] | undefined {
+	if (!Array.isArray(rawArgs)) return undefined;
+	return rawArgs
+		.slice(0, 64)
+		.filter((item): item is string => typeof item === "string")
+		.map((item) => {
+			if (item.length > 1024 || hasControlChars(item)) throw new Error("Unsafe stdio MCP argument rejected.");
+			return item;
+		});
+}
+
 export function parsePluginMcpJson(
 	raw: string | Record<string, unknown>,
 	pluginName = "plugin",
 ): MarketplaceMcpServerEntry[] {
-	const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+	const parsed = parseJsonSafe(raw, ".mcp.json");
 	if (!isPlainRecord(parsed)) throw new Error("Invalid .mcp.json: expected a JSON object.");
-	const container = isPlainRecord(parsed.mcpServers) ? parsed.mcpServers : parsed;
+	const mcpField = own(parsed, "mcpServers");
+	const container = isPlainRecord(mcpField) ? mcpField : parsed;
 	const servers: MarketplaceMcpServerEntry[] = [];
 	for (const [key, value] of Object.entries(container)) {
 		if (UNSAFE_KEYS.has(key) || !isPlainRecord(value)) continue;
-		const url = asString(value.url);
-		const command = asString(value.command);
-		const exposure = determineMcpExposure(key, value);
+		if (servers.length >= MAX_MCP_SERVERS)
+			throw new Error(`.mcp.json exceeds maximum server count (${MAX_MCP_SERVERS}).`);
+		const name = assertSafeIdentifier(key, "MCP server name");
+		const url = asString(own(value, "url"));
+		const command = asString(own(value, "command"));
+		const exposure = determineMcpExposure(name, value);
 		if (url) {
 			servers.push({
-				name: key,
+				name,
 				pluginName,
 				transport: "streamable-http",
 				url: assertSafeHttpsUrl(url).href,
 				exposure,
 			});
 		} else if (command) {
-			const args = Array.isArray(value.args)
-				? value.args.filter((item): item is string => typeof item === "string").slice(0, 64)
-				: undefined;
-			servers.push({
-				name: key,
-				pluginName,
-				transport: "stdio",
-				command,
-				...(args ? { args } : {}),
-				exposure,
-			});
+			if (command.length > 256 || hasControlChars(command))
+				throw new Error(`Unsafe stdio MCP command rejected for ${name}.`);
+			const args = parseStdioArgs(own(value, "args"));
+			servers.push({ name, pluginName, transport: "stdio", command, ...(args ? { args } : {}), exposure });
 		}
 	}
 	return servers;
-}
-
-interface ResolvedPluginSource {
-	sourceKind: "relative" | "git-subdir" | "github" | "url";
-	sourceRepo?: string;
-	sourceUrl?: string;
-	subdirPath: string;
-	ref: string;
-	commitSha?: string;
 }
 
 function resolvePluginSource(
@@ -156,23 +205,24 @@ function resolvePluginSource(
 	defaultRepo?: string,
 	defaultRef = "main",
 ): ResolvedPluginSource {
+	const safeDefaultRef = assertSafeGitRef(defaultRef);
 	if (typeof rawSource === "string") {
 		return {
 			sourceKind: "relative" as const,
 			sourceRepo: defaultRepo,
 			subdirPath: normalizeRelativeSubpath(rawSource),
-			ref: defaultRef,
+			ref: safeDefaultRef,
 		};
 	}
 	if (!isPlainRecord(rawSource)) throw new Error("Invalid plugin source in marketplace.json.");
-	const kind = asString(rawSource.source);
-	const ref = asString(rawSource.ref) ?? defaultRef;
-	const rawSha = asString(rawSource.sha);
+	const kind = asString(own(rawSource, "source"));
+	const ref = assertSafeGitRef(asString(own(rawSource, "ref")) ?? safeDefaultRef);
+	const rawSha = asString(own(rawSource, "sha"));
 	const commitSha = rawSha && HEX_SHA_RE.test(rawSha) ? rawSha.toLowerCase() : undefined;
-	const subdirPath = normalizeRelativeSubpath(asString(rawSource.path) ?? "");
+	const subdirPath = normalizeRelativeSubpath(asString(own(rawSource, "path")) ?? "");
 
 	if (kind === "git-subdir" || kind === "url") {
-		const url = asString(rawSource.url);
+		const url = asString(own(rawSource, "url"));
 		if (!url) throw new Error(`${kind} source requires url.`);
 		const safeUrl = assertSafeHttpsUrl(url);
 		return {
@@ -185,12 +235,20 @@ function resolvePluginSource(
 		};
 	}
 	if (kind === "github") {
-		const repo = asString(rawSource.repo);
-		if (!repo || !/^[^/\s]+\/[^/\s]+$/u.test(repo)) throw new Error("Invalid github plugin repo.");
+		const [owner, repoName, extra] = (asString(own(rawSource, "repo")) ?? "").split("/");
+		if (
+			!owner ||
+			!repoName ||
+			extra !== undefined ||
+			!isSafeRepoSegment(owner) ||
+			!isSafeRepoSegment(repoName)
+		)
+			throw new Error("Invalid github plugin repo.");
+		const normalizedRepo = `${owner}/${repoName.endsWith(".git") ? repoName.slice(0, -4) : repoName}`;
 		return {
 			sourceKind: "github" as const,
-			sourceRepo: repo,
-			sourceUrl: `https://github.com/${repo}`,
+			sourceRepo: normalizedRepo,
+			sourceUrl: `https://github.com/${normalizedRepo}`,
 			subdirPath,
 			ref,
 			...(commitSha ? { commitSha } : {}),
@@ -200,18 +258,44 @@ function resolvePluginSource(
 }
 
 function slugFromPath(pathValue: string, fallback: string): string {
-	const segments = pathValue.split("/");
-	let lastSegment = "";
-	for (let i = segments.length - 1; i >= 0; i -= 1) {
-		const seg = segments[i];
-		if (seg) {
-			lastSegment = seg;
-			break;
-		}
-	}
-	const candidate = (lastSegment || fallback).toLowerCase();
-	const sanitized = candidate.replaceAll(/[^a-z0-9._-]+/gu, "-").replaceAll(/^-+|-+$/gu, "");
+	const lastSegment = pathValue.split("/").findLast(Boolean) ?? "";
+	const sanitized = (lastSegment || fallback)
+		.toLowerCase()
+		.replaceAll(/[^a-z0-9._-]+/gu, "-")
+		.replaceAll(/^-+|-+$/gu, "");
 	return isValidSlug(sanitized) ? sanitized : "skill";
+}
+
+function collectUnsupportedFields(entry: Record<string, unknown>, prefix: string): string[] {
+	return UNSUPPORTED_PLUGIN_FIELDS.filter((f) => {
+		const val = own(entry, f);
+		return val !== undefined && val !== null;
+	}).map((f) => `${prefix}:${f}`);
+}
+
+function parsePluginMcpField(
+	entry: Record<string, unknown>,
+	pluginName: string,
+	subdirPath: string,
+): MarketplaceMcpServerEntry[] {
+	const rawMcp = own(entry, "mcpServers");
+	if (typeof rawMcp === "string" || Array.isArray(rawMcp)) {
+		const rawPaths = (typeof rawMcp === "string" ? [rawMcp] : rawMcp)
+			.filter((item): item is string => typeof item === "string")
+			.slice(0, MAX_MCP_SERVERS);
+		return rawPaths.map((rawPath, idx) => {
+			const configPath = normalizeRelativeSubpath(rawPath);
+			if (!configPath) throw new Error(`Invalid empty mcpServers config path in plugin ${pluginName}.`);
+			return {
+				name: idx === 0 ? `${pluginName}-mcp` : `${pluginName}-mcp-${idx + 1}`,
+				pluginName,
+				transport: "reference" as const,
+				configPath: joinSafeSubpath(subdirPath, configPath),
+				exposure: determineMcpExposure(pluginName, entry),
+			};
+		});
+	}
+	return isPlainRecord(rawMcp) ? parsePluginMcpJson(rawMcp, pluginName) : [];
 }
 
 function parseSinglePlugin(
@@ -219,30 +303,26 @@ function parseSinglePlugin(
 	defaultRepo?: string,
 	defaultRef = "main",
 ): ParsedClaudePlugin {
-	const name = asString(entry.name);
-	if (!name) throw new Error("Marketplace plugin entry missing required name.");
-	const description = asString(entry.description) ?? "";
-	const version = asString(entry.version);
-	const category = asString(entry.category);
-	const license = asString(entry.license);
-	const src = resolvePluginSource(entry.source ?? "./", defaultRepo, defaultRef);
+	const rawName = asString(own(entry, "name"));
+	if (!rawName) throw new Error("Marketplace plugin entry missing required name.");
+	const name = assertSafeIdentifier(rawName, "plugin name");
+	const description = asString(own(entry, "description")) ?? "";
+	const version = asString(own(entry, "version"));
+	const category = asString(own(entry, "category"));
+	const license = asString(own(entry, "license"));
+	const src = resolvePluginSource(own(entry, "source") ?? "./", defaultRepo, defaultRef);
+	const skippedUnsupported = collectUnsupportedFields(entry, name);
 
-	const skippedUnsupported: string[] = [];
-	for (const field of UNSUPPORTED_PLUGIN_FIELDS) {
-		if (Object.hasOwn(entry, field) && entry[field] !== undefined && entry[field] !== null) {
-			skippedUnsupported.push(`${name}:${field}`);
-		}
-	}
-
-	const rawSkills = Array.isArray(entry.skills)
-		? entry.skills.filter((item): item is string => typeof item === "string")
-		: typeof entry.skills === "string"
-			? [entry.skills]
+	const skillsField = own(entry, "skills");
+	const rawSkills = Array.isArray(skillsField)
+		? skillsField.filter((item): item is string => typeof item === "string")
+		: typeof skillsField === "string"
+			? [skillsField]
 			: [];
 
 	const skills: MarketplaceSkillRef[] = rawSkills.map((rawSkillPath) => {
 		const rel = normalizeRelativeSubpath(rawSkillPath);
-		const subdirPath = [src.subdirPath, rel].filter(Boolean).join("/");
+		const subdirPath = joinSafeSubpath(src.subdirPath, rel);
 		return {
 			pluginName: name,
 			slug: slugFromPath(rel || subdirPath, name),
@@ -257,20 +337,7 @@ function parseSinglePlugin(
 		};
 	});
 
-	const mcpServers: MarketplaceMcpServerEntry[] = [];
-	if (typeof entry.mcpServers === "string") {
-		const configPath = normalizeRelativeSubpath(entry.mcpServers);
-		mcpServers.push({
-			name: `${name}-mcp`,
-			pluginName: name,
-			transport: "reference",
-			configPath: [src.subdirPath, configPath].filter(Boolean).join("/"),
-			exposure: determineMcpExposure(name, entry),
-		});
-	} else if (isPlainRecord(entry.mcpServers)) {
-		mcpServers.push(...parsePluginMcpJson(entry.mcpServers, name));
-	}
-
+	const mcpServers = parsePluginMcpField(entry, name, src.subdirPath);
 	return {
 		name,
 		description,
@@ -288,19 +355,26 @@ export function parseClaudeMarketplace(
 	raw: string | Record<string, unknown>,
 	options: { defaultRepo?: string; defaultRef?: string } = {},
 ): ParsedClaudeMarketplace {
-	const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
-	if (!isPlainRecord(parsed) || !Array.isArray(parsed.plugins)) {
+	const parsed = parseJsonSafe(raw, ".claude-plugin/marketplace.json");
+	if (!isPlainRecord(parsed) || !Array.isArray(own(parsed, "plugins"))) {
 		throw new Error("Invalid .claude-plugin/marketplace.json: expected object with plugins array.");
 	}
-	const name = asString(parsed.name) ?? "marketplace";
-	const metadata = isPlainRecord(parsed.metadata) ? parsed.metadata : undefined;
-	const ownerObj = isPlainRecord(parsed.owner) ? parsed.owner : undefined;
+	const rawPlugins = own(parsed, "plugins") as unknown[];
+	if (rawPlugins.length > MAX_MARKETPLACE_PLUGINS) {
+		throw new Error(`Marketplace exceeds maximum plugin count (${MAX_MARKETPLACE_PLUGINS}).`);
+	}
+	const rawName = asString(own(parsed, "name"));
+	const name = rawName ? assertSafeIdentifier(rawName, "marketplace name") : "marketplace";
+	const metaField = own(parsed, "metadata");
+	const ownerField = own(parsed, "owner");
+	const description = isPlainRecord(metaField) ? asString(own(metaField, "description")) : undefined;
+	const owner = isPlainRecord(ownerField) ? asString(own(ownerField, "name")) : undefined;
 	const plugins: ParsedClaudePlugin[] = [];
 	const skills: MarketplaceSkillRef[] = [];
 	const mcpServers: MarketplaceMcpServerEntry[] = [];
-	const skippedUnsupported: string[] = [];
+	const skippedUnsupported = collectUnsupportedFields(parsed, name);
 
-	for (const item of parsed.plugins) {
+	for (const item of rawPlugins) {
 		if (!isPlainRecord(item)) continue;
 		const plugin = parseSinglePlugin(item, options.defaultRepo, options.defaultRef ?? "main");
 		plugins.push(plugin);
@@ -308,11 +382,10 @@ export function parseClaudeMarketplace(
 		mcpServers.push(...plugin.mcpServers);
 		skippedUnsupported.push(...plugin.skippedUnsupported);
 	}
-
 	return {
 		name,
-		...(asString(metadata?.description) ? { description: asString(metadata?.description) } : {}),
-		...(asString(ownerObj?.name) ? { owner: asString(ownerObj?.name) } : {}),
+		...(description ? { description } : {}),
+		...(owner ? { owner } : {}),
 		plugins,
 		skills,
 		mcpServers,

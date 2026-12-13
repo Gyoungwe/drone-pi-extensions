@@ -22,8 +22,12 @@ const BLOCKED_HOSTNAMES = new Set([
 	"ip6-localhost",
 	"ip6-loopback",
 	"metadata.google.internal",
+	"metadata.goog",
 	"metadata",
+	"instance-data",
 ]);
+
+const DEFAULT_USER_AGENT = "pi-studio-importer/1.0";
 
 type BufferOutcome = { kind: "redirect"; location?: string } | { kind: "ok"; buffer: Buffer };
 
@@ -104,7 +108,12 @@ export async function fetchSafeHttpsBuffer(
 		const pinned = resolver ? await resolvePinnedAddress(host, resolver) : undefined;
 		let outcome: BufferOutcome;
 		if (usePinnedHttps && pinned) {
-			const res = await requestPinnedHttps(current, pinned, { maxBytes, timeoutMs, requestImpl });
+			const res = await requestPinnedHttps(current, pinned, {
+				maxBytes,
+				timeoutMs,
+				requestImpl,
+				headers: { "user-agent": DEFAULT_USER_AGENT },
+			});
 			if (res.kind === "redirect") outcome = { kind: "redirect", location: res.location };
 			else if (res.status < 200 || res.status >= 300)
 				throw new Error(`HTTP ${res.status} fetching ${current.href}`);
@@ -112,6 +121,7 @@ export async function fetchSafeHttpsBuffer(
 		} else {
 			const response = await fetchImpl(current.href, {
 				redirect: "manual",
+				headers: { "user-agent": DEFAULT_USER_AGENT },
 				signal: AbortSignal.timeout(timeoutMs),
 			});
 			if (REDIRECT_STATUSES.has(response.status)) {

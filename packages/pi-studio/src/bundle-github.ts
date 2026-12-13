@@ -1,5 +1,11 @@
-import { assertSafeBundleRelativePath, isAllowedSkillBundlePath } from "./content-scan.js";
+import {
+	assertSafeBundleRelativePath,
+	assertUniqueBundlePaths,
+	hasControlChars,
+	isAllowedSkillBundlePath,
+} from "./content-scan.js";
 import { sha256Text } from "./frontmatter.js";
+import { rawUrlPathHasUnsafeSegment } from "./import-source.js";
 import {
 	assertSafeHttpsUrl,
 	type DnsLookupFn,
@@ -38,9 +44,24 @@ export interface FetchedGitHubBundle {
 const SAFE_REPO_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/u;
 const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
 const HEX_SHA_RE = /^[0-9a-f]{40}$/iu;
+const ALLOWED_TOP_DIR_PREFIX_RE = /^(?:references|assets|scripts)\//iu;
 
 function isSafeRepoSegment(segment: string): boolean {
 	return SAFE_REPO_SEGMENT_RE.test(segment) && segment !== "." && segment !== ".." && !segment.includes("..");
+}
+
+function isSafeGitRef(ref: string): boolean {
+	if (!ref || ref.length > 128 || ref === "." || ref === ".." || ref.includes("..")) return false;
+	if (
+		ref.startsWith("-") ||
+		ref.startsWith("/") ||
+		ref.endsWith("/") ||
+		ref.endsWith(".") ||
+		ref.includes("//")
+	)
+		return false;
+	if (hasControlChars(ref) || /[\s\\?#~^:*[\]]|@\{/u.test(ref)) return false;
+	return true;
 }
 
 export function parseGitHubSkillSpec(source: string): GitHubSkillSpec | undefined {
@@ -57,6 +78,9 @@ export function parseGitHubSkillSpec(source: string): GitHubSkillSpec | undefine
 	}
 	if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(trimmed)) return undefined;
 	const parsed = assertSafeHttpsUrl(trimmed);
+	if (rawUrlPathHasUnsafeSegment(trimmed)) {
+		throw new Error(`Unsafe path segment in skill URL: ${trimmed}`);
+	}
 	if (parsed.hostname.toLowerCase() !== "github.com") return undefined;
 	const parts = parsed.pathname
 		.split("/")
@@ -72,7 +96,7 @@ export function parseGitHubSkillSpec(source: string): GitHubSkillSpec | undefine
 	if ((mode !== "tree" && mode !== "blob") || !owner || !rawRepo || !ref || rest.length === 0)
 		return undefined;
 	const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
-	if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(repo) || ref === "." || ref === "..") {
+	if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(repo) || !isSafeGitRef(ref)) {
 		throw new Error(`Unsafe GitHub repository or ref segment: ${trimmed}`);
 	}
 	const subdirParts = mode === "blob" && rest.at(-1) === "SKILL.md" ? rest.slice(0, -1) : rest;
@@ -112,7 +136,16 @@ function selectGitHubTreeEntries(
 		if (!entry.path?.startsWith(prefix)) continue;
 		const relPath = entry.path.slice(prefix.length);
 		if (entry.mode === "120000") throw new Error(`Refused symlink entry in remote skill bundle: ${relPath}`);
-		if (entry.type !== "blob" || !isAllowedSkillBundlePath(relPath)) continue;
+		if (entry.type !== "blob") continue;
+		if (
+			relPath.includes("..") ||
+			relPath.includes("\\") ||
+			hasControlChars(relPath) ||
+			ALLOWED_TOP_DIR_PREFIX_RE.test(relPath)
+		) {
+			assertSafeBundleRelativePath(relPath);
+		}
+		if (!isAllowedSkillBundlePath(relPath)) continue;
 		if (selected.length >= limits.maxFiles) {
 			throw new Error(`Remote skill bundle exceeds maximum file count (${limits.maxFiles}).`);
 		}
@@ -125,6 +158,7 @@ function selectGitHubTreeEntries(
 		}
 		selected.push({ fullPath: entry.path, relPath });
 	}
+	assertUniqueBundlePaths(selected.map((item) => item.relPath));
 	return selected;
 }
 
@@ -138,9 +172,12 @@ export async function fetchGitHubSkillBundle(
 	const pinnedRef = commitSha ?? spec.ref;
 	const treeUrl = `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${encodeURIComponent(pinnedRef)}?recursive=1`;
 	const { text } = await fetchSafeHttpsText(treeUrl, 4 * 1024 * 1024, fetchImpl, lookupImpl);
-	const treePayload = JSON.parse(text) as { tree?: GitHubTreeEntry[] };
+	const treePayload = JSON.parse(text) as { tree?: GitHubTreeEntry[]; truncated?: boolean };
 	if (!Array.isArray(treePayload.tree)) {
 		throw new Error(`Invalid GitHub tree response for ${spec.owner}/${spec.repo}@${pinnedRef}`);
+	}
+	if (treePayload.truncated === true) {
+		throw new Error(`Refused truncated GitHub tree response for ${spec.owner}/${spec.repo}@${pinnedRef}`);
 	}
 	const matchedSubdir = spec.subdirCandidates.find((candidate) =>
 		treePayload.tree?.some((entry) => entry.type === "blob" && entry.path === `${candidate}/SKILL.md`),
@@ -153,7 +190,18 @@ export async function fetchGitHubSkillBundle(
 	for (const item of selected) {
 		const encodedPath = item.fullPath.split("/").map(encodeURIComponent).join("/");
 		const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodeURIComponent(pinnedRef)}/${encodedPath}`;
-		const { buffer } = await fetchSafeHttpsBuffer(rawUrl, limits.maxFileBytes, fetchImpl, lookupImpl);
+		const remaining = limits.maxTotalBytes - actualTotal;
+		const perRequestLimit = Math.min(limits.maxFileBytes, remaining);
+		let buffer: Buffer;
+		try {
+			({ buffer } = await fetchSafeHttpsBuffer(rawUrl, perRequestLimit, fetchImpl, lookupImpl));
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			if (perRequestLimit < limits.maxFileBytes && /exceeds \d+ byte limit/u.test(msg)) {
+				throw new Error(`Remote skill bundle exceeds max total size (${limits.maxTotalBytes} bytes).`);
+			}
+			throw error;
+		}
 		actualTotal += buffer.byteLength;
 		if (actualTotal > limits.maxTotalBytes) {
 			throw new Error(`Remote skill bundle exceeds max total size (${limits.maxTotalBytes} bytes).`);

@@ -106,6 +106,49 @@ describe("Anthropic .claude-plugin/marketplace.json parser", () => {
 	});
 });
 
+describe("marketplace.json parser hardening regressions", () => {
+	it("rejects unsafe repo segments, plugin names, git refs, empty mcp paths, and control chars", () => {
+		expect(() =>
+			parseClaudeMarketplace({
+				name: "bad",
+				plugins: [{ name: "evil", source: { source: "github", repo: "../evil" }, skills: ["./a"] }],
+			}),
+		).toThrow(/Invalid github plugin repo/u);
+		expect(() =>
+			parseClaudeMarketplace({
+				name: "bad",
+				plugins: [{ name: "__proto__", source: "./ok", skills: ["./a"] }],
+			}),
+		).toThrow(/Unsafe plugin name/u);
+		expect(() =>
+			parseClaudeMarketplace({
+				name: "bad",
+				plugins: [{ name: "evil", source: { source: "github", repo: "org/repo", ref: "../../main" } }],
+			}),
+		).toThrow(/Unsafe git ref/u);
+		expect(() =>
+			parseClaudeMarketplace({
+				name: "bad",
+				plugins: [{ name: "evil", source: "./ok", mcpServers: "./" }],
+			}),
+		).toThrow(/Invalid empty mcpServers config path/u);
+		expect(() =>
+			parsePluginMcpJson({ mcpServers: { bad: { command: "uvx\nrm -rf /", args: ["ok"] } } }, "demo"),
+		).toThrow(/Unsafe stdio MCP command/u);
+
+		const withTopHooks = parseClaudeMarketplace(
+			JSON.stringify({
+				name: "root-mp",
+				hooks: "./hooks.json",
+				plugins: [{ name: "ok", source: "./p", mcpServers: ["./.mcp.json", "./extra.mcp.json"] }],
+			}),
+		);
+		expect(withTopHooks.skippedUnsupported).toContain("root-mp:hooks");
+		expect(withTopHooks.mcpServers).toHaveLength(2);
+		expect(withTopHooks.mcpServers.every((s) => s.exposure === "deferred")).toBe(true);
+	});
+});
+
 describe("preset research skill sources and catalog helpers", () => {
 	it("exports preset sources and converts marketplace and GitHub trees to SkillCatalogEntry[]", () => {
 		expect(PRESET_RESEARCH_SKILL_SOURCES.map((s) => s.sourceRepo)).toEqual([

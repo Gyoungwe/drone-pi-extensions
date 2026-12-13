@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertNoSymlinkEscape, assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
-import { assertSafeBundleRelativePath } from "./content-scan.js";
+import { assertSafeBundleRelativePath, assertUniqueBundlePaths } from "./content-scan.js";
 import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
+import { readLocalRegularFileNoFollow } from "./import-source.js";
 
 export const DRONE_SOURCE_LOCK_FILENAME = ".drone-source.json";
 
@@ -94,26 +94,69 @@ export function buildDroneSourceLock(params: {
 	};
 }
 
+async function lstatOrNull(targetPath: string): Promise<Awaited<ReturnType<typeof lstat>> | null> {
+	try {
+		return await lstat(targetPath);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw error;
+	}
+}
+
 export async function readDroneSourceLock(skillDir: string): Promise<DroneSourceLockV1 | undefined> {
 	const lockPath = join(resolve(skillDir), DRONE_SOURCE_LOCK_FILENAME);
-	if (!existsSync(lockPath)) return undefined;
-	if (lstatSync(lockPath).isSymbolicLink()) {
+	const info = await lstatOrNull(lockPath);
+	if (!info) return undefined;
+	if (info.isSymbolicLink()) {
 		throw new Error(`Refused symlink source lock file: ${lockPath}`);
 	}
-	const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<DroneSourceLockV1>;
-	if (parsed.version !== 1 || typeof parsed.sourceUrl !== "string" || !Array.isArray(parsed.files)) {
+	if (!info.isFile()) {
+		throw new Error(`Refused non-regular source lock file: ${lockPath}`);
+	}
+	const parsed = JSON.parse(
+		(await readLocalRegularFileNoFollow(lockPath, 1024 * 1024)).toString("utf8"),
+	) as Partial<DroneSourceLockV1>;
+	if (
+		parsed.version !== 1 ||
+		typeof parsed.sourceUrl !== "string" ||
+		typeof parsed.hasScripts !== "boolean" ||
+		parsed.requiresScriptApproval !== true ||
+		!Array.isArray(parsed.files)
+	) {
 		throw new Error(`Invalid .drone-source.json schema at ${lockPath}`);
 	}
 	return parsed as DroneSourceLockV1;
 }
 
-async function assertSafeTargetDir(baseRoot: string, targetPath: string): Promise<void> {
-	const rel = relative(resolve(baseRoot), resolve(targetPath));
-	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep)) {
+async function assertSafeTargetDir(baseRoot: string, targetPath: string, allowEqual = false): Promise<void> {
+	const resolvedBase = resolve(baseRoot);
+	const resolvedTarget = resolve(targetPath);
+	if (allowEqual && resolvedBase === resolvedTarget) {
+		await assertNoSymlinkEscape(resolvedTarget, resolvedBase, "Target path", "allowed root");
+		return;
+	}
+	const rel = relative(resolvedBase, resolvedTarget);
+	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep) || isAbsolute(rel)) {
 		throw new Error(`Target path escapes allowed base root: ${targetPath}`);
 	}
-	await assertNoSymlinkSegments(baseRoot, rel.replaceAll("\\", "/"), "target");
-	await assertNoSymlinkEscape(targetPath, baseRoot, "Target path", "allowed root");
+	await assertNoSymlinkSegments(resolvedBase, rel.replaceAll("\\", "/"), "target");
+	await assertNoSymlinkEscape(resolvedTarget, resolvedBase, "Target path", "allowed root");
+}
+
+async function assertTargetAvailableForWrite(
+	targetDir: string,
+	slug: string,
+	overwrite?: boolean,
+): Promise<boolean> {
+	const info = await lstatOrNull(targetDir);
+	if (!info) return false;
+	if (info.isSymbolicLink()) {
+		throw new Error(`Refused symlink at target skill path: ${targetDir}`);
+	}
+	if (!overwrite) {
+		throw new Error(`Skill "${slug}" already exists at ${targetDir}. Pass overwrite: true to replace.`);
+	}
+	return true;
 }
 
 async function writeAndVerifyStaging(
@@ -121,9 +164,13 @@ async function writeAndVerifyStaging(
 	files: readonly BundleInstallFile[],
 	lock: DroneSourceLockV1,
 ): Promise<void> {
+	assertUniqueBundlePaths(files.map((file) => file.relativePath));
 	await mkdir(stagingDir, { recursive: true, mode: 0o755 });
 	for (const file of files) {
 		const cleanRel = assertSafeBundleRelativePath(file.relativePath);
+		if (cleanRel.toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+			throw new Error(`Refused reserved lockfile path inside skill bundle: ${cleanRel}`);
+		}
 		const dest = resolve(stagingDir, cleanRel);
 		if (!isPathInside(stagingDir, dest)) {
 			throw new Error(`Staged file escapes staging directory: ${cleanRel}`);
@@ -156,43 +203,35 @@ export async function installSkillBundleAtomic(
 	const baseRoot = resolve(options.baseRoot);
 	const skillsRoot = resolve(options.skillsRoot);
 	const targetDir = resolve(skillsRoot, options.slug);
-	if (!isPathInside(skillsRoot, targetDir)) {
+	if (!isPathInside(skillsRoot, targetDir) || targetDir === skillsRoot) {
 		throw new Error(`Target skill directory escapes skills root: ${targetDir}`);
 	}
 
 	await mkdir(baseRoot, { recursive: true });
-	await assertSafeTargetDir(baseRoot, skillsRoot);
+	await assertSafeTargetDir(baseRoot, skillsRoot, true);
 	await mkdir(skillsRoot, { recursive: true });
 	await assertSafeTargetDir(baseRoot, targetDir);
-
-	if (existsSync(targetDir)) {
-		if (lstatSync(targetDir).isSymbolicLink()) {
-			throw new Error(`Refused symlink at target skill path: ${targetDir}`);
-		}
-		if (!options.overwrite) {
-			throw new Error(
-				`Skill "${options.slug}" already exists at ${targetDir}. Pass overwrite: true to replace.`,
-			);
-		}
-	}
+	await assertTargetAvailableForWrite(targetDir, options.slug, options.overwrite);
 
 	const stagingDir = join(skillsRoot, `.staging-${options.slug}-${randomUUID()}`);
 	const backupDir = join(skillsRoot, `.backup-${options.slug}-${randomUUID()}`);
 	let movedToBackup = false;
+	let swapped = false;
 	try {
 		await writeAndVerifyStaging(stagingDir, options.files, options.lock);
 		await assertSafeTargetDir(baseRoot, targetDir);
-		if (existsSync(targetDir)) {
+		if (await assertTargetAvailableForWrite(targetDir, options.slug, options.overwrite)) {
 			await rename(targetDir, backupDir);
 			movedToBackup = true;
 		}
 		await rename(stagingDir, targetDir);
+		swapped = true;
 		if (movedToBackup) {
-			await rm(backupDir, { recursive: true, force: true });
+			await rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
 		}
 	} catch (error) {
 		await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-		if (movedToBackup && !existsSync(targetDir) && existsSync(backupDir)) {
+		if (movedToBackup && !swapped && !(await lstatOrNull(targetDir)) && (await lstatOrNull(backupDir))) {
 			await rename(backupDir, targetDir).catch(() => undefined);
 		}
 		throw error;

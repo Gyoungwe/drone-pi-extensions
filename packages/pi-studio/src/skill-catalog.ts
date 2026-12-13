@@ -1,3 +1,4 @@
+import { isExecutableScriptPath } from "./content-scan.js";
 import { isValidSlug } from "./frontmatter.js";
 import type { ParsedClaudeMarketplace } from "./marketplace.js";
 
@@ -33,6 +34,7 @@ export interface SkillCatalogEntry {
 export interface GitHubTreeItem {
 	path: string;
 	type: string;
+	mode?: string;
 }
 
 export const PRESET_RESEARCH_SKILL_SOURCES: readonly PresetSkillSource[] = [
@@ -122,27 +124,26 @@ export function parseGitHubTreeToSkillCatalog(
 	options: { sourceRepo: string; ref?: string; commitSha?: string; skillsDir?: string; license?: string },
 ): SkillCatalogEntry[] {
 	const prefix = options.skillsDir ? `${options.skillsDir.replace(/\/+$/u, "")}/` : "";
-	const skillDirs = new Map<string, { subdirPath: string; hasScripts: boolean }>();
+	const skillDirs = new Map<string, { subdirPath: string; hasSkillMd: boolean; hasScripts: boolean }>();
 	for (const item of tree) {
-		if (item.type !== "blob" || !item.path) continue;
+		if (item.type !== "blob" || item.mode === "120000" || !item.path) continue;
 		if (prefix && !item.path.startsWith(prefix)) continue;
 		const rel = prefix ? item.path.slice(prefix.length) : item.path;
 		const parts = rel.split("/");
 		const slug = parts[0];
 		if (!slug || !isValidSlug(slug)) continue;
 		const subdirPath = prefix ? `${prefix}${slug}` : slug;
+		const existing = skillDirs.get(slug) ?? { subdirPath, hasSkillMd: false, hasScripts: false };
 		if (parts.length === 2 && parts[1] === "SKILL.md") {
-			const existing = skillDirs.get(slug);
-			skillDirs.set(slug, { subdirPath, hasScripts: existing?.hasScripts ?? false });
-		} else if (parts[1] === "scripts") {
-			const existing = skillDirs.get(slug);
-			if (existing) existing.hasScripts = true;
-			else skillDirs.set(slug, { subdirPath, hasScripts: true });
+			existing.hasSkillMd = true;
+		} else if (parts.length >= 2 && isExecutableScriptPath(parts.slice(1).join("/"))) {
+			existing.hasScripts = true;
 		}
+		skillDirs.set(slug, existing);
 	}
 	const entries: SkillCatalogEntry[] = [];
 	for (const [slug, info] of [...skillDirs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-		if (!tree.some((item) => item.type === "blob" && item.path === `${info.subdirPath}/SKILL.md`)) continue;
+		if (!info.hasSkillMd) continue;
 		entries.push({
 			slug,
 			name: slug,

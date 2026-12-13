@@ -1,8 +1,9 @@
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fetchGitHubSkillBundle, parseGitHubSkillSpec } from "./bundle-github.js";
 import {
 	assertSafeBundleRelativePath,
+	assertUniqueBundlePaths,
 	buildScriptsReview,
 	hasBlockingSecurityFindings,
 	isAllowedSkillBundlePath,
@@ -12,13 +13,21 @@ import {
 	scanBundleSecurity,
 } from "./content-scan.js";
 import { isPathInside, isValidSlug, parseSkillDocument, sha256Text } from "./frontmatter.js";
-import { MAX_IMPORT_BYTES, resolveSkillImport } from "./import-source.js";
+import {
+	assertNoLocalSymlinkAncestors,
+	MAX_IMPORT_BYTES,
+	readLocalRegularFileNoFollow,
+	resolveSkillImport,
+} from "./import-source.js";
 import { computeBundleDigest } from "./source-lock.js";
 import type { DnsLookupFn } from "./url-guard.js";
 
 export const MAX_BUNDLE_FILES = 64;
 export const MAX_BUNDLE_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_BUNDLE_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_BUNDLE_WALK_ENTRIES = 512;
+const RECOVERABLE_GITHUB_API_ERROR_RE =
+	/^(?:HTTP (?:403|404|429|5\d\d)\b|Skill directory not found\b|Invalid GitHub tree response\b)/u;
 
 export interface SkillBundleFile {
 	relativePath: string;
@@ -54,14 +63,14 @@ export interface ResolveSkillBundleOptions {
 }
 
 const TEXT_EXTENSIONS = new Set(
-	".md,.txt,.json,.yaml,.yml,.toml,.csv,.tsv,.py,.r,.sh,.bash,.zsh,.js,.mjs,.cjs,.ts,.mts,.rb,.pl,.ps1,.bat,.cmd,.html,.xml,.svg,.css,.sql".split(
+	".md,.markdown,.mdx,.txt,.rst,.tex,.org,.json,.jsonc,.yaml,.yml,.toml,.ini,.cfg,.conf,.env,.csv,.tsv,.py,.r,.sh,.bash,.zsh,.fish,.ksh,.js,.mjs,.cjs,.ts,.mts,.cts,.rb,.pl,.ps1,.bat,.cmd,.html,.xml,.svg,.css,.sql".split(
 		",",
 	),
 );
 
 function isLikelyTextFile(relativePath: string, content: Buffer): boolean {
 	const upperBase = basename(relativePath).toUpperCase();
-	if (upperBase === "LICENSE" || upperBase.startsWith("LICENSE.")) return true;
+	if (upperBase === "SKILL.MD" || upperBase === "LICENSE" || upperBase.startsWith("LICENSE.")) return true;
 	if (TEXT_EXTENSIONS.has(extname(relativePath).toLowerCase())) return true;
 	const sampleLen = Math.min(content.byteLength, 512);
 	for (let i = 0; i < sampleLen; i += 1) {
@@ -75,40 +84,51 @@ async function walkLocalBundleDir(
 	currentDir: string,
 	relPrefix: string,
 	depth: number,
-	acc: { files: SkillBundleFile[]; totalBytes: number },
+	acc: { files: SkillBundleFile[]; totalBytes: number; visitedEntries: number },
 ): Promise<void> {
 	if (depth > MAX_BUNDLE_DEPTH) {
 		throw new Error(`Skill bundle exceeds maximum directory depth (${MAX_BUNDLE_DEPTH}): ${relPrefix}`);
 	}
 	for (const entryName of (await readdir(currentDir)).sort()) {
-		if (entryName === ".git" || entryName === ".drone-source.json") continue;
+		const lowerEntry = entryName.toLowerCase();
+		if (lowerEntry === ".git" || lowerEntry === ".drone-source.json") continue;
+		acc.visitedEntries += 1;
+		if (acc.visitedEntries > MAX_BUNDLE_WALK_ENTRIES) {
+			throw new Error(`Skill bundle exceeds maximum inspected entries (${MAX_BUNDLE_WALK_ENTRIES}).`);
+		}
 		const fullPath = join(currentDir, entryName);
 		const entryStat = await lstat(fullPath);
 		const relPath = relPrefix ? `${relPrefix}/${entryName}` : entryName;
 		if (entryStat.isSymbolicLink()) {
 			throw new Error(`Refused symlink inside local skill bundle: ${relPath}`);
 		}
-		assertSafeBundleRelativePath(relPath);
 		if (entryStat.isDirectory()) {
 			if (depth === 1 && !["references", "assets", "scripts"].includes(entryName)) continue;
+			assertSafeBundleRelativePath(relPath);
 			if (!isPathInside(realRoot, await realpath(fullPath))) {
 				throw new Error(`Directory escapes local skill bundle root: ${relPath}`);
 			}
 			await walkLocalBundleDir(realRoot, fullPath, relPath, depth + 1, acc);
 			continue;
 		}
-		if (!entryStat.isFile() || !isAllowedSkillBundlePath(relPath)) continue;
+		if (!entryStat.isFile()) continue;
+		if (depth > 1) assertSafeBundleRelativePath(relPath);
+		if (!isAllowedSkillBundlePath(relPath)) continue;
 		if (acc.files.length >= MAX_BUNDLE_FILES) {
 			throw new Error(`Skill bundle exceeds maximum file count (${MAX_BUNDLE_FILES}).`);
 		}
 		if (entryStat.size > MAX_BUNDLE_FILE_BYTES) {
 			throw new Error(`File ${relPath} exceeds max file size (${MAX_BUNDLE_FILE_BYTES} bytes).`);
 		}
-		acc.totalBytes += entryStat.size;
+		const remaining = MAX_BUNDLE_TOTAL_BYTES - acc.totalBytes;
+		if (entryStat.size > remaining) {
+			throw new Error(`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes).`);
+		}
+		const content = await readLocalRegularFileNoFollow(fullPath, Math.min(MAX_BUNDLE_FILE_BYTES, remaining));
+		acc.totalBytes += content.byteLength;
 		if (acc.totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
 			throw new Error(`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes).`);
 		}
-		const content = await readFile(fullPath);
 		acc.files.push({
 			relativePath: relPath,
 			content,
@@ -127,6 +147,7 @@ function finalizeBundle(params: {
 	commitSha?: string;
 	files: SkillBundleFile[];
 }): ResolvedSkillBundle {
+	assertUniqueBundlePaths(params.files.map((file) => file.relativePath));
 	const sortedFiles = [...params.files].sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 	const skillFile = sortedFiles.find((file) => file.relativePath === "SKILL.md");
 	if (!skillFile) throw new Error("Invalid skill bundle: missing required SKILL.md at bundle root.");
@@ -163,16 +184,21 @@ function finalizeBundle(params: {
 
 export async function loadLocalSkillBundle(sourcePath: string): Promise<ResolvedSkillBundle> {
 	const trimmed = sourcePath.trim();
-	const targetStat = await lstat(trimmed);
+	const safeSource = assertNoLocalSymlinkAncestors(trimmed);
+	const targetStat = await lstat(safeSource);
 	if (targetStat.isSymbolicLink()) {
 		throw new Error(`Refused symlink as local skill bundle source: ${trimmed}`);
 	}
-	const rootDir = targetStat.isDirectory() ? resolve(trimmed) : resolve(dirname(trimmed));
+	if (!targetStat.isDirectory() && basename(safeSource) !== "SKILL.md") {
+		throw new Error(`Invalid local skill bundle source (expected directory or SKILL.md): ${trimmed}`);
+	}
+	const rootDir = targetStat.isDirectory() ? safeSource : resolve(dirname(safeSource));
+	assertNoLocalSymlinkAncestors(rootDir);
 	const rootStat = await lstat(rootDir);
 	if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
 		throw new Error(`Invalid local skill bundle directory: ${rootDir}`);
 	}
-	const acc: { files: SkillBundleFile[]; totalBytes: number } = { files: [], totalBytes: 0 };
+	const acc = { files: [] as SkillBundleFile[], totalBytes: 0, visitedEntries: 0 };
 	await walkLocalBundleDir(await realpath(rootDir), rootDir, "", 1, acc);
 	return finalizeBundle({ resolvedSource: join(rootDir, "SKILL.md"), files: acc.files });
 }
@@ -206,10 +232,7 @@ export async function resolveSkillBundle(
 			});
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
-			if (
-				/Refused|Unsafe|exceeds|Invalid SKILL\.md|Invalid skill name|Malformed/u.test(msg) ||
-				options.allowSingleFileFallback === false
-			) {
+			if (options.allowSingleFileFallback === false || !RECOVERABLE_GITHUB_API_ERROR_RE.test(msg)) {
 				throw error;
 			}
 		}

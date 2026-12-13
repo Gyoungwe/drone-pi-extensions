@@ -77,7 +77,7 @@ function computeTargetPath(
 
 async function assertSafeTargetPath(baseRoot: string, targetPath: string): Promise<void> {
 	const rel = relative(resolve(baseRoot), resolve(targetPath));
-	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep)) {
+	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep) || isAbsolute(rel)) {
 		throw new Error(`Target path escapes allowed base root: ${targetPath}`);
 	}
 	await assertNoSymlinkSegments(baseRoot, rel.replaceAll("\\", "/"), "target");
@@ -208,7 +208,7 @@ async function runSkillBundleImport(
 
 	const blockReason = bundle.blocked
 		? `Refused (fail-closed): blocking security finding(s) detected (${bundle.securityFindings
-				.filter((f) => f.severity === "high")
+				.filter((f) => f.severity === "high" && f.kind !== "script-detected")
 				.map((f) => `${f.kind} in ${f.file}`)
 				.join(", ")}).`
 		: undefined;
