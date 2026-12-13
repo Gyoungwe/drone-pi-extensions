@@ -209,7 +209,7 @@ export function registerLiteratureSearchTool(pi: { registerTool(tool: object): v
 		label: "Literature Search",
 		...WEB_READ,
 		description:
-			"Search public PubMed and Crossref metadata only. Cite only DOI fields returned in hits. Report missing records explicitly; never invent identifiers.",
+			"Search public PubMed and Crossref metadata only. Cite only DOI fields returned in hits. Report missing records explicitly; never invent identifiers.（检索PubMed与Crossref学术文献）",
 		promptSnippet: "literature_search({query, source?, providers?, years?: {from, to}, limit?})",
 		parameters,
 		execute: (_id: string, params: LiteratureSearchParams, signal?: AbortSignal) => {

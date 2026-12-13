@@ -11,22 +11,28 @@ export const RESEARCH_DETAILS_VERSION = 1;
 const literatureNamespace = Object.freeze({
 	name: "domain.literature-web",
 	description:
-		"Literature and web search: search local sources, literature databases and the web, fetch public pages, list connectors and track research runs.",
+		"Literature and web search: search local sources, literature databases and the web, fetch public pages, list connectors and track research runs (文献检索/引文核验/全文抓取).",
+	aliases: Object.freeze(["doi", "pubmed", "crossref", "pdf", "web"]),
 });
 
 const knowledgeNamespace = Object.freeze({
 	name: "domain.knowledge-base",
-	description: "Knowledge base: inspect, save and update papers in the user's Zotero library.",
+	description:
+		"Knowledge base and Vault: inspect, save and update papers in Zotero and notes in Obsidian (知识库/笔记/Obsidian/维基/Zotero文献库).",
+	aliases: Object.freeze(["obsidian", "vault", "wiki", "zotero"]),
 });
 
 type Hints = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
 export type ToolMeta = {
 	readonly annotations: Readonly<Hints>;
-	readonly namespace: Readonly<{ name: string; description: string }>;
+	readonly namespace: Readonly<{ name: string; description: string; aliases?: readonly string[] }>;
 	readonly exposure: "direct" | "deferred";
 };
 
-const meta = (annotations: Hints, namespace: Readonly<{ name: string; description: string }>): ToolMeta =>
+const meta = (
+	annotations: Hints,
+	namespace: Readonly<{ name: string; description: string; aliases?: readonly string[] }>,
+): ToolMeta =>
 	Object.freeze({ annotations: Object.freeze(annotations), namespace, exposure: "deferred" as const });
 
 /** Reads the workspace or the session only. */

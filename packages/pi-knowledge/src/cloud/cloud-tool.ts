@@ -17,7 +17,7 @@ export const CLOUD_TOOL = {
 	name: "knowledge_cloud_sync",
 	label: "Knowledge · WebDAV sync",
 	description:
-		"Sync selected Vault notes with the configured WebDAV folder. Actions: status (no network), probe, initialize (create the folder), preview (hashes for paths), pull/push (requires the previews returned by preview; divergent notes need resolution local|remote, which asks the user before overwriting and is refused without a UI). Only Home.md and Wiki/, Library/, Projects/, Inbox/ Markdown notes.",
+		"Sync selected Vault notes with the configured WebDAV folder. Actions: status (no network), probe, initialize (create the folder), preview (hashes for paths), pull/push (requires the previews returned by preview; divergent notes need resolution local|remote, which asks the user before overwriting and is refused without a UI). Only Home.md and Wiki/, Library/, Projects/, Inbox/ Markdown notes.（WebDAV云端同步知识库笔记）",
 	parameters: {
 		type: "object",
 		properties: {

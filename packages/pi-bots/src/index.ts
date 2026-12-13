@@ -103,12 +103,13 @@ export default function piBots(pi: ExtensionAPI) {
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
 		const rolePrompt = identity?.bot?.prompt?.trim();
 		if (!identity || !rolePrompt) return undefined;
-		// Pi 1.7: custom triggerTurn runs keep the active bot prompt stable without treating as a new user question.
+		// Pi 1.9: write active bot role prompt to a dedicated section so Prompt Cache
+		// stays intact across both user and custom triggerTurn runs.
 		const header = `[Active Bot: ${identity.bot?.name ?? identity.botId} (${identity.botId})]`;
-		if (event.messageType === "custom") {
-			return { systemPrompt: `${event.systemPrompt}\n\n${header}\n${rolePrompt}` };
+		if (event.systemPromptOptions?.sections) {
+			event.systemPromptOptions.sections["pi-bots"] = `${header}\n${rolePrompt}`;
 		}
-		return { systemPrompt: `${event.systemPrompt}\n\n${header}\n${rolePrompt}` };
+		return undefined;
 	});
 
 	pi.on("tool_call", (event, ctx) => {

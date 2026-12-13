@@ -1,10 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { registerCoreCommands } from "./commands.js";
-import { requestMemoryIdentity } from "./memory/context.js";
 import { memoryDirs } from "./memory/locations.js";
 import { migrateLegacyMemory } from "./memory/migrate.js";
 import { registerObservations } from "./memory/observations.js";
-import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
 import { makeMemorySaveTool } from "./memory/tool.js";
 import { registerProjectSpace } from "./project-space.js";
 import { readCoreSettings } from "./settings.js";
@@ -41,14 +39,4 @@ export default function piCore(pi: ExtensionAPI) {
 			);
 	});
 	registerProjectSpace(pi);
-	pi.on("before_agent_start", async (event, ctx) => {
-		if (!ctx.isProjectTrusted()) return;
-		if (hasDurableMemorySection(event.systemPrompt)) return;
-		const identity = await requestMemoryIdentity(pi.events, {
-			sessionId: ctx.sessionManager.getSessionId(),
-			cwd: ctx.cwd,
-		});
-		const bulk = memoryBulkPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
-		return bulk ? { systemPrompt: `${event.systemPrompt}\n\n${bulk}` } : undefined;
-	});
 }

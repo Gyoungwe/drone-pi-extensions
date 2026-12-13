@@ -291,14 +291,15 @@ it("a Pi 1.7 custom-message run keeps the current research session and adds the 
 	await event("before_agent_start", { messageType: "user", prompt: "fixture", systemPrompt: "base" });
 	await event("message_start", { message: { role: "user" } });
 	await call({ action: "start", mode: "deep_research", query: "fixture" });
+	const sections: Record<string, string> = {};
 	const custom = {
 		messageType: "custom",
 		message: { role: "custom", customType: "wake" },
 		systemPrompt: "base",
+		systemPromptOptions: { sections },
 	};
-	expect(await event("before_agent_start", custom)).toMatchObject({
-		systemPrompt: expect.stringMatching(/^base\n\n/),
-	});
+	expect(await event("before_agent_start", custom)).toBeUndefined();
+	expect(sections["pi-research"]).toBeTruthy();
 	expect(await call({ action: "status" })).toMatchObject({ details: { metadata: { status: "running" } } });
 });
 

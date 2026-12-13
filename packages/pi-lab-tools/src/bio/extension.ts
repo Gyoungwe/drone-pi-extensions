@@ -162,11 +162,14 @@ export function registerBioExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("before_agent_start", (event) => ({
-		systemPrompt: [event.systemPrompt, placementGuidance(runOn), platformLine(), ENVIRONMENT_WORKFLOW]
+	pi.on("before_agent_start", (event) => {
+		const section = [placementGuidance(runOn), platformLine(), ENVIRONMENT_WORKFLOW]
 			.filter(Boolean)
-			.join("\n\n"),
-	}));
+			.join("\n\n");
+		if (section && event.systemPromptOptions?.sections) {
+			event.systemPromptOptions.sections["pi-lab-tools"] = section;
+		}
+	});
 
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName !== "read") return undefined;

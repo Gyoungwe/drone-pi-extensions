@@ -63,7 +63,7 @@ export const UPDATE_TOPIC_SPEC = {
 	name: "research_update_topic",
 	label: "Obsidian · 更新主题记忆",
 	description:
-		"Update bounded topic metadata with an explicit expected revision. This never edits Vault notes or evidence.",
+		"Update bounded topic metadata with an explicit expected revision. This never edits Vault notes or evidence.（更新知识库主题记忆）",
 	parameters: updateTopicParameters(),
 };
 
@@ -71,7 +71,7 @@ export const ARCHIVE_TOPIC_SPEC = {
 	name: "research_archive_topic",
 	label: "Obsidian · 归档主题记忆",
 	description:
-		"Archive a topic-memory record with an explicit expected revision. This never deletes or edits source notes.",
+		"Archive a topic-memory record with an explicit expected revision. This never deletes or edits source notes.（归档知识库主题记忆）",
 	parameters: {
 		type: "object",
 		properties: { id: { type: "string" }, expected_revision: { type: "integer", minimum: 0 } },
@@ -83,7 +83,7 @@ export const MAINTAIN_KNOWLEDGE_SPEC = {
 	name: "research_maintain_knowledge",
 	label: "Obsidian · 增量维护",
 	description:
-		"Explicit bounded maintenance: reconcile file metadata or refresh queued human navigation. Never calls a model or rewrites semantic Wiki content.",
+		"Explicit bounded maintenance: reconcile file metadata or refresh queued human navigation. Never calls a model or rewrites semantic Wiki content.（维护知识库索引与导航）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -98,7 +98,7 @@ export const DELEGATE_SPEC = {
 	name: "research_delegate_knowledge",
 	label: "Obsidian · 专用子智能体",
 	description:
-		"Delegate bounded knowledge work to an isolated navigator, evidence curator, Wiki editor, or Show Me explainer. No parent history or ambient skills are copied. Returns compact results only; publication/approval remains host-controlled.",
+		"Delegate bounded knowledge work to an isolated navigator, evidence curator, Wiki editor, or Show Me explainer. No parent history or ambient skills are copied. Returns compact results only; publication/approval remains host-controlled.（委派专用知识库子智能体）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -117,7 +117,7 @@ export const ARCHIVE_EXPLAINER_SPEC = {
 	name: "research_archive_explainer",
 	label: "Obsidian · 归档 Show Me 讲解",
 	description:
-		"Archive a generated HTML/Markdown explainer from the configured results directory into Library/Explainers plus a versioned attachment. Presentation layer only; source paths must be actual current-turn evidence reads and the explainer cannot support Wiki evidence.",
+		"Archive a generated HTML/Markdown explainer from the configured results directory into Library/Explainers plus a versioned attachment. Presentation layer only; source paths must be actual current-turn evidence reads and the explainer cannot support Wiki evidence.（归档图解讲解稿到知识库）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -135,7 +135,7 @@ export const PROPOSE_WIKI_SPEC = {
 	name: "research_propose_wiki_update",
 	label: "Obsidian · 更新 Wiki",
 	description:
-		"Write a Wiki update from actual read source_paths (Vault-relative .md notes). In automatic review mode a new page, or a page previously written by the agent, is written immediately (status=applied); a page with human edits, or strict review mode, stays pending until the user accepts it in Wiki review (pending text is not live knowledge). Do not retry a write just because a reminder remains.",
+		"Write a Wiki update from actual read source_paths (Vault-relative .md notes). In automatic review mode a new page, or a page previously written by the agent, is written immediately (status=applied); a page with human edits, or strict review mode, stays pending until the user accepts it in Wiki review (pending text is not live knowledge). Do not retry a write just because a reminder remains.（提议写入或更新Wiki笔记）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -159,7 +159,7 @@ export const TIDY_PLAN_SPEC = {
 		"Plan a tidy of the bound knowledge Vault from the health-check inventory: Obsidian frontmatter fields,",
 		"encoding, link syntax, Logseq property blocks, optional formatting, and a move list for a batch move.",
 		"Stages the plan in package-private state and returns its ID and per-category file counts; it never changes the Vault.",
-		"The user reviews diffs and applies batches in the host; this tool cannot apply anything.",
+		"The user reviews diffs and applies batches in the host; this tool cannot apply anything.（规划整理知识库笔记格式）",
 	].join(" "),
 	parameters: {
 		type: "object",

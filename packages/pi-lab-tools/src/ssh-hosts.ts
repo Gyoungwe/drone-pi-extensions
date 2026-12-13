@@ -237,7 +237,7 @@ export function makeSshHostsTool(options?: {
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"List registered remote compute machines and ~/.ssh/config host aliases (alias, display name, kind, platform, status). Use an alias as the host argument to ssh. Read-only; never opens a connection.",
+			"List registered remote compute machines and ~/.ssh/config host aliases (alias, display name, kind, platform, status). Use an alias as the host argument to ssh. Read-only; never opens a connection.（列出远程算力服务器主机）",
 		promptSnippet: "ssh_hosts()",
 		parameters: sshHostsParams,
 		execute: async (): Promise<AgentToolResult<SshHostsDetails>> => {

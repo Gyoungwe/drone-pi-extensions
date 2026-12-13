@@ -226,14 +226,16 @@ function subscribeTurns(
 ) {
 	pi.on?.("before_agent_start", (raw, ctx) =>
 		ports.run(async () => {
-			const systemPrompt = `${recordOf(raw).systemPrompt}\n\n${USER_QUESTION_FOCUS}`;
-			// Pi 1.7 idle custom-message runs (e.g. task auto-continuation) continue the
-			// current question: keep the system prompt stable but not the research journal reset.
-			if (recordOf(raw).messageType === "custom") return { systemPrompt };
+			const sections = recordOf(recordOf(raw).systemPromptOptions).sections;
+			if (sections && typeof sections === "object") {
+				(sections as Record<string, string>)["pi-research"] = USER_QUESTION_FOCUS;
+			}
+			// Pi 1.7+ idle custom-message runs (e.g. task auto-continuation) continue the
+			// current question: keep the system prompt stable without resetting the research journal.
+			if (recordOf(raw).messageType === "custom") return;
 			const previous = sessions.get(sessionKey(ctx));
 			fresh(ctx).awaitingUserStart = true;
 			await previous?.journal.close();
-			return { systemPrompt };
 		}),
 	);
 	pi.on?.("message_start", (raw, ctx) => {

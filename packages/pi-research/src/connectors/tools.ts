@@ -53,7 +53,7 @@ export function registerPiConnectors(
 		name: "connector_list",
 		label: "Connectors · list",
 		description:
-			"List host-neutral connector declarations, including capabilities, hosts, network scope, credentials and side effects. This performs no network or filesystem I/O.",
+			"List host-neutral connector declarations, including capabilities, hosts, network scope, credentials and side effects. This performs no network or filesystem I/O.（列出外部数据源连接器）",
 		...READ_ONLY,
 		parameters: { type: "object", properties: {} },
 		async execute() {
@@ -68,7 +68,7 @@ export function registerPiConnectors(
 		name: "connector_get",
 		label: "Connectors · inspect",
 		description:
-			"Inspect one connector declaration. Execution, credentials, browser navigation and writes remain host responsibilities.",
+			"Inspect one connector declaration. Execution, credentials, browser navigation and writes remain host responsibilities.（查看单个数据源连接器详情）",
 		...READ_ONLY,
 		parameters: {
 			type: "object",

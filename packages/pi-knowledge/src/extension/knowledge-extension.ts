@@ -36,7 +36,7 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 	pi.registerTool({
 		name: "knowledge_status",
 		label: "Knowledge status",
-		description: "Report whether the application knowledge Vault is configured.",
+		description: "Report whether the application knowledge Vault is configured.（查询知识库绑定状态）",
 		parameters: { type: "object", properties: {} },
 		async execute(_id: string, _params: unknown, _signal: AbortSignal, _update: unknown, ctx: any) {
 			const cwd = String(ctx?.cwd || process.cwd());
@@ -68,7 +68,7 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 	pi.registerTool({
 		name: "knowledge_search",
 		label: "Knowledge · local search",
-		description: "Search the bound local knowledge Vault.",
+		description: "Search the bound local knowledge Vault.（搜索知识库笔记）",
 		parameters: {
 			type: "object",
 			properties: {

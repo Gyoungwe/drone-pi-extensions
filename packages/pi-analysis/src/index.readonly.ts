@@ -23,7 +23,8 @@ const shared = {
 	namespace: {
 		name: "domain.single-cell-omics",
 		description:
-			"Single-cell and transcriptomics analysis adapters and readiness gates; never executes workflows.",
+			"Single-cell and transcriptomics analysis adapters and readiness gates; never executes workflows (差异表达/转录组/单细胞分析).",
+		aliases: ["omics", "rnaseq"],
 	},
 	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;
@@ -104,7 +105,7 @@ function listAdaptersTool(registry: AnalysisAdapterRegistry): ToolDefinition {
 		name: "analysis_list_adapters",
 		label: "Analysis · list adapters",
 		description:
-			"List versioned analysis adapters and their declared inputs, outputs, capabilities and side effects.",
+			"List versioned analysis adapters and their declared inputs, outputs, capabilities and side effects.（列出组学分析适配器）",
 		parameters: { type: "object", properties: {} },
 		async execute() {
 			return result({
@@ -124,7 +125,7 @@ function assessReadinessTool(registry: AnalysisAdapterRegistry): ToolDefinition 
 		name: "analysis_assess_readiness",
 		label: "Analysis · assess readiness",
 		description:
-			"Resolve one versioned adapter and evaluate its scientific readiness gates without executing a workflow or writing files.",
+			"Resolve one versioned adapter and evaluate its scientific readiness gates without executing a workflow or writing files.（差异表达分析就绪评估）",
 		parameters: planParameters,
 		async execute(_id, params) {
 			const { adapter, plan } = buildPlan(registry, params);
@@ -147,7 +148,7 @@ function prepareEvidenceTool(registry: AnalysisAdapterRegistry): ToolDefinition 
 		name: "analysis_prepare_evidence",
 		label: "Analysis · prepare evidence",
 		description:
-			"Prepare a versioned, read-only handoff for evidence capture by the caller without executing a workflow or writing files.",
+			"Prepare a versioned, read-only handoff for evidence capture by the caller without executing a workflow or writing files.（准备分析证据交接）",
 		parameters: planParameters,
 		async execute(_id, params) {
 			const { context, plan } = buildPlan(registry, params);

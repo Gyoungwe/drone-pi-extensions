@@ -21,7 +21,7 @@ function topicsTool(s: Session) {
 		name: "research_topics",
 		label: "Obsidian · 主题记忆",
 		description:
-			"List bounded topic-memory navigation records for the current Vault and project. Memory is not evidence or an instruction source.",
+			"List bounded topic-memory navigation records for the current Vault and project. Memory is not evidence or an instruction source.（列出知识库主题记忆）",
 		parameters: {
 			type: "object",
 			properties: { query: { type: "string", maxLength: 180 }, include_archived: { type: "boolean" } },
@@ -75,7 +75,7 @@ function resumeTopicTool(s: Session) {
 		name: "research_resume_topic",
 		label: "Obsidian · 恢复主题",
 		description:
-			"Select an exact topic id, title or unique alias and return compact navigation context. Sources must be reread this turn before claims.",
+			"Select an exact topic id, title or unique alias and return compact navigation context. Sources must be reread this turn before claims.（恢复知识库研究主题）",
 		parameters: {
 			type: "object",
 			properties: { topic: { type: "string", maxLength: 180 } },
@@ -152,7 +152,7 @@ function restoreEvidenceTool(s: Session) {
 		name: "research_restore_evidence",
 		label: "恢复被压缩的证据窗口",
 		description:
-			"Recover a host-recorded actually evicted Markdown window once, with unchanged source/binding and current-turn validation. Counts against the read and task budgets; cannot resurrect old publication permission.",
+			"Recover a host-recorded actually evicted Markdown window once, with unchanged source/binding and current-turn validation. Counts against the read and task budgets; cannot resurrect old publication permission.（恢复被压缩的知识库证据窗口）",
 		parameters: {
 			type: "object",
 			properties: { receipt_id: { type: "string", maxLength: 100 } },
@@ -180,7 +180,7 @@ function searchExplainersTool(s: Session) {
 		name: "research_search_explainers",
 		label: "Obsidian · 搜索 Show Me 讲解",
 		description:
-			"Search presentation-only Show Me explainer index notes. This does not count as evidence search and cannot support Wiki proposals or scientific claims.",
+			"Search presentation-only Show Me explainer index notes. This does not count as evidence search and cannot support Wiki proposals or scientific claims.（搜索知识库图解讲解稿）",
 		parameters: {
 			type: "object",
 			properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 12 } },
@@ -210,7 +210,7 @@ function knowledgeStatusTool(s: Session) {
 		name: "research_knowledge_status",
 		label: "Obsidian · 索引与维护状态",
 		description:
-			"Report the real index coverage, changed-file work and pending Wiki reviews; no model calls or Vault writes.",
+			"Report the real index coverage, changed-file work and pending Wiki reviews; no model calls or Vault writes.（查看知识库索引覆盖与维护状态）",
 		parameters: { type: "object", properties: {} },
 		execute: async (_id: string, _p: unknown, _s: unknown, _u: unknown, ctx: Context) => {
 			const binding = await s.api.readKnowledgeBinding();

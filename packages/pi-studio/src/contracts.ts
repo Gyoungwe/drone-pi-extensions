@@ -1,6 +1,8 @@
 export const STUDIO_NAMESPACE = {
 	name: "pi-studio",
-	description: "Search-before-build capability discovery, fail-closed import, and verification.",
+	description:
+		"Search-before-build capability discovery, fail-closed import, and verification (技能导入/能力检查/扩展校验).",
+	aliases: ["skill", "studio"],
 } as const;
 
 export const STUDIO_VERIFY_EXEC_TOPIC = "pi-studio:verify.exec/v1";

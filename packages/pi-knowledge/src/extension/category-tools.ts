@@ -14,7 +14,7 @@ export const CATEGORY_MANAGE_SPEC = {
 	description: [
 		"Inspect or manage Vault knowledge categories (10 built-in seeds + Vault-local custom categories).",
 		"Always list first and reuse an existing category or alias before creating a new one.",
-		"Collisions, stopwords, and near-duplicates are rejected; merge defaults to alias forwarding without rewriting notes.",
+		"Collisions, stopwords, and near-duplicates are rejected; merge defaults to alias forwarding without rewriting notes.（管理知识库笔记分类）",
 	].join(" "),
 	parameters: {
 		type: "object",

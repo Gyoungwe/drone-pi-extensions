@@ -12,7 +12,7 @@ const workbenchStatus: ToolDefinition = {
 	name: "workbench_status",
 	label: "Workbench · status",
 	description:
-		'Read this session\'s task list (from todo) and Workbench notes (from memory_save target "workbench").',
+		'Read this session\'s task list (from todo) and Workbench notes (from memory_save target "workbench").（查询工作台任务与待办事项）',
 	parameters: { type: "object", properties: {}, additionalProperties: false },
 	...toolMeta(true),
 	exposure: "deferred",
@@ -44,6 +44,8 @@ export default function piCoreReadOnly(pi: ExtensionAPI) {
 			cwd: ctx.cwd,
 		});
 		const bulk = memoryBulkPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
-		return bulk ? { systemPrompt: `${event.systemPrompt}\n\n${bulk}` } : undefined;
+		if (bulk && event.systemPromptOptions?.sections) {
+			event.systemPromptOptions.sections["pi-core"] = bulk;
+		}
 	});
 }

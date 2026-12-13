@@ -21,7 +21,7 @@ function createExperimentLedgerReadTool(): ToolDefinition {
 		name: "experiment_ledger_read",
 		label: "Inquiry · experiment ledger read",
 		description:
-			"Read the compaction-resistant workspace experiment ledger (verified positives and do-not-rerun negative/failed routes). Works out of the box without external Vault setup.",
+			"Read the compaction-resistant workspace experiment ledger (verified positives and do-not-rerun negative/failed routes). Works out of the box without external Vault setup.（查询实验尝试与阴性结果账本）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -73,7 +73,7 @@ function createProvenanceGraphQueryTool(): ToolDefinition {
 		name: "provenance_graph_query",
 		label: "Inquiry · provenance graph query",
 		description:
-			"Bidirectionally query the unified 4-node provenance graph (literature <-> hypothesis/plan <-> analysis capsule <-> manuscript claim).",
+			"Bidirectionally query the unified 4-node provenance graph (literature <-> hypothesis/plan <-> analysis capsule <-> manuscript claim).（双向查询科研证据溯源图谱）",
 		parameters: {
 			type: "object",
 			properties: {

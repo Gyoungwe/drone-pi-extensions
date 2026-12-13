@@ -313,7 +313,7 @@ export function registerLiteratureFulltextTool(pi: { registerTool(tool: object):
 		label: "Literature Full Text",
 		...WEB_READ,
 		description:
-			"Fetch legal Open Access full text (Europe PMC JATS XML) by PMCID, PMID, or DOI and extract structured sections (Abstract, Introduction, Methods, Results, Discussion, Data Availability) with outline and character cap. Falls back to Unpaywall/Europe PMC OA metadata when JATS XML is unavailable.",
+			"Fetch legal Open Access full text (Europe PMC JATS XML) by PMCID, PMID, or DOI and extract structured sections (Abstract, Introduction, Methods, Results, Discussion, Data Availability) with outline and character cap. Falls back to Unpaywall/Europe PMC OA metadata when JATS XML is unavailable.（获取开放获取论文全文与章节）",
 		promptSnippet: "literature_fulltext({pmcid?, pmid?, doi?, sections?, maxChars?})",
 		parameters,
 		execute: (_id: string, params: LiteratureFulltextParams, signal?: AbortSignal) =>

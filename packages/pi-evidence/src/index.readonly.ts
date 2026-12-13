@@ -25,7 +25,8 @@ const shared = {
 	namespace: {
 		name: "domain.writing-review",
 		description:
-			"Writing and review evidence validation: manifests, analysis handoffs, capsules and replay proofs; never writes.",
+			"Writing and review evidence validation: manifests, analysis handoffs, capsules and replay proofs; never writes (证据校验/复现核验/统计分析计划).",
+		aliases: ["evidence", "replay"],
 	},
 	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;
@@ -55,7 +56,7 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_validate_analysis_plan",
 		label: "Evidence · validate analysis plan",
 		description:
-			"Validate an inline analysis plan or read analysis-plan.json from a trusted workspace path, returning SHA-256 digests without execution or writes.",
+			"Validate an inline analysis plan or read analysis-plan.json from a trusted workspace path, returning SHA-256 digests without execution or writes.（校验统计分析计划）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -74,7 +75,7 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_validate_manifest",
 		label: "Evidence · validate manifest",
 		description:
-			"Validate content-addressed artifact metadata and optionally verify real on-disk file bytes and SHA-256 digests inside the trusted workspace.",
+			"Validate content-addressed artifact metadata and optionally verify real on-disk file bytes and SHA-256 digests inside the trusted workspace.（核验产物清单与哈希）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -94,7 +95,7 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_validate_capsule",
 		label: "Evidence · validate capsule",
 		description:
-			"Validate an inline, serialized, or workspace-file evidence capsule (up to 64 MiB), checking checkpoint hashes and every decoded blob SHA-256.",
+			"Validate an inline, serialized, or workspace-file evidence capsule (up to 64 MiB), checking checkpoint hashes and every decoded blob SHA-256.（校验分析证据胶囊）",
 		parameters: {
 			type: "object",
 			properties: {
@@ -113,7 +114,7 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_verify_replay",
 		label: "Evidence · verify replay",
 		description:
-			"Compare caller-provided output metadata or real on-disk replayDir output bytes and environment fingerprint against a frozen checkpoint or checkpointPath.",
+			"Compare caller-provided output metadata or real on-disk replayDir output bytes and environment fingerprint against a frozen checkpoint or checkpointPath.（分析结果复现核验与检查点比对）",
 		parameters: {
 			type: "object",
 			properties: {

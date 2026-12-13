@@ -107,7 +107,7 @@ function registerSearchTool(pi: Pi, loop: Loop) {
 		name: "research_search_sources",
 		label: "Research · search sources",
 		description:
-			"Search a bounded local source directory and return traceable source identities. Search results are discovery only; read the selected sources before answering.",
+			"Search a bounded local source directory and return traceable source identities. Search results are discovery only; read the selected sources before answering.（检索本地科研文献与资料）",
 		...READ_ONLY,
 		parameters: {
 			type: "object",
@@ -185,7 +185,7 @@ function registerReadTool(pi: Pi, loop: Loop) {
 		name: "research_read_source",
 		label: "Research · read source",
 		description:
-			"Read a bounded source returned by research_search_sources and record its hash, excerpt and citation receipt for this session. PDF-derived text may include [[page:N]] markers and [visual_recommended: pages ...] notices; only pages present in this receipt may be cited with #page=N, and you can call research_read_pdf_pages to inspect figures, tables, or scanned pages visually.",
+			"Read a bounded source returned by research_search_sources and record its hash, excerpt and citation receipt for this session. PDF-derived text may include [[page:N]] markers and [visual_recommended: pages ...] notices; only pages present in this receipt may be cited with #page=N, and you can call research_read_pdf_pages to inspect figures, tables, or scanned pages visually.（阅读本地资料并记录引用回执）",
 		...READ_ONLY,
 		parameters: {
 			type: "object",
@@ -230,7 +230,7 @@ function registerAnswerTool(pi: Pi, loop: Loop) {
 		name: "research_answer_sources",
 		label: "Research · answer with sources",
 		description:
-			"Return a deterministic evidence packet only after at least two distinct sources were read this session. The host/model must still assess entailment and limitations.",
+			"Return a deterministic evidence packet only after at least two distinct sources were read this session. The host/model must still assess entailment and limitations.（汇总多来源证据包回答问题）",
 		...READ_ONLY,
 		parameters: {
 			type: "object",
@@ -297,7 +297,8 @@ function registerStatusTool(pi: Pi, loop: Loop) {
 	pi.registerTool({
 		name: "research_status",
 		label: "Research · evidence status",
-		description: "Show bounded research source and evidence receipts for the current native Pi session.",
+		description:
+			"Show bounded research source and evidence receipts for the current native Pi session.（查看当前会话资料阅读与证据状态）",
 		...READ_ONLY,
 		parameters: { type: "object", properties: {} },
 		async execute(_id, _params, _signal, _update, ctx) {

@@ -85,7 +85,7 @@ export function makeBotWaitTool(pi: ExtensionAPI): ToolDefinition {
 		name: "bot_wait",
 		label: "Bots · wait trigger",
 		description:
-			"Create, list, or cancel one-shot waits triggered by internal events (compute.job_finished, handoff.completed, zotero.item_added, knowledge.changed) or a deadline.",
+			"Create, list, or cancel one-shot waits triggered by internal events (compute.job_finished, handoff.completed, zotero.item_added, knowledge.changed) or a deadline.（设置事件或定时等待触发）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

@@ -112,7 +112,7 @@ export function makeBioDatabaseTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 		description:
-			"Query public biological databases read-only: NCBI E-utilities, GEO DataSets, UniProtKB, Ensembl, ENA/SRA runs (plus nf-core samplesheet preview via action:'samplesheet'), NCBI Datasets v2 genomes, NCBI Taxonomy v2, GBIF Species v1, and BOLD v5 DNA barcodes.",
+			"Query public biological databases read-only: NCBI E-utilities, GEO DataSets, UniProtKB, Ensembl, ENA/SRA runs (plus nf-core samplesheet preview via action:'samplesheet'), NCBI Datasets v2 genomes, NCBI Taxonomy v2, GBIF Species v1, and BOLD v5 DNA barcodes.（检索NCBI/GEO/UniProt公共生信数据库）",
 		promptSnippet: "bio_db({source, action?, query?, id?, db?, species?, sequence?, limit?})",
 		parameters: bioDbParams,
 		execute: async (_id, input, signal): Promise<AgentToolResult<BioDbDetails>> => {

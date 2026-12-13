@@ -9,7 +9,7 @@ Zotero. Nothing here claims scientific verification (`scientificallyVerified: fa
 
 ## Install and configure in plain Pi
 
-Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.9.0 <2.0.0` (uses Pi 1.9 `systemPromptOptions.sections` to preserve Prompt Cache).
 
 ```sh
 gh release download pi-research-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-pi-research-1.0.1.tgz'

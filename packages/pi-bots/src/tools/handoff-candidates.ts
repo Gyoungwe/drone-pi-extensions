@@ -87,7 +87,8 @@ export function makeHandoffCandidatesTool(pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "handoff_candidates",
 		label: "Bots · handoff candidates",
-		description: "List or interactively confirm and adopt candidate entries from a bot handoff report.",
+		description:
+			"List or interactively confirm and adopt candidate entries from a bot handoff report.（查看采纳交接候选条目）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

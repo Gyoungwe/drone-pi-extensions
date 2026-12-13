@@ -12,12 +12,16 @@ export const RUN_ON_CUSTOM_TYPE = "drone-run-on-v1" as const;
 
 export const DATA_COMPUTE_NAMESPACE = {
 	name: "domain.data-compute",
-	description: "Remote compute hosts, SSH execution, bioinformatics environments, and compute route planning",
+	description:
+		"Remote compute hosts, SSH execution, bioinformatics environments, sandboxed kernels and compute route planning (生信算力/远程SSH/沙箱内核/后台任务/探索日志)",
+	aliases: ["slurm", "ssh", "conda", "compute"],
 } as const;
 
 export const BIO_DATABASES_NAMESPACE = {
 	name: "domain.bio-databases",
-	description: "Read-only queries against public biological databases (NCBI, GEO, UniProt, Ensembl, ENA)",
+	description:
+		"Read-only queries against public biological databases (NCBI, GEO, UniProt, Ensembl, ENA) (生信数据库/基因蛋白检索)",
+	aliases: ["ncbi", "geo", "uniprot", "ensembl"],
 } as const;
 
 export const FIGURES_PRESENTATION_NAMESPACE = {

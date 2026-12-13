@@ -162,7 +162,7 @@ function wikiReviewStatusTool(s: Session) {
 		name: "research_wiki_review_status",
 		label: "Obsidian · 查看 Wiki 候选",
 		description:
-			"List or preview staged Wiki updates; this tool cannot approve or publish them. A pending candidate is not searchable knowledge or verified evidence.",
+			"List or preview staged Wiki updates; this tool cannot approve or publish them. A pending candidate is not searchable knowledge or verified evidence.（查看待审核Wiki更新候选）",
 		parameters: { type: "object", properties: { id: { type: "string" } } },
 		execute: async (_id: string, p: { id?: string }, _s: unknown, _u: unknown, ctx: Context) => {
 			const c = await ensureTurn(s, ctx);

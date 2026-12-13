@@ -16,11 +16,13 @@ async function setup() {
 	const save = (meta) => writeFile(file, JSON.stringify({ v: 1, ...meta }));
 	async function run(trusted = true, options = { sections: {} }) {
 		const event = { type: "before_agent_start", systemPrompt: "base", systemPromptOptions: options };
+		let messageContent;
 		for (const handler of host.handlers.get(event.type)) {
 			const res = await handler(event, { ...host.ctx, isProjectTrusted: () => trusted });
-			if (res?.systemPrompt) event.systemPrompt = res.systemPrompt;
+			expect(res?.systemPrompt).toBeUndefined();
+			if (res?.message?.customType === "pi-core-project-space") messageContent = res.message.content;
 		}
-		return options.sections?.["drone-project-space"] ?? event.systemPrompt;
+		return options.sections?.["drone-project-space"] ?? messageContent ?? event.systemPrompt;
 	}
 	return { dir, file, save, run };
 }
@@ -47,10 +49,10 @@ test("only trusted turns see the current goal and ordered open work, even withou
 		].join("\n"),
 	);
 	await save({ goal: "校对" });
-	expect(await run(true, {})).toBe(`base\n\n${header}\n当前阶段目标：校对`);
-	expect(await run(true, { sections: {}, forceSystemPrompt: "base" })).toBe(
-		`base\n\n${header}\n当前阶段目标：校对`,
-	);
+	expect(await run(true, {})).toBe(`${header}\n当前阶段目标：校对`);
+	const forcedOptions = { sections: {}, forceSystemPrompt: "base" };
+	expect(await run(true, forcedOptions)).toBe(`${header}\n当前阶段目标：校对`);
+	expect(forcedOptions.sections["drone-project-space"]).toBeUndefined();
 	expect(await run()).toBe(`${header}\n当前阶段目标：校对`);
 });
 

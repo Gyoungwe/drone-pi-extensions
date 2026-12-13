@@ -65,7 +65,7 @@ export function makeTaskListTool(
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"List background tasks for the current workspace/session, optionally filtered to running tasks.",
+			"List background tasks for the current workspace/session, optionally filtered to running tasks.（查看后台任务列表）",
 		promptSnippet: 'task_list({status?: "running" | "all"})',
 		parameters: taskListParams,
 		execute: async (_id, input, _signal, _update, ctx): Promise<AgentToolResult<TaskListDetails>> => {
@@ -106,7 +106,8 @@ export function makeTaskReadTool(
 		namespace: DATA_COMPUTE_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-		description: "Read background task status and sanitized UTF-8 output with tail or cursor pagination.",
+		description:
+			"Read background task status and sanitized UTF-8 output with tail or cursor pagination.（读取后台任务状态与日志输出）",
 		promptSnippet: "task_read({taskId, cursor?, tailBytes?})",
 		parameters: taskReadParams,
 		execute: async (_id, input): Promise<AgentToolResult<TaskReadDetails>> => {

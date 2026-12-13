@@ -42,7 +42,7 @@ export function registerDepositTool(pi: Pi, files: SourceFiles = nodeSourceFiles
 		name: "research_deposit_research_note",
 		label: "Research · deposit sourced note",
 		description:
-			"Write a bounded, source-linked research note under the workspace. Every source_id must have been read with research_read_source in this session. This records a candidate synthesis and never claims scientific verification.",
+			"Write a bounded, source-linked research note under the workspace. Every source_id must have been read with research_read_source in this session. This records a candidate synthesis and never claims scientific verification.（保存带来源引用的研究笔记）",
 		...WRITES_WORKSPACE,
 		parameters: {
 			type: "object",

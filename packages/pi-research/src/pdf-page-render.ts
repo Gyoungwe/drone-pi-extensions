@@ -234,7 +234,7 @@ export function registerPdfPageReadTool(
 		name: "research_read_pdf_pages",
 		label: "Research · read PDF pages visually",
 		description:
-			"Render 1 to 4 specific pages of a local PDF as images for multimodal visual inspection of figures, tables, equations, or scanned pages. Use after research_read_source identifies target page numbers or [visual_recommended: pages ...].",
+			"Render 1 to 4 specific pages of a local PDF as images for multimodal visual inspection of figures, tables, equations, or scanned pages. Use after research_read_source identifies target page numbers or [visual_recommended: pages ...].（渲染PDF页面查看论文图表公式）",
 		...READ_ONLY,
 		parameters: PDF_READ_PARAMETERS,
 		async execute(_id, params, _signal, _update, ctx) {

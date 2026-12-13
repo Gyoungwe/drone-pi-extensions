@@ -210,12 +210,13 @@ export function registerPiAnalysisRun(pi: ExtensionAPI, options: PiAnalysisRegis
 		name: "analysis_run",
 		label: "Analysis · run",
 		description:
-			"Run a readiness-gated analysis adapter (bulk-rnaseq@1.1.0) through pi-discovery logical kernels, validate required outputs, and capture evidence manifests/capsules.",
+			"Run a readiness-gated analysis adapter (bulk-rnaseq@1.1.0) through pi-discovery logical kernels, validate required outputs, and capture evidence manifests/capsules.（运行差异表达与转录组分析）",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		namespace: {
 			name: "domain.single-cell-omics",
 			description:
-				"Single-cell and transcriptomics analysis execution via discovery kernels and evidence capture.",
+				"Single-cell and transcriptomics analysis execution via discovery kernels and evidence capture (差异表达/转录组/单细胞分析).",
+			aliases: ["omics", "rnaseq"],
 		},
 		exposure: "deferred",
 		parameters: analysisRunParameters,

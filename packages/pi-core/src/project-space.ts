@@ -135,6 +135,12 @@ export function registerProjectSpace(pi: ExtensionAPI) {
 			options.sections["drone-project-space"] = block;
 			return;
 		}
-		return { systemPrompt: `${event.systemPrompt}\n\n${block}` };
+		return {
+			message: {
+				customType: "pi-core-project-space",
+				content: block,
+				display: false,
+			},
+		};
 	});
 }
