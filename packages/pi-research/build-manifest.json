@@ -1,12 +1,12 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "227d1fb085d682b2300d6bdead663dc8d69b04957af6c32f36a3097a752e9b23",
+  "inputsSha256": "5e58a51c7324426e2865e93e30f993a7ac95d14749b7f5f674c308ebbc34f878",
   "outputs": {
-    "dist/chunks/chunk-XVMTYL52.mjs": "3e07411a3c8330d3760d6eba4284e905fe9dfd27ec64b20381a2cb742f70fb4c",
-    "dist/index.mjs": "32ba8d1ed0f1f6efde2457c0124e5bf1a5cd74f4183d4b4ac364fa448e7c2879",
+    "dist/chunks/chunk-T63ZYQCV.mjs": "8c4b9c7021d0067da79f5a316ac7f9358206b1e33062a312aa3731d73b3054a6",
+    "dist/index.mjs": "992f8793ee1fcc2157842900a2931870888e64dc5bd544ef884600969c8f58fc",
     "dist/index.readonly.mjs": "cdbdfcc5b55629c1e541919e8d1ce7a92785631e242a88f11f76731421361ea0",
-    "dist/lib.mjs": "0e3b398980a42fa4e715ecf07f823fd118004ce829d018ed03752f36087e1ee3",
+    "dist/lib.mjs": "45b42638bab62b6f4754a51181975dc0fc7dd8afae6d022908965d2e50c5310c",
     "dist/types/config.d.ts": "7ac6160d3276287406949a2ea684d4b387524bb300da71318590c223f3b42863",
     "dist/types/connectors/contracts.d.ts": "4629fabe9600eb68a4526b7283cd54ca058cb9e3e3d90c45c5d7ab1b1ca13887",
     "dist/types/connectors/descriptors.d.ts": "7edbd08d213c8aa18cd45bcb0ecc1e69f32ebfcb547b569ec6ea3a94133e9698",
