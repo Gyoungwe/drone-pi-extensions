@@ -1,9 +1,12 @@
 import { realpath } from "node:fs/promises";
 import {
+	normalizeKnowledgeToolName,
 	ReceiptJournalBuffer,
 	receiptBelongsToRun,
 	shouldRecordResearchReceipt,
 } from "./receipt-journal-policy.js";
+
+export { normalizeKnowledgeToolName } from "./receipt-journal-policy.js";
 
 export interface ResearchJournalWorkspace {
 	obsidianVault?: string | null;
@@ -86,7 +89,7 @@ function record(state: JournalState, event: ResearchReceiptEvent) {
 	if (!state.active || (!event.countedStep && !shouldRecordResearchReceipt(event, ports.isJournalTool)))
 		return Promise.resolve(null);
 	const snapshot =
-		event.toolName === "research_read_knowledge"
+		normalizeKnowledgeToolName(event.toolName) === "research_read_knowledge"
 			? ports
 					.workspace(cwd)
 					.then(async (config) => ({

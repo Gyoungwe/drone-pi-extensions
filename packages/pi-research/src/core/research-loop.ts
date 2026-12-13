@@ -10,7 +10,7 @@ import {
 	researchFailure,
 } from "./failure-candidates.js";
 import type { LiteratureReceipt, LiteratureReceiptOptions } from "./literature-receipt.js";
-import type { ResearchReceiptEvent } from "./receipt-journal.js";
+import { normalizeKnowledgeToolName, type ResearchReceiptEvent } from "./receipt-journal.js";
 import {
 	breakerReceipt,
 	budgetTrip,
@@ -636,7 +636,7 @@ async function observedGate(run: Run, gate: ResearchGate, receipt: Receipt): Pro
 	const query = String(args.query || details.query || "").trim();
 	const path = String(args.path || details.path || "");
 	const url = String(args.url || details.url || query).trim();
-	switch (toolName) {
+	switch (normalizeKnowledgeToolName(toolName)) {
 		case "research_search_knowledge":
 			return query && details.complete !== false
 				? advance(gate, "local_query_recorded", now(), { query })

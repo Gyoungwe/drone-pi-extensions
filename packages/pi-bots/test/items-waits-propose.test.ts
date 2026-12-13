@@ -13,6 +13,7 @@ import {
 	readWaits,
 	VersionConflictError,
 } from "../src/store.js";
+import { makeContactSupervisorTool } from "../src/tools/child-tools.js";
 import type { BotProposalDetails, ItemRecord, WaitRecord } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
@@ -212,7 +213,7 @@ describe("B3 Headless supervisor degradation", () => {
 		piBotsReadOnly(childHost.pi);
 		await childHost.emitHook("session_start", {});
 
-		const contact = must(childHost.tools.get("contact_supervisor"), "contact_supervisor");
+		const contact = makeContactSupervisorTool(childHost.pi);
 		const res = await contact.execute(
 			"call-cs-1",
 			{ kind: "need_decision", message: "Approve batch correction?", options: ["Yes", "No"] },

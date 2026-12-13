@@ -5,14 +5,10 @@ import { createKnowledgeNativeAdapter } from "../core/native-session-lifecycle.j
 import { createKnowledgeSessionServices } from "../core/session-services.js";
 import { unconfiguredHint } from "../core/settings.js";
 import { createPiSpecialistRunner } from "../core/specialist-pi-model.js";
-import {
-	getWorkspaceFallbackStatus,
-	searchWorkspaceFallbackKnowledge,
-} from "../core/workspace-fallback-vault.js";
+import { getWorkspaceFallbackStatus } from "../core/workspace-fallback-vault.js";
 import { createCategoryManageTool, summarizeCategoriesForStatus } from "./category-tools.js";
-import { healthRequest, registerHealthTool } from "./health-tool.js";
+import { healthRequest } from "./health-tool.js";
 import { createKnowledgeInterface } from "./internal-knowledge-extension.js";
-import { tidyPlanTool } from "./tidy-tool.js";
 
 export function configureWorker(owner: Pick<KnowledgeRuntime, "host">): void {
 	owner.host.configureKnowledgeWorker((_requestedUrl, options) => {
@@ -31,91 +27,81 @@ async function localService(owner: KnowledgeSessionOwner, ctx: any, query = "", 
 	return { binding, cwd, project, service, query };
 }
 
-function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projectFor = currentProject): void {
+function registerNativeStatusTools(
+	pi: any,
+	owner: KnowledgeSessionOwner,
+	prepareSession: (ctx: any) => Promise<unknown>,
+	projectFor = currentProject,
+): void {
 	const { readKnowledgeBinding } = owner.config;
 	pi.registerTool({
 		name: "knowledge_status",
-		label: "Knowledge status",
-		description: "Report whether the application knowledge Vault is configured.（查询知识库绑定状态）",
-		parameters: { type: "object", properties: {} },
-		async execute(_id: string, _params: unknown, _signal: AbortSignal, _update: unknown, ctx: any) {
+		label: "Obsidian · 知识库状态与导航",
+		description:
+			"Report bound Vault status, index coverage, categories, and pending reviews (default action=status), read Vault navigation (action=prepare), or run health check (action=health).（查询知识库状态/目录导航/健康检查）",
+		parameters: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["status", "prepare", "health"] },
+				mode: { type: "string", enum: ["inventory", "details"] },
+				category: { type: "string" },
+				limit: { type: "integer", minimum: 1, maximum: 200 },
+				cursor: { type: "integer", minimum: 0 },
+			},
+		},
+		async execute(_id: string, params: any, _signal: AbortSignal, _update: unknown, ctx: any) {
+			const action = params?.action === undefined ? "status" : params.action;
+			if (action === "prepare") return result(await prepareSession(ctx));
+			if (action === "health") {
+				const local = await localService(owner, ctx, "", projectFor);
+				if (!local) return result({ status: "unconfigured", hint: unconfiguredHint() });
+				await local.service.request("reconcile");
+				const { op, args } = healthRequest(params ?? {}, local.project);
+				return result(await local.service.request(op, args));
+			}
+			if (action !== "status") throw new Error(`Unsupported knowledge_status action: ${String(action)}`);
 			const cwd = String(ctx?.cwd || process.cwd());
 			const binding = await readKnowledgeBinding();
 			if (!binding) {
 				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
 				if (fallback) return result(fallback);
-				return result({ status: "unconfigured", hint: unconfiguredHint(), revision: 0 });
+				return result({
+					status: "unconfigured",
+					bound: false,
+					scope: "application",
+					hint: unconfiguredHint(),
+					revision: 0,
+				});
 			}
 			const local = await localService(owner, ctx, "", projectFor);
 			if (!local) {
 				const fallback = await getWorkspaceFallbackStatus(cwd, ctx);
 				if (fallback) return result(fallback);
-				return result({ status: "unconfigured", hint: unconfiguredHint(), revision: binding.revision });
+				return result({
+					status: "unconfigured",
+					bound: false,
+					scope: "application",
+					hint: unconfiguredHint(),
+					revision: binding.revision,
+				});
 			}
-			const index = await local.service.request("status");
-			const categoryView = await local.service.request("categories", { project: local.project });
+			const [index, categoryView, jobs] = await Promise.all([
+				local.service.request("status"),
+				local.service.request("categories", { project: local.project }),
+				local.service.request("jobs", { project: local.project }),
+			]);
 			return result({
 				status: "configured",
+				bound: true,
+				scope: "application",
 				vault: binding.vault,
 				project: local.project,
 				revision: Number(index?.revision ?? binding.revision ?? 0),
 				index,
 				categories: summarizeCategoriesForStatus(categoryView),
+				...(jobs && typeof jobs === "object" ? jobs : {}),
 			});
 		},
-	});
-
-	pi.registerTool({
-		name: "knowledge_search",
-		label: "Knowledge · local search",
-		description: "Search the bound local knowledge Vault.（搜索知识库笔记）",
-		parameters: {
-			type: "object",
-			properties: {
-				query: { type: "string", minLength: 1 },
-				limit: { type: "integer", minimum: 1, maximum: 12 },
-			},
-			required: ["query"],
-		},
-		async execute(_id: string, params: any, _signal: AbortSignal, _update: unknown, ctx: any) {
-			const query = String(params?.query || "")
-				.trim()
-				.slice(0, 2_000);
-			if (!query) throw new Error("query is required");
-			const limit = Math.max(1, Math.min(12, Number(params?.limit) || 6));
-			const local = await localService(owner, ctx, query, projectFor);
-			if (!local) {
-				const cwd = String(ctx?.cwd || process.cwd());
-				const fallback = await searchWorkspaceFallbackKnowledge(cwd, ctx, query, limit);
-				if (fallback) return result(fallback);
-				return result({
-					query,
-					hits: [],
-					local: { status: "unconfigured", hitCount: 0 },
-					remoteFallback: { status: "blocked" },
-				});
-			}
-			const found = await local.service.request("search", { query, project: local.project, limit });
-			return result({
-				query,
-				hits: (found?.hits || []).slice(0, limit),
-				local: {
-					status: "searched",
-					hitCount: found?.hits?.length || 0,
-					revision: found?.revision ?? null,
-					coverage: found?.coverage ?? null,
-				},
-				remoteFallback: { status: (found?.hits?.length || 0) < limit ? "prompt" : "not-needed" },
-			});
-		},
-	});
-
-	registerHealthTool(pi, async (input, ctx) => {
-		const local = await localService(owner, ctx, "", projectFor);
-		if (!local) return { status: "unconfigured", hint: unconfiguredHint() };
-		await local.service.request("reconcile");
-		const { op, args } = healthRequest(input, local.project);
-		return local.service.request(op, args);
 	});
 
 	pi.registerCommand?.("pi-knowledge-init", {
@@ -123,20 +109,8 @@ function registerNativeStatusTools(pi: any, owner: KnowledgeSessionOwner, projec
 		handler: async (_args: unknown, ctx: any) => {
 			const binding = await readKnowledgeBinding({ fresh: true });
 			const text = binding ? `Knowledge Vault: ${binding.vault}` : unconfiguredHint();
-			// Pi's notify is synchronous; awaiting keeps an async test notifier inside the command.
 			await ctx?.ui?.notify?.(text, binding ? "info" : "warning");
 		},
-	});
-}
-
-/** Staging a tidy plan writes package state, so it runs through the full entry's writer. */
-function tidyTool(owner: KnowledgeSessionOwner) {
-	return tidyPlanTool(async (input, ctx) => {
-		const local = await localService(owner, ctx);
-		if (!local) return { status: "unconfigured", hint: unconfiguredHint() };
-		await local.service.request("reconcile");
-		const plan = await local.service.request("tidyPlan", { project: local.project, ...input });
-		return owner.writer.require().stageTidyPlan(local.binding.vaultId, plan);
 	});
 }
 
@@ -185,13 +159,12 @@ function composeNativeSession(owner: KnowledgeSessionOwner) {
 		owner,
 		controller,
 		(pi) => {
-			registerNativeStatusTools(pi, { ...owner, services });
 			const session = knowledge.registerKnowledgeInterface(pi, { readOnly: () => !owner.writer.current() });
+			registerNativeStatusTools(pi, { ...owner, services }, session.prepare);
 			cleanup = session.dispose;
 			const sessionOwner = { ...owner, services };
 			writes.tools = [
 				...session.writeTools,
-				tidyTool(sessionOwner),
 				createCategoryManageTool((ctx) => localService(sessionOwner, ctx), owner.writer),
 			];
 			writes.commands = session.commands;

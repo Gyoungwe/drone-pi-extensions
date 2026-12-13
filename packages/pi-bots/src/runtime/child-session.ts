@@ -73,7 +73,7 @@ export function buildChildPrompt(input: {
 		sections.push(`Files to review:\n${input.reviewFiles.map((f) => `- ${f}`).join("\n")}`);
 	}
 	sections.push(
-		"Completion protocol: call bot_report_done with a structured receipt when available; call bot_ask_parent with the blocker and open questions if available. In a read-only child session, use handoff_report for the same receipt and use verdict=blocked with blockingReason/openQuestions when input is needed. Do not end without one of these reports.",
+		"Completion protocol: call bot_report with outcome=succeeded|failed|blocked and a structured summary (include blockingReason and openQuestions when outcome=blocked). Do not end without calling bot_report.",
 	);
 	sections.push(`Task:\n${input.task}`);
 	return sections.join("\n\n");

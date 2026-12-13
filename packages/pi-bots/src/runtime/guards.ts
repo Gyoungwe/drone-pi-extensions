@@ -65,7 +65,7 @@ export function resolveEffectiveBrief(
 		scope: brief?.scope?.trim() || scope,
 		acceptance: brief?.acceptance?.trim() || `Follow playbook ${playbook}`,
 		verify: brief?.verify?.trim() || "Inspect referenced files and evidence",
-		report: brief?.report?.trim() || "Submit structured findings via handoff_report",
+		report: brief?.report?.trim() || "Submit structured findings via bot_report",
 	};
 }
 

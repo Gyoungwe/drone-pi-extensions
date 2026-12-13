@@ -28,9 +28,10 @@ export interface KnowledgeReadTurn {
 	projectAliases?: string[];
 }
 export interface KnowledgeReadParameters {
-	path: string;
+	path?: string;
 	start_line?: number;
 	max_chars?: number;
+	receipt_id?: string;
 }
 export interface KnowledgeSearchParameters {
 	query: string;
@@ -131,20 +132,23 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 	ensureTurn,
 	toolBudget,
 	observer,
-}: KnowledgeReadDependencies<C, T>) {
+	restoreEvidence,
+}: KnowledgeReadDependencies<C, T> & {
+	restoreEvidence?(receiptId: string, ctx: C): Promise<ReturnType<typeof result>>;
+}) {
 	return {
-		name: "research_read_knowledge",
-		label: "Obsidian · 阅读 Wiki / 证据片段",
+		name: "knowledge_read",
+		label: "Obsidian · 阅读知识库笔记",
 		description:
-			"Read a bounded Markdown range, version and human review from shared/current-project knowledge. The first chunk also returns outgoing links and backlinks (related notes) so you can navigate without extra searches. Does not follow symlinks.（阅读知识库笔记与双链）",
+			"Read a bounded Markdown range (with outgoing links and backlinks on first chunk) from the Vault, or pass receipt_id to recover an evicted evidence window once. Does not follow symlinks.（阅读知识库笔记与双链）",
 		parameters: {
 			type: "object",
 			properties: {
 				path: { type: "string" },
 				start_line: { type: "integer", minimum: 1 },
 				max_chars: { type: "integer", minimum: 200, maximum: 8000 },
+				receipt_id: { type: "string", maxLength: 100 },
 			},
-			required: ["path"],
 		},
 		execute: async (
 			_id: string,
@@ -153,32 +157,37 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 			_u: unknown,
 			ctx: C,
 		) => {
+			const receiptId = typeof p?.receipt_id === "string" ? p.receipt_id.trim() : "";
+			if (receiptId && restoreEvidence) return restoreEvidence(receiptId, ctx);
+			const targetPath = typeof p?.path === "string" ? p.path.trim() : "";
+			if (!targetPath) throw new Error("path or receipt_id is required");
+			const readParams = { ...p, path: targetPath };
 			const c = await ensureTurn(ctx);
 			const blocked = toolBudget.consume(
 				"read",
-				JSON.stringify([p.path, p.start_line ?? 1, p.max_chars ?? 5000]),
+				JSON.stringify([targetPath, p.start_line ?? 1, p.max_chars ?? 5000]),
 			);
 			if (blocked) return result(blocked);
 			try {
 				observer?.updateFlow?.(ctx, {
-					phase: /(?:^|\/)Wiki\//.test(p.path) ? "reading-wiki" : "reading-evidence",
+					phase: /(?:^|\/)Wiki\//.test(targetPath) ? "reading-wiki" : "reading-evidence",
 				});
 				const page = await c.service.read(c.ticket, ctx.cwd, {
-					path: p.path,
+					path: targetPath,
 					startLine: p.start_line,
 					maxChars: p.max_chars,
 					...(c.scopeMode ? { scopeMode: c.scopeMode } : {}),
 					...(c.projectAliases ? { projectAliases: c.projectAliases } : {}),
 				});
 				observer?.noteRead?.(ctx, page);
-				await observer?.recordRead?.(_id, ctx, c, page, p);
-				const links = await relatedLinks(c, page, p);
+				await observer?.recordRead?.(_id, ctx, c, page, readParams);
+				const links = await relatedLinks(c, page, readParams);
 				return result({
 					...page,
 					...(links ? { links } : {}),
 					...(page.hash && !page.missing
 						? {
-								citation: `[[${page.path || p.path}]]`,
+								citation: `[[${page.path || targetPath}]]`,
 								citationGuidance:
 									"Use this exact citation only beside claims supported by the returned text. Reuse this receipt; do not reread via generic read.",
 							}
@@ -198,6 +207,7 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends KnowledgeReadTurn>(
 	dependencies: KnowledgeReadDependencies<C, T> & {
 		searchContext?(ctx: C, turn: T): Promise<KnowledgeSearchContext>;
+		unconfiguredFallback?(ctx: C, query: string, limit: number): Promise<unknown | null>;
 	},
 	_id: string,
 	p: KnowledgeSearchParameters,
@@ -205,16 +215,30 @@ async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends 
 	_u: unknown,
 	ctx: C,
 ) {
-	const { ensureTurn, toolBudget, observer, searchContext } = dependencies;
-	const c = await ensureTurn(ctx, p.query);
+	const { ensureTurn, toolBudget, observer, searchContext, unconfiguredFallback } = dependencies;
+	const query = String(p?.query || "")
+		.trim()
+		.slice(0, 2_000);
+	if (!query) throw new Error("query is required");
+	const fallbackLimit = Math.max(1, Math.min(12, Number(p?.limit) || 6));
+	let c: T;
+	try {
+		c = await ensureTurn(ctx, query);
+	} catch (error) {
+		if (unconfiguredFallback && (error as { code?: unknown })?.code === "vault-unavailable") {
+			const fallback = await unconfiguredFallback(ctx, query, fallbackLimit);
+			if (fallback !== null) return result(fallback);
+		}
+		throw error;
+	}
 	const selectedScopeMode = normalizeScopeMode(p.scope_mode);
 	const selectedProjectAliases = normalizeProjectAliases(p.project_aliases);
-	const blocked = toolBudget.consume("search", p.query);
+	const blocked = toolBudget.consume("search", query);
 	if (blocked) return result(blocked);
 	observer?.updateFlow?.(ctx, { phase: "searching", error: null });
 	try {
 		const found = await c.service.search(c.ticket, ctx.cwd, {
-			query: p.query,
+			query,
 			wikiOnly: p.wiki_only,
 			limit: p.limit,
 			scopeMode: selectedScopeMode,
@@ -224,7 +248,7 @@ async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends 
 		c.scopeMode = selectedScopeMode;
 		c.projectAliases = selectedProjectAliases;
 		observer?.noteSearch?.(ctx, found, !!p.wiki_only);
-		// 只把定位所需的字段交给模型：片段 ≤700 字，去掉排序内部分数；全文用 research_read_knowledge 读
+		// 只把定位所需的字段交给模型：片段 ≤700 字，去掉排序内部分数；全文用 knowledge_read 读
 		return result(slimSearchResult(found));
 	} catch (error) {
 		observer?.updateFlow?.(ctx, {
@@ -240,15 +264,17 @@ export function createKnowledgeSearchTool<C extends KnowledgeReadContext, T exte
 	toolBudget,
 	observer,
 	searchContext,
+	unconfiguredFallback,
 }: KnowledgeReadDependencies<C, T> & {
 	searchContext?(ctx: C, turn: T): Promise<KnowledgeSearchContext>;
+	unconfiguredFallback?(ctx: C, query: string, limit: number): Promise<unknown | null>;
 }) {
-	const dependencies = { ensureTurn, toolBudget, observer, searchContext };
+	const dependencies = { ensureTurn, toolBudget, observer, searchContext, unconfiguredFallback };
 	return {
-		name: "research_search_knowledge",
-		label: "Obsidian · 增量索引检索",
+		name: "knowledge_search",
+		label: "Obsidian · 知识库检索",
 		description:
-			"Search current-project knowledge with an optional shared fallback policy. Requires current navigation; read linked Wiki before evidence search. Incomplete indexes never mean no knowledge.（搜索项目知识库笔记）",
+			"Search the bound Obsidian knowledge Vault (project-first or shared scope, optional wiki_only filter). Incomplete indexes never mean no knowledge.（搜索知识库笔记）",
 		parameters: SEARCH_PARAMETERS,
 		execute: (
 			_id: string,

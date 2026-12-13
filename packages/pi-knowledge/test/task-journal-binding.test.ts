@@ -116,13 +116,11 @@ it("does not register legacy drone:task-runtime or drone:acceptance-verifier lis
 it("recovers evicted read windows via pi-knowledge:host.context-evicted", async () => {
 	const state = await fixture();
 	try {
-		const read = state.tools.get("research_read_knowledge");
+		const read = state.tools.get("knowledge_read");
 		await read.execute("read-1", { path: "Library/note.md", start_line: 2 }, undefined, undefined, state.ctx);
 		state.emitter.emit(CONTEXT_EVICTED_EVENT, { sessionId: "session", toolCallIds: ["read-1"] });
 		await Promise.resolve();
-		await state.tools
-			.get("research_restore_evidence")
-			.execute("restore-1", { receipt_id: "read-1" }, undefined, undefined, state.ctx);
+		await read.execute("restore-1", { receipt_id: "read-1" }, undefined, undefined, state.ctx);
 		expect(state.service.read).toHaveBeenCalledTimes(2);
 	} finally {
 		await state.registration.dispose();
@@ -132,9 +130,16 @@ it("recovers evicted read windows via pi-knowledge:host.context-evicted", async 
 it("auto-prepares turns on demand for wiki, topic and withTurnBinding without calling research_prepare_knowledge first", async () => {
 	const state = await fixture();
 	try {
-		await state.tools.get("research_wiki_review_status").execute("w1", {}, undefined, undefined, state.ctx);
+		const wikiTool = state.registration.writeTools.find((t) => t.name === "knowledge_wiki") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		const topicTool = state.registration.writeTools.find((t) => t.name === "knowledge_topic") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		if (!wikiTool || !topicTool) throw new Error("Expected knowledge_wiki and knowledge_topic write tools");
+		await wikiTool.execute("w1", { action: "review_status" }, undefined, undefined, state.ctx);
 		expect(state.service.prepare).toHaveBeenCalledOnce();
-		await state.tools.get("research_topics").execute("t1", {}, undefined, undefined, state.ctx);
+		await topicTool.execute("t1", { action: "list" }, undefined, undefined, state.ctx);
 		await expect(state.registration.withTurnBinding(state.ctx, async () => "ok")).resolves.toBe("ok");
 	} finally {
 		await state.registration.dispose();
@@ -146,6 +151,28 @@ it("a Pi 1.7 custom-message run keeps the current knowledge turn instead of rese
 	try {
 		await state.registration.beforeStart({ messageType: "user", prompt: "查一下笔记" }, state.ctx);
 		await expect(state.registration.beforeStart({ messageType: "custom" }, state.ctx)).resolves.toEqual({});
+	} finally {
+		await state.registration.dispose();
+	}
+});
+
+it("rejects unsupported actions on knowledge_maintain and knowledge_wiki without triggering prepare", async () => {
+	const state = await fixture();
+	try {
+		const maintainTool = state.registration.writeTools.find((t) => t.name === "knowledge_maintain") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		const wikiTool = state.registration.writeTools.find((t) => t.name === "knowledge_wiki") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		if (!maintainTool || !wikiTool) throw new Error("Expected knowledge_maintain and knowledge_wiki tools");
+		await expect(
+			maintainTool.execute("m-bad", { action: "unknown" }, undefined, undefined, state.ctx),
+		).rejects.toThrow(/Unsupported knowledge_maintain action/i);
+		await expect(
+			wikiTool.execute("w-bad", { action: "unknown" }, undefined, undefined, state.ctx),
+		).rejects.toThrow(/Unsupported knowledge_wiki action/i);
+		expect(state.service.prepare).not.toHaveBeenCalled();
 	} finally {
 		await state.registration.dispose();
 	}

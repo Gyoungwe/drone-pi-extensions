@@ -9,21 +9,13 @@ import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { attachWaitEventListener } from "./runtime/waits.js";
 import { makeBotReplyTool, makeBotReportTool, makeBotSendTool } from "./tools/bot-comm.js";
-import { makeBotAskParentTool, makeBotReportDoneTool } from "./tools/bot-receipt-tools.js";
 import { makeHandoffCandidatesTool } from "./tools/handoff-candidates.js";
 import { makeItemCloseTool, makeItemNoteTool, makeItemOpenTool, makeItemUpdateTool } from "./tools/items.js";
 import { makeBotProposeTool } from "./tools/propose.js";
 import { detectSubagentConflict, makeSubagentTool } from "./tools/subagent.js";
-import { makeSubagentControlTools } from "./tools/subagent-control.js";
+import { makeSubagentControlTool } from "./tools/subagent-control.js";
 import { makeBotWaitTool } from "./tools/waits.js";
 import type { BotIdentityEntry } from "./types.js";
-
-function registerChildReceiptTools(pi: ExtensionAPI, sessionId: string): void {
-	if (!getRuntimeState().runContexts.has(sessionId)) return;
-	const existingNames = new Set(pi.getAllTools().map((tool) => tool.name));
-	if (!existingNames.has("bot_report_done")) pi.registerTool(makeBotReportDoneTool(pi));
-	if (!existingNames.has("bot_ask_parent")) pi.registerTool(makeBotAskParentTool(pi));
-}
 
 async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
 	const branch = ctx.sessionManager.getBranch();
@@ -58,7 +50,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
  */
 export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeSubagentTool(pi));
-	for (const tool of makeSubagentControlTools(pi)) pi.registerTool(tool);
+	pi.registerTool(makeSubagentControlTool(pi));
 	pi.registerTool(makeHandoffCandidatesTool(pi));
 	pi.registerTool(makeItemOpenTool());
 	pi.registerTool(makeItemUpdateTool());
@@ -78,7 +70,6 @@ export default function piBots(pi: ExtensionAPI) {
 		attachHandoffQueryResponder(pi.events);
 		attachWaitEventListener(pi);
 		await restoreBotIdentity(pi, ctx);
-		registerChildReceiptTools(pi, ctx.sessionManager.getSessionId());
 		const conflict = detectSubagentConflict(pi);
 		if (conflict) {
 			const notices = getRuntimeState().pendingNotices;

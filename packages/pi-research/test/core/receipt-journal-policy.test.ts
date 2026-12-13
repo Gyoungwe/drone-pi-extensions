@@ -1,4 +1,8 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createResearchReceiptJournal } from "../../src/core/receipt-journal.js";
 import {
 	CORE_RESEARCH_RECEIPT_TOOLS,
 	ReceiptJournalBuffer,
@@ -43,5 +47,36 @@ describe("receipt journal policy", () => {
 
 	it("rejects invalid capacities", () => {
 		expect(() => new ReceiptJournalBuffer({ capacity: 0 })).toThrow("positive integer");
+	});
+
+	it("snapshots readBinding for renamed knowledge_read events before forwarding", async () => {
+		const vault = mkdtempSync(join(tmpdir(), "pi-research-journal-vault-"));
+		const observed: Array<Record<string, unknown>> = [];
+		try {
+			const journal = createResearchReceiptJournal(vault, {
+				ports: {
+					workspace: async () => ({ obsidianVault: vault, knowledgeBindingRevision: 7 }),
+					status: async (_cwd, runDir) => ({ run_dir: runDir }),
+					flush: async () => undefined,
+					reset: () => undefined,
+					observeExecution: async () => undefined,
+					observeResearch: async (event) => {
+						observed.push(event);
+					},
+				},
+			});
+			await journal.record({
+				toolCallId: "kr-1",
+				toolName: "knowledge_read",
+				args: { path: "Library/Papers/p.md" },
+				details: { path: "Library/Papers/p.md" },
+			});
+			await journal.execute(join(vault, "run-1"), async () => ({ run_dir: join(vault, "run-1") }));
+			await journal.close();
+			expect(observed).toHaveLength(1);
+			expect(observed[0].readBinding).toEqual({ vault: realpathSync(vault), revision: 7 });
+		} finally {
+			rmSync(vault, { recursive: true, force: true });
+		}
 	});
 });

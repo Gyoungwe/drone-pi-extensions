@@ -251,12 +251,13 @@ test("B6: marks core dispatch/handoff tools direct and low-frequency ledger tool
 	});
 	await host.emitHook("session_start", { type: "session_start" });
 
-	for (const name of ["subagent", "bot_roster", "handoff_report", "contact_supervisor"]) {
+	for (const name of ["subagent", "subagent_control", "bot_send", "bot_reply", "bot_report"]) {
 		const tool = must(host.tools.get(name), name);
 		expect(tool.exposure).toBe("direct");
 		expect(tool.namespace?.name).toBe("pi-bots");
 	}
 	const deferred = [
+		"bot_roster",
 		"handoff_candidates",
 		"item_open",
 		"item_update",
@@ -360,8 +361,12 @@ test("review counterexample: real AgentSession keeps deferred pi-bots tools inac
 	try {
 		const active = session.getActiveToolNames();
 		expect(active).toContain("subagent");
-		expect(active).toContain("bot_roster");
+		expect(active).toContain("subagent_control");
+		expect(active).toContain("bot_send");
+		expect(active).toContain("bot_reply");
+		expect(active).toContain("bot_report");
 		for (const name of [
+			"bot_roster",
 			"handoff_candidates",
 			"item_open",
 			"item_update",

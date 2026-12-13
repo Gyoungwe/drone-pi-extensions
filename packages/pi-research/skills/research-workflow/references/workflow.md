@@ -9,7 +9,7 @@ reason to improvise.
 | Step | Tool | Package |
 |---|---|---|
 | Long-term memory | the memory index in the system prompt; `memory_save` (`read`) for one entry | pi-core |
-| Knowledge Vault | see skill `research-vault` (`research_search_knowledge`, `research_read_knowledge`) | pi-knowledge |
+| Knowledge Vault | see skill `research-vault` (`knowledge_search`, `knowledge_read`) | pi-knowledge |
 | Local source folders | `research_search_sources` → `research_read_source` | pi-research |
 | Zotero library | `research_zotero_status` first; saving needs the user's approval | pi-research |
 

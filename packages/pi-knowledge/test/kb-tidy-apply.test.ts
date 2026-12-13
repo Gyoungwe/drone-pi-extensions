@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { tidyPlanTool } from "../src/extension/tidy-tool.js";
-import { TIDY_PLAN_SPEC, WRITE_TOOL_SPECS } from "../src/extension/write-tool-specs.js";
+import { KNOWLEDGE_MAINTAIN_SPEC, WRITE_TOOL_SPECS } from "../src/extension/write-tool-specs.js";
 import { fakeHost, NOW, OLD, text, tidyFor, writes } from "./helpers/tidy-host.js";
 
 /** T701 — staging, batch apply, undo and moves through the fake broker host. Everything is in memory; no real Vault. */
@@ -170,10 +170,16 @@ describe("tidy relink batching", () => {
 });
 
 describe("tidy model surface", () => {
-	it("offers the model only the plan tool, which has no apply input", () => {
+	it("offers the model only the plan action, which has no apply input", () => {
 		const names = WRITE_TOOL_SPECS.map((spec) => spec.name);
-		expect(names.filter((name) => /tidy|apply|undo|move/u.test(name))).toEqual(["knowledge_tidy_plan"]);
-		expect(Object.keys(TIDY_PLAN_SPEC.parameters.properties)).toEqual(["categories"]);
-		expect(tidyPlanTool(async () => ({})).name).toBe("knowledge_tidy_plan");
+		expect(names.filter((name) => /apply|undo|move/u.test(name))).toEqual([]);
+		expect(names).toContain("knowledge_maintain");
+		expect(KNOWLEDGE_MAINTAIN_SPEC.parameters.properties.action.enum).toContain("tidy_plan");
+		expect(Object.keys(KNOWLEDGE_MAINTAIN_SPEC.parameters.properties)).toEqual([
+			"action",
+			"limit",
+			"categories",
+		]);
+		expect(tidyPlanTool(async () => ({})).name).toBe("knowledge_maintain");
 	});
 });

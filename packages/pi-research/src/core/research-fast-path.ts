@@ -21,6 +21,8 @@ export const FAST_PATH_ESCALATION_REASONS = [
 export type FastPathEscalationReason = (typeof FAST_PATH_ESCALATION_REASONS)[number];
 
 export const FAST_PATH_READONLY_TOOLS: readonly string[] = Object.freeze([
+	"knowledge_search",
+	"knowledge_read",
 	"research_search_knowledge",
 	"research_read_knowledge",
 	"research_verify_literature",
@@ -59,8 +61,10 @@ export function newFastPath(): FastPathProgress {
 
 function limitFor(tool: string) {
 	switch (tool) {
+		case "knowledge_search":
 		case "research_search_knowledge":
 			return ["localSearches", FAST_PATH_LIMITS.maxLocalSearches] as const;
+		case "knowledge_read":
 		case "research_read_knowledge":
 			return ["reads", FAST_PATH_LIMITS.maxReads] as const;
 		case "research_verify_literature":
@@ -114,13 +118,14 @@ export function fastPathReceiptReason(
 	details: Record<string, unknown>,
 ): FastPathEscalationReason | undefined {
 	if (
-		toolName === "research_search_knowledge" &&
+		(toolName === "knowledge_search" || toolName === "research_search_knowledge") &&
 		details.complete !== false &&
 		Array.isArray(details.hits) &&
 		details.hits.length === 0
 	)
 		return "no_local_hits";
-	if (toolName === "research_read_knowledge" && details.missing === true) return "source_stale_or_changed";
+	if ((toolName === "knowledge_read" || toolName === "research_read_knowledge") && details.missing === true)
+		return "source_stale_or_changed";
 	if (toolName === "research_verify_literature" || toolName === "research_reconcile_literature") {
 		const receipt = toolName === "research_reconcile_literature" ? recordOf(details.receipt) : details;
 		const noteStatus = recordOf(receipt.obsidian).status;

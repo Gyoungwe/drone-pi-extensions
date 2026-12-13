@@ -140,7 +140,11 @@ export function recordNavigationFailure(s: NavigationErrorState, error: unknown)
 }
 
 export function knowledgeTool(name: string) {
-	return String(name || "").startsWith("research_") && !OPERATIONAL_RESEARCH_TOOLS.has(String(name));
+	const value = String(name || "");
+	return (
+		value.startsWith("knowledge_") ||
+		(value.startsWith("research_") && !OPERATIONAL_RESEARCH_TOOLS.has(value))
+	);
 }
 
 export function appendFooter(s: Session, text: string) {

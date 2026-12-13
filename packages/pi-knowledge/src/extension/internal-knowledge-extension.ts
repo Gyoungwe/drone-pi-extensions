@@ -18,7 +18,8 @@ import {
 } from "./knowledge-interface-session.js";
 import { LOCAL_FIRST_GUIDANCE, resolveKnowledgeInterfaceApi } from "./knowledge-interface-shared.js";
 import { topicWriteTools } from "./knowledge-interface-topic-tools.js";
-import { registerWikiReviewStatusTool, wikiWriteTools } from "./knowledge-interface-wiki-tools.js";
+import { prepare } from "./knowledge-interface-turn.js";
+import { wikiWriteTools } from "./knowledge-interface-wiki-tools.js";
 import type { KnowledgeWritePorts } from "./write-ports.js";
 
 /** The slice of a Pi hook/tool context the interface reads. */
@@ -46,24 +47,7 @@ export interface KnowledgeInterfaceOptions {
 	readOnly?: boolean | (() => boolean);
 }
 
-/** The UI ports a session drives. */
-type KnowledgeInterfaceUi = Pick<
-	KnowledgeInterfaceDependencies["ui"],
-	| "beginKnowledgeFlow"
-	| "invalidateKnowledgeUi"
-	| "noteKnowledgeOperation"
-	| "noteKnowledgeRead"
-	| "noteKnowledgeSearch"
-	| "notifyKnowledgeUi"
-	| "requestWikiReviewUi"
-	| "updateKnowledgeFlow"
->;
-
-/**
- * Registers the read side (read tools, hooks, Wiki review status) on `pi` and returns the session
- * handle plus the write tools and review command for the full entry to expose.
- * Registration order is observable: Pi runs hooks and lists tools in registration order.
- */
+/** Registers the read side on `pi` and returns the session handle, write tools and review command. */
 export function createKnowledgeInterface(
 	dependencies: KnowledgeInterfaceDependencies,
 	initialHost: KnowledgeExtensionHost = {},
@@ -72,15 +56,16 @@ export function createKnowledgeInterface(
 	function registerKnowledgeInterface(pi: unknown, { readOnly = false }: KnowledgeInterfaceOptions = {}) {
 		const isReadOnly = typeof readOnly === "function" ? readOnly : () => readOnly;
 		const base = registerSessionBase(api, pi, isReadOnly);
-		if (!api.knowledgeAvailable()) return { ...unavailableSession(base), writeTools: [], commands: [] };
+		if (!api.knowledgeAvailable())
+			return { ...unavailableSession(base), writeTools: [], commands: [], prepare: async () => null };
 		const session = createSessionState(api, pi, base, isReadOnly);
 		registerTurnObservers(session);
 		registerReadTools(session);
-		registerWikiReviewStatusTool(session);
 		return {
 			...sessionHandle(session, registerLifecycleHooks(session)),
 			writeTools: [...topicWriteTools(session), ...wikiWriteTools(session)],
 			commands: [reviewCommand(session)],
+			prepare: (ctx: unknown) => prepare(session, ctx as never),
 		};
 	}
 	return {

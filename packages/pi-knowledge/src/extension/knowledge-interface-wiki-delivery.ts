@@ -113,7 +113,7 @@ async function mergeIntoExisting(
 		source_paths: candidate.input.source_paths,
 	})) as MergedProposal;
 	s.explicitTopicProposal = true;
-	await observeOperation(s, ctx, "research_propose_wiki_update", `auto-topic-merge:${merged.id}`, merged);
+	await observeOperation(s, ctx, "knowledge_wiki", `auto-topic-merge:${merged.id}`, merged);
 	hostStatus(
 		s,
 		ctx,
@@ -133,7 +133,7 @@ async function stageCandidate(s: DeliverySession, ctx: Context, candidate: Topic
 	if (s.topicMemory && s.activeTopic?.id)
 		await s.topicMemory.link(s.activeTopic.id, { proposalIds: [staged.id], artifacts: [staged.path] });
 	s.explicitTopicProposal = true;
-	await observeOperation(s, ctx, "research_propose_wiki_update", `auto-topic:${staged.id}`, staged);
+	await observeOperation(s, ctx, "knowledge_wiki", `auto-topic:${staged.id}`, staged);
 	const applied = staged.status === "applied";
 	const title = candidate.input.title;
 	hostStatus(

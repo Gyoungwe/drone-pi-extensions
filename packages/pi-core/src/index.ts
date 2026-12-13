@@ -8,6 +8,7 @@ import { registerProjectSpace } from "./project-space.js";
 import { readCoreSettings } from "./settings.js";
 import { makeTodoTool } from "./tools/todo.js";
 import { registerTodoReminder } from "./tools/todo-reminder.js";
+import { registerUsageStatsObserver } from "./usage-stats.js";
 
 /** Copy 0.x memory (`.pi/memory`, `<agentDir>/memory/global`) once; the old directories stay. */
 function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
@@ -26,6 +27,7 @@ function migrateMemory(pi: ExtensionAPI, ctx: ExtensionContext) {
 export default function piCore(pi: ExtensionAPI) {
 	registerCoreCommands(pi);
 	registerObservations(pi);
+	registerUsageStatsObserver(pi);
 	pi.registerTool(makeTodoTool(pi));
 	registerTodoReminder(pi);
 	pi.registerTool(makeMemorySaveTool(pi));

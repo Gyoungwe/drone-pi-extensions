@@ -4,7 +4,6 @@ import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { makeBotReplyTool, makeBotReportTool } from "./tools/bot-comm.js";
-import { makeContactSupervisorTool, makeHandoffReportTool } from "./tools/child-tools.js";
 import { makeItemListTool, makeItemShowTool } from "./tools/items.js";
 import { makeBotRosterTool } from "./tools/roster.js";
 import { makeSubagentTool, SUBAGENT_TOOL_NAME } from "./tools/subagent.js";
@@ -14,7 +13,7 @@ import { makeSubagentTool, SUBAGENT_TOOL_NAME } from "./tools/subagent.js";
  * and loaded exclusively in bot child sessions.
  * - At load time: registers only read-only `bot_roster` (`readOnlyHint: true`) to avoid conflicts.
  * - At `session_start`: attaches deduped memory/handoff responders; when running inside a child
- *   session (`RunContext` present in process), registers `contact_supervisor`, `handoff_report`,
+ *   session (`RunContext` present in process), registers `bot_report`, `bot_reply`,
  *   and guarded `subagent` (omitted for `review` bots).
  */
 export default function piBotsReadOnly(pi: ExtensionAPI) {
@@ -31,12 +30,6 @@ export default function piBotsReadOnly(pi: ExtensionAPI) {
 		if (!runCtx) return;
 
 		const existingNames = new Set(pi.getAllTools().map((tool) => tool.name));
-		if (!existingNames.has("contact_supervisor")) {
-			pi.registerTool(makeContactSupervisorTool(pi));
-		}
-		if (!existingNames.has("handoff_report")) {
-			pi.registerTool(makeHandoffReportTool(pi));
-		}
 		if (!existingNames.has("bot_report")) {
 			pi.registerTool(makeBotReportTool(pi));
 		}

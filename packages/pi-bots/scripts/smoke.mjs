@@ -27,10 +27,7 @@ await withPackedInstall(
 			"item_show",
 			"item_update",
 			"subagent",
-			"subagent_send",
-			"subagent_status",
-			"subagent_stop",
-			"subagent_wait",
+			"subagent_control",
 		]);
 		const store = await import(pathToFileURL(join(packageDir, "dist/store.mjs")).href);
 		const paths = store.getPiBotsPaths(join(temp, "agent"));

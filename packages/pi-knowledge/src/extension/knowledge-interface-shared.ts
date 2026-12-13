@@ -68,6 +68,7 @@ export interface KnowledgeToolDetails {
 
 /** research_summarize_run arguments read here, assumed strings per that host tool's schema. */
 export interface KnowledgeToolArgs {
+	action?: string;
 	summary_markdown?: string;
 	result_slug?: string;
 	run_dir?: string;
@@ -157,9 +158,9 @@ type WikiPorts = KnowledgeInterfaceApiDependencies["wiki"];
  * 联网工具由 pi-research 提供（T768f 的 web_search），这里不写死工具名；1.0 没有直接写笔记的工具，只能提议 Wiki 更新。
  */
 export const LOCAL_FIRST_GUIDANCE =
-	"Knowledge loop: (1) search the local Vault first with research_search_knowledge and read the best hits; " +
+	"Knowledge loop: (1) search the local Vault first with knowledge_search and read the best hits; " +
 	"(2) only if local notes do not answer the question, use the literature or web tools this session provides; if there are none, say so; " +
-	"(3) keep durable findings only through a write tool that is actually available (for example research_propose_wiki_update from Vault notes read this turn), and never claim a save that no tool reported; " +
+	"(3) keep durable findings only through a write tool that is actually available (for example knowledge_wiki action='propose' from Vault notes read this turn), and never claim a save that no tool reported; " +
 	"(4) answer citing the Vault note paths you used and the web sources. Say plainly which parts came from local knowledge and which from the web.";
 
 /** Wiki 候选卡：applied = 已保存（带历史），pending = 尚未进入正式知识。 */

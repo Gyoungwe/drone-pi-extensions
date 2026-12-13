@@ -43,5 +43,5 @@ Deposition modes:
    scripts.
 3. Recommend a profile and deposition mode, show the settings change, and wait for the
    user. Existing notes are never migrated or remapped.
-4. After the change, call `knowledge_status`, then `research_prepare_knowledge`, and report
-   the bound path. `knowledge_health_check` lists notes the index cannot read.
+4. After the change, call `knowledge_status`, then `knowledge_status` (`action="prepare"`), and report
+   the bound path. `knowledge_status` (`action="health"`) lists notes the index cannot read.

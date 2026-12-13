@@ -3,20 +3,26 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
 import { ensureBotApproved } from "../runtime/approval.js";
 import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-runner.js";
+import { findLiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import type { HandoffBrief, SubagentUpdateDetails } from "../types.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
+import { statusDetails } from "./subagent-control.js";
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 
 export interface SubagentTaskItem {
 	bot?: string;
 	agent?: string;
-	task: string;
+	task?: string;
+	message?: string;
 	brief?: Partial<HandoffBrief>;
 	playbook?: string;
 	review_files?: string[];
 	continue?: string;
 	sessionId?: string;
+	runId?: string;
+	dispatchId?: string;
+	sender?: "parent" | "user";
 	resumeSessionFile?: string;
 	cwd?: string;
 	required_tools?: string[];
@@ -31,7 +37,6 @@ export interface SubagentParams extends SubagentTaskItem {
 
 const BRIEF_SCHEMA = {
 	type: "object",
-	description: "For explicit bot dispatch supply both task and brief. All five brief fields are strings.",
 	required: ["goal", "scope", "acceptance", "verify", "report"],
 	properties: {
 		goal: { type: "string" },
@@ -43,43 +48,25 @@ const BRIEF_SCHEMA = {
 	additionalProperties: false,
 };
 
-const TASK_ITEM_SCHEMA = {
-	type: "object",
-	properties: {
-		bot: { type: "string" },
-		agent: { type: "string" },
-		task: { type: "string" },
-		brief: BRIEF_SCHEMA,
-		playbook: { type: "string" },
-		review_files: { type: "array", items: { type: "string" } },
-		continue: { type: "string" },
-		sessionId: { type: "string" },
-		resumeSessionFile: { type: "string" },
-		cwd: { type: "string" },
-		required_tools: { type: "array", items: { type: "string" } },
-	},
-	additionalProperties: false,
-};
-
 const SUBAGENT_PARAMETERS = {
 	type: "object",
 	properties: {
-		bot: { type: "string", description: "Target bot id or name." },
-		agent: { type: "string", description: "Alias for bot." },
-		task: { type: "string", description: "Required for single dispatch, in addition to brief." },
+		bot: { type: "string", description: "Target bot id/name (omit when following up a live sessionId)." },
+		agent: { type: "string" },
+		task: { type: "string", description: "Task or follow-up message." },
 		brief: BRIEF_SCHEMA,
 		playbook: { type: "string" },
 		review_files: { type: "array", items: { type: "string" } },
 		mode: { type: "string", enum: ["single", "parallel", "chain"] },
 		waitMode: { type: "string", enum: ["async", "bounded", "sync"] },
 		waitMs: { type: "integer", minimum: 0, maximum: 120_000 },
-		tasks: { type: "array", items: TASK_ITEM_SCHEMA },
-		continue: { type: "string", description: "Finished runId to follow up on." },
-		sessionId: {
-			type: "string",
-			description: "Resume an existing child session id when supported by the host.",
-		},
-		resumeSessionFile: { type: "string", description: "Resume the same persisted child session file." },
+		tasks: { type: "array", items: { type: "object" } },
+		continue: { type: "string" },
+		sessionId: { type: "string", description: "Live or persisted child sessionId to continue." },
+		runId: { type: "string" },
+		dispatchId: { type: "string" },
+		sender: { type: "string", enum: ["parent", "user"] },
+		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
 		required_tools: { type: "array", items: { type: "string" } },
 	},
@@ -259,6 +246,31 @@ function formatOutcome(outcome: DispatchChildOutcome): string {
 	return outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
 }
 
+async function followUpLiveDispatch(params: SubagentParams) {
+	if (!params.sessionId && !params.runId && !params.dispatchId) return undefined;
+	const target = findLiveDispatch({
+		sessionId: params.sessionId,
+		runId: params.runId,
+		dispatchId: params.dispatchId,
+	});
+	if (!target) {
+		const hasBotTarget = Boolean((params.bot ?? params.agent ?? "").trim());
+		if (params.runId || params.dispatchId || (!hasBotTarget && !params.resumeSessionFile)) {
+			throw new Error("No live child session matched that run.");
+		}
+		return undefined;
+	}
+	const text = (params.task ?? params.message ?? "").trim();
+	if (!text) throw new Error('subagent follow-up requires a non-empty "task".');
+	const sender = params.sender === "user" ? "user" : "parent";
+	const record = await sendToDispatch(target, text, sender);
+	if (!record) {
+		throw new Error(`Run ${target.record.runId} is not accepting messages in state ${target.record.state}.`);
+	}
+	const details = statusDetails(record);
+	return { content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }], details };
+}
+
 async function executeSubagent(options: {
 	pi: ExtensionAPI;
 	rawParams: unknown;
@@ -277,6 +289,8 @@ async function executeSubagent(options: {
 		options.onUpdate?.({ content: [{ type: "text", text }], details });
 	};
 	if (mode === "single") {
+		const followUp = await followUpLiveDispatch(params);
+		if (followUp) return followUp;
 		const outcome = await runSingleTask({
 			pi: options.pi,
 			ctx: options.ctx,
@@ -324,7 +338,7 @@ export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
 		name: SUBAGENT_TOOL_NAME,
 		label: "Bots · subagent",
 		description:
-			"Dispatch bots with a short bounded wait by default. Use waitMode=async for immediate handles; a running result continues in the background. Use subagent_status or subagent_wait only when needed, and subagent_send to continue the same live child; do not sleep-poll.",
+			"Dispatch child bots (single/parallel/chain) or pass sessionId/runId to follow up a live child. Use subagent_control for status/wait/stop; do not sleep-poll.",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },

@@ -7,9 +7,10 @@ export function makeBotRosterTool(pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "bot_roster",
 		label: "Bots · roster",
-		description: "List discovered bots, their sources, enabled state, and the current session bot identity.",
+		description:
+			"List discovered bots, their sources, enabled state, and the current session bot identity.（查看可用Bot列表与角色）",
 		namespace: PI_BOTS_NAMESPACE,
-		exposure: "direct",
+		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: {
 			type: "object",
