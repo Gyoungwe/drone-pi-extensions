@@ -3,6 +3,7 @@ import { makeBioEnvironmentTool } from "./bio/environment-tool.js";
 import { registerBioExtension } from "./bio/extension.js";
 import { makeOmicsFetchTool } from "./bio/omics-fetch.js";
 import { makeEnvRegistryTool } from "./bio/registry-tool.js";
+import { makeDirectJobTool } from "./compute/direct-job.js";
 import { makeSshTool } from "./ssh.js";
 import { makeSshProbeTool } from "./ssh-activity.js";
 import { makeTaskCancelTool, makeTaskStartTool } from "./tasks/tools.js";
@@ -14,6 +15,7 @@ import { makeTaskCancelTool, makeTaskStartTool } from "./tasks/tools.js";
  */
 export default function piLabTools(pi: ExtensionAPI) {
 	pi.registerTool(makeSshTool({ events: pi.events }));
+	pi.registerTool(makeDirectJobTool(pi.events));
 	pi.registerTool(makeSshProbeTool({ events: pi.events }));
 	pi.registerTool(makeTaskStartTool({ events: pi.events }));
 	pi.registerTool(makeTaskCancelTool({ events: pi.events }));
