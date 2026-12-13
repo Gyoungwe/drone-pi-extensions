@@ -106,6 +106,9 @@ export {
 	validateRnaseqConfig,
 } from "./compute/catalog.js";
 export type {
+	BackgroundTaskEvent,
+	BackgroundTaskStatus,
+	BackgroundTaskSummary,
 	ComputeRouteToolDetails,
 	EnvManager,
 	EnvRecord,
@@ -119,6 +122,8 @@ export type {
 	SshHostEntry,
 	SshHostsRequest,
 	SshProbeSnapshot,
+	TaskRemoteStartHandle,
+	TaskRemoteStartRequest,
 } from "./contracts.js";
 export {
 	BIO_DATABASES_NAMESPACE,
@@ -128,6 +133,8 @@ export {
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 	LAB_TOOLS_SSH_ACTIVITY_TOPIC,
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
+	LAB_TOOLS_TASK_REMOTE_TOPIC,
+	LAB_TOOLS_TASK_UPDATED_TOPIC,
 	RUN_ON_CUSTOM_TYPE,
 } from "./contracts.js";
 export { detectDangerousRemoteCommand } from "./remote-policy.js";
@@ -137,3 +144,10 @@ export {
 	SSH_PROBE_REMOTE_COMMAND,
 	sanitizeCommandPreview,
 } from "./ssh-probe-parse.js";
+export {
+	listTaskRecords,
+	readTaskOutputPage,
+	readTaskRecord,
+	sanitizeTaskText,
+	sanitizeTaskTitle,
+} from "./tasks/store-readonly.js";

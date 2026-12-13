@@ -6,6 +6,8 @@
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1" as const;
 export const LAB_TOOLS_SSH_ACTIVITY_TOPIC = "pi-lab-tools:ssh-activity/v1" as const;
 export const LAB_TOOLS_REMOTE_POLICY_TOPIC = "pi-lab-tools:remote-policy/v1" as const;
+export const LAB_TOOLS_TASK_UPDATED_TOPIC = "pi-lab-tools:task.updated/v1" as const;
+export const LAB_TOOLS_TASK_REMOTE_TOPIC = "pi-lab-tools:task.remote/v1" as const;
 export const RUN_ON_CUSTOM_TYPE = "drone-run-on-v1" as const;
 
 export const DATA_COMPUTE_NAMESPACE = {
@@ -171,4 +173,54 @@ export interface EnvRecord {
 export interface EnvRegistry {
 	version: 1;
 	envs: EnvRecord[];
+}
+
+export type BackgroundTaskStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface BackgroundTaskSummary {
+	taskId: string;
+	title: string;
+	host: string;
+	command: string;
+	cwd: string;
+	status: BackgroundTaskStatus;
+	startedAt: string;
+	finishedAt?: string;
+	elapsedMs: number;
+	exitCode?: number | null;
+}
+
+export interface BackgroundTaskEvent {
+	v: 1;
+	kind: "started" | "output" | "completed" | "failed" | "cancelled";
+	taskId: string;
+	title: string;
+	host: string;
+	status: BackgroundTaskStatus;
+	startedAt: string;
+	finishedAt?: string;
+	elapsedMs: number;
+	exitCode?: number | null;
+	outputPreview?: string;
+}
+
+export interface TaskRemoteStartHandle {
+	cancel?: () => Promise<void> | void;
+	done?: Promise<{
+		exitCode?: number | null;
+		status?: "completed" | "failed" | "cancelled";
+		output?: string;
+	}>;
+}
+
+export interface TaskRemoteStartRequest {
+	v: 1;
+	taskId: string;
+	title: string;
+	host: string;
+	command: string;
+	cwd?: string;
+	timeoutSeconds?: number;
+	claim: () => void;
+	reply: (handle: TaskRemoteStartHandle | Promise<TaskRemoteStartHandle>) => void;
 }

@@ -8,6 +8,7 @@ import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { attachWaitEventListener } from "./runtime/waits.js";
+import { makeBotReplyTool, makeBotReportTool, makeBotSendTool } from "./tools/bot-comm.js";
 import { makeBotAskParentTool, makeBotReportDoneTool } from "./tools/bot-receipt-tools.js";
 import { makeHandoffCandidatesTool } from "./tools/handoff-candidates.js";
 import { makeItemCloseTool, makeItemNoteTool, makeItemOpenTool, makeItemUpdateTool } from "./tools/items.js";
@@ -65,6 +66,9 @@ export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeItemCloseTool());
 	pi.registerTool(makeBotWaitTool(pi));
 	pi.registerTool(makeBotProposeTool(pi));
+	pi.registerTool(makeBotSendTool(pi));
+	pi.registerTool(makeBotReplyTool(pi));
+	pi.registerTool(makeBotReportTool(pi));
 	registerBotCommand(pi);
 	registerItemsCommands(pi);
 	registerWaitsCommands(pi);

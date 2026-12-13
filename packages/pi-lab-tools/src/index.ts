@@ -5,6 +5,7 @@ import { makeOmicsFetchTool } from "./bio/omics-fetch.js";
 import { makeEnvRegistryTool } from "./bio/registry-tool.js";
 import { makeSshTool } from "./ssh.js";
 import { makeSshProbeTool } from "./ssh-activity.js";
+import { makeTaskCancelTool, makeTaskStartTool } from "./tasks/tools.js";
 
 /**
  * Full entry (`dist/index.mjs`): registers execution/write tools (`ssh`, `ssh_probe`,
@@ -14,6 +15,8 @@ import { makeSshProbeTool } from "./ssh-activity.js";
 export default function piLabTools(pi: ExtensionAPI) {
 	pi.registerTool(makeSshTool({ events: pi.events }));
 	pi.registerTool(makeSshProbeTool({ events: pi.events }));
+	pi.registerTool(makeTaskStartTool({ events: pi.events }));
+	pi.registerTool(makeTaskCancelTool({ events: pi.events }));
 	pi.registerTool(makeBioEnvironmentTool({ events: pi.events }));
 	pi.registerTool(makeEnvRegistryTool({ events: pi.events }));
 	pi.registerTool(makeOmicsFetchTool());

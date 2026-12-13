@@ -44,6 +44,8 @@ describe("pi-lab-tools registration and boundaries", () => {
 			"compute_route",
 			"show_image",
 			"ssh_hosts",
+			"task_list",
+			"task_read",
 		]);
 		expect(full.tools.map((t) => t.name).sort()).toEqual([
 			"bio_env_registry",
@@ -51,6 +53,8 @@ describe("pi-lab-tools registration and boundaries", () => {
 			"omics_fetch",
 			"ssh",
 			"ssh_probe",
+			"task_cancel",
+			"task_start",
 		]);
 		expect(full.commands).toEqual(["run-on"]);
 		expect(full.hooks).toEqual(
@@ -88,6 +92,10 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(byName.get("omics_fetch")?.annotations?.readOnlyHint).toBe(false);
 		expect(byName.get("omics_fetch")?.annotations?.destructiveHint).toBe(false);
 		expect(byName.get("omics_fetch")?.namespace?.name).toBe("domain.data-compute");
+		expect(byName.get("task_start")?.annotations?.readOnlyHint).toBe(false);
+		expect(byName.get("task_cancel")?.annotations?.destructiveHint).toBe(true);
+		expect(byName.get("task_list")?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.get("task_read")?.annotations?.readOnlyHint).toBe(true);
 	});
 });
 

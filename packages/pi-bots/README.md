@@ -34,6 +34,7 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 - `child-sessions/` — isolated persistent Pi transcripts used by the native fallback
 - `items.json` — persistent research items & "needs you" ledger with optimistic locking (`version`)
 - `waits.json` — one-shot event/deadline waits (`once: true`)
+- `messages.json` — structured `BotMessageEnvelope` v2 messages (`bot_send`, `bot_reply`, `bot_report`) with single-line redacted summaries (<=140 chars)
 
 ## Subagent activity
 
@@ -49,8 +50,8 @@ Activity updates add optional `stepCount`, `currentAction`, `task`, `brief`, `re
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. It adds `bot_report_done` and `bot_ask_parent` at `session_start` in writable child sessions. |
-| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
+| `dist/index.mjs` | Full `pi.extensions` entry: registers `subagent`, `subagent_send`, `subagent_status`, `subagent_wait`, `subagent_stop`, `bot_send`, `bot_reply`, `bot_report`, `handoff_candidates`, `item_open`, `item_update`, `item_note`, `item_close`, `bot_wait`, `bot_propose`, `/bot` (`list`, `use <id>`, `ask <id> <prompt>`, `run <id> [--source channel\|schedule] <prompt>`, `create [--overwrite] <json>`), `/items [all\|needs_you\|waiting]`, `/item answer <id> <text-or-option-index>`, `agents/` write guard, `before_agent_start` role prompt switching, and event responders. It adds `bot_report_done` and `bot_ask_parent` (thin aliases of `bot_report`) at `session_start` in writable child sessions. |
+| `dist/index.readonly.mjs` | Read-only `pi.extensions` entry: registers `bot_roster`, `item_list`, `item_show` (`readOnlyHint: true`) at load time, plus child-session tools (`contact_supervisor`, `handoff_report`, `bot_report`, `bot_reply`, guarded `subagent` for non-`review` bots) at `session_start` when a child `RunContext` is active. Bot child sessions select this entry alone. |
 | `dist/lib.mjs` (package `"."`) | Pi-free library: types, event topic constants, guard helpers, and store exports. |
 | `dist/store.mjs` (package `"./store"`) | Pi-free read-only store subpath: bot roster (`readBotRoster`), handoffs (`readHandoff`, `listHandoffs`, `findLatestReviewHandoff`, `verifyHandoffFiles`), run records (`readRunRecord`, `listRunRecords`), research items (`readItems`, `readItem`, `VersionConflictError`), waits (`readWaits`, `readWait`, `listArmedWaits`, `matchWaitFilter`), `BOT_PROPOSAL_CUSTOM_TYPE`, and paths (`getPiBotsPaths`). |
 
@@ -69,6 +70,7 @@ All requests follow [PI-EXTENSION-CONVENTIONS.md](../../docs/PI-EXTENSION-CONVEN
 - `pi-bots:item.answered/v1` — emitted when `/items` or `/item answer` records a human decision.
 - `pi-bots:wait.changed/v1` — emitted when `bot_wait` creates or cancels a one-shot wait.
 - `pi-bots:run.state/v1` & `pi-bots:run.settled/v1` — run lifecycle and completion/block/cancel receipts for host synchronization and parent wake-up.
+- `pi-bots:bot.message/v1` & `pi-bots:bot.receipt/v1` — structured `BotMessageEnvelope` v2 messages and completion receipts (`summary` <= 140 chars single-line, credentials/sensitive paths redacted).
 - `pi-bots:event.emit/v1` & `pi-bots:wait.triggered/v1` — internal event bus for firing one-shot waits (including `handoff.completed` emitted after `handoff_report`).
 - `pi-core:memory.context` — answered by `pi-bots` with branded `bot:<id>` identity.
 
