@@ -4,11 +4,11 @@
 	"artifactSource": "source",
 	"inputsSha256": "226b77dcf8e4692b174ea0373a269d54639d20ea87b821725b6cecf98fda81ff",
 	"outputs": {
-		"dist/index.mjs": "61ddea9a7f5966f857b5e8a30d7abf31710269351b871b934641ac1980031b79",
-		"dist/index.readonly.mjs": "db84c3689a4ca5d2c85fbcc757c3546c43e2ba191bc4cf93a0ccb4cccb37740f",
-		"dist/lib.mjs": "bebef46565110d892b7d7dddbbd5537b80317a2edfed9b68f52cab86bf620a45",
-		"lib/knowledge/runtime/worker.mjs": "f462c5b9d0a4b2372e8af8ad46da2fe8af574ff1c8d9ae5d6907e3af097e3d24",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "28b6987d0de0590d3d63aa3d0c6c3b72e1338c1b96997264546ba4ee13a42eae"
+		"dist/index.mjs": "8e4e86b879ff5164d0228f7d7c504579587822e0c8a6965a73dea296fb801de1",
+		"dist/index.readonly.mjs": "d74e87ed387cc3b8171fe12d21dda01001d58732f6b9ac8762a5d82cbfe9a4bb",
+		"dist/lib.mjs": "7838dd584ecbaca69ad3f1b888f3ac109af1efe7e7b52bfc8b61389abbcbfa20",
+		"lib/knowledge/runtime/worker.mjs": "94b5d60a10624008b2a2599167ac4858398d4908a1a4c7940af8aea4d95e1662",
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "c4c6130553c71d12dcff7a02395435dfea8f4b5eba2d852270491cbd37161777"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",
