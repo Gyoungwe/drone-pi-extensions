@@ -22,4 +22,10 @@ All tools are registered with `exposure: "deferred"` and explicit TypeBox schema
 
 ## Public Library Exports (`@gyoungwe/pi-studio`)
 
-Exports `runStudioCheck`, `runStudioImport`, `runStudioVerify`, `findNativeReplacements`, `parseSkillDocument`, `STUDIO_TOOL_NAMES`, `STUDIO_NAMESPACE`, `STUDIO_VERIFY_EXEC_TOPIC`, and TypeScript result/detail types. Does not export a default extension factory.
+Exports `runStudioCheck`, `runStudioImport`, `runStudioVerify`, `findNativeReplacements`, `parseSkillDocument`, `STUDIO_TOOL_NAMES`, `STUDIO_NAMESPACE`, `STUDIO_VERIFY_EXEC_TOPIC`, and TypeScript result/detail types. Also exports `agentskills.io` full-directory bundle & marketplace primitives for downstream hosts:
+
+- **Bundle import & security scanning**: `resolveSkillBundle`, `loadLocalSkillBundle`, `scanTextSecurity`, `scanBundleSecurity`, `hasBlockingSecurityFindings`, `buildScriptsReview`, `assertSafeBundleRelativePath`, `isAllowedSkillBundlePath`, `isExecutableScriptPath`
+- **Atomic install & `.drone-source.json` lockfile**: `installSkillBundleAtomic`, `buildDroneSourceLock`, `readDroneSourceLock`, `computeBundleDigest`, `DRONE_SOURCE_LOCK_FILENAME`
+- **Anthropic `.claude-plugin/marketplace.json` & research skill catalog**: `parseClaudeMarketplace`, `parsePluginMcpJson`, `PRESET_RESEARCH_SKILL_SOURCES`, `marketplaceToCatalogEntries`, `parseGitHubTreeToSkillCatalog`
+
+Does not export a default extension factory.

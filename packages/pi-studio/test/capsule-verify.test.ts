@@ -80,7 +80,11 @@ it("P1-8 adversarial: deduplicates symlinked .pi/skills <-> .agents/skills in st
 		"---\nname: dedup-sop\ndescription: Deduplication verification skill\n---\n# Dedup\n",
 	);
 	await mkdir(join(cwd, ".pi"), { recursive: true });
-	await symlink(join(cwd, ".agents", "skills"), join(cwd, ".pi", "skills"));
+	await symlink(
+		join(cwd, ".agents", "skills"),
+		join(cwd, ".pi", "skills"),
+		process.platform === "win32" ? "junction" : "dir",
+	);
 	const checkRes = await runStudioCheck(
 		{ query: "Deduplication verification", cwd },
 		{ agentDir: join(cwd, "no-agent"), manifestDir: join(cwd, "no-manifest") },

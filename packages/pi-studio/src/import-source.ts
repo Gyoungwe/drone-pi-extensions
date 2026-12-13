@@ -1,5 +1,6 @@
-import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { constants as fsConstants, lstatSync, readlinkSync } from "node:fs";
+import { lstat, open, readFile, realpath } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isPathInside, isValidSlug, parseSkillDocument, sha256Text } from "./frontmatter.js";
 import { assertSafeHttpsUrl, type DnsLookupFn, fetchSafeHttpsText } from "./url-guard.js";
 
@@ -7,6 +8,61 @@ export const MAX_IMPORT_BYTES = 1024 * 1024;
 const SCRIPT_PREVIEW_BYTES = 8 * 1024;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/u;
 const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
+const DARWIN_SYSTEM_LINKS = new Map<string, string>([
+	["/var", "private/var"],
+	["/tmp", "private/tmp"],
+	["/etc", "private/etc"],
+]);
+
+export function assertNoLocalSymlinkAncestors(rawPath: string): string {
+	const cleaned = resolve(rawPath.replace(/[\\/]+$/u, "") || rawPath);
+	const root = parse(cleaned).root;
+	const segments = cleaned
+		.slice(root.length)
+		.split(/[\\/]+/u)
+		.filter(Boolean);
+	let cursor = root;
+	for (const seg of segments) {
+		cursor = join(cursor, seg);
+		const info = lstatSync(cursor);
+		if (!info.isSymbolicLink()) continue;
+		if (process.platform === "darwin" && DARWIN_SYSTEM_LINKS.get(cursor) === readlinkSync(cursor)) {
+			continue;
+		}
+		throw new Error(`Refused symlink in local skill path: ${cursor}`);
+	}
+	return cleaned;
+}
+
+export async function readLocalRegularFileNoFollow(filePath: string, maxBytes: number): Promise<Buffer> {
+	if (fsConstants.O_NOFOLLOW === undefined && (await lstat(filePath)).isSymbolicLink()) {
+		throw new Error(`Refused symlink inside local skill path: ${filePath}`);
+	}
+	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(filePath, flags);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+			throw new Error(`Refused symlink inside local skill path: ${filePath}`);
+		}
+		throw error;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) throw new Error(`Not a file: ${filePath}`);
+		if (info.size > maxBytes) {
+			throw new Error(`File ${filePath} exceeds max file size (${maxBytes} bytes).`);
+		}
+		const content = await handle.readFile();
+		if (content.byteLength > maxBytes) {
+			throw new Error(`File ${filePath} exceeds max file size (${maxBytes} bytes).`);
+		}
+		return content;
+	} finally {
+		await handle.close();
+	}
+}
 
 export interface ResolvedImportPayload {
 	resolvedSource: string;
@@ -37,7 +93,7 @@ function assertSafeRelativeSegments(segments: string[], label: string): string[]
 	return segments;
 }
 
-function rawUrlPathHasUnsafeSegment(rawUrl: string): boolean {
+export function rawUrlPathHasUnsafeSegment(rawUrl: string): boolean {
 	const afterScheme = rawUrl.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u, "");
 	const slashIdx = afterScheme.indexOf("/");
 	if (slashIdx < 0) return false;
@@ -89,7 +145,16 @@ function resolveSkillCandidateUrls(source: string): string[] {
 			const [owner, rawRepo, mode, ref, ...rest] = parts;
 			if ((mode === "blob" || mode === "tree") && owner && rawRepo && ref) {
 				const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
-				if (!isSafePathSegment(owner) || !isSafePathSegment(repo) || ref === "." || ref === "..") {
+				if (
+					!isSafePathSegment(owner) ||
+					!isSafePathSegment(repo) ||
+					!ref ||
+					ref.length > 128 ||
+					ref === "." ||
+					ref.includes("..") ||
+					ref.startsWith("-") ||
+					/[\s\\?#]/u.test(ref)
+				) {
 					throw new Error(`Unsafe GitHub repository or ref segment: ${trimmed}`);
 				}
 				assertSafeRelativeSegments(rest, "GitHub skill");
@@ -122,13 +187,11 @@ export async function resolveSkillImport(
 	let resolvedSource = "";
 
 	if (isAbsolute(trimmed)) {
-		const skillFile = basename(trimmed) === "SKILL.md" ? trimmed : join(trimmed, "SKILL.md");
-		const info = await stat(skillFile);
-		if (!info.isFile()) throw new Error(`Not a file: ${skillFile}`);
-		if (info.size > MAX_IMPORT_BYTES) {
-			throw new Error(`Local SKILL.md exceeds 1 MB limit (${info.size} bytes)`);
-		}
-		content = await readFile(skillFile, "utf8");
+		const safeTarget = assertNoLocalSymlinkAncestors(trimmed);
+		const skillFile = basename(safeTarget) === "SKILL.md" ? safeTarget : join(safeTarget, "SKILL.md");
+		assertNoLocalSymlinkAncestors(skillFile);
+		const buf = await readLocalRegularFileNoFollow(skillFile, MAX_IMPORT_BYTES);
+		content = buf.toString("utf8");
 		resolvedSource = skillFile;
 	} else {
 		const candidates = resolveSkillCandidateUrls(trimmed);

@@ -1,4 +1,5 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { runStudioCheck } from "../src/check.js";
@@ -58,8 +59,9 @@ async function seedValidCapsule(
 }
 
 async function makeTempDir(prefix: string): Promise<string> {
-	await mkdir("/tmp/T814c", { recursive: true });
-	const dir = await mkdtemp(join("/tmp/T814c", prefix));
+	const base = join(tmpdir(), "T814c");
+	await mkdir(base, { recursive: true });
+	const dir = await mkdtemp(join(base, prefix));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -240,7 +242,7 @@ it("T814c security: blocks symlinks, rolls back failed static verification with 
 
 	// Symlink escape under .agents/skills
 	await mkdir(join(cwd, ".agents"), { recursive: true });
-	await symlink(outside, join(cwd, ".agents", "skills"));
+	await symlink(outside, join(cwd, ".agents", "skills"), process.platform === "win32" ? "junction" : "dir");
 	await expect(
 		runStudioDistillSkill(
 			{

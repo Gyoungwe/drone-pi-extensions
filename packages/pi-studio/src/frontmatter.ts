@@ -7,6 +7,7 @@ export interface ParsedSkillDocument {
 	hasFrontmatter: boolean;
 	name: string;
 	description: string;
+	license?: string;
 	metadata: Record<string, string>;
 	body: string;
 	bodyBytes: number;
@@ -44,6 +45,7 @@ export function parseSkillDocument(raw: string): ParsedSkillDocument {
 	}
 	let name = "";
 	let description = "";
+	let license = "";
 	const metadata: Record<string, string> = {};
 	let inMetadata = false;
 	for (const line of frontmatter.split("\n")) {
@@ -62,12 +64,15 @@ export function parseSkillDocument(raw: string): ParsedSkillDocument {
 		const val = unquoteYamlScalar(line.slice(colonIdx + 1));
 		if (key === "name") name = val;
 		else if (key === "description") description = val;
+		else if (key === "license") license = val;
 		else if (key === "metadata" && val === "") inMetadata = true;
 	}
+	const resolvedLicense = license || metadata.license || undefined;
 	return {
 		hasFrontmatter: true,
 		name,
 		description,
+		...(resolvedLicense ? { license: resolvedLicense } : {}),
 		metadata,
 		body,
 		bodyBytes: Buffer.byteLength(body, "utf8"),

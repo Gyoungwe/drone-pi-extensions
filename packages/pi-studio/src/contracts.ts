@@ -1,3 +1,6 @@
+import type { ScriptsReview, SecurityFinding } from "./content-scan.js";
+import type { SourceLockFileEntry } from "./source-lock.js";
+
 export const STUDIO_NAMESPACE = {
 	name: "pi-studio",
 	description:
@@ -48,6 +51,11 @@ export interface StudioImportDetails {
 	bytes: number;
 	reason?: string;
 	preview?: string;
+	commitSha?: string;
+	files?: SourceLockFileEntry[];
+	securityFindings?: SecurityFinding[];
+	scriptsReview?: ScriptsReview;
+	sourceLockPath?: string;
 }
 
 export type StudioVerifyTargetKind = "skill" | "pi-extension" | "mcp" | "hook";
