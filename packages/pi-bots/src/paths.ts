@@ -16,6 +16,7 @@ export function getPiBotsPaths(agentDirOverride?: string): PiBotsStorePaths {
 		runsFile: join(dataDir, "runs.json"),
 		itemsFile: join(dataDir, "items.json"),
 		waitsFile: join(dataDir, "waits.json"),
+		messagesFile: join(dataDir, "messages.json"),
 		userAgentsDir: join(agentDir, "agents"),
 	};
 }

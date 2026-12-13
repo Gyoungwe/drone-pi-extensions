@@ -19,6 +19,13 @@ export {
 	readItems,
 	VersionConflictError,
 } from "./store/items.js";
+export {
+	type BotMessageFilter,
+	findBotMessageByRequestId,
+	listBotMessages,
+	readBotMessage,
+	saveBotMessage,
+} from "./store/messages.js";
 export { listRunRecords, type RunFilter, readRunRecord } from "./store/runs.js";
 export {
 	listArmedWaits,
@@ -32,6 +39,8 @@ export type {
 	BotDefinition,
 	BotIdentityEntry,
 	BotMemoryAccess,
+	BotMessageEnvelope,
+	BotMessageKind,
 	BotPermission,
 	BotProposalDetails,
 	BotProposalDraft,
@@ -74,3 +83,4 @@ export type {
 	WaitStatus,
 } from "./types.js";
 export { BOT_PROPOSAL_CUSTOM_TYPE, DEFAULT_RUN_BUDGET } from "./types.js";
+export { MAX_BOT_SUMMARY_LENGTH, normalizeSingleLineSummary } from "./types-envelope.js";

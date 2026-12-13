@@ -19,6 +19,8 @@ export const BOT_EVENTS = Object.freeze({
 	runState: "pi-bots:run.state/v1",
 	runSettled: "pi-bots:run.settled/v1",
 	eventEmit: "pi-bots:event.emit/v1",
+	botMessage: "pi-bots:bot.message/v1",
+	botReceipt: "pi-bots:bot.receipt/v1",
 });
 
 export const MEMORY_CONTEXT_TOPIC: "pi-core:memory.context" = RUNTIME_MEMORY_CONTEXT_TOPIC;

@@ -3,6 +3,7 @@ import { makeBioDatabaseTool } from "./bio/databases.js";
 import { makeComputeRouteTool } from "./compute/tool.js";
 import { makeShowImageTool } from "./show-image.js";
 import { makeSshHostsTool } from "./ssh-hosts.js";
+import { makeTaskListTool, makeTaskReadTool } from "./tasks/tools-readonly.js";
 
 /**
  * Read-only entry (`dist/index.readonly.mjs`): registers only read-only tools with zero file-write
@@ -13,4 +14,6 @@ export default function piLabToolsReadOnly(pi: ExtensionAPI) {
 	pi.registerTool(makeBioDatabaseTool());
 	pi.registerTool(makeShowImageTool());
 	pi.registerTool(makeComputeRouteTool());
+	pi.registerTool(makeTaskListTool());
+	pi.registerTool(makeTaskReadTool());
 }

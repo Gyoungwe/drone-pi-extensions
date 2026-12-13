@@ -28,6 +28,8 @@ const WRITE_TOOL_NAMES = new Set([
 	"memory_save",
 	"ssh",
 	"ssh_probe",
+	"task_start",
+	"task_cancel",
 	"bio_environment",
 	"bio_env_registry",
 	"omics_fetch",

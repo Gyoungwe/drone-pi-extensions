@@ -134,6 +134,9 @@ try {
 		"item_close",
 		"bot_wait",
 		"bot_propose",
+		"bot_send",
+		"bot_reply",
+		"bot_report",
 		"bot_roster",
 		"item_list",
 		"item_show",
@@ -141,6 +144,8 @@ try {
 	const piLabTools = await discoverInstalled("pi-lab-tools", [
 		"ssh",
 		"ssh_probe",
+		"task_start",
+		"task_cancel",
 		"bio_environment",
 		"bio_env_registry",
 		"omics_fetch",
@@ -148,6 +153,8 @@ try {
 		"bio_db",
 		"show_image",
 		"compute_route",
+		"task_list",
+		"task_read",
 	]);
 	const piAnalysis = await discoverInstalled("pi-analysis", [
 		"analysis_run",
