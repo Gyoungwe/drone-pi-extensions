@@ -50,6 +50,9 @@ test("only trusted turns see the current goal and ordered open work, even withou
 	);
 	await save({ goal: "校对" });
 	expect(await run(true, {})).toBe(`${header}\n当前阶段目标：校对`);
+	const forcedOptions = { sections: {}, forceSystemPrompt: "base" };
+	expect(await run(true, forcedOptions)).toBe(`${header}\n当前阶段目标：校对`);
+	expect(forcedOptions.sections["drone-project-space"]).toBeUndefined();
 	expect(await run()).toBe(`${header}\n当前阶段目标：校对`);
 });
 

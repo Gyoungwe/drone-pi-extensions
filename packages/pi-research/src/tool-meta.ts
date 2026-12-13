@@ -12,14 +12,14 @@ const literatureNamespace = Object.freeze({
 	name: "domain.literature-web",
 	description:
 		"Literature and web search: search local sources, literature databases and the web, fetch public pages, list connectors and track research runs (文献检索/引文核验/全文抓取).",
-	aliases: Object.freeze(["文献", "引文", "doi", "pubmed", "crossref", "pdf", "web"]),
+	aliases: Object.freeze(["doi", "pubmed", "crossref", "pdf", "web"]),
 });
 
 const knowledgeNamespace = Object.freeze({
 	name: "domain.knowledge-base",
 	description:
-		"Knowledge base: inspect, save and update papers in the user's Zotero library (Zotero文献库/知识库).",
-	aliases: Object.freeze(["知识库", "笔记", "zotero", "文献库", "obsidian", "vault"]),
+		"Knowledge base and Vault: inspect, save and update papers in Zotero and notes in Obsidian (知识库/笔记/Obsidian/维基/Zotero文献库).",
+	aliases: Object.freeze(["obsidian", "vault", "wiki", "zotero"]),
 });
 
 type Hints = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };

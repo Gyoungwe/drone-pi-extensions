@@ -3,12 +3,14 @@ import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { searchCatalog } from "@earendil-works/pi-codemode/discovery";
+import { toCodemodeIdentifier } from "@earendil-works/pi-codemode";
+import { discover, searchCatalog } from "@earendil-works/pi-codemode/discovery";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { isInternalPackage } from "./internal-packages.mjs";
 
 const PACKAGES_ROOT = resolve(import.meta.dirname, "../packages");
 const CJK_RE = /[\u4e00-\u9fff]/;
+const ASCII_ALIAS_RE = /^[a-z][a-z0-9_-]*$/;
 
 const BILINGUAL_QUERIES = [
 	// 10 Chinese scientific queries (including all 4 previously failing queries from Item #433)
@@ -39,7 +41,7 @@ const BILINGUAL_QUERIES = [
 	{ lang: "en", query: "list research items ledger status", expectedAny: ["item_list"] },
 ];
 
-async function loadDeferredCatalog() {
+async function loadDeferredTools() {
 	const dirs = (await readdir(PACKAGES_ROOT, { withFileTypes: true }))
 		.filter((entry) => entry.isDirectory() && !isInternalPackage(join(PACKAGES_ROOT, entry.name)))
 		.map((entry) => entry.name)
@@ -64,63 +66,88 @@ async function loadDeferredCatalog() {
 	await loader.reload();
 	assert.deepEqual(loader.getExtensions().errors, [], "expected zero extension load errors");
 
-	const tools = [];
-	const namespaceMap = new Map();
+	const defs = [];
 	for (const ext of loader.getExtensions().extensions) {
 		for (const [, reg] of ext.tools) {
-			const def = reg.definition;
-			if (def.exposure !== "deferred") continue;
-			tools.push({
-				name: def.name,
-				description: def.description ?? "",
-				inputSchema: def.parameters,
-				namespace: def.namespace?.name,
+			if (reg.definition.exposure === "deferred") defs.push(reg.definition);
+		}
+	}
+	return defs;
+}
+
+/** Matches Pi 1.9 `tool_search` (`tool-search/tool.js`) catalog construction: last namespace entry wins. */
+function buildPi19Catalog(defs) {
+	const namespaceMap = new Map();
+	const tools = [];
+	for (const def of defs) {
+		tools.push({
+			name: def.name,
+			description: def.description ?? "",
+			inputSchema: def.parameters,
+			namespace: def.namespace?.name,
+		});
+		if (def.namespace) {
+			namespaceMap.set(def.namespace.name, {
+				name: def.namespace.name,
+				description: def.namespace.description,
+				aliases: [...(def.namespace.aliases ?? [])],
 			});
-			if (def.namespace) {
-				const existing = namespaceMap.get(def.namespace.name);
-				if (!existing) {
-					namespaceMap.set(def.namespace.name, {
-						name: def.namespace.name,
-						description: def.namespace.description,
-						aliases: [...(def.namespace.aliases ?? [])],
-					});
-				} else {
-					const mergedAliases = new Set([...(existing.aliases ?? []), ...(def.namespace.aliases ?? [])]);
-					existing.aliases = [...mergedAliases];
-					if (def.namespace.description && !existing.description?.includes(def.namespace.description)) {
-						existing.description = [existing.description, def.namespace.description]
-							.filter(Boolean)
-							.join(" ");
-					}
-				}
-			}
 		}
 	}
 	return { tools, namespaces: [...namespaceMap.values()] };
 }
 
-test("all deferred tools have Chinese scientific keywords and namespace aliases", async () => {
-	const catalog = await loadDeferredCatalog();
+test("all deferred tools have Chinese scientific keywords and collision-free ASCII namespace aliases", async () => {
+	const defs = await loadDeferredTools();
+	const catalog = buildPi19Catalog(defs);
 	assert.ok(catalog.tools.length >= 100, `expected >= 100 deferred tools, got ${catalog.tools.length}`);
 	const missingCn = catalog.tools.filter((tool) => !CJK_RE.test(tool.description)).map((tool) => tool.name);
 	assert.deepEqual(missingCn, [], `deferred tools missing Chinese keywords: ${missingCn.join(", ")}`);
-	const missingAliases = catalog.namespaces
-		.filter((ns) => !ns.aliases || ns.aliases.length === 0)
-		.map((ns) => ns.name);
-	assert.deepEqual(missingAliases, [], `namespaces missing aliases: ${missingAliases.join(", ")}`);
-});
 
-test("bilingual tool_search achieves 10/10 Chinese + 10/10 English Top-5 scientific recall", async () => {
-	const catalog = await loadDeferredCatalog();
-	const failures = [];
-	for (const item of BILINGUAL_QUERIES) {
-		const hits = searchCatalog(catalog, item.query, 5).map((tool) => tool.name);
-		const matched = item.expectedAny.some((name) => hits.includes(name));
-		if (!matched) {
-			failures.push(
-				`[${item.lang}] "${item.query}" -> Top-5=${JSON.stringify(hits)}, expected any of ${JSON.stringify(item.expectedAny)}`,
+	const aliasOwner = new Map();
+	for (const ns of catalog.namespaces) {
+		assert.ok(ns.aliases && ns.aliases.length > 0, `namespace ${ns.name} missing aliases`);
+		assert.ok(CJK_RE.test(ns.description ?? ""), `namespace ${ns.name} description missing Chinese keywords`);
+		for (const alias of ns.aliases) {
+			assert.match(
+				alias,
+				ASCII_ALIAS_RE,
+				`namespace ${ns.name} alias "${alias}" must be an ASCII identifier`,
+			);
+			const id = toCodemodeIdentifier(alias);
+			const prev = aliasOwner.get(id);
+			assert.ok(
+				!prev || prev === ns.name,
+				`namespace alias collision on "${alias}" (${id}): ${prev} vs ${ns.name}`,
+			);
+			aliasOwner.set(id, ns.name);
+			const resolved = discover(catalog, "describeNamespace", [alias]);
+			assert.equal(
+				resolved?.name,
+				ns.name,
+				`describeNamespace("${alias}") resolved to ${resolved?.name}, expected ${ns.name}`,
 			);
 		}
 	}
-	assert.deepEqual(failures, [], `tool_search Top-5 recall failures:\n${failures.join("\n")}`);
+});
+
+test("bilingual tool_search achieves 10/10 Chinese + 10/10 English Top-5 scientific recall in forward and reversed load orders", async () => {
+	const defs = await loadDeferredTools();
+	for (const [order, orderedDefs] of [
+		["forward", defs],
+		["reversed", [...defs].reverse()],
+	]) {
+		const catalog = buildPi19Catalog(orderedDefs);
+		const failures = [];
+		for (const item of BILINGUAL_QUERIES) {
+			const hits = searchCatalog(catalog, item.query, 5).map((tool) => tool.name);
+			const matched = item.expectedAny.some((name) => hits.includes(name));
+			if (!matched) {
+				failures.push(
+					`[${order}/${item.lang}] "${item.query}" -> Top-5=${JSON.stringify(hits)}, expected any of ${JSON.stringify(item.expectedAny)}`,
+				);
+			}
+		}
+		assert.deepEqual(failures, [], `tool_search Top-5 recall failures:\n${failures.join("\n")}`);
+	}
 });

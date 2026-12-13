@@ -119,8 +119,8 @@ const captureTool: ToolDefinition = {
 	namespace: {
 		name: "domain.writing-review",
 		description:
-			"Writing and review evidence capture: hashes verified outputs and writes validated manifests and capsules (证据捕获/复现核验).",
-		aliases: ["证据", "复现", "核验", "审稿", "evidence", "replay"],
+			"Writing and review evidence capture: hashes verified outputs and writes validated manifests and capsules (证据捕获/复现核验/统计分析计划).",
+		aliases: ["evidence", "replay"],
 	},
 	exposure: "deferred",
 	parameters: captureParameters,
@@ -138,8 +138,8 @@ const freezePlanTool: ToolDefinition = {
 	namespace: {
 		name: "domain.writing-review",
 		description:
-			"Writing and review evidence capture: freezes analysis plans before heavy compute runs (冻结分析计划/证据).",
-		aliases: ["证据", "复现", "核验", "审稿", "evidence", "replay"],
+			"Writing and review evidence capture: freezes analysis plans before heavy compute runs (证据捕获/复现核验/冻结分析计划).",
+		aliases: ["evidence", "replay"],
 	},
 	exposure: "deferred",
 	parameters: freezePlanParameters,

@@ -24,7 +24,7 @@ const shared = {
 		name: "domain.single-cell-omics",
 		description:
 			"Single-cell and transcriptomics analysis adapters and readiness gates; never executes workflows (差异表达/转录组/单细胞分析).",
-		aliases: ["差异表达", "转录组", "单细胞", "omics", "rnaseq"],
+		aliases: ["omics", "rnaseq"],
 	},
 	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;

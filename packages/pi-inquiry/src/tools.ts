@@ -9,7 +9,7 @@ export const namespace = {
 	name: "domain.research-planning",
 	description:
 		"Research planning and workspace Inquiry ledger: questions, attempts, artifacts, findings, decisions and reruns (研究计划/实验账本/溯源图谱)",
-	aliases: ["计划", "账本", "实验记录", "溯源", "inquiry", "ledger"],
+	aliases: ["inquiry", "ledger"],
 };
 type Run = (
 	context: ExtensionToolContext,

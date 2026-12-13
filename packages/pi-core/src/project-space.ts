@@ -131,7 +131,7 @@ export function registerProjectSpace(pi: ExtensionAPI) {
 		const block = await loadContext(ctx.cwd);
 		if (!block) return;
 		const options = event.systemPromptOptions;
-		if (options?.sections) {
+		if (options?.sections && options.forceSystemPrompt === undefined) {
 			options.sections["drone-project-space"] = block;
 			return;
 		}

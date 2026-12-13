@@ -216,7 +216,7 @@ export function registerPiAnalysisRun(pi: ExtensionAPI, options: PiAnalysisRegis
 			name: "domain.single-cell-omics",
 			description:
 				"Single-cell and transcriptomics analysis execution via discovery kernels and evidence capture (差异表达/转录组/单细胞分析).",
-			aliases: ["差异表达", "转录组", "单细胞", "omics", "rnaseq"],
+			aliases: ["omics", "rnaseq"],
 		},
 		exposure: "deferred",
 		parameters: analysisRunParameters,

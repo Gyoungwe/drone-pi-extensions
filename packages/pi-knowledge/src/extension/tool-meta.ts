@@ -3,8 +3,9 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 /** Tool group shown by Pi (convention §4; capability domain `knowledge-base`). */
 export const NAMESPACE = {
 	name: "domain.knowledge-base",
-	description: "Knowledge Vault: notes, topics, Wiki & WebDAV sync (知识库/笔记/Obsidian/维基).",
-	aliases: ["知识库", "笔记", "obsidian", "vault", "wiki"],
+	description:
+		"Knowledge Vault and Zotero library: notes, topics, Wiki & WebDAV sync (知识库/笔记/Obsidian/维基/Zotero文献库).",
+	aliases: ["obsidian", "vault", "wiki", "zotero"],
 } as const;
 
 export interface ToolAnnotations {

@@ -26,7 +26,7 @@ const shared = {
 		name: "domain.writing-review",
 		description:
 			"Writing and review evidence validation: manifests, analysis handoffs, capsules and replay proofs; never writes (证据校验/复现核验/统计分析计划).",
-		aliases: ["证据", "复现", "核验", "审稿", "evidence", "replay"],
+		aliases: ["evidence", "replay"],
 	},
 	exposure: "deferred",
 } as const satisfies Partial<ToolDefinition>;
@@ -114,7 +114,7 @@ const tools: readonly ToolDefinition[] = [
 		name: "evidence_verify_replay",
 		label: "Evidence · verify replay",
 		description:
-			"Compare caller-provided output metadata or real on-disk replayDir output bytes and environment fingerprint against a frozen checkpoint or checkpointPath.（差异表达分析复现核验）",
+			"Compare caller-provided output metadata or real on-disk replayDir output bytes and environment fingerprint against a frozen checkpoint or checkpointPath.（分析结果复现核验与检查点比对）",
 		parameters: {
 			type: "object",
 			properties: {

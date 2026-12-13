@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -15,8 +15,10 @@ import { isInternalPackage } from "./internal-packages.mjs";
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PACKAGES_ROOT = join(REPO_ROOT, "packages");
 
+// Catches both `return { systemPrompt: ... }` and ES6 shorthand `return { systemPrompt }`,
+// as well as arrow implicit returns `=> ({ systemPrompt })` / `=> ({ systemPrompt: ... })`.
 const LEGACY_SYSTEM_PROMPT_RETURN_RE =
-	/(?:return\s*\{[^;{}]*\bsystemPrompt\s*:|=>\s*\(\s*\{[^;{}]*\bsystemPrompt\s*:)/;
+	/(?:return\s*\{[^;{}]*\bsystemPrompt\b(?:\s*:|\s*[,}])|=>\s*\(\s*\{[^;{}]*\bsystemPrompt\b(?:\s*:|\s*[,}]))/;
 
 async function collectSourceFiles(dir, out = []) {
 	let entries;
@@ -52,49 +54,108 @@ async function listAllExtensionEntryPaths() {
 	return paths;
 }
 
-function hashSections(sections) {
-	const canonical = Object.keys(sections)
-		.sort()
-		.map((key) => `<${key}>\n${sections[key]}\n</${key}>`)
-		.join("\n\n");
-	return createHash("sha256").update(canonical).digest("hex");
+function sha256(text) {
+	return createHash("sha256").update(text).digest("hex");
 }
 
 function makeSyntheticFactories() {
 	let turnIndex = 0;
-	const harnessContractFactory = (pi) => {
-		pi.on("before_agent_start", (event) => {
-			event.systemPromptOptions.sections["drone-harness"] = "HARNESS_CONTRACT_V1";
-		});
+	const renderedPrompts = [];
+	const harnessContractFactory = {
+		name: "drone-harness-contract",
+		factory: (pi) => {
+			pi.on("before_agent_start", (event) => {
+				event.systemPromptOptions.sections["drone-harness"] = "HARNESS_CONTRACT_V1";
+			});
+		},
 	};
-	const dynamicRouteFactory = (pi) => {
-		pi.on("before_agent_start", () => {
-			turnIndex += 1;
-			const route = turnIndex === 1 ? "literature" : "analysis";
-			return {
-				message: {
-					customType: "pi-fastbrain-route",
-					content: `Suggested research route: ${route}`,
-					display: false,
-				},
-			};
-		});
+	const dynamicRouteFactory = {
+		name: "pi-fastbrain-dynamic-route",
+		factory: (pi) => {
+			pi.on("before_agent_start", (event) => {
+				if (event.messageType === "custom") return;
+				turnIndex += 1;
+				const route = turnIndex === 1 ? "literature" : "analysis";
+				return {
+					message: {
+						customType: "pi-fastbrain-route",
+						content: `Suggested research route: ${route}`,
+						display: false,
+					},
+				};
+			});
+		},
 	};
-	return { harnessContractFactory, dynamicRouteFactory };
+	const renderedPromptProbeFactory = {
+		name: "prompt-cache-probe",
+		factory: (pi) => {
+			pi.on("before_agent_start", (event) => {
+				// Accesses Pi 1.9's live buildSystemPrompt(currentOptions) getter after all extensions ran.
+				renderedPrompts.push(event.systemPrompt);
+			});
+		},
+	};
+	return { harnessContractFactory, dynamicRouteFactory, renderedPromptProbeFactory, renderedPrompts };
 }
 
-function assertTurnsPreserveCache(order, turn1, turn2) {
-	assert.equal(turn1.systemPromptOptions.forceSystemPrompt, undefined, `[${order}] Turn 1 forceSystemPrompt`);
-	assert.equal(turn2.systemPromptOptions.forceSystemPrompt, undefined, `[${order}] Turn 2 forceSystemPrompt`);
-	assert.equal(turn1.systemPromptOptions.sections["drone-harness"], "HARNESS_CONTRACT_V1");
-	assert.ok(turn1.systemPromptOptions.sections["pi-lab-tools"], `[${order}] missing pi-lab-tools section`);
-	assert.ok(turn1.systemPromptOptions.sections["pi-research"], `[${order}] missing pi-research section`);
-	assert.equal(
-		hashSections(turn1.systemPromptOptions.sections),
-		hashSections(turn2.systemPromptOptions.sections),
-		`[${order}] Turn 1 and Turn 2 system prompt section SHA-256 diverged`,
+async function seedWorkspaceContext(workDir) {
+	const piDir = join(workDir, ".pi");
+	const memDir = join(piDir, "pi-core", "memory");
+	await mkdir(memDir, { recursive: true });
+	await writeFile(
+		join(piDir, "project-space.json"),
+		JSON.stringify({
+			v: 1,
+			goal: "Verify Pi 1.9 Prompt Cache prefix stability",
+			items: [{ id: "cache-1", title: "Audit sections", status: "in_progress", updatedAt: 1 }],
+		}),
 	);
+	await writeFile(
+		join(memDir, "feedback_cache.md"),
+		"---\nname: Cache Rule\ndescription: Keep prompt prefix stable\ntype: feedback\n---\nAlways preserve Prompt Cache.\n",
+	);
+}
+
+function assertTurnsPreserveCache(order, turns, renderedPrompts) {
+	const [turn1, turn2, turnCustom] = turns;
+	for (const [label, turn] of [
+		["Turn 1", turn1],
+		["Turn 2", turn2],
+		["Custom turn", turnCustom],
+	]) {
+		assert.equal(
+			turn.systemPromptOptions.forceSystemPrompt,
+			undefined,
+			`[${order}] ${label} forceSystemPrompt`,
+		);
+		assert.equal(turn.systemPromptOptions.sections["drone-harness"], "HARNESS_CONTRACT_V1");
+		assert.ok(turn.systemPromptOptions.sections["pi-core"], `[${order}] missing pi-core section`);
+		assert.ok(
+			turn.systemPromptOptions.sections["drone-project-space"],
+			`[${order}] missing drone-project-space section`,
+		);
+		assert.ok(turn.systemPromptOptions.sections["pi-lab-tools"], `[${order}] missing pi-lab-tools section`);
+		assert.ok(turn.systemPromptOptions.sections["pi-research"], `[${order}] missing pi-research section`);
+	}
 	assert.deepEqual(turn1.systemPromptOptions.sections, turn2.systemPromptOptions.sections);
+	assert.deepEqual(turn1.systemPromptOptions.sections, turnCustom.systemPromptOptions.sections);
+	assert.equal(renderedPrompts.length, 3, `[${order}] expected 3 rendered prompts`);
+	const [p1, p2, pCustom] = renderedPrompts;
+	assert.ok(p1.includes("HARNESS_CONTRACT_V1"), `[${order}] rendered prompt missing harness contract`);
+	assert.ok(
+		p1.includes("Always preserve Prompt Cache."),
+		`[${order}] rendered prompt missing pi-core memory`,
+	);
+	assert.ok(
+		p1.includes("Verify Pi 1.9 Prompt Cache prefix stability"),
+		`[${order}] rendered prompt missing drone-project-space`,
+	);
+	assert.equal(sha256(p1), sha256(p2), `[${order}] Turn 1 and Turn 2 rendered systemPrompt SHA-256 diverged`);
+	assert.equal(
+		sha256(p1),
+		sha256(pCustom),
+		`[${order}] Turn 1 and custom triggerTurn rendered systemPrompt SHA-256 diverged`,
+	);
 	assert.ok(
 		turn1.messages.some(
 			(m) =>
@@ -114,9 +175,13 @@ function assertTurnsPreserveCache(order, turn1, turn2) {
 }
 
 async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
-	const extPaths = order === "forward" ? allExtPaths : [...allExtPaths].reverse();
-	const { harnessContractFactory, dynamicRouteFactory } = makeSyntheticFactories();
-	const settings = SettingsManager.inMemory({});
+	const extPaths = order === "harness-first" ? allExtPaths : [...allExtPaths].reverse();
+	const { harnessContractFactory, dynamicRouteFactory, renderedPromptProbeFactory, renderedPrompts } =
+		makeSyntheticFactories();
+	const settings = SettingsManager.inMemory({
+		"pi-core": { globalMemoryDir: join(agentDir, "pi-core", "memory") },
+	});
+	settings.setProjectTrusted(true);
 	const loader = new DefaultResourceLoader({
 		cwd: workDir,
 		agentDir,
@@ -125,10 +190,18 @@ async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
 		noSkills: true,
 		noPromptTemplates: true,
 		additionalExtensionPaths: extPaths,
-		extensionFactories:
-			order === "forward"
-				? [harnessContractFactory, dynamicRouteFactory]
-				: [dynamicRouteFactory, harnessContractFactory],
+		extensionFactories: [harnessContractFactory, dynamicRouteFactory, renderedPromptProbeFactory],
+		extensionsOverride: (result) => {
+			const harness = result.extensions.find((ext) => ext.path === "<inline:drone-harness-contract>");
+			const route = result.extensions.find((ext) => ext.path === "<inline:pi-fastbrain-dynamic-route>");
+			const probe = result.extensions.find((ext) => ext.path === "<inline:prompt-cache-probe>");
+			const diskExts = result.extensions.filter((ext) => ext !== harness && ext !== route && ext !== probe);
+			const ordered =
+				order === "harness-first"
+					? [harness, ...diskExts, route, probe]
+					: [...diskExts, harness, route, probe];
+			return { ...result, extensions: ordered.filter(Boolean) };
+		},
 	});
 	await loader.reload();
 	assert.deepEqual(loader.getExtensions().errors, [], `extension load errors in ${order} order`);
@@ -151,11 +224,30 @@ async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
 			{ messageType: "user", prompt: "Run differential expression analysis" },
 			base(),
 		);
-		assertTurnsPreserveCache(order, turn1, turn2);
+		const turnCustom = await runner.emitBeforeAgentStart(
+			{
+				messageType: "custom",
+				message: { role: "custom", customType: "wake", content: "continue", display: false, timestamp: 1 },
+			},
+			base(),
+		);
+		assertTurnsPreserveCache(order, [turn1, turn2, turnCustom], renderedPrompts);
 	} finally {
 		session.dispose();
 	}
 }
+
+test("static guard regex catches both keyed and ES6 shorthand systemPrompt returns", () => {
+	assert.equal(LEGACY_SYSTEM_PROMPT_RETURN_RE.test("return { systemPrompt: base + 'x' };"), true);
+	assert.equal(LEGACY_SYSTEM_PROMPT_RETURN_RE.test("return { systemPrompt };"), true);
+	assert.equal(LEGACY_SYSTEM_PROMPT_RETURN_RE.test("return { systemPrompt, message };"), true);
+	assert.equal(LEGACY_SYSTEM_PROMPT_RETURN_RE.test("() => ({ systemPrompt })"), true);
+	assert.equal(LEGACY_SYSTEM_PROMPT_RETURN_RE.test("() => ({ systemPrompt: 'x' })"), true);
+	assert.equal(
+		LEGACY_SYSTEM_PROMPT_RETURN_RE.test("event.systemPromptOptions.sections['pi-core'] = x;"),
+		false,
+	);
+});
 
 test("source code has zero legacy before_agent_start `return { systemPrompt }` overrides", async () => {
 	const pkgDirs = (await readdir(PACKAGES_ROOT, { withFileTypes: true }))
@@ -179,13 +271,14 @@ test("source code has zero legacy before_agent_start `return { systemPrompt }` o
 	);
 });
 
-test("all extensions preserve Prompt Cache prefix (forceSystemPrompt===undefined, Turn 1/2 SHA-256 identical) in any load order", async () => {
+test("all extensions preserve Prompt Cache prefix (forceSystemPrompt===undefined, real rendered SHA-256 identical) in harness-first and harness-last load orders", async () => {
 	const allExtPaths = await listAllExtensionEntryPaths();
 	assert.ok(allExtPaths.length > 0, "expected built extension entry paths");
 	const workDir = await mkdtemp(join(tmpdir(), "pi-prompt-cache-guard-"));
 	const agentDir = join(workDir, "agent");
 	try {
-		for (const order of ["forward", "reversed"]) {
+		await seedWorkspaceContext(workDir);
+		for (const order of ["harness-first", "harness-last"]) {
 			await verifyLoadOrder(allExtPaths, order, workDir, agentDir);
 		}
 	} finally {

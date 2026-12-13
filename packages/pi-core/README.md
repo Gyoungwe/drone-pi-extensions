@@ -43,7 +43,7 @@ The 0.x names `DRONE_REPLY_LANGUAGE` and `DRONE_CONTAINER_RUNTIME` are
 still read when the new name is unset, with a warning; they go away in 2.0. `DRONE_KNOWLEDGE_DIR`
 is no longer read: the Vault binding comes from pi-knowledge (`pi-knowledge:read`).
 
-Trusted turns append tool metadata as `pi-core.observation.v1` without raw commands or output. With a configured summary model, `agent_end` can append a `pi-core.memory-proposal.v1` draft. Review the latest pending draft with `/memory-review`. Confirmation verifies the written body and title before appending `pi-core.memory-resolution.v1`. Cancel leaves the draft pending. Both entries inject all permitted bodies together, so large memory collections consume more context.
+Trusted turns append tool metadata as `pi-core.observation.v1` without raw commands or output. With a configured summary model, `agent_end` can append a `pi-core.memory-proposal.v1` draft. Review the latest pending draft with `/memory-review`. Confirmation verifies the written body and title before appending `pi-core.memory-resolution.v1`. Cancel leaves the draft pending. The read-only entry injects all permitted bodies into `systemPromptOptions.sections["pi-core"]`, so large memory collections consume more context.
 
 The package root exposes `importObservations(location, source, rows)` for an offline migration. Use a stable source identifier per layer and project. Repeating an identical batch verifies existing files, while conflicting files stop the import. `projectMemoryCount(path)` previews a project move and `copyProjectMemories(source, target)` copies and verifies entries without overwriting conflicting content.
 
@@ -57,7 +57,7 @@ before `.migrated.json` is written, and the old directories stay for rollback.
 
 | Entry | What it is |
 |---|---|
-| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, the bulk durable memory block in the system prompt (with host dedup guard), the commands, and memory migration. |
+| `dist/index.mjs` | Full entry: `todo`, `todo-reminder` compaction hook, `memory_save`, project-space context, the commands, and memory migration. |
 | `dist/index.readonly.mjs` | Read-only entry: `ask_user`, `set_status`, `workbench_status`, the bulk durable memory block in the system prompt (with host dedup guard), and `memory_save` limited by the session identity (reads and writes follow `access`; with no identity it only reads). No other write tool. Bot child sessions select it with `"extensions": ["dist/index.readonly.mjs"]`. |
 | `dist/lib.mjs` (package `"."`) | Library for hosts: the memory API below and the contract types. Registers nothing and needs no Pi session. |
 

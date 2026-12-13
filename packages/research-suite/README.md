@@ -6,7 +6,7 @@ One Pi package that bundles `@gyoungwe/pi-core@1.1.0`, `@gyoungwe/pi-knowledge@1
 
 ## Install and configure in plain Pi
 
-Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.1.0 <2.0.0` (Pi `1.7.0+` recommended).
+Packages in this repository are distributed as GitHub Release tarballs (not on the public npm registry). Peer dependency: `@earendil-works/pi-coding-agent` `>=1.9.0 <2.0.0` (bundled `pi-core` and `pi-research` use Pi 1.9 `systemPromptOptions.sections` to preserve Prompt Cache).
 
 ```sh
 gh release download research-suite-v1.0.1 -R Gyoungwe/drone-pi-extensions --pattern 'gyoungwe-research-suite-1.0.1.tgz'

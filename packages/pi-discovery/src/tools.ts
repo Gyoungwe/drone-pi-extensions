@@ -21,8 +21,8 @@ import { listRecords, readOverview } from "./runtime-workspace.js";
 export const namespace = {
 	name: "domain.data-compute",
 	description:
-		"Data and compute pipelines: discovery journals, exploration plans and creator-owned logical kernels for sandboxed Python/R runs (生信算力/沙箱内核/探索日志)",
-	aliases: ["生信", "算力", "内核", "沙箱", "slurm", "ssh", "compute"],
+		"Data and compute pipelines: discovery journals, exploration plans, remote SSH/compute hosts and sandboxed Python/R kernels (生信算力/远程SSH/沙箱内核/后台任务/探索日志)",
+	aliases: ["slurm", "ssh", "conda", "compute"],
 };
 type Run = NativeHost["run"];
 const result = (value: unknown) => {
