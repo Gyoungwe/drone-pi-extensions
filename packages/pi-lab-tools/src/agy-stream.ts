@@ -72,7 +72,7 @@ interface Frame {
 	conversation_id?: string;
 	text_delta?: string | { text?: string; delta?: string };
 	thinking_delta?: string;
-	step_update?: { thinking?: string; step_type?: string };
+	step_update?: { thinking?: string; step_type?: string; text_delta?: string };
 	result?: {
 		status: string;
 		response?: string;
@@ -102,7 +102,8 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 			if (frame.result) result = frame.result;
 			const thought = frame.thinking_delta ?? frame.step_update?.thinking;
 			if (typeof thought === "string") append("thinking", thought);
-			const raw = frame.text_delta;
+			const step = frame.step_update;
+			const raw = frame.text_delta ?? (step?.step_type === "agent_response" ? step.text_delta : undefined);
 			const delta = typeof raw === "string" ? raw : (raw?.text ?? raw?.delta);
 			if (typeof delta !== "string") return;
 			pending += delta;

@@ -65,6 +65,8 @@ npm run --workspace @gyoungwe/pi-lab-tools check
 
 ## Antigravity
 
+支持 agy 1.5.30 的 `step_update.agent_response` 文本增量。只有 CLI 返回思考内容时才发送 Pi 思考事件；仅有 `thinking_tokens` 计数时不生成思考文本。
+
 独立入口 `dist/agy.provider.mjs` 注册 `antigravity`。使用 Pi 1.7+ 和 agy 1.3.5+（支持 auto 模式和自定义 agent 排除内置工具）。先运行 `agy login`，用 `pi -e ./dist/agy.provider.mjs --list-models antigravity` 查看模型。按绝对路径 `AGY_BIN`、PATH、用户目录 .local/bin 查找。目录来自 `agy models`，读取失败时仅提供 CLI 默认模型。额度用尽可运行 `agy usage`。
 
 每轮从临时工作目录启动无工具 agent，禁用 slash 扩展和 MCP 继承。模型通过 `<pi_tool>` 请求当前 Pi 工具，实际执行仍由 Pi 校验、审批。只在同一进程、同一会话和模型且上条回复 ID 匹配时续聊，其他情况重传 Pi 上下文。仅支持文本输入。
