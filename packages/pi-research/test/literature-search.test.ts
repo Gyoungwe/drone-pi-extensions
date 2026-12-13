@@ -79,7 +79,7 @@ function startStandIn(requests: URL[], failing: Set<string>) {
 /** Every request of the first search: the query, the years and the limit, nothing else. */
 const SENT = [
 	"/works?search=yeast+crispr&per-page=2&select=id%2Cdoi%2Cdisplay_name%2Cpublication_year%2Cauthorships%2Cprimary_location&filter=from_publication_date%3A2018-01-01%2Cto_publication_date%3A2021-12-31",
-	"/works?query=yeast+crispr&rows=2&select=DOI%2Ctitle%2Cauthor%2Cissued%2Ccontainer-title%2CURL&filter=from-pub-date%3A2018%2Cuntil-pub-date%3A2021",
+	"/works?query=yeast+crispr&rows=2&select=DOI%2Ctitle%2Cauthor%2Cissued%2Ccontainer-title%2CURL%2Cabstract&filter=from-pub-date%3A2018%2Cuntil-pub-date%3A2021",
 	"/entrez/eutils/esearch.fcgi?db=pubmed&term=yeast+crispr&retmode=json&retmax=2&datetype=pdat&mindate=2018&maxdate=2021",
 	"/entrez/eutils/esummary.fcgi?db=pubmed&id=111%2C222&retmode=json",
 ];

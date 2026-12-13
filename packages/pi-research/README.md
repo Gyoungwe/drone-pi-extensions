@@ -74,7 +74,7 @@ activate domains automatically.
 | `research_zotero_status` | read-only | read-only, `openWorldHint` | Zotero desktop reachability, Web API / local write channels; never shows a key. |
 | `web_search` | read-only | read-only, `openWorldHint` | Search the web through the search model; answer plus `{title, url, snippet}` sources per query. |
 | `fetch_content` | read-only | read-only, `openWorldHint` | Readable text of one public page; refuses private, loopback and link-local targets, also after redirects. |
-| `literature_search` | read-only | read-only, `openWorldHint` | Papers from OpenAlex, Crossref, PubMed, Europe PMC, bioRxiv/medRxiv, arXiv, Semantic Scholar and NIH iCite (key-free APIs) with per-provider search receipts and optional iCite RCR/APT enrichment. |
+| `literature_search` | read-only | read-only, `openWorldHint` | Public PubMed and Crossref metadata with per-index receipts. |
 | `literature_fulltext` | read-only | read-only, `openWorldHint` | Legal OA full text via Europe PMC JATS XML (`/{pmcid}/fullTextXML`) with section-level extraction and Unpaywall OA metadata fallback. |
 | `citation_verify` | read-only | read-only, `openWorldHint` | Three-source cross-verification (Crossref, OpenAlex, Europe PMC) of 1–25 citations for fake DOIs (404), metadata mismatches, retractions, concerns and errata. |
 | `research_deposit_research_note` | full | writes workspace | Source-linked note under `.pi/research-notes`. |
@@ -111,11 +111,10 @@ capped at 2 MiB and the text at `maxChars` (default 30000). The connection check
 connects to again, so a name that rebinds to a private address after the first check is refused.
 Requests go out directly through node:http(s); proxy environment variables are not used.
 
-`literature_search{query, source?, providers?, years?: {from?, to?}, limit?, enrichIcite?}` searches
-OpenAlex, Crossref and PubMed by default, and also supports `europepmc`, `biorxiv`, `medrxiv`,
-`preprint` (Europe PMC `SRC:PPR` + `api.biorxiv.org` DOI version/published-journal resolution),
-`arxiv`, `semanticscholar` (optional `S2_API_KEY`, graceful 429 handling) and `icite` (NIH iCite
-RCR/percentile/APT metrics, also available via `enrichIcite: true`). `limit` is 1–50 hits per
+`literature_search{query, source?, providers?, years?: {from?, to?}, limit?}` accepts public terms only.
+The Pi tool queries PubMed and Crossref only (bare DOIs go directly to Crossref), never follows redirects,
+paces PubMed requests at 350 ms and bounds network calls to 12 seconds. Only cite DOIs returned by the index.
+`limit` is 1–50 hits per
 provider (default 10). `details.receipts` holds one receipt per provider; the call fails only when
 every provider fails.
 

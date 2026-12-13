@@ -1,5 +1,7 @@
 # `@gyoungwe/pi-bots`
 
+Explicit single dispatches need `task` plus a `brief` with string fields `goal`, `scope`, `acceptance`, `verify` and `report`. During the child prompt the readonly bundle delegates receipt submission to the active parent gate; the parent retains the dispatch handle and checks identity and revision before settlement.
+
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-bots-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-bots-v0.1.0)). See [CHANGELOG](CHANGELOG.md).
 
 Pure Pi extension for bot definitions (`agents/*.md`), guarded `subagent` dispatch, structured handoff reports, `/bot` commands, persistent research items/waits, and `pi-core:memory.context` identity responses. Works standalone in plain Pi without any Drone host dependency; Drone `v0.35.0` bundles this release automatically.
@@ -36,6 +38,8 @@ All state is stored under `<agentDir>/pi-bots/` (typically `~/.pi/agent/pi-bots/
 ## Subagent activity
 
 The `subagent` tool defaults to a bounded 90-second wait and returns a live run handle when the child continues; `waitMode: "async"` or `waitMs: 0` returns immediately. Wait limits never cancel a child. `subagent_send` steers or resumes the same session, `subagent_status` reads active state and the latest receipt, `subagent_wait` waits at most 90 seconds, and `subagent_stop` explicitly cancels a run.
+
+Completed reviews that find issues report `outcome: succeeded` and `verdict: issue`. The execution outcome is independent of the review conclusion; reserve `failed` for execution failures.
 
 Child runs persist `sessionId`, `sessionFile`, lifecycle state, outcome, revision, activity time, and active tool metadata in `runs.json`. The native fallback creates transcripts under `child-sessions/`; a child may resume a session by its persisted file. Writable child sessions receive `bot_report_done` and `bot_ask_parent` from the full entry; read-only child sessions use `handoff_report` with a blocked verdict when they need input. If an assistant turn ends without a report, the extension nudges once and then records `stopped_without_report` instead of treating free text as completion.
 

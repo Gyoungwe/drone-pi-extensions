@@ -31,6 +31,8 @@ export interface SubagentParams extends SubagentTaskItem {
 
 const BRIEF_SCHEMA = {
 	type: "object",
+	description: "For explicit bot dispatch supply both task and brief. All five brief fields are strings.",
+	required: ["goal", "scope", "acceptance", "verify", "report"],
 	properties: {
 		goal: { type: "string" },
 		scope: { type: "string" },
@@ -64,7 +66,7 @@ const SUBAGENT_PARAMETERS = {
 	properties: {
 		bot: { type: "string", description: "Target bot id or name." },
 		agent: { type: "string", description: "Alias for bot." },
-		task: { type: "string", description: "Task instructions for single mode." },
+		task: { type: "string", description: "Required for single dispatch, in addition to brief." },
 		brief: BRIEF_SCHEMA,
 		playbook: { type: "string" },
 		review_files: { type: "array", items: { type: "string" } },

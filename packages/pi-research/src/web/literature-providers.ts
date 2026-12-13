@@ -5,6 +5,7 @@ import {
 	searchSemanticScholar,
 } from "./literature-extra-providers.js";
 import { searchIcite } from "./literature-icite.js";
+import { doiPattern } from "./public-index.js";
 
 /**
  * Key-free public literature APIs behind `literature_search` (T769c, T811c). Each
@@ -137,29 +138,39 @@ async function openalex(get: GetJson, base: string, q: LiteratureQuery): Promise
 }
 
 async function crossref(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
-	const url = new URL("/works", base);
-	url.searchParams.set("query", q.query);
-	url.searchParams.set("rows", String(q.limit));
-	url.searchParams.set("select", "DOI,title,author,issued,container-title,URL");
-	const filters = [q.from ? `from-pub-date:${q.from}` : "", q.to ? `until-pub-date:${q.to}` : ""].filter(
-		Boolean,
-	);
-	if (filters.length) url.searchParams.set("filter", filters.join(","));
+	const direct = doiPattern.test(q.query);
+	const url = new URL(direct ? `/works/${encodeURIComponent(q.query)}` : "/works", base);
+	if (!direct) {
+		url.searchParams.set("query", q.query);
+		url.searchParams.set("rows", String(q.limit));
+		url.searchParams.set("select", "DOI,title,author,issued,container-title,URL,abstract");
+		const filters = [q.from ? `from-pub-date:${q.from}` : "", q.to ? `until-pub-date:${q.to}` : ""].filter(
+			Boolean,
+		);
+		if (filters.length) url.searchParams.set("filter", filters.join(","));
+	}
 	const message = record(record(await get(url)).message);
-	const hits = list(message.items).map((item): LiteratureHit => {
-		const work = record(item);
-		return {
-			provider: "crossref",
-			title: text(list(work.title)[0]) ?? "(untitled)",
-			authors: list(work.author)
-				.flatMap((entry) => text([record(entry).given, record(entry).family].filter(Boolean).join(" ")) ?? [])
-				.slice(0, MAX_AUTHORS),
-			year: year(list(list(record(work.issued)["date-parts"])[0])[0]),
-			venue: text(list(work["container-title"])[0]),
-			doi: bareDoi(work.DOI),
-			url: text(work.URL),
-		};
-	});
+	const hits = (direct ? (message.DOI ? [message] : []) : list(message.items))
+		.slice(0, q.limit)
+		.map((item): LiteratureHit => {
+			const work = record(item);
+			return {
+				provider: "crossref",
+				title: text(list(work.title)[0]) ?? "(untitled)",
+				authors: list(work.author)
+					.flatMap(
+						(entry) => text([record(entry).given, record(entry).family].filter(Boolean).join(" ")) ?? [],
+					)
+					.slice(0, MAX_AUTHORS),
+				year: year(list(list(record(work.issued)["date-parts"])[0])[0]),
+				venue: text(list(work["container-title"])[0]),
+				doi: bareDoi(work.DOI),
+				abstract: text(work.abstract)
+					?.replace(/<[^>]+>/g, "")
+					.slice(0, 3000),
+				url: text(work.URL),
+			};
+		});
 	return { total: Number(message["total-results"] ?? hits.length), hits };
 }
 
@@ -179,7 +190,10 @@ async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<P
 		search.searchParams.set("maxdate", String(q.to ?? 3000));
 	}
 	const found = record(record(await get(search)).esearchresult);
-	const ids = list(found.idlist).flatMap((id) => text(id) ?? []);
+	const ids = list(found.idlist)
+		.flatMap((id) => text(id) ?? [])
+		.filter((id) => /^\d+$/.test(id))
+		.slice(0, q.limit);
 	if (!ids.length) return { total: Number(found.count ?? 0), hits: [] };
 	const summary = new URL("/entrez/eutils/esummary.fcgi", base);
 	for (const [key, value] of [

@@ -1,11 +1,11 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "fa3251bebeee4756058dfaf42869d4bdf42a4445f02fb090c299cd467388fbc6",
+  "inputsSha256": "7e096f1e5886241572ae06cffdaf88827030486cde8290c055b3b5662d06aff4",
   "outputs": {
     "dist/chunks/chunk-VFUZEYM2.mjs": "ff7e01594fdebb66504e52c6a0b24ae5db8b2f9008dbcd3236befecdb866d815",
     "dist/index.mjs": "a8cffea1268d9c33c706abf4770b8c1ed7bf26f9339d359876884cee5cb48e85",
-    "dist/index.readonly.mjs": "f4276acf922cb490509e5f15a505a95627e47c26fee37a43490d3268202661ce",
+    "dist/index.readonly.mjs": "58038706033ce455c373c25f076f4943284f3ac295e5729557097afc2618a456",
     "dist/lib.mjs": "ca00e5a9ad166fac80839f2329df9da2b3b15bcbd91469ab698b7e66f3e3ef97",
     "dist/types/config.d.ts": "7ac6160d3276287406949a2ea684d4b387524bb300da71318590c223f3b42863",
     "dist/types/connectors/contracts.d.ts": "4629fabe9600eb68a4526b7283cd54ca058cb9e3e3d90c45c5d7ab1b1ca13887",
@@ -75,6 +75,7 @@
     "dist/types/web/literature-providers.d.ts": "9f99552b20f1ed0816540948b3c9f7124a8ab8b73d9d2f3c52a3f8de41d33a64",
     "dist/types/web/literature-search.d.ts": "e512180372015b32c9b60ecbe41e6803fc090f916513e34463768927bb29c248",
     "dist/types/web/public-http.d.ts": "b26f083780886d39057f5faade8680e87fe49329aefa62cebf17ef1dd3acfa14",
+    "dist/types/web/public-index.d.ts": "1b2116094900c8c7a8033c98dbe5da220c0828bd18214c77be509e5d03d4acf5",
     "dist/types/web/search-model.d.ts": "320070a72e0a004ff9a77a1f16d1acb4e64e9c12ba7f489e71c190c5b4df00d3",
     "dist/types/web/web-search.d.ts": "dc9abbd8e8893e021a3f85e901bcf8f4960b05c531f411c30f2a5277c9ac7aa0",
     "dist/types/zotero-credentials.d.ts": "92bec0614153ac38461a59184b6cc4f14c466321bf29a41f2fdc8e763d3c57f9",
