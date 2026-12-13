@@ -23,7 +23,7 @@ export function makeDirectJobTool(events: EventBusLike): ToolDefinition<typeof p
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		description:
-			"Probe a registered host for scheduler-free execution or submit a direct background shell job with mandatory one-time approval. Use host alias, user-selected absolute root, absolute cwd under root, complete command, optional relative output file result and informational resources. Returns job id for compute.job_finished waits. Never include secrets.",
+			"Run a background command on host=local (POSIX, bash permissions), or probe/submit on a registered scheduler-free remote host with mandatory one-time approval. Use host alias, user-selected absolute root, absolute cwd under root, complete command, optional relative output file result and informational resources. Returns job id for compute.job_finished waits. Never include secrets.",
 		parameters,
 		async execute(_id, args, signal) {
 			const details = await new Promise<unknown>((resolve, reject) => {
