@@ -143,6 +143,7 @@ try {
 	]);
 	const piLabTools = await discoverInstalled("pi-lab-tools", [
 		"ssh",
+		"direct_job",
 		"ssh_probe",
 		"task_start",
 		"task_cancel",
