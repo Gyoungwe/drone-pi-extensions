@@ -1,14 +1,14 @@
 {
   "version": 1,
   "generator": "packages/pi-bots/scripts/build.mjs",
-  "inputsSha256": "1df0a7ce92cb8af939b8ee01216be3b697f919f8bde45b4192e08925c63fcb97",
+  "inputsSha256": "c6a94753e8976e0053882f9015da0138065d02442566a7606224f614baee7180",
   "outputs": {
-    "dist/chunks/chunk-M4X64574.mjs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "dist/chunks/chunk-TTGLH6QH.mjs": "4a742b920f0fb9080d2da355f49577b8049702b5367288b28571ef8ce7d9be20",
-    "dist/chunks/chunk-TVVQJEMA.mjs": "7ed34d33eb148b64fca9650f03712b696101be5c76bb5dde3c6c40cf6494daac",
-    "dist/index.mjs": "f2d50e48e6bc995b730bdbaf5163de1eb30ea2a879eb1ab32ba4f5cc8edd199e",
-    "dist/index.readonly.mjs": "28a61fe43cd11ac12b8d8e28df8988a3eb4edae86b1a8324f40c8cd5a534afb4",
-    "dist/lib.mjs": "6e3d6e3ac2a26d48011f52428732d4a9030871ccaa4b18a195111a95469e47ab",
-    "dist/store.mjs": "71828f14e1461964a5e7e4f34386f89d8ae060a53fea51737036ee18c71d8fe0"
+    "dist/chunks/chunk-LVFLBW3C.mjs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "dist/chunks/chunk-W5XLPX6D.mjs": "aff34d32841631fa5a74dc93969238f10615e39e197f4adb356e5a6b78375e21",
+    "dist/chunks/chunk-WNRIKUIJ.mjs": "3759bb9d4aa5da193a240011ec5f1d25a4f0f66e9b550890d029646df97f6f5b",
+    "dist/index.mjs": "e56e9c2a98cf58219e86c892e3eb0ba7f1c80537cced1c61974e092b76827011",
+    "dist/index.readonly.mjs": "ccfdb1ed55d1c3c4b7c0c1a5468dd8e830d9ff567d0e9e69f695d7856f187b51",
+    "dist/lib.mjs": "400fcbafe68a88ac15bdeb6668c39cb58f40f90b3f6a117aa66c9e8ca24e71a6",
+    "dist/store.mjs": "f5bc892bff0638b213fcf48abc6938fc0f0f0c62fbb3c8d7818eb05fa48268fd"
   }
 }
