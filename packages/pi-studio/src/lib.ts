@@ -4,7 +4,33 @@ import type { StudioVerifyInput } from "./verify.js";
 import { runStudioVerify as runStudioVerifyCore } from "./verify.js";
 import { createFullVerifyExecRunner } from "./verify-exec.js";
 
+export {
+	loadLocalSkillBundle,
+	MAX_BUNDLE_FILE_BYTES,
+	MAX_BUNDLE_FILES,
+	MAX_BUNDLE_TOTAL_BYTES,
+	type ResolvedSkillBundle,
+	type ResolveSkillBundleOptions,
+	resolveSkillBundle,
+	type SkillBundleFile,
+} from "./bundle-import.js";
 export { runStudioCheck, type StudioCheckOptions } from "./check.js";
+export {
+	assertSafeBundleRelativePath,
+	buildScriptsReview,
+	hasBlockingSecurityFindings,
+	isAllowedSkillBundlePath,
+	isExecutableScriptPath,
+	MAX_BUNDLE_DEPTH,
+	type ScannableBundleFile,
+	type ScriptReviewFile,
+	type ScriptsReview,
+	type SecurityFinding,
+	type SecurityFindingKind,
+	type SecurityFindingSeverity,
+	scanBundleSecurity,
+	scanTextSecurity,
+} from "./content-scan.js";
 export {
 	type InstalledCapabilityMatch,
 	type McpVerifyTarget,
@@ -46,14 +72,49 @@ export {
 	sha256Text,
 } from "./frontmatter.js";
 export {
+	formatImportSummary,
 	runStudioImport,
 	type StudioImportApprovalContext,
 	type StudioImportInput,
 	type StudioImportOptions,
 } from "./import.js";
 export { buildScriptWrapperImport, MAX_IMPORT_BYTES, resolveSkillImport } from "./import-source.js";
+export {
+	type MarketplaceMcpServerEntry,
+	type MarketplaceSkillRef,
+	type ParsedClaudeMarketplace,
+	type ParsedClaudePlugin,
+	parseClaudeMarketplace,
+	parsePluginMcpJson,
+} from "./marketplace.js";
 export { findNativeReplacements } from "./replacements.js";
-export { assertSafeHttpsUrl, isPrivateOrReservedIp } from "./url-guard.js";
+export {
+	type GitHubTreeItem,
+	marketplaceToCatalogEntries,
+	PRESET_RESEARCH_SKILL_SOURCES,
+	type PresetSkillSource,
+	type PresetSkillSourceKind,
+	parseGitHubTreeToSkillCatalog,
+	type SkillCatalogEntry,
+} from "./skill-catalog.js";
+export {
+	type AtomicBundleInstallOptions,
+	type AtomicBundleInstallResult,
+	type BundleInstallFile,
+	buildDroneSourceLock,
+	computeBundleDigest,
+	DRONE_SOURCE_LOCK_FILENAME,
+	type DroneSourceLockV1,
+	installSkillBundleAtomic,
+	readDroneSourceLock,
+	type SourceLockFileEntry,
+} from "./source-lock.js";
+export {
+	assertSafeHttpsUrl,
+	fetchSafeHttpsBuffer,
+	fetchSafeHttpsText,
+	isPrivateOrReservedIp,
+} from "./url-guard.js";
 export type { StudioVerifyInput } from "./verify.js";
 export {
 	createFullVerifyExecRunner,

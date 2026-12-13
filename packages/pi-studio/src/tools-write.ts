@@ -51,6 +51,16 @@ const studioImportParams = Type.Object(
 				description: "Host-injected non-interactive test token when ctx.hasUI is false.",
 			}),
 		),
+		overwrite: Type.Optional(
+			Type.Boolean({
+				description: "Allow replacing an existing installed skill directory in apply mode.",
+			}),
+		),
+		bundle: Type.Optional(
+			Type.Boolean({
+				description: "Force full agentskills.io directory bundle resolution from remote GitHub repositories.",
+			}),
+		),
 	},
 	{ additionalProperties: false },
 );

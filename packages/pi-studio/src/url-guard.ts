@@ -1,7 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
-import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
 import {
 	normalizeHostname,
 	requestPinnedHttps,
@@ -26,7 +25,7 @@ const BLOCKED_HOSTNAMES = new Set([
 	"metadata",
 ]);
 
-type TextOutcome = { kind: "redirect"; location?: string } | { kind: "ok"; text: string };
+type BufferOutcome = { kind: "redirect"; location?: string } | { kind: "ok"; buffer: Buffer };
 
 export function assertSafeHttpsUrl(rawUrl: string, base?: URL): URL {
 	const trimmed = rawUrl.trim();
@@ -56,18 +55,45 @@ export function assertSafeHttpsUrl(rawUrl: string, base?: URL): URL {
 	return parsed;
 }
 
-function readStreamLimited(response: Response, maxBytes: number) {
-	return readLimitedText(response, maxBytes, `Remote file exceeds ${maxBytes} byte limit`, true);
+async function readStreamLimitedBuffer(response: Response, maxBytes: number): Promise<Buffer> {
+	const declared = Number(response.headers.get("content-length"));
+	if (declared > maxBytes) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new Error(`Remote file exceeds ${maxBytes} byte limit`);
+	}
+	const reader = response.body?.getReader();
+	if (!reader) {
+		const buf = Buffer.from(await response.arrayBuffer());
+		if (buf.byteLength > maxBytes) throw new Error(`Remote file exceeds ${maxBytes} byte limit`);
+		return buf;
+	}
+	const chunks: Buffer[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return Buffer.concat(chunks, total);
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				throw new Error(`Remote file exceeds ${maxBytes} byte limit`);
+			}
+			chunks.push(Buffer.from(value));
+		}
+	} finally {
+		reader.releaseLock();
+	}
 }
 
-export async function fetchSafeHttpsText(
+export async function fetchSafeHttpsBuffer(
 	rawUrl: string,
 	maxBytes: number,
 	fetchImpl: typeof fetch,
 	lookupImpl?: DnsLookupFn,
 	requestImpl: typeof httpsRequest = httpsRequest,
 	timeoutMs: number = DEFAULT_TIMEOUT_MS,
-): Promise<{ text: string; finalUrl: string }> {
+): Promise<{ buffer: Buffer; finalUrl: string }> {
 	const usePinnedHttps = fetchImpl === globalThis.fetch;
 	const resolver: DnsLookupFn | undefined =
 		lookupImpl ?? (usePinnedHttps ? (host) => lookup(host, { all: true, verbatim: true }) : undefined);
@@ -76,13 +102,13 @@ export async function fetchSafeHttpsText(
 	for (let hop = 0; ; hop += 1) {
 		const host = normalizeHostname(current.hostname);
 		const pinned = resolver ? await resolvePinnedAddress(host, resolver) : undefined;
-		let outcome: TextOutcome;
+		let outcome: BufferOutcome;
 		if (usePinnedHttps && pinned) {
 			const res = await requestPinnedHttps(current, pinned, { maxBytes, timeoutMs, requestImpl });
 			if (res.kind === "redirect") outcome = { kind: "redirect", location: res.location };
 			else if (res.status < 200 || res.status >= 300)
 				throw new Error(`HTTP ${res.status} fetching ${current.href}`);
-			else outcome = { kind: "ok", text: res.body.toString("utf8") };
+			else outcome = { kind: "ok", buffer: res.body };
 		} else {
 			const response = await fetchImpl(current.href, {
 				redirect: "manual",
@@ -96,7 +122,7 @@ export async function fetchSafeHttpsText(
 				await response.body?.cancel().catch(() => undefined);
 				throw new Error(`HTTP ${response.status} fetching ${current.href}`);
 			} else {
-				outcome = { kind: "ok", text: await readStreamLimited(response, maxBytes) };
+				outcome = { kind: "ok", buffer: await readStreamLimitedBuffer(response, maxBytes) };
 			}
 		}
 		if (outcome.kind === "redirect") {
@@ -105,6 +131,25 @@ export async function fetchSafeHttpsText(
 			current = assertSafeHttpsUrl(outcome.location, current);
 			continue;
 		}
-		return { text: outcome.text, finalUrl: current.href };
+		return { buffer: outcome.buffer, finalUrl: current.href };
 	}
+}
+
+export async function fetchSafeHttpsText(
+	rawUrl: string,
+	maxBytes: number,
+	fetchImpl: typeof fetch,
+	lookupImpl?: DnsLookupFn,
+	requestImpl: typeof httpsRequest = httpsRequest,
+	timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<{ text: string; finalUrl: string }> {
+	const { buffer, finalUrl } = await fetchSafeHttpsBuffer(
+		rawUrl,
+		maxBytes,
+		fetchImpl,
+		lookupImpl,
+		requestImpl,
+		timeoutMs,
+	);
+	return { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer), finalUrl };
 }

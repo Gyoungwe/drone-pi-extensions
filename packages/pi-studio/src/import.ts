@@ -1,15 +1,25 @@
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { assertNoSymlinkEscape, assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
+import { type ResolvedSkillBundle, resolveSkillBundle } from "./bundle-import.js";
+import { buildScriptsReview, hasBlockingSecurityFindings, scanBundleSecurity } from "./content-scan.js";
 import type {
 	StudioImportDetails,
 	StudioImportMode,
 	StudioImportScope,
 	StudioImportSourceKind,
 } from "./contracts.js";
-import { isPathInside, isValidSlug, resolveAgentDir, sha256Text } from "./frontmatter.js";
+import {
+	extractSkillRelativeRefs,
+	isPathInside,
+	isValidSlug,
+	parseSkillDocument,
+	resolveAgentDir,
+	sha256Text,
+} from "./frontmatter.js";
 import { buildScriptWrapperImport, resolveSkillImport } from "./import-source.js";
+import { buildDroneSourceLock, installSkillBundleAtomic } from "./source-lock.js";
 import type { DnsLookupFn } from "./url-guard.js";
 
 export interface StudioImportOptions {
@@ -33,6 +43,8 @@ export interface StudioImportInput {
 	cwd?: string;
 	expectedSha256?: string;
 	approvalToken?: string;
+	overwrite?: boolean;
+	bundle?: boolean;
 }
 
 function computeTargetPath(
@@ -89,11 +101,57 @@ async function atomicWriteAndVerify(
 	}
 }
 
+async function resolveSkillForImport(
+	input: StudioImportInput,
+	options: StudioImportOptions,
+): Promise<ResolvedSkillBundle> {
+	const trimmed = input.source.trim();
+	if (isAbsolute(trimmed) || input.bundle === true) {
+		return resolveSkillBundle(trimmed, {
+			fetchImpl: options.fetchImpl,
+			lookupImpl: options.lookupImpl,
+		});
+	}
+	const single = await resolveSkillImport(trimmed, options.fetchImpl, options.lookupImpl);
+	if (extractSkillRelativeRefs(single.content).length > 0) {
+		return resolveSkillBundle(trimmed, {
+			fetchImpl: options.fetchImpl,
+			lookupImpl: options.lookupImpl,
+		});
+	}
+	const parsed = parseSkillDocument(single.content);
+	const contentBuf = Buffer.from(single.content, "utf8");
+	const files = [
+		{
+			relativePath: "SKILL.md",
+			content: contentBuf,
+			sizeBytes: contentBuf.byteLength,
+			sha256: single.sha256,
+			isText: true,
+		},
+	];
+	const securityFindings = scanBundleSecurity(files);
+	return {
+		resolvedSource: single.resolvedSource,
+		name: single.name,
+		description: parsed.description,
+		...(parsed.license ? { license: parsed.license } : {}),
+		skillContent: single.content,
+		files,
+		totalBytes: single.bytes,
+		sha256: single.sha256,
+		scannedAt: new Date().toISOString(),
+		securityFindings,
+		scriptsReview: buildScriptsReview(files),
+		blocked: hasBlockingSecurityFindings(securityFindings),
+	};
+}
+
 async function checkApplyGate(
 	input: StudioImportInput,
 	approval: StudioImportApprovalContext,
 	options: StudioImportOptions,
-	meta: { resolvedSource: string; name: string; targetPath: string; sha256: string },
+	meta: { resolvedSource: string; name: string; targetPath: string; sha256: string; scriptWarning?: string },
 ): Promise<string | undefined> {
 	const expected = input.expectedSha256?.trim().toLowerCase();
 	if (!expected) {
@@ -103,9 +161,10 @@ async function checkApplyGate(
 		return `Refused (fail-closed): content SHA-256 changed (expected ${expected}, actual ${meta.sha256}). Re-run preview.`;
 	}
 	if (approval.hasUI && approval.confirm) {
+		const scriptNotice = meta.scriptWarning ? `\n\nWARNING: ${meta.scriptWarning}` : "";
 		const confirmed = await approval.confirm(
 			`Import ${input.sourceKind}: ${meta.name}`,
-			`Source: ${meta.resolvedSource}\nTarget: ${meta.targetPath}\nSHA-256: ${meta.sha256}\n\nWrite this file?`,
+			`Source: ${meta.resolvedSource}\nTarget: ${meta.targetPath}\nSHA-256: ${meta.sha256}${scriptNotice}\n\nWrite this file?`,
 		);
 		return confirmed ? undefined : "Refused (fail-closed): user declined confirmation dialog.";
 	}
@@ -114,6 +173,85 @@ async function checkApplyGate(
 		options.approveToken.length > 0 &&
 		input.approvalToken === options.approveToken;
 	return tokenAllowed ? undefined : "Refused (fail-closed): interactive UI confirmation is unavailable.";
+}
+
+async function runSkillBundleImport(
+	input: StudioImportInput,
+	approval: StudioImportApprovalContext,
+	options: StudioImportOptions,
+	cwd: string,
+	agentDir: string,
+	scope: StudioImportScope,
+): Promise<StudioImportDetails> {
+	const bundle = await resolveSkillForImport(input, options);
+	const { baseRoot, allowedRoot, targetPath } = computeTargetPath("skill", bundle.name, scope, cwd, agentDir);
+	const fileList = bundle.files.map((file) => ({
+		path: file.relativePath,
+		sha256: file.sha256,
+		sizeBytes: file.sizeBytes,
+	}));
+	const base: StudioImportDetails = {
+		v: 1,
+		mode: input.mode,
+		sourceKind: "skill",
+		applied: false,
+		resolvedSource: bundle.resolvedSource,
+		name: bundle.name,
+		targetPath,
+		sha256: bundle.sha256,
+		bytes: bundle.totalBytes,
+		...(bundle.commitSha ? { commitSha: bundle.commitSha } : {}),
+		files: fileList,
+		securityFindings: bundle.securityFindings,
+		scriptsReview: bundle.scriptsReview,
+	};
+
+	const blockReason = bundle.blocked
+		? `Refused (fail-closed): blocking security finding(s) detected (${bundle.securityFindings
+				.filter((f) => f.severity === "high")
+				.map((f) => `${f.kind} in ${f.file}`)
+				.join(", ")}).`
+		: undefined;
+
+	if (input.mode === "preview") {
+		return {
+			...base,
+			...(blockReason ? { reason: blockReason } : {}),
+			preview: bundle.skillContent.slice(0, 4000),
+		};
+	}
+	if (blockReason) {
+		return { ...base, reason: blockReason };
+	}
+
+	const refusal = await checkApplyGate(input, approval, options, {
+		resolvedSource: bundle.resolvedSource,
+		name: bundle.name,
+		targetPath,
+		sha256: bundle.sha256,
+		scriptWarning: bundle.scriptsReview.warning,
+	});
+	if (refusal) return { ...base, reason: refusal };
+
+	const lock = buildDroneSourceLock({
+		sourceRepo: bundle.sourceRepo,
+		sourceUrl: bundle.resolvedSource,
+		ref: bundle.ref,
+		commitSha: bundle.commitSha,
+		scannedAt: bundle.scannedAt,
+		hasScripts: bundle.scriptsReview.hasScripts,
+		license: bundle.license,
+		files: bundle.files,
+	});
+	const installed = await installSkillBundleAtomic({
+		baseRoot,
+		skillsRoot: allowedRoot,
+		slug: bundle.name,
+		files: bundle.files,
+		lock,
+		overwrite: input.overwrite,
+	});
+	return { ...base, applied: true, sourceLockPath: installed.sourceLockPath };
 }
 
 export async function runStudioImport(
@@ -125,12 +263,12 @@ export async function runStudioImport(
 	const agentDir = resolveAgentDir(options.agentDir);
 	const scope: StudioImportScope = input.scope ?? "project";
 
-	const payload =
-		input.sourceKind === "skill"
-			? await resolveSkillImport(input.source, options.fetchImpl, options.lookupImpl)
-			: await buildScriptWrapperImport(input.source, cwd, input.name);
+	if (input.sourceKind === "skill") {
+		return runSkillBundleImport(input, approval, options, cwd, agentDir, scope);
+	}
 
-	const { baseRoot, targetPath } = computeTargetPath(input.sourceKind, payload.name, scope, cwd, agentDir);
+	const payload = await buildScriptWrapperImport(input.source, cwd, input.name);
+	const { baseRoot, targetPath } = computeTargetPath("script-wrapper", payload.name, scope, cwd, agentDir);
 	const base = {
 		v: 1 as const,
 		mode: input.mode,
@@ -152,9 +290,7 @@ export async function runStudioImport(
 		targetPath,
 		sha256: payload.sha256,
 	});
-	if (refusal) {
-		return { ...base, applied: false, reason: refusal };
-	}
+	if (refusal) return { ...base, applied: false, reason: refusal };
 
 	await atomicWriteAndVerify(baseRoot, targetPath, payload.content, payload.sha256);
 	return { ...base, applied: true };
@@ -169,6 +305,15 @@ export function formatImportSummary(details: StudioImportDetails): string {
 		`Target: ${details.targetPath}`,
 		`SHA-256: ${details.sha256} (${details.bytes} bytes)`,
 	];
+	if (details.commitSha) lines.push(`Commit SHA: ${details.commitSha}`);
+	if (details.files && details.files.length > 1) lines.push(`Bundle files: ${details.files.length}`);
+	if (details.scriptsReview?.hasScripts) {
+		lines.push(`Scripts review: ${details.scriptsReview.warning ?? "contains executable scripts"}`);
+	}
+	if (details.securityFindings && details.securityFindings.length > 0) {
+		lines.push(`Security findings: ${details.securityFindings.length}`);
+	}
+	if (details.sourceLockPath) lines.push(`Source lock: ${details.sourceLockPath}`);
 	if (details.reason) lines.push(`Reason: ${details.reason}`);
 	if (details.preview) lines.push("", "--- Preview ---", details.preview);
 	return lines.join("\n");
