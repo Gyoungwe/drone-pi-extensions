@@ -201,48 +201,38 @@ it("rejects mismatched messageId and requestId in bot_reply", async () => {
 	).rejects.toThrow(/requestId/i);
 });
 
-it("redacts prefixed env secrets, CLI flags, non-HTTP credential URLs, control chars, and artifact URLs", async () => {
+const LEAKED_SECRET_TOKENS = [
+	"live_secret_98765",
+	"hunter2",
+	"eq_tok_111",
+	"eq_key_222",
+	"sp_key_333",
+	"sp_tok_444",
+	"my_cli_tok_123",
+	"sshpass",
+	"ftppass",
+	"dbpass",
+	"\u001b",
+	"\u0007",
+	"\u0000",
+] as const;
+
+it("redacts prefixed env secrets, CLI flags, non-HTTP credential URLs, and control chars in summaries and bodies", () => {
 	const raw =
 		"OPENAI_API_KEY=live_secret_98765 DB_PASSWORD=hunter2 --token=eq_tok_111 --api-key=eq_key_222 --api_key sp_key_333 --access-token sp_tok_444 --token my_cli_tok_123 ssh://gituser:sshpass@git.internal/repo ftp://ftpuser:ftppass@files.internal/data postgres://dbuser:dbpass@db.internal/app \u001b[31m\u0007\u0000alert";
 	const summary = normalizeSingleLineSummary(raw);
-	for (const leaked of [
-		"live_secret_98765",
-		"hunter2",
-		"eq_tok_111",
-		"eq_key_222",
-		"sp_key_333",
-		"sp_tok_444",
-		"my_cli_tok_123",
-		"sshpass",
-		"ftppass",
-		"dbpass",
-		"\u001b",
-		"\u0007",
-		"\u0000",
-	]) {
+	for (const leaked of LEAKED_SECRET_TOKENS) {
 		expect(summary).not.toContain(leaked);
 	}
 
 	const body = sanitizeBotText(`${raw}\nline2`);
-	for (const leaked of [
-		"live_secret_98765",
-		"hunter2",
-		"eq_tok_111",
-		"eq_key_222",
-		"sp_key_333",
-		"sp_tok_444",
-		"my_cli_tok_123",
-		"sshpass",
-		"ftppass",
-		"dbpass",
-		"\u001b",
-		"\u0007",
-		"\u0000",
-	]) {
+	for (const leaked of LEAKED_SECRET_TOKENS) {
 		expect(body).not.toContain(leaked);
 	}
 	expect(body).toContain("\nline2");
+});
 
+it("redacts secrets and control chars in artifact URLs and emitted bot_send events", async () => {
 	const artifacts = sanitizeBotArtifacts([
 		{
 			path: "https://alice:topsecret@example.com/report.html\u001b[31m\u0007",
