@@ -2,13 +2,13 @@
 	"version": 1,
 	"generator": "packages/pi-knowledge/scripts/build.mjs",
 	"artifactSource": "source",
-	"inputsSha256": "4e31a69fed4a6abe214ad596a53fca50bade9ae9dad6a015a81530d542eee8d8",
+	"inputsSha256": "3a770b81ec691ade64f19a0cf7df7ced40fd80fee6b84008a71487aa9eb02712",
 	"outputs": {
-		"dist/index.mjs": "1c2dc7958781ac7257e7f8127841d2e4e71178e7dad0e0be8f320e5ba4ee37f0",
-		"dist/index.readonly.mjs": "3cf4cf138023d9aba1f6e697eca10e25e186e66f52fc0c2b836536172b7a6cb8",
+		"dist/index.mjs": "42125008aa887579b38d28e558b0006475f9d1107b29fe5490e5733394d381fc",
+		"dist/index.readonly.mjs": "9a01911934b92de4662347b3547c9b8a607faff02b6c7e6d4ad8c41abc902c34",
 		"dist/lib.mjs": "bebef46565110d892b7d7dddbbd5537b80317a2edfed9b68f52cab86bf620a45",
 		"lib/knowledge/runtime/worker.mjs": "f462c5b9d0a4b2372e8af8ad46da2fe8af574ff1c8d9ae5d6907e3af097e3d24",
-		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "5f6ebaba57843e1ba7a4b74987400b8175d0da05afea759cd0915706e45668da"
+		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "1844250fc7884b097cb21b58188c9b109855d0dc84b736388af92a164699e72c"
 	},
 	"skills": [
 		"skills/research-vault/SKILL.md",

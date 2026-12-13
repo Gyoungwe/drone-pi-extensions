@@ -4,8 +4,8 @@
 	"inputsSha256": "e842e466d60d3e3fa725c5f7a580bcd20ce004d064b7ea79bded903d1d68f407",
 	"outputs": {
 		"dist/index.mjs": "e22aa5d4210cf3ce91c01959b46ae2f850a1f24e0d27ba24aab3693a50a44b33",
-		"dist/index.readonly.mjs": "b71eb1f083a46e557ae713ebd2ff1ea29409950f766bcc7dd2f6e7b920712f12",
-		"dist/extension.mjs": "77df2ce1827efa29c54687666633fd9d73b3e3d279aaa8057c5e7bcf9d29786a",
+		"dist/index.readonly.mjs": "037a3a2d7f2f9c463b595fb569b24d5f77b35b15444d6f57a754eb35dcc1fd5c",
+		"dist/extension.mjs": "e73f4453c4dc8c590f42060bf879b129e506f44e3499a92f5e9fe249db024dbe",
 		"dist/index.d.ts": "1afac1ca50dbefd54ec04002c745ad684c79068b5690cdbe7feb5e19015fdf12",
 		"dist/index.readonly.d.ts": "032cea67568b9a3c6ed62fb6dff0ac10304e3fa1220ba98f0d10b1fe03e64289",
 		"dist/extension.d.ts": "5da5e7e026e35224c92cac0cb73a136281ee67a14c12da6764be88cbf720728c"
