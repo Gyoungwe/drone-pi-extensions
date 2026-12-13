@@ -199,23 +199,23 @@ async function fetchResponse(
 		headers: { accept, "user-agent": "Drone-Research-Workbench/0.33", ...extraHeaders },
 		signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
 	});
-	if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+	}
 	return response;
 }
 
-async function fetchJson(
+const fetchJson = async (
 	fetchImpl: typeof fetch,
 	url: string,
 	options: ResearchConnectorContext,
 	extraHeaders?: Readonly<Record<string, string>>,
-): Promise<unknown> {
-	return (await fetchResponse(fetchImpl, url, options, "application/json", extraHeaders)).json();
-}
+): Promise<unknown> =>
+	(await fetchResponse(fetchImpl, url, options, "application/json", extraHeaders)).json();
 
-async function fetchText(fetchImpl: typeof fetch, url: string, options: ResearchConnectorContext) {
-	const accept = "application/atom+xml,application/xml,text/xml";
-	return (await fetchResponse(fetchImpl, url, options, accept)).text();
-}
+const fetchText = async (fetchImpl: typeof fetch, url: string, options: ResearchConnectorContext) =>
+	(await fetchResponse(fetchImpl, url, options, "application/atom+xml,application/xml,text/xml")).text();
 
 function bibliographicAuthors(value: unknown): readonly string[] {
 	return Array.isArray(value)

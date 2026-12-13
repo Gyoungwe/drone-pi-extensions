@@ -19,7 +19,25 @@ test("JSON and Atom propagate TimeoutError and retain HTTP retry classification"
 			["deadline", true],
 		]);
 		timer.mockReturnValue(new AbortController().signal);
-		expect((await host.search(request)).failures.map((failure) => failure.retryable)).toEqual([false, false]);
+		const cancel = vi.fn();
+		const hostWithStream = createResearchConnectorHostLoader({
+			fetchImpl: async () =>
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(Buffer.from("forbidden"));
+							controller.close();
+						},
+						cancel,
+					}),
+					{ status: 403 },
+				),
+		}).load();
+		expect((await hostWithStream.search(request)).failures.map((failure) => failure.retryable)).toEqual([
+			false,
+			false,
+		]);
+		expect(cancel).toHaveBeenCalledTimes(2);
 	} finally {
 		timer.mockRestore();
 	}

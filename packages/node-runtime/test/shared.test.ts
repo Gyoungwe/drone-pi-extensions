@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { pendingCalls } from "../src/pending-calls.js";
 import { receiptTone } from "../src/receipt-tone.js";
+import { readLimitedText } from "../src/response-text.js";
 import { isSensitivePath } from "../src/sensitive-path.js";
 
 test("rejects normalized sensitive roots, not siblings", () => {
@@ -29,4 +30,39 @@ test("receipt tones remain presentation only", () => {
 		"muted",
 		"warn",
 	]);
+});
+
+test("readLimitedText preserves limit error when cancel rejects and checks null-body arrayBuffer", async () => {
+	const failingStream = new ReadableStream({
+		start(controller) {
+			controller.enqueue(Buffer.from("123456"));
+			controller.close();
+		},
+		cancel() {
+			return Promise.reject(new Error("cancel-boom"));
+		},
+	});
+	await expect(readLimitedText(new Response(failingStream), 4, "limit-exceeded")).rejects.toThrow(
+		"limit-exceeded",
+	);
+
+	const declaredOverflow = new Response(
+		new ReadableStream({
+			cancel() {
+				return Promise.reject(new Error("header-cancel-boom"));
+			},
+		}),
+		{ headers: { "content-length": "99" } },
+	);
+	await expect(readLimitedText(declaredOverflow, 4, "declared-overflow")).rejects.toThrow(
+		"declared-overflow",
+	);
+
+	const fakeNoBody = {
+		headers: new Headers(),
+		body: null,
+		arrayBuffer: async () => new TextEncoder().encode("abcdef").buffer,
+	} as unknown as Response;
+	await expect(readLimitedText(fakeNoBody, 4, "buffer-overflow")).rejects.toThrow("buffer-overflow");
+	await expect(readLimitedText(fakeNoBody, 10, "buffer-overflow")).resolves.toBe("abcdef");
 });
