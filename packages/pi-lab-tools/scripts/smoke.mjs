@@ -39,6 +39,7 @@ try {
 				"bio_env_registry",
 				"bio_environment",
 				"compute_route",
+				"direct_job",
 				"omics_fetch",
 				"show_image",
 				"ssh",

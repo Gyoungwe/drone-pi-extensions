@@ -48,6 +48,7 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(full.tools.map((t) => t.name).sort()).toEqual([
 			"bio_env_registry",
 			"bio_environment",
+			"direct_job",
 			"omics_fetch",
 			"ssh",
 			"ssh_probe",
