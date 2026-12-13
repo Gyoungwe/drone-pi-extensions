@@ -155,3 +155,25 @@ it("a Pi 1.7 custom-message run keeps the current knowledge turn instead of rese
 		await state.registration.dispose();
 	}
 });
+
+it("rejects unsupported actions on knowledge_maintain and knowledge_wiki without triggering prepare", async () => {
+	const state = await fixture();
+	try {
+		const maintainTool = state.registration.writeTools.find((t) => t.name === "knowledge_maintain") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		const wikiTool = state.registration.writeTools.find((t) => t.name === "knowledge_wiki") as
+			| { execute: (...args: unknown[]) => Promise<unknown> }
+			| undefined;
+		if (!maintainTool || !wikiTool) throw new Error("Expected knowledge_maintain and knowledge_wiki tools");
+		await expect(
+			maintainTool.execute("m-bad", { action: "unknown" }, undefined, undefined, state.ctx),
+		).rejects.toThrow(/Unsupported knowledge_maintain action/i);
+		await expect(
+			wikiTool.execute("w-bad", { action: "unknown" }, undefined, undefined, state.ctx),
+		).rejects.toThrow(/Unsupported knowledge_wiki action/i);
+		expect(state.service.prepare).not.toHaveBeenCalled();
+	} finally {
+		await state.registration.dispose();
+	}
+});

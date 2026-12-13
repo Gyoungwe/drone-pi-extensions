@@ -109,6 +109,11 @@ describe("two entries share one session", () => {
 		expect([...host.tools.keys()]).not.toContain("knowledge_cloud_sync");
 		expect(host.commands.has("obsidian-review")).toBe(false);
 		for (const tool of host.tools.values()) expect(tool.annotations).toMatchObject({ readOnlyHint: true });
+		await expect(
+			host.tools
+				.get("knowledge_status")
+				?.execute("bad-status", { action: "invalid" }, undefined, undefined, host.ctx),
+		).rejects.toThrow(/Unsupported knowledge_status action/i);
 		await host.emit("session_shutdown");
 	});
 

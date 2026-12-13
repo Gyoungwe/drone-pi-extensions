@@ -172,6 +172,9 @@ function knowledgeWikiTool(s: Session) {
 			_update: unknown,
 			ctx: Context,
 		) => {
+			if (p?.action !== "review_status" && p?.action !== "propose") {
+				throw new Error(`Unsupported knowledge_wiki action: ${String(p?.action)}`);
+			}
 			const c = await ensureTurn(s, ctx);
 			if (p.action === "review_status") {
 				return result(
@@ -180,12 +183,9 @@ function knowledgeWikiTool(s: Session) {
 						: await s.api.listWikiProposals(c.service, c.project),
 				);
 			}
-			if (p.action === "propose") {
-				const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, p as WikiProposalInput);
-				if (staged.status === "pending") s.api.requestWikiReviewUi(ctx, staged.id);
-				return result(staged);
-			}
-			throw new Error(`Unsupported knowledge_wiki action: ${String(p.action)}`);
+			const staged = await s.api.stageWikiUpdate(c.service, c.ticket, ctx.cwd, p as WikiProposalInput);
+			if (staged.status === "pending") s.api.requestWikiReviewUi(ctx, staged.id);
+			return result(staged);
 		},
 	};
 }

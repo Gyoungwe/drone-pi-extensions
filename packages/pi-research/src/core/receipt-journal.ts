@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import {
+	normalizeKnowledgeToolName,
 	ReceiptJournalBuffer,
 	receiptBelongsToRun,
 	shouldRecordResearchReceipt,
@@ -88,7 +89,7 @@ function record(state: JournalState, event: ResearchReceiptEvent) {
 	if (!state.active || (!event.countedStep && !shouldRecordResearchReceipt(event, ports.isJournalTool)))
 		return Promise.resolve(null);
 	const snapshot =
-		event.toolName === "research_read_knowledge"
+		normalizeKnowledgeToolName(event.toolName) === "research_read_knowledge"
 			? ports
 					.workspace(cwd)
 					.then(async (config) => ({

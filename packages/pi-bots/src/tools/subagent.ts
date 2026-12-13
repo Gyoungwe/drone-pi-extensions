@@ -253,7 +253,13 @@ async function followUpLiveDispatch(params: SubagentParams) {
 		runId: params.runId,
 		dispatchId: params.dispatchId,
 	});
-	if (!target) return undefined;
+	if (!target) {
+		const hasBotTarget = Boolean((params.bot ?? params.agent ?? "").trim());
+		if (params.runId || params.dispatchId || (!hasBotTarget && !params.resumeSessionFile)) {
+			throw new Error("No live child session matched that run.");
+		}
+		return undefined;
+	}
 	const text = (params.task ?? params.message ?? "").trim();
 	if (!text) throw new Error('subagent follow-up requires a non-empty "task".');
 	const sender = params.sender === "user" ? "user" : "parent";

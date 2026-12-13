@@ -313,6 +313,29 @@ it("keeps a blocked child session and resumes it in place via subagent sessionId
 	expect(readRunRecord(blocked.runId, testState.activeDirectory)?.sessionFile).toContain("child-two.jsonl");
 });
 
+it("rejects explicit runId/dispatchId/sessionId follow-up when no live child matches", async () => {
+	const host = createFakeHost({ cwd: testState.activeDirectory, sessionId: "parent-missing" });
+	const subagentTool = makeSubagentTool(host.pi);
+	await expect(
+		subagentTool.execute(
+			"send-dead-run",
+			{ runId: "run-nonexistent", bot: "worker", task: "Late follow-up" },
+			new AbortController().signal,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/No live child session matched/i);
+	await expect(
+		subagentTool.execute(
+			"send-dead-session",
+			{ sessionId: "session-nonexistent", task: "Late follow-up" },
+			new AbortController().signal,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/No live child session matched/i);
+});
+
 it("supports blocked structured receipts through the read-only child handoff tool", async () => {
 	const host = createFakeHost({ cwd: testState.activeDirectory, sessionId: "parent-readonly" });
 	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {

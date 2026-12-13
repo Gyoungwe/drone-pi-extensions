@@ -50,7 +50,7 @@ function registerNativeStatusTools(
 			},
 		},
 		async execute(_id: string, params: any, _signal: AbortSignal, _update: unknown, ctx: any) {
-			const action = typeof params?.action === "string" ? params.action : "status";
+			const action = params?.action === undefined ? "status" : params.action;
 			if (action === "prepare") return result(await prepareSession(ctx));
 			if (action === "health") {
 				const local = await localService(owner, ctx, "", projectFor);
@@ -59,6 +59,7 @@ function registerNativeStatusTools(
 				const { op, args } = healthRequest(params ?? {}, local.project);
 				return result(await local.service.request(op, args));
 			}
+			if (action !== "status") throw new Error(`Unsupported knowledge_status action: ${String(action)}`);
 			const cwd = String(ctx?.cwd || process.cwd());
 			const binding = await readKnowledgeBinding();
 			if (!binding) {

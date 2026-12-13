@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -40,8 +49,10 @@ it("records skills, tools, and ui counts atomically with 0o600 permissions and z
 		ui: { "settings.extensions": { count: 1, lastUsedAt: t2.toISOString() } },
 	});
 
-	const mode = statSync(statsFile).mode & 0o777;
-	expect(mode).toBe(0o600);
+	if (process.platform !== "win32") {
+		const mode = statSync(statsFile).mode & 0o777;
+		expect(mode).toBe(0o600);
+	}
 
 	const raw = readFileSync(statsFile, "utf8");
 	expect(raw).not.toContain(env.root);
@@ -144,6 +155,109 @@ it("observes tool_call passively via piCore without blocking and records SKILL.m
 		expect(raw).not.toContain("alice");
 		expect(raw).not.toContain("TOP_SECRET_PROMPT");
 		expect(raw).not.toContain("SECRET_TASK_BODY");
+	} finally {
+		if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = prevDir;
+	}
+});
+
+it("blocks prototype-pollution keys, symlinked agentDir/lock files, and recovers from corrupt JSON and stale locks", () => {
+	const statsFile = usageStatsPath(env.root);
+	for (const badKey of ["__proto__", "constructor", "prototype", "."]) {
+		expect(sanitizeUsageKey(badKey)).toBeUndefined();
+		expect(() => recordUsageStat("tools", badKey, { filePath: statsFile })).toThrow(
+			/Invalid usage stat key/i,
+		);
+	}
+	// Normal Object.prototype method names like toString are safely isolated via Object.hasOwn.
+	recordUsageStat("tools", "toString", { filePath: statsFile });
+	expect(readUsageStats(statsFile).tools.toString?.count).toBe(1);
+
+	// Corrupt JSON recovers cleanly to an empty snapshot on read and next write.
+	writeFileSync(statsFile, "{broken-json", "utf8");
+	expect(readUsageStats(statsFile)).toEqual({ version: USAGE_STATS_VERSION, skills: {}, tools: {}, ui: {} });
+	recordUsageStat("tools", "knowledge_read", { filePath: statsFile });
+	expect(readUsageStats(statsFile).tools.knowledge_read?.count).toBe(1);
+
+	// Stale lock recovery (>5s old) succeeds without deadlocking.
+	const lockFile = `${statsFile}.lock`;
+	writeFileSync(lockFile, "", { mode: 0o600 });
+	const stale = new Date(Date.now() - 10_000);
+	utimesSync(lockFile, stale, stale);
+	recordUsageStat("tools", "knowledge_read", { filePath: statsFile });
+	expect(readUsageStats(statsFile).tools.knowledge_read?.count).toBe(2);
+
+	// Symlinked lock file is refused immediately.
+	const decoy = join(env.root, "decoy-lock");
+	writeFileSync(decoy, "");
+	symlinkSync(decoy, lockFile);
+	expect(() => recordUsageStat("tools", "knowledge_read", { filePath: statsFile })).toThrow(/symlink/i);
+	rmSync(lockFile, { force: true });
+
+	// Symlinked grandparent (<agentDir>) is refused.
+	const realAgent = join(env.root, "real-agent");
+	mkdirSync(join(realAgent, "drone"), { recursive: true });
+	const linkAgent = join(env.root, "link-agent");
+	symlinkSync(realAgent, linkAgent);
+	expect(() => readUsageStats(usageStatsPath(linkAgent))).toThrow(/symlink/i);
+	expect(() => recordUsageStat("tools", "bash", { filePath: usageStatsPath(linkAgent) })).toThrow(/symlink/i);
+
+	// Deep ancestor symlink (<link-anc>/nested/drone/usage-stats.json) is also refused.
+	const deepReal = join(env.root, "deep-real");
+	mkdirSync(join(deepReal, "nested", "drone"), { recursive: true });
+	const deepLink = join(env.root, "deep-link");
+	symlinkSync(deepReal, deepLink);
+	const deepStats = usageStatsPath(join(deepLink, "nested"));
+	expect(() => readUsageStats(deepStats)).toThrow(/symlink/i);
+	expect(() => recordUsageStat("tools", "bash", { filePath: deepStats })).toThrow(/symlink/i);
+
+	// Non-regular lock path (directory) is refused immediately.
+	mkdirSync(lockFile);
+	expect(() => recordUsageStat("tools", "knowledge_read", { filePath: statsFile })).toThrow(
+		/Expected regular file for usage-stats lock/i,
+	);
+	rmSync(lockFile, { recursive: true, force: true });
+
+	// Runtime invalid category (e.g. "__proto__") is rejected without polluting Object.prototype.
+	expect(() => recordUsageStat("__proto__", "polluted", { filePath: statsFile })).toThrow(
+		/Invalid usage stat category/i,
+	);
+	expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false);
+});
+
+it("swallows malformed tool_call events and hostile getters without blocking execution", () => {
+	const prevDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = env.root;
+	try {
+		const handlers = [];
+		const fakePi = {
+			events: { on: () => () => undefined, emit: () => undefined },
+			on: (name, fn) => {
+				if (name === "tool_call") handlers.push(fn);
+			},
+			registerTool: () => undefined,
+			registerCommand: () => undefined,
+			appendEntry: () => undefined,
+			getSettings: () => ({}),
+			getAllTools: () => [],
+		};
+		piCore(fakePi);
+
+		const hostileInput = {};
+		Object.defineProperty(hostileInput, "path", {
+			get() {
+				throw new Error("hostile getter");
+			},
+		});
+		for (const fn of handlers) {
+			expect(fn(null)).toBeUndefined();
+			expect(fn({ toolName: "read", input: hostileInput })).toBeUndefined();
+			expect(
+				fn({ toolName: "read", input: { path: "", file_path: "C:\\ws\\skills\\win-skill\\SKILL.md" } }),
+			).toBeUndefined();
+		}
+		const snap = readUsageStats(usageStatsPath(env.root));
+		expect(snap.skills["win-skill"]?.count).toBe(1);
 	} finally {
 		if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = prevDir;

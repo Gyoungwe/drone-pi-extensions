@@ -70,6 +70,9 @@ function maintainKnowledgeTool(s: Session) {
 			_u: unknown,
 			ctx: Context,
 		) => {
+			if (p?.action !== "reconcile" && p?.action !== "refresh-navigation" && p?.action !== "tidy_plan") {
+				throw new Error(`Unsupported knowledge_maintain action: ${String(p?.action)}`);
+			}
 			const c = await ensureTurn(s, ctx);
 			if (p.action === "tidy_plan") {
 				await c.service.request("reconcile");

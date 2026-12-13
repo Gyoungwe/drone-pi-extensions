@@ -157,8 +157,9 @@ export function createKnowledgeReadTool<C extends KnowledgeReadContext, T extend
 			_u: unknown,
 			ctx: C,
 		) => {
-			if (p.receipt_id && restoreEvidence) return restoreEvidence(p.receipt_id, ctx);
-			const targetPath = typeof p.path === "string" ? p.path.trim() : "";
+			const receiptId = typeof p?.receipt_id === "string" ? p.receipt_id.trim() : "";
+			if (receiptId && restoreEvidence) return restoreEvidence(receiptId, ctx);
+			const targetPath = typeof p?.path === "string" ? p.path.trim() : "";
 			if (!targetPath) throw new Error("path or receipt_id is required");
 			const readParams = { ...p, path: targetPath };
 			const c = await ensureTurn(ctx);
@@ -219,13 +220,13 @@ async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends 
 		.trim()
 		.slice(0, 2_000);
 	if (!query) throw new Error("query is required");
-	const limit = Math.max(1, Math.min(12, Number(p?.limit) || 6));
+	const fallbackLimit = Math.max(1, Math.min(12, Number(p?.limit) || 6));
 	let c: T;
 	try {
 		c = await ensureTurn(ctx, query);
 	} catch (error) {
-		if (unconfiguredFallback) {
-			const fallback = await unconfiguredFallback(ctx, query, limit);
+		if (unconfiguredFallback && (error as { code?: unknown })?.code === "vault-unavailable") {
+			const fallback = await unconfiguredFallback(ctx, query, fallbackLimit);
 			if (fallback !== null) return result(fallback);
 		}
 		throw error;
@@ -239,7 +240,7 @@ async function executeKnowledgeSearch<C extends KnowledgeReadContext, T extends 
 		const found = await c.service.search(c.ticket, ctx.cwd, {
 			query,
 			wikiOnly: p.wiki_only,
-			limit,
+			limit: p.limit,
 			scopeMode: selectedScopeMode,
 			projectAliases: selectedProjectAliases,
 			context: await searchContext?.(ctx, c),

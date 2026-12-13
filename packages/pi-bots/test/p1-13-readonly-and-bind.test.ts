@@ -25,6 +25,16 @@ it("classifies omics_fetch, discovery_* write tools, evidence_freeze_plan, and e
 		"discovery_close_kernel",
 		"discovery_cancel_execution",
 		"discovery_future_write_tool",
+		"subagent_control",
+		"direct_job",
+		"todo",
+		"knowledge_cloud_sync",
+		"knowledge_topic",
+		"knowledge_explainer",
+		"knowledge_wiki",
+		"knowledge_maintain",
+		"knowledge_delegate",
+		"knowledge_manage_categories",
 	];
 	for (const tool of writeTools) {
 		expect(isWriteToolName(tool)).toBe(true);
@@ -43,7 +53,7 @@ it("strips newly registered write tools from review bot definitions during parse
 		"---",
 		"id: review",
 		"name: Review",
-		"tools: read, grep, discovery_status, omics_fetch, discovery_execute_kernel, evidence_freeze_plan, experiment_ledger_record",
+		"tools: read, grep, discovery_status, omics_fetch, direct_job, todo, subagent_control, knowledge_wiki, knowledge_cloud_sync, discovery_execute_kernel, evidence_freeze_plan, experiment_ledger_record",
 		"---",
 		"Review body",
 	].join("\n");
