@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { openConfig } from "../src/config.js";
+import { readStatus } from "../src/decisions/status.js";
 
 it("requires explicit mode and keeps credentials private", async () => {
 	const root = await mkdtemp(join(tmpdir(), "fastbrain-"));
@@ -15,6 +16,7 @@ it("requires explicit mode and keeps credentials private", async () => {
 		expect(await cfg.read()).toEqual({ mode: null, keySet: true });
 		await cfg.setMode("local");
 		expect(await cfg.read()).toEqual({ mode: "local", keySet: true });
+		expect(await readStatus(root)).toEqual(await cfg.read());
 		const dir = join(root, "pi-fastbrain");
 		expect((await stat(join(dir, "credentials.json"))).mode & 0o777).toBe(0o600);
 		expect((await readFile(join(dir, "decision-model.json"), "utf8")).includes(key)).toBe(false);

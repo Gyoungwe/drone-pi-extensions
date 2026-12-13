@@ -1,30 +1,4 @@
-const OK = new Set([
-	"verified",
-	"saved",
-	"reused",
-	"both-verified",
-	"attachment-indexed-not-read",
-	"applied",
-	"written",
-	"note-written",
-	"summary-written",
-	"explainer-archived",
-	"setup-complete",
-	"已保存",
-	"archived",
-	"found",
-	"ready",
-]);
-const ERROR = new Set([
-	"failed",
-	"identity-mismatch",
-	"missing",
-	"blocked",
-	"cancelled",
-	"not-found",
-	"error",
-]);
-const MUTED = new Set(["unknown", "unavailable", "pending"]);
+import { receiptTone } from "@gyoungwe/node-runtime/receipt-tone";
 
 const clip = (value: unknown, max: number): string | null =>
 	typeof value === "string" && value ? value.slice(0, max) : null;
@@ -108,11 +82,7 @@ const record = (value: unknown): RecordData =>
 
 /** Status marker to tone mapping; display classification never changes the marker. */
 export function statusTone(status: unknown): FlowTone {
-	const value = String(status || "");
-	if (OK.has(value)) return "ok";
-	if (ERROR.has(value)) return "error";
-	if (MUTED.has(value)) return "muted";
-	return "warn";
+	return receiptTone(String(status || ""));
 }
 
 export function cardField(label: unknown, value: unknown, extra: CardFieldOptions = {}): FlowCardField {

@@ -1,31 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { renameWithRetry as move } from "@gyoungwe/node-runtime/fs-atomic";
 import type { KnowledgeConfigApi } from "./config.js";
 import { containedVaultFile } from "./vault-paths.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 import { createLocalWikiReviewReader, digest } from "./wiki-review-read.js";
 
-const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** Windows editors/indexers can temporarily lock the atomic replacement target. */
 export async function renameWithRetry(
 	from: string,
 	to: string,
 	options: { attempts?: number; delayMs?: number; renameImpl?: (a: string, b: string) => Promise<void> } = {},
 ) {
-	const attempts = options.attempts ?? 6,
-		delay = options.delayMs ?? 40,
-		doRename = options.renameImpl ?? rename;
-	for (let attempt = 1; ; attempt++) {
-		try {
-			await doRename(from, to);
-			return;
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (!code || !RENAME_RETRY_CODES.has(code) || attempt >= attempts) throw error;
-			await new Promise((resolve) => setTimeout(resolve, delay * attempt));
-		}
-	}
+	return move(from, to, {
+		...options,
+		delayMs: options.delayMs ?? 40,
+		attempts: options.attempts ?? 6,
+		retryAccessDenied: true,
+	});
 }
 
 /** Local review store with atomic, version-checked writes; only the full entry loads it. */

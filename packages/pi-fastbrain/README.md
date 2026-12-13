@@ -1,5 +1,7 @@
 # @gyoungwe/pi-fastbrain
 
+原子写辅助代码在构建时内联，无需另装运行时或其他扩展。
+
 可选的 Pi 任务辅助扩展。安装后默认关闭。用 /fastbrain 选择 local、jev 或 off。/fastbrain-status 仅显示 mode 和 keySet。
 
 ## 模型与凭据

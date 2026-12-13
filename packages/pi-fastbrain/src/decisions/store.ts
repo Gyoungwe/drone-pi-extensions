@@ -11,8 +11,16 @@ import { droneDir } from "../storage/drone-dir.js";
 import type { DecisionUsage } from "./client.js";
 import type { DecisionQuestionId, DecisionValue } from "./questions.js";
 
-/** Fixed official TypeSafe System One endpoint, rolling alias, and real-time timeouts. */
-export const JEV_OFFICIAL_BASE_URL = "https://api.typesafe.ai/v1/";
+import {
+	authPath,
+	boundKey,
+	DECISION_KEY_SLOT,
+	decisionMode,
+	JEV_OFFICIAL_BASE_URL,
+	settingsPath,
+} from "./status.js";
+
+export { JEV_OFFICIAL_BASE_URL };
 export const JEV_MODEL_ALIAS = "jev-latest";
 export const JEV_DECISION_TIMEOUT_MS = 4500;
 export const JEV_PROBE_TIMEOUT_MS = 6000;
@@ -40,8 +48,6 @@ export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 	corpusCaptureEnabled: false,
 };
 
-/** Key slot in the existing credential store (credentials.json, a 0600 plain file any local process can read). */
-const DECISION_KEY_SLOT = "drone-decision-model";
 /** Newest records kept in the trail. */
 export const DECISION_TRAIL_LIMIT = 500;
 
@@ -118,7 +124,7 @@ function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	const selectedModel = normalizeSelectedModel(raw.selectedModel);
 	const availableModels = normalizeAvailableModels(raw.availableModels);
 	return {
-		enabled: raw.mode === "local" || raw.mode === "jev",
+		enabled: decisionMode(raw.mode) !== null,
 		engine:
 			raw.mode === "local"
 				? "laya-local"
@@ -153,13 +159,13 @@ function serializeSettings(next: StoredDecisionSettings): JsonObject {
 export function createDecisionStore(agentDir: () => string) {
 	const settings = () =>
 		new JsonStore<JsonObject>({
-			path: join(droneDir(agentDir()), "decision-model.json"),
+			path: settingsPath(agentDir()),
 			storageId: "agent-decision-model",
 			defaultValue: () => ({}),
 		});
 	const auth = () =>
 		new JsonStore<JsonObject>({
-			path: join(droneDir(agentDir()), "credentials.json"),
+			path: authPath(agentDir()),
 			storageId: "agent-auth",
 			defaultValue: () => ({}),
 			mode: 0o600,
@@ -180,13 +186,7 @@ export function createDecisionStore(agentDir: () => string) {
 			return normalizeSettings(written);
 		},
 		/** The key is bound to the origin it was saved for (official TypeSafe endpoint by default). */
-		readKey: async (baseUrl = JEV_OFFICIAL_BASE_URL): Promise<string | undefined> => {
-			const entry = (await auth().read())[DECISION_KEY_SLOT] as
-				| { key?: unknown; origin?: unknown }
-				| undefined;
-			const bound = entry?.origin === new URL(baseUrl).origin;
-			return bound && typeof entry?.key === "string" && entry.key ? entry.key : undefined;
-		},
+		readKey: async (baseUrl = JEV_OFFICIAL_BASE_URL) => boundKey(await auth().read(), baseUrl),
 		writeKey: (key: string, baseUrl = JEV_OFFICIAL_BASE_URL) =>
 			auth().update((draft) => {
 				draft[DECISION_KEY_SLOT] = { type: "api_key", key, origin: new URL(baseUrl).origin };

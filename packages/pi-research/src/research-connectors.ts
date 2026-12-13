@@ -187,53 +187,35 @@ function failure(connectorId: string, error: unknown): ResearchConnectorFailure 
 	};
 }
 
-async function fetchJson(
+async function fetchResponse(
 	fetchImpl: typeof fetch,
 	url: string,
 	options: ResearchConnectorContext,
+	accept: string,
 	extraHeaders: Readonly<Record<string, string>> = {},
-): Promise<unknown> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-	const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-	try {
-		const response = await fetchImpl(url, {
-			headers: {
-				accept: "application/json",
-				"user-agent": "Drone-Research-Workbench/0.33",
-				...extraHeaders,
-			},
-			signal,
-		});
-		if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
-		return await response.json();
-	} finally {
-		clearTimeout(timer);
+) {
+	const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+	const response = await fetchImpl(url, {
+		headers: { accept, "user-agent": "Drone-Research-Workbench/0.33", ...extraHeaders },
+		signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+	});
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
 	}
+	return response;
 }
 
-async function fetchText(
+const fetchJson = async (
 	fetchImpl: typeof fetch,
 	url: string,
 	options: ResearchConnectorContext,
-): Promise<string> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-	const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-	try {
-		const response = await fetchImpl(url, {
-			headers: {
-				accept: "application/atom+xml,application/xml,text/xml",
-				"user-agent": "Drone-Research-Workbench/0.33",
-			},
-			signal,
-		});
-		if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
-		return await response.text();
-	} finally {
-		clearTimeout(timer);
-	}
-}
+	extraHeaders?: Readonly<Record<string, string>>,
+): Promise<unknown> =>
+	(await fetchResponse(fetchImpl, url, options, "application/json", extraHeaders)).json();
+
+const fetchText = async (fetchImpl: typeof fetch, url: string, options: ResearchConnectorContext) =>
+	(await fetchResponse(fetchImpl, url, options, "application/atom+xml,application/xml,text/xml")).text();
 
 function bibliographicAuthors(value: unknown): readonly string[] {
 	return Array.isArray(value)

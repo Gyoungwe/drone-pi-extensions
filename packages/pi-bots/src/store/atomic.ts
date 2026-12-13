@@ -6,11 +6,7 @@ export function writeFileAtomic(filePath: string, content: string): void {
 	writeFileAtomicSync(filePath, content, { mkdir: true, verify: true });
 }
 
-export function readJsonSafe<T>(filePath: string): T | undefined {
-	if (!existsSync(filePath)) return undefined;
-	const raw = readFileSync(filePath, "utf8");
-	return JSON.parse(raw) as T;
-}
+export { readJsonSafe } from "@gyoungwe/node-runtime/json-guard";
 
 export function sha256File(filePath: string): string | undefined {
 	if (!existsSync(filePath)) return undefined;

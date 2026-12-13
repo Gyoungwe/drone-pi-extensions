@@ -107,6 +107,13 @@ export function redactSecrets(
 	return out;
 }
 
+export function scrubText(text: string, limit: number): string {
+	const clean = redactSecrets(text.replaceAll(/(?![\n\t])\p{Cc}/gu, ""))
+		.replaceAll(/\s+/g, " ")
+		.trim();
+	return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
+}
+
 /** Recall-safe redaction: strips URL credentials/query/hash first, then delegates secret scrubbing to `redactSecrets`. */
 export function redactRecallText(text: string): string {
 	const urlsStripped = text.replaceAll(/https?:\/\/[^\s<>()"']+/giu, (url) => {
