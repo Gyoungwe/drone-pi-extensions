@@ -22,6 +22,12 @@ export interface AcpTurnCallbacks {
 	onText: (delta: string) => void;
 	onUsage: (usage: AcpUsage) => void;
 }
+export interface AcpSessionState {
+	lastInstructionsHash: string | undefined;
+	lastToolsHash: string | undefined;
+	lastMessageCount: number;
+	lastTotalTokens: number;
+}
 export type AcpPool = ReturnType<typeof createAcpPool>;
 type AcpSession = Awaited<ReturnType<typeof createAcpSession>>;
 type JsonMap = Record<string, unknown>;
@@ -301,8 +307,15 @@ async function createAcpSession(
 		throw error;
 	});
 	rpc.touch();
+	const state: AcpSessionState = {
+		lastInstructionsHash: undefined,
+		lastToolsHash: undefined,
+		lastMessageCount: 0,
+		lastTotalTokens: 0,
+	};
 	return {
 		...meta,
+		state,
 		get alive() {
 			return rpc.alive;
 		},
@@ -322,10 +335,11 @@ export function createAcpPool(bin: string, env: NodeJS.ProcessEnv, options?: { i
 			expected: string | undefined,
 			modelId: string,
 			reasoning?: string,
+			shouldRotate?: (state: AcpSessionState) => boolean,
 		) {
 			const existing = key ? sessions.get(key) : undefined;
 			if (key) sessions.delete(key);
-			if (existing?.alive && expected && existing.sessionId === expected)
+			if (existing?.alive && expected && existing.sessionId === expected && !shouldRotate?.(existing.state))
 				return { session: existing, resumed: true };
 			if (existing) await existing.close();
 			const session = await createAcpSession(bin, env, modelId, reasoning, idleTimeoutMs, () => {

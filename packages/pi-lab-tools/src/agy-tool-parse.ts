@@ -1,7 +1,12 @@
 import type { Tool } from "@earendil-works/pi-ai";
 
 export const PI_TOOL_OPEN = "<pi_tool>";
-const PI_TOOL_CLOSE = "</pi_tool>";
+export const PI_TOOL_CLOSE = "</pi_tool>";
+export const STUTTER_LEAD_LIMIT = 240;
+const STUTTER_SPAN_LIMIT = 600;
+const stutterCueRe =
+	/^(?:wait\b|oops\b|sorry\b|hold on\b|no[,!:]|actually\b|don'?t\b|do not\b|never\b|just\b|emit\b|output\b|use\b|put\b|stop\b|my bad\b|scratch that\b|ignore\b|let me\b|i shouldn'?t\b|i should\b)/iu;
+const stutterMetaRe = /(?:pi_tool|emit\s+only|output\s+only|don'?t\s+put|oops|wait:|`{2,}|<\/)/iu;
 const validToolNameRe = /^[a-zA-Z0-9_.:-]{1,128}$/u;
 const validEscapeChars = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 const hex4Re = /^[0-9a-fA-F]{4}$/u;
@@ -275,4 +280,63 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 		.trim();
 	const truncated = calls.length === 0 && startsWithToolMarker(text) && unclosedInner;
 	return { calls, invalid, prose, truncated };
+}
+
+function isLeadingProtocolStutter(text: string, firstClose: number): boolean {
+	const before = text.slice(0, firstClose).trim();
+	const after = text.slice(firstClose + PI_TOOL_CLOSE.length).trimStart();
+	if (before.length === 0) return true;
+	if (before.length <= 24 && !/[a-zA-Z\u4e00-\u9fff]{3,}/u.test(before)) return true;
+	if (stutterCueRe.test(before) || stutterMetaRe.test(before)) return true;
+	if (stutterCueRe.test(after) || stutterMetaRe.test(after.slice(0, 160))) return true;
+	const nextClose = text.indexOf(PI_TOOL_CLOSE, firstClose + PI_TOOL_CLOSE.length);
+	return nextClose !== -1 && nextClose <= STUTTER_SPAN_LIMIT;
+}
+
+export function stripProtocolStutter(text: string): string {
+	const firstClose = text.indexOf(PI_TOOL_CLOSE);
+	if (firstClose === -1 || firstClose > STUTTER_LEAD_LIMIT) return text;
+	if (!isLeadingProtocolStutter(text, firstClose)) return text;
+
+	let pos = firstClose + PI_TOOL_CLOSE.length;
+	while (pos < text.length) {
+		const nextClose = text.indexOf(PI_TOOL_CLOSE, pos);
+		if (nextClose === -1 || nextClose > STUTTER_SPAN_LIMIT || nextClose - pos > STUTTER_LEAD_LIMIT) break;
+		pos = nextClose + PI_TOOL_CLOSE.length;
+	}
+
+	for (let step = 0; step < 6 && pos < text.length; step++) {
+		while (pos < text.length && /\s/u.test(text[pos] ?? "")) pos++;
+		const rest = text.slice(pos);
+		const clauseMatch = /^[^\n!?]{1,180}(?:[!?]+|\r?\n|$)/u.exec(rest);
+		if (!clauseMatch) break;
+		const clause = clauseMatch[0].trim();
+		if (!clause || /[\u4e00-\u9fff]{4,}/u.test(clause)) break;
+		if (!stutterCueRe.test(clause) && !stutterMetaRe.test(clause)) break;
+		pos += clauseMatch[0].length;
+	}
+	return text.slice(pos).trimStart();
+}
+
+export function flushLimit(pending: string, sent: number): number {
+	if (sent === 0) {
+		const closeIdx = pending.indexOf(PI_TOOL_CLOSE);
+		if (closeIdx !== -1 && closeIdx <= STUTTER_LEAD_LIMIT) return 0;
+		if (pending.length <= STUTTER_LEAD_LIMIT) {
+			for (let len = Math.min(PI_TOOL_CLOSE.length - 1, pending.length); len > 0; len--) {
+				if (PI_TOOL_CLOSE.startsWith(pending.slice(-len))) return 0;
+			}
+		}
+	}
+	const idx = pending.indexOf(PI_TOOL_OPEN, sent);
+	if (idx !== -1) {
+		const prefix = pending.slice(sent, idx);
+		return sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(prefix) ? sent : idx;
+	}
+	if (sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(pending)) return 0;
+	const tail = pending.slice(sent);
+	for (let len = Math.min(PI_TOOL_OPEN.length - 1, tail.length); len > 0; len--) {
+		if (PI_TOOL_OPEN.startsWith(tail.slice(-len))) return pending.length - len;
+	}
+	return pending.length;
 }

@@ -2,9 +2,11 @@ import { expect, it } from "vitest";
 import { diagnostic } from "../src/agy-stream.js";
 import {
 	extractBalancedJsonObject,
+	flushLimit,
 	parseToolCalls,
 	parseToolJson,
 	repairToolJsonString,
+	stripProtocolStutter,
 } from "../src/agy-tool-parse.js";
 
 it("repairs LaTeX backslashes while preserving valid JSON escapes and unicode sequences", () => {
@@ -167,4 +169,23 @@ it("classifies truly truncated JSON as truncated and structurally invalid unclos
 		unclosed: false,
 	});
 	expect(extractBalancedJsonObject('{"a":"unclosed', 0)).toMatchObject({ unclosed: true });
+});
+
+it("strips leading </pi_tool> protocol stutter while leaving normal prose untouched", () => {
+	const stutter =
+		"×</pi_tool> Wait: oops, don't put ×! </pi_tool> ... emit ONLY ``! 当前核心计算管线已完成分析。";
+	expect(stripProtocolStutter(stutter)).toBe("当前核心计算管线已完成分析。");
+
+	const singleTagStutter = "</pi_tool> Wait: oops, emit ONLY ``!\n\n当前核心计算管线已完成分析。";
+	expect(stripProtocolStutter(singleTagStutter)).toBe("当前核心计算管线已完成分析。");
+
+	const normal = "当前核心计算管线已完成分析，无需调用工具。";
+	expect(stripProtocolStutter(normal)).toBe(normal);
+
+	const proseMention = "Explain </pi_tool> tag usage in docs.";
+	expect(stripProtocolStutter(proseMention)).toBe(proseMention);
+
+	expect(flushLimit("×</p", 0)).toBe(0);
+	expect(flushLimit("×</pi_tool> Wait: oops", 0)).toBe(0);
+	expect(flushLimit("当前核心计算", 0)).toBe("当前核心计算".length);
 });

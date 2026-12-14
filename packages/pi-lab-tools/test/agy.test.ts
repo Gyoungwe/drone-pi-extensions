@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,62 +7,15 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import { agyConfig } from "../src/agy.provider.js";
 import type { Profile } from "../src/agy-launch.js";
+import { fakeAcpAgy, fakeLegacyAgy } from "./helpers/agy-fixtures.js";
 
 const roots: string[] = [];
 afterEach(async () => {
 	for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-async function fake(version = "1.5.30", extra: NodeJS.ProcessEnv = {}, probe = "clean") {
-	const dir = await mkdtemp(join(tmpdir(), "fake-agy-"));
-	roots.push(dir);
-	const bin = join(dir, "agy");
-	await writeFile(
-		bin,
-		`#!/usr/bin/env node
-const args=process.argv.slice(2);
-const fs=require("node:fs");
-if(${Boolean(extra.LC_TEST)}){
- for(const key of ["LC_INSPECT","LC_preInspectPost","OPENAI_API_KEY","GEMINI_API_KEY","DRONE_PRIVATE","AGY_BIN","AGY_SECRET","NODE_OPTIONS","LC_API_KEY"])
-  if(key in process.env) process.exit(3);
- for(const key of ["PATH","HOME","LANG","LC_ALL","LC_TEST","USER","TMPDIR","SHELL"])
-  if(!process.env[key]) process.exit(4);
-}
-if(args[0]==="--version")console.log("${version}");
-else if(args[0]==="models")console.log("hydrogen\\tHydrogen");
-else{
-const send=data=>console.log(JSON.stringify(data));
-const {event,message}=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
-if(event!=="user"||!message.content||!args.includes("--dangerously-skip-permissions")||!args.includes("--agent"))process.exit(2);
-const agent=args[args.indexOf("--agent")+1];
-const header=fs.readFileSync(".agents/agents/"+agent+"/agent.md","utf8").split("---")[1].trim().split("\\n");
-for(const field of ["tools: []","excludeDefaultComponents: true","inheritMcp: false"])
- if(!header.includes(field))process.exit(5);
-send({event:"init",conversation_id:"cid",tools:"${probe}"==="advertise"?["write"]:[]});
-if(message.content.includes("exhaust"))send({event:"result",result:{status:"ERROR",error:"Your AI credits balance is too low to proceed"}});
-else if(message.content.includes("authfail"))send({event:"result",result:{status:"ERROR",error:"unauthenticated"}});
-else{
-send({event:"thinking_delta",thinking_delta:"checking"});
-if(message.content.includes("probe.txt") && "${probe}"==="write") fs.writeFileSync("probe.txt","unexpected");
-function response(){
- if(message.content.includes("probe.txt")) return "NO_TOOLS";
- if(args.includes("cid")) return "resumed";
- if(message.content.includes("callbot")) return '<pi_tool>{"name":"bot","arguments":{"id":"a"}}</pi_tool>';
- return "OK";
-}
-const text=response();
-if(message.content.includes("nested")){
- for(const text_delta of text) send({event:"step_update",step_update:{step_type:"agent_response",text_delta}});
-}else{
- send({event:"text_delta",text_delta:text.slice(0,2)});
- send({event:"text_delta",text_delta:text.slice(2)});
-}
-send({event:"result",result:{status:"SUCCESS",conversation_id:"cid",response:text}});
-}
-}`,
-		{ mode: 0o700 },
-	);
-	return agyConfig({ AGY_BIN: bin, PATH: process.env.PATH, ...extra });
-}
+const fake = (version?: string, extra?: NodeJS.ProcessEnv, probe?: string) =>
+	fakeLegacyAgy(roots, version, extra, probe);
+const fakeAcp = (extra?: NodeJS.ProcessEnv, profile?: Profile) => fakeAcpAgy(roots, extra, profile);
 const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
 it("streams deltas once and resumes only its own conversation", async () => {
 	const config = await fake();
@@ -178,81 +131,6 @@ it("rejects a fake that advertises tools or writes the probe despite claiming no
 	await expect(run("advertise")).rejects.toMatchObject({ code: 1 });
 	await expect(run("write")).rejects.toMatchObject({ code: 1 });
 });
-
-async function fakeAcp(extra: NodeJS.ProcessEnv = {}, profile?: Profile) {
-	const dir = await mkdtemp(join(tmpdir(), "fake-agy-acp-"));
-	roots.push(dir);
-	const bin = join(dir, "agy");
-	const logPath = join(dir, "acp-log.jsonl");
-	await writeFile(
-		bin,
-		`#!/usr/bin/env node
-const args=process.argv.slice(2);
-const fs=require("node:fs");
-const rl=require("node:readline");
-const log=entry=>fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify(entry)+"\\n");
-if(args[0]==="--version"){console.log("1.5.30");process.exit(0);}
-if(args[0]==="models"){console.log("gemini-4-neon-medium\\tGemini 4 Neon (Medium)");process.exit(0);}
-if(args[0]==="acp"&&args.includes("--help")){console.error("Start the Agent Client Protocol (ACP) stdio server\\n  --stdio");process.exit(0);}
-if(args[0]!=="acp"||!args.includes("--stdio")||args.includes("--dangerously-skip-permissions"))process.exit(2);
-const agent=args[args.indexOf("--agent")+1];
-const header=fs.readFileSync(".agents/agents/"+agent+"/agent.md","utf8").split("---")[1].trim().split("\\n");
-for(const f of ["tools: []","excludeDefaultComponents: true","inheritMcp: false"]) if(!header.includes(f))process.exit(5);
-log({event:"spawn",pid:process.pid,args,env:{HOME:process.env.HOME,GEMINI_HOME:process.env.GEMINI_HOME,ANTIGRAVITY_APP_DATA_DIR:process.env.ANTIGRAVITY_APP_DATA_DIR,AGY_CLI_FORCE_FILE_TOKEN_STORAGE:process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,AGY_CLI_DISABLE_AUTO_UPDATE:process.env.AGY_CLI_DISABLE_AUTO_UPDATE,OPENAI_API_KEY:process.env.OPENAI_API_KEY,AGY_SECRET:process.env.AGY_SECRET}});
-const send=m=>process.stdout.write(JSON.stringify(m)+"\\n");
-const st={sid:"acp-"+process.pid,turn:0,pendingCancel:null,pendingPerm:null};
-rl.createInterface({input:process.stdin}).on("line",line=>{
- if(!line.trim())return;
- const msg=JSON.parse(line);
- if(msg.error){
-  log({event:"client_error",id:msg.id,error:msg.error});
-  if(st.pendingPerm){const fn=st.pendingPerm;st.pendingPerm=null;fn();}
-  return;
- }
- if(msg.method==="initialize"){
-  send({jsonrpc:"2.0",id:msg.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,promptCapabilities:{image:true}}}});
- }else if(msg.method==="session/new"){
-  send({jsonrpc:"2.0",id:msg.id,result:{sessionId:st.sid,models:{currentModelId:"gemini-4-neon-high"}}});
- }else if(msg.method==="session/set_model"){
-  log({event:"set_model",modelId:msg.params.modelId});
-  send({jsonrpc:"2.0",id:msg.id,result:{}});
- }else if(msg.method==="session/cancel"){
-  log({event:"cancel",sessionId:msg.params.sessionId});
-  if(st.pendingCancel){send({jsonrpc:"2.0",id:st.pendingCancel,error:{code:-32800,message:"cancelled"}});st.pendingCancel=null;}
- }else if(msg.method==="session/prompt"){
-  st.turn++;
-  const prompt=msg.params.prompt||[];
-  const text=prompt.find(p=>p.type==="text")?.text||"";
-  log({event:"prompt",turn:st.turn,parts:prompt.map(p=>p.type),hasImage:prompt.some(p=>p.type==="image"),textLen:text.length,text});
-  if(text.includes("quota429")){send({jsonrpc:"2.0",id:msg.id,error:{code:-32000,message:"429 resource_exhausted"}});return;}
-  if(text.includes("auth401")){send({jsonrpc:"2.0",id:msg.id,error:{code:-32000,message:"401 unauthenticated"}});return;}
-  if(text.includes("crashnow")){process.exit(1);}
-  if(text.includes("hangcancel")){st.pendingCancel=msg.id;return;}
-  const finish=()=>{
-   send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 1; "}}}});
-   send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 2"}}}});
-   const out=text.includes("multitool")?'<pi_tool>{"name":"bot","arguments":{"id":"1"}}</pi_tool>\\n<pi_tool>{"name":"bot"}</pi_tool>':text.includes("omittedclose")?'<pi_tool>{"name":"bash","arguments":{"command":"ls -la"}}':text.includes("misspelledclose")?'<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"ok"}}</tool>':text.includes("unclosedinvalid")?'<pi_tool>{"arguments":"bad"}':text.includes("prosetool")?'Checking.\\n<pi_tool>{"name":"bot","arguments":{"id":"p"}}</pi_tool>':text.includes("fencetool")?'\`\`\`xml\\n<pi_tool>{"name":"bot","arguments":{"id":"f"}}</pi_tool>\\n\`\`\`':text.includes("latextool")?'<pi_tool>{"name":"write","arguments":{"content":"$\\\\alpha+\\\\mu\\\\le\\\\pm\\\\_$"}}</pi_tool>':text.includes("rawnltool")?'<pi_tool>{"name":"write","arguments":{"content":"a\\nb"}}</pi_tool>':text.includes("nestedclose")?'<pi_tool>{"name":"write","arguments":{"content":"x </pi_tool> y"}}</pi_tool>':text.includes("undeclaredtool")?'<pi_tool>{"name":"mcp__biocontext__search","arguments":{"q":"TP53"}}</pi_tool>':text.includes("truncatedtool")?'<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"cut...':text.includes("badtool")?'<pi_tool>{broken}</pi_tool>':text.includes("emptyout")?"":text.includes("mentiontool")?"Explain <pi_tool> tag.":text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
-   if(out){
-    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(0,4)}}}});
-    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(4)}}}});
-   }
-   send({jsonrpc:"2.0",id:msg.id,result:{stopReason:"end_turn",usage:{inputTokens:100,outputTokens:25,cachedReadTokens:10,cachedWriteTokens:5,thoughtTokens:12,totalTokens:125}}});
-  };
-  if(text.includes("askperm")){st.pendingPerm=finish;send({jsonrpc:"2.0",id:999,method:"session/request_permission",params:{tool:"bash"}});return;}
-  finish();
- }
-});`,
-		{ mode: 0o700 },
-	);
-	const config = await agyConfig({ AGY_BIN: bin, PATH: process.env.PATH, ...extra }, profile);
-	const readLog = async () =>
-		(await readFile(logPath, "utf8"))
-			.trim()
-			.split("\n")
-			.filter(Boolean)
-			.map((l) => JSON.parse(l) as Record<string, unknown>);
-	return { config, readLog, dir };
-}
 
 it("streams ACP thought/text deltas, maps usage, parses tools, and reuses the session process", async () => {
 	const { config, readLog } = await fakeAcp();
@@ -396,4 +274,108 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 	] as const) {
 		expect((await ask(k)).content.at(-1)).toMatchObject({ type: "toolCall", name, arguments: args });
 	}
+	expect((await ask("stutterout")).content.at(-1)).toMatchObject({
+		type: "text",
+		text: "当前核心计算管线已完成。",
+	});
+});
+
+it("deduplicates resumed ACP instructions/tools and resends tools when they change", async () => {
+	const { config, readLog } = await fakeAcp();
+	const model = config.models[0];
+	if (!model) throw Error();
+	const baseTools = [{ name: "bot", description: "bot", parameters: { type: "object" } }];
+	const expandedTools = [
+		...baseTools,
+		{ name: "tool_search", description: "search", parameters: { type: "object" } },
+	];
+	const systemPrompt = "You are a lab assistant.";
+	const r1 = await config
+		.streamSimple(model, normalizeContext({ systemPrompt, tools: baseTools, messages: [user("step 1")] }), {
+			sessionId: "s-dedup",
+		})
+		.result();
+	const r2 = await config
+		.streamSimple(
+			model,
+			normalizeContext({ systemPrompt, tools: baseTools, messages: [user("step 1"), r1, user("step 2")] }),
+			{ sessionId: "s-dedup" },
+		)
+		.result();
+	const r3 = await config
+		.streamSimple(
+			model,
+			normalizeContext({
+				systemPrompt,
+				tools: expandedTools,
+				messages: [user("step 1"), r1, user("step 2"), r2, user("step 3")],
+			}),
+			{ sessionId: "s-dedup" },
+		)
+		.result();
+	expect(r3.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T3" });
+	const log = await readLog();
+	expect(log.filter((e) => e.event === "spawn")).toHaveLength(1);
+	const payloads = log
+		.filter((e) => e.event === "prompt")
+		.map((e) => JSON.parse(String(e.text)) as Record<string, unknown>);
+	expect(payloads[0]).toMatchObject({ instructions: systemPrompt, tools: baseTools });
+	expect("instructions" in (payloads[1] ?? {})).toBe(false);
+	expect("tools" in (payloads[1] ?? {})).toBe(false);
+	expect("instructions" in (payloads[2] ?? {})).toBe(false);
+	expect(payloads[2]?.tools).toEqual(expandedTools);
+});
+
+it("rotates ACP session before agy internal compaction on high token usage or Pi compaction", async () => {
+	const { config, readLog } = await fakeAcp();
+	const model = config.models[0];
+	if (!model) throw Error();
+	const tools = [{ name: "bot", description: "bot", parameters: { type: "object" } }];
+	const systemPrompt = "Stay grounded.";
+
+	// 1) High token usage (input + cacheRead >= 320_000) triggers proactive rotation on next turn
+	const r1 = await config
+		.streamSimple(model, normalizeContext({ systemPrompt, tools, messages: [user("highusage turn 1")] }), {
+			sessionId: "s-rot-tokens",
+		})
+		.result();
+	const r2 = await config
+		.streamSimple(
+			model,
+			normalizeContext({ systemPrompt, tools, messages: [user("highusage turn 1"), r1, user("turn 2")] }),
+			{ sessionId: "s-rot-tokens" },
+		)
+		.result();
+	expect(r2.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T1" });
+
+	// 2) Shortened messages.length (Pi compaction) triggers rotation instead of resuming
+	const c1 = await config
+		.streamSimple(model, normalizeContext({ systemPrompt, tools, messages: [user("m1")] }), {
+			sessionId: "s-rot-compact",
+		})
+		.result();
+	const c2 = await config
+		.streamSimple(model, normalizeContext({ systemPrompt, tools, messages: [user("m1"), c1, user("m2")] }), {
+			sessionId: "s-rot-compact",
+		})
+		.result();
+	expect(c2.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T2" });
+	const c3 = await config
+		.streamSimple(model, normalizeContext({ systemPrompt, tools, messages: [c2, user("compacted")] }), {
+			sessionId: "s-rot-compact",
+		})
+		.result();
+	expect(c3.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T1" });
+
+	const log = await readLog();
+	expect(log.filter((e) => e.event === "spawn")).toHaveLength(4);
+	const payloads = log
+		.filter((e) => e.event === "prompt")
+		.map((e) => JSON.parse(String(e.text)) as Record<string, unknown>);
+	// After highusage rotation (payload index 1): full instructions + tools + messages sent
+	expect(payloads[1]).toMatchObject({ instructions: systemPrompt, tools });
+	expect(payloads[1]?.messages).toHaveLength(3);
+	// After Pi compaction rotation (payload index 4): full instructions + tools + compacted messages sent
+	expect(payloads[4]).toMatchObject({ instructions: systemPrompt, tools });
+	expect(payloads[4]?.messages).toHaveLength(2);
 });

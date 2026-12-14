@@ -44,7 +44,8 @@ tools: []
 # Instructions
 Answer the Pi transcript. Never execute actions. To request a tool return ONLY
 <pi_tool>{"name":"tool_name","arguments":{}}</pi_tool>
-using a declared tool. Wait for Pi's tool result before continuing.`;
+using a declared tool. Wait for Pi's tool result before continuing.
+Never emit a stray </pi_tool> or discuss <pi_tool> tags outside a tool call.`;
 
 async function writeAgyAgent(cwd: string) {
 	const dir = join(cwd, ".agents", "agents", "pi-model");

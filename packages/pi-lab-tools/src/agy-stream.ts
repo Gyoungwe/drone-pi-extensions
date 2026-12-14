@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,13 +15,27 @@ import {
 	type Tool,
 } from "@earendil-works/pi-ai";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { type AcpPool, type AcpPromptPart, type AcpUsage, createAcpPool } from "./agy-acp.js";
+import {
+	type AcpPool,
+	type AcpPromptPart,
+	type AcpSessionState,
+	type AcpUsage,
+	createAcpPool,
+} from "./agy-acp.js";
 import { prepareAgy } from "./agy-launch.js";
-import { type ParsedToolCall, PI_TOOL_OPEN, parseToolCalls } from "./agy-tool-parse.js";
+import {
+	flushLimit,
+	type ParsedToolCall,
+	PI_TOOL_OPEN,
+	parseToolCalls,
+	stripProtocolStutter,
+} from "./agy-tool-parse.js";
 
 type Stream = NonNullable<ProviderConfig["streamSimple"]>;
 type Request = Parameters<Stream>;
 const marker = PI_TOOL_OPEN;
+export const ACP_ROTATE_CONTEXT_TOKENS = 320_000;
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export interface AgyStreamOptions {
 	acp?: boolean;
@@ -75,20 +89,6 @@ function emitToolCalls(
 		stream.push({ type: "toolcall_end", toolCall, contentIndex, partial });
 	}
 	partial.stopReason = "toolUse";
-}
-
-function flushLimit(pending: string, sent: number) {
-	const idx = pending.indexOf(marker, sent);
-	if (idx !== -1) {
-		const prefix = pending.slice(sent, idx);
-		return sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(prefix) ? sent : idx;
-	}
-	if (sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(pending)) return 0;
-	const tail = pending.slice(sent);
-	for (let len = Math.min(marker.length - 1, tail.length); len > 0; len--) {
-		if (marker.startsWith(tail.slice(-len))) return pending.length - len;
-	}
-	return pending.length;
 }
 
 interface Frame {
@@ -159,7 +159,8 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 		if (!text.trim()) throw Error("empty result");
 		const { calls, invalid, prose, truncated } = parseToolCalls(text, tools);
 		if (calls.length > 0) {
-			if (sent === 0 && prose) append("text", prose);
+			const cleanProse = sent === 0 ? stripProtocolStutter(prose) : prose;
+			if (sent === 0 && cleanProse) append("text", cleanProse);
 			active?.end();
 			emitToolCalls(stream, msg, calls);
 			return;
@@ -170,7 +171,8 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 		if ((invalid > 0 && !prose) || text.trimStart().startsWith(marker)) {
 			throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
 		}
-		const rest = pending ? pending.slice(sent) : text;
+		const rawRest = pending ? pending.slice(sent) : text;
+		const rest = sent === 0 ? stripProtocolStutter(rawRest) : rawRest;
 		if (rest) append("text", rest);
 		active?.end();
 	};
@@ -205,8 +207,12 @@ function buildAcpPrompt(
 	messages: readonly Message[],
 	resumed: boolean,
 	supportsImage: boolean,
-): AcpPromptPart[] {
+	state: AcpSessionState,
+) {
+	const instructions = getCurrentSystemPrompt(messages);
 	const tools = getCurrentTools(messages);
+	const instructionsHash = sha256(instructions ?? "");
+	const toolsHash = sha256(JSON.stringify(tools));
 	const start = resumed ? messages.findLastIndex((m) => m.role === "assistant") + 1 : 0;
 	const images: AcpPromptPart[] = [];
 	const slice = messages
@@ -222,12 +228,14 @@ function buildAcpPrompt(
 			});
 			return { ...m, content };
 		});
+	const includeInstructions = !resumed || instructionsHash !== state.lastInstructionsHash;
+	const includeTools = !resumed || toolsHash !== state.lastToolsHash;
 	const text = JSON.stringify({
-		instructions: getCurrentSystemPrompt(messages),
-		tools,
+		...(includeInstructions ? { instructions } : {}),
+		...(includeTools ? { tools } : {}),
 		messages: slice,
 	});
-	return [{ type: "text", text }, ...images];
+	return { parts: [{ type: "text" as const, text }, ...images], instructionsHash, toolsHash };
 }
 
 async function runAcp(
@@ -240,10 +248,23 @@ async function runAcp(
 ) {
 	const [model, { messages }, options] = request;
 	options?.signal?.throwIfAborted();
-	const { session, resumed } = await pool.acquire(key, expectedSessionId, model.id, options?.reasoning);
+	const shouldRotate = (s: AcpSessionState) =>
+		s.lastTotalTokens >= ACP_ROTATE_CONTEXT_TOKENS || messages.length < s.lastMessageCount;
+	const { session, resumed } = await pool.acquire(
+		key,
+		expectedSessionId,
+		model.id,
+		options?.reasoning,
+		shouldRotate,
+	);
 	let keep = false;
 	try {
-		const parts = buildAcpPrompt(messages, resumed, session.supportsImage);
+		const { parts, instructionsHash, toolsHash } = buildAcpPrompt(
+			messages,
+			resumed,
+			session.supportsImage,
+			session.state,
+		);
 		const payload = { method: "session/prompt", params: { sessionId: session.sessionId, prompt: parts } };
 		await options?.onPayload?.(payload, model);
 		await options?.onResponse?.({ status: 200, headers: {} }, model);
@@ -258,6 +279,12 @@ async function runAcp(
 			options?.signal,
 		);
 		output.finishAcp();
+		Object.assign(session.state, {
+			lastInstructionsHash: instructionsHash,
+			lastToolsHash: toolsHash,
+			lastMessageCount: messages.length,
+			lastTotalTokens: msg.usage.input + msg.usage.cacheRead,
+		});
 		keep = true;
 	} finally {
 		await pool.release(key, session, keep && !options?.signal?.aborted);
