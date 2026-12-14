@@ -289,7 +289,7 @@ async function createAcpSession(
 	onClose: () => void,
 ) {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-agy-acp-"));
-	const proc = await prepareAgyAcp(cwd, env)
+	const proc = await prepareAgyAcp(cwd)
 		.then((args) => spawn(bin, args, { cwd, env, stdio: "pipe" }))
 		.catch(async (error) => {
 			await rm(cwd, { recursive: true, force: true });

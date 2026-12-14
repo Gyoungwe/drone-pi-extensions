@@ -342,8 +342,8 @@ it("passes native image blocks, denies permission requests, and enforces isolate
 		args: string[];
 		env: Record<string, string | undefined>;
 	};
-	expect(spawnEvt.args).toContain("--app-data-dir");
-	expect(spawnEvt.args).toContain("--gemini-dir");
+	expect(spawnEvt.args).not.toContain("--app-data-dir");
+	expect(spawnEvt.args).not.toContain("--gemini-dir");
 	expect(spawnEvt.env).toMatchObject({
 		HOME: iso,
 		GEMINI_HOME: join(iso, "gem"),

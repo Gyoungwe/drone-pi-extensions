@@ -70,10 +70,9 @@ export async function prepareAgy(cwd: string) {
 	];
 }
 
-export async function prepareAgyAcp(cwd: string, env: NodeJS.ProcessEnv) {
+export async function prepareAgyAcp(cwd: string) {
 	await writeAgyAgent(cwd);
-	const args = ["acp", "--stdio", "--agent", "pi-model", "--include-default-customizations=false"];
-	if (env.ANTIGRAVITY_APP_DATA_DIR) args.push("--app-data-dir", env.ANTIGRAVITY_APP_DATA_DIR);
-	if (env.GEMINI_HOME) args.push("--gemini-dir", env.GEMINI_HOME);
-	return args;
+	// Isolation is enforced via agyEnvironment() env vars; --app-data-dir/--gemini-dir expect relative names
+	// and cause agy acp to exit immediately if given absolute paths.
+	return ["acp", "--stdio", "--agent", "pi-model", "--include-default-customizations=false"];
 }
