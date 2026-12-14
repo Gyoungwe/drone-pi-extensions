@@ -352,6 +352,7 @@ export async function cancelBackgroundTask(
 		}
 		live.child?.stdout?.destroy();
 		live.child?.stderr?.destroy();
+		await Promise.race([live.exited, new Promise((r) => setTimeout(r, 300))]);
 		finalizeTask(live, "cancelled", live.child?.exitCode ?? null);
 	})();
 	await live.cancelPromise;

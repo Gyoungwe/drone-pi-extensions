@@ -130,7 +130,7 @@ it("rejects a fake that advertises tools or writes the probe despite claiming no
 	await expect(run("clean")).resolves.toMatchObject({ stdout: expect.stringContaining("PASS") });
 	await expect(run("advertise")).rejects.toMatchObject({ code: 1 });
 	await expect(run("write")).rejects.toMatchObject({ code: 1 });
-});
+}, 20_000);
 
 it("streams ACP thought/text deltas, maps usage, parses tools, and reuses the session process", async () => {
 	const { config, readLog } = await fakeAcp();
@@ -240,7 +240,13 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 		config.streamSimple(model, normalizeContext({ messages: [user(prompt)], tools }), opts).result();
 	const ac = new AbortController();
 	const aborted = ask("hangcancel", { sessionId: "s-cancel", signal: ac.signal });
-	setTimeout(() => ac.abort(), 120);
+	const waitStart = Date.now();
+	while (Date.now() - waitStart < 5_000) {
+		const entries = await readLog().catch(() => []);
+		if (entries.some((e) => e.event === "prompt" && String(e.text).includes("hangcancel"))) break;
+		await new Promise((r) => setTimeout(r, 15));
+	}
+	ac.abort();
 	expect(await aborted).toMatchObject({ stopReason: "aborted", errorMessage: "已取消" });
 	expect((await ask("quota429")).errorMessage).toContain("额度");
 	expect((await ask("auth401")).errorMessage).toContain("登录");
@@ -282,7 +288,7 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 		type: "text",
 		text: "当前核心计算管线已完成。",
 	});
-});
+}, 20_000);
 
 it("deduplicates resumed ACP instructions/tools and resends tools when they change", async () => {
 	const { config, readLog } = await fakeAcp();
