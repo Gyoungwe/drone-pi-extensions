@@ -200,6 +200,30 @@ interface BlockOutcome {
 	nextCursor: number;
 }
 
+export function isRecoverablePiToolError(error: unknown): boolean {
+	return /\b(?:invalid|truncated)_pi_tool\b/u.test(String(error));
+}
+
+function isJsonTailResidue(tail: string): boolean {
+	const trimmed = tail.trim();
+	return trimmed.length === 0 || /^[\]},":`\\<]/u.test(trimmed);
+}
+
+function cleanToolProse(prose: string): string {
+	if (!prose.includes(PI_TOOL_CLOSE) && !prose.includes(PI_TOOL_OPEN)) return prose;
+	const withoutTrailing = prose.replace(/(?:^|\s)[\]},":`\\][^\n]*?<\/pi_tool>\s*$/gu, "").trim();
+	if (!withoutTrailing) return "";
+	if (!withoutTrailing.includes(PI_TOOL_CLOSE) && !withoutTrailing.includes(PI_TOOL_OPEN)) {
+		return withoutTrailing;
+	}
+	const stripped = withoutTrailing
+		.replaceAll(PI_TOOL_OPEN, "")
+		.replaceAll(PI_TOOL_CLOSE, "")
+		.replace(/"[^"]*"\s*:\s*(?:"[^"]*"|-?\d+(?:\.\d+)?|true|false|null)/gu, "")
+		.replace(/[\[\]{},:"'`\\\s]/gu, "");
+	return /[a-zA-Z\u4e00-\u9fff]{2,}/u.test(stripped) ? withoutTrailing : "";
+}
+
 function parsePairedBlock(
 	text: string,
 	openIdx: number,
@@ -218,7 +242,10 @@ function parsePairedBlock(
 		const balanced = tryParseCall(extracted.json, tools);
 		if (balanced) {
 			const consumeFence = Boolean(extracted.hadOpeningFence) || !hasUnmatchedFenceBefore(text, openIdx);
-			const consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
+			let consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
+			if (consumedEnd <= closeIdx && isJsonTailResidue(text.slice(extracted.endIndex, closeIdx))) {
+				consumedEnd = consumeTrailingClose(text, end, consumeFence);
+			}
 			return { call: balanced, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
 		}
 	}
@@ -275,9 +302,10 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 		cursor = outcome.nextCursor;
 	}
 
-	const prose = stripSpans(text, spans)
+	const rawProse = stripSpans(text, spans)
 		.replaceAll(/```[^\n]*\n\s*```/gu, "")
 		.trim();
+	const prose = calls.length > 0 ? cleanToolProse(rawProse) : rawProse;
 	const truncated = calls.length === 0 && startsWithToolMarker(text) && unclosedInner;
 	return { calls, invalid, prose, truncated };
 }

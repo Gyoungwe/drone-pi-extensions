@@ -22,14 +22,23 @@ import {
 	type AcpUsage,
 	createAcpPool,
 } from "./agy-acp.js";
-import { prepareAgy } from "./agy-launch.js";
+import {
+	applyAcpUsage,
+	applyLegacyUsage,
+	diagnostic,
+	PI_TOOL_RECOVERY_PROMPT,
+	prepareAgy,
+} from "./agy-launch.js";
 import {
 	flushLimit,
+	isRecoverablePiToolError,
 	type ParsedToolCall,
 	PI_TOOL_OPEN,
 	parseToolCalls,
 	stripProtocolStutter,
 } from "./agy-tool-parse.js";
+
+export { diagnostic };
 
 type Stream = NonNullable<ProviderConfig["streamSimple"]>;
 type Request = Parameters<Stream>;
@@ -40,19 +49,6 @@ const sha256 = (value: string) => createHash("sha256").update(value).digest("hex
 export interface AgyStreamOptions {
 	acp?: boolean;
 	idleTimeoutMs?: number;
-}
-
-export function diagnostic(message: string) {
-	if (/truncated_pi_tool/iu.test(message))
-		return "Antigravity 单次工具调用内容过长被截断，请发「继续」让助手分段写入。";
-	if (/invalid_pi_tool/iu.test(message))
-		return "Antigravity 返回的工具调用格式异常，请点重试或发「继续」恢复。";
-	if (/empty result/iu.test(message)) return "Antigravity 本轮未返回内容，请点重试或发「继续」恢复。";
-	if (/quota|credits balance|429|resource.exhausted|rate.limit|usage limit/iu.test(message))
-		return "Antigravity 额度不足或已达上限，请用 agy usage 查看恢复时间。";
-	if (/login|log in|auth|sign.in|credential|401|onboard/iu.test(message))
-		return "Antigravity 尚未登录或授权已过期，请运行 agy login 或在提供商设置中重新登录。";
-	return "Antigravity CLI 请求失败，请检查 agy 版本、网络与登录状态。";
 }
 
 function block(stream: AssistantMessageEventStream, partial: AssistantMessage, type: "text" | "thinking") {
@@ -106,30 +102,6 @@ interface Frame {
 	};
 }
 
-function applyAcpUsage(msg: AssistantMessage, usage: AcpUsage) {
-	const input = usage.inputTokens ?? msg.usage.input;
-	const output = usage.outputTokens ?? msg.usage.output;
-	Object.assign(msg.usage, {
-		input,
-		output,
-		cacheRead: usage.cachedReadTokens ?? msg.usage.cacheRead,
-		cacheWrite: usage.cachedWriteTokens ?? msg.usage.cacheWrite,
-		totalTokens: usage.totalTokens ?? input + output,
-		...(typeof usage.thoughtTokens === "number" ? { reasoning: usage.thoughtTokens } : {}),
-	});
-}
-
-function applyLegacyUsage(msg: AssistantMessage, usage: Record<string, number> | undefined) {
-	if (!usage) return;
-	Object.assign(msg.usage, {
-		input: usage.input_tokens ?? 0,
-		output: usage.output_tokens ?? 0,
-		cacheRead: usage.cache_read_tokens ?? 0,
-		totalTokens: usage.total_tokens ?? 0,
-		reasoning: usage.thinking_tokens ?? 0,
-	});
-}
-
 function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, tools: Tool[]) {
 	let active: ReturnType<typeof block> | undefined;
 	let kind: string | undefined;
@@ -177,13 +149,14 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 		active?.end();
 	};
 	return {
-		pushThought(delta: string) {
-			append("thinking", delta);
-		},
+		pushThought: (delta: string) => append("thinking", delta),
 		pushText,
-		finishAcp() {
-			finalizeText("");
+		hasStreamedVisibleText: () => sent > 0 && pending.slice(0, sent).trim().length > 0,
+		resetText: () => {
+			pending = "";
+			sent = 0;
 		},
+		finishAcp: () => finalizeText(""),
 		accept(frame: Frame) {
 			if (frame.conversation_id) msg.responseId = frame.conversation_id;
 			if (frame.result) result = frame.result;
@@ -238,6 +211,36 @@ function buildAcpPrompt(
 	return { parts: [{ type: "text" as const, text }, ...images], instructionsHash, toolsHash };
 }
 
+async function promptAcpWithRecovery(
+	session: Awaited<ReturnType<AcpPool["acquire"]>>["session"],
+	parts: AcpPromptPart[],
+	msg: AssistantMessage,
+	output: ReturnType<typeof decoder>,
+	signal: AbortSignal | undefined,
+) {
+	const callbacks = {
+		onThought: (delta: string) => output.pushThought(delta),
+		onText: (delta: string) => output.pushText(delta),
+		onUsage: (usage: AcpUsage) => applyAcpUsage(msg, usage),
+	};
+	for (let attempt = 0; ; attempt++) {
+		const turnParts = attempt === 0 ? parts : [{ type: "text" as const, text: PI_TOOL_RECOVERY_PROMPT }];
+		await session.prompt(turnParts, callbacks, signal);
+		try {
+			output.finishAcp();
+			return;
+		} catch (err) {
+			const retryable =
+				attempt === 0 &&
+				!signal?.aborted &&
+				!output.hasStreamedVisibleText() &&
+				isRecoverablePiToolError(err);
+			if (!retryable) throw err;
+			output.resetText();
+		}
+	}
+}
+
 async function runAcp(
 	pool: AcpPool,
 	key: string | undefined,
@@ -269,16 +272,7 @@ async function runAcp(
 		await options?.onPayload?.(payload, model);
 		await options?.onResponse?.({ status: 200, headers: {} }, model);
 		msg.responseId = session.sessionId;
-		await session.prompt(
-			parts,
-			{
-				onThought: (delta) => output.pushThought(delta),
-				onText: (delta) => output.pushText(delta),
-				onUsage: (usage) => applyAcpUsage(msg, usage),
-			},
-			options?.signal,
-		);
-		output.finishAcp();
+		await promptAcpWithRecovery(session, parts, msg, output, options?.signal);
 		Object.assign(session.state, {
 			lastInstructionsHash: instructionsHash,
 			lastToolsHash: toolsHash,

@@ -189,3 +189,38 @@ it("strips leading </pi_tool> protocol stutter while leaving normal prose untouc
 	expect(flushLimit("×</pi_tool> Wait: oops", 0)).toBe(0);
 	expect(flushLimit("当前核心计算", 0)).toBe("当前核心计算".length);
 });
+
+it("strips trailing JSON + </pi_tool> protocol residue while preserving leading prose", () => {
+	const trailing = parseToolCalls(
+		'<pi_tool>{"name":"codemode","arguments":{"code":"1+1"}}],"name_unused":"x"}}</pi_tool>',
+		[],
+	);
+	expect(trailing).toEqual({
+		calls: [{ name: "codemode", arguments: { code: "1+1" } }],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+
+	const withLeadingProse = parseToolCalls(
+		'I will check the directory first.\n<pi_tool>{"name":"codemode","arguments":{"code":"1+1"}}],"name_unused":"x"}}</pi_tool>',
+		[],
+	);
+	expect(withLeadingProse).toEqual({
+		calls: [{ name: "codemode", arguments: { code: "1+1" } }],
+		invalid: 0,
+		prose: "I will check the directory first.",
+		truncated: false,
+	});
+
+	const doubleClosed = parseToolCalls(
+		'I will check the directory first.\n<pi_tool>{"name":"codemode","arguments":{"code":"1+1"}}</pi_tool>],"name_unused":"x"}}</pi_tool>',
+		[],
+	);
+	expect(doubleClosed).toEqual({
+		calls: [{ name: "codemode", arguments: { code: "1+1" } }],
+		invalid: 0,
+		prose: "I will check the directory first.",
+		truncated: false,
+	});
+});

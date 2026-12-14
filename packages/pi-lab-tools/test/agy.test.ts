@@ -379,3 +379,18 @@ it("rotates ACP session before agy internal compaction on high token usage or Pi
 	expect(payloads[4]).toMatchObject({ instructions: systemPrompt, tools });
 	expect(payloads[4]?.messages).toHaveLength(2);
 });
+
+it("auto-recovers once on malformed/truncated <pi_tool> and stops after one retry", async () => {
+	const { config, readLog } = await fakeAcp();
+	const model = config.models[0];
+	if (!model) throw Error();
+	const ask = (p: string) => config.streamSimple(model, normalizeContext({ messages: [user(p)] })).result();
+	const ok = await ask("recovertool");
+	expect([ok.stopReason, ok.errorMessage]).toEqual(["toolUse", undefined]);
+	const expectedCall = { type: "toolCall", name: "write", arguments: { path: "a.py", content: "ok" } };
+	expect(ok.content.at(-1)).toMatchObject(expectedCall);
+	const bad = await ask("alwaysbadtool");
+	expect(bad.stopReason).toBe("error");
+	expect(bad.errorMessage).toContain("工具调用格式异常");
+	expect((await readLog()).filter((e) => e.event === "prompt")).toHaveLength(4);
+});
