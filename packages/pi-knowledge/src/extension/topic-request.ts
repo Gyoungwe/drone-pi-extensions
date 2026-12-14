@@ -35,5 +35,7 @@ export function answerTopic(
 					)
 				: Promise.reject(new Error(`${topic} needs a ${field}`));
 		request.reply(work);
+		// Prevent unhandled rejections if the caller drops or overwrites this reply across multiple listeners.
+		void work.catch(() => undefined);
 	});
 }
