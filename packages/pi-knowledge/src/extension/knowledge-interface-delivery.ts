@@ -4,6 +4,7 @@ import { explainerTopicId } from "../core/extension-helpers.js";
 import { guardResearchToolResult, type ResearchToolResultEvent } from "../core/tool-result-guard.js";
 import { autoTopicCandidate } from "../core/topic-candidate.js";
 import { legacyTopicRunHash, topicRunHash } from "../core/topic-memory.js";
+import { deliverVerifiedSourceReceipt } from "./knowledge-interface-receipt-delivery.js";
 import type { KnowledgeSessionState as Session } from "./knowledge-interface-session.js";
 import type {
 	KnowledgeHookContext as Context,
@@ -56,6 +57,8 @@ export function registerTurnObservers(s: Session) {
 		if (knowledgeTool(event.toolName)) promoteKnowledgeTurn(s, ctx);
 		if (
 			event.toolName === "research_summarize_run" ||
+			event.toolName === "research_deposit_research_note" ||
+			event.toolName === "evidence_capture" ||
 			event.toolName === "knowledge_wiki" ||
 			event.toolName === "research_propose_wiki_update"
 		)
@@ -111,6 +114,24 @@ async function onToolExecutionEnd(s: Session, event: KnowledgeToolEvent, ctx: Co
 		!event.isError
 	) {
 		s.explicitTopicProposal = true;
+		return;
+	}
+	if (
+		(event.toolName === "research_deposit_research_note" || event.toolName === "evidence_capture") &&
+		!s.readOnly &&
+		!event.isError &&
+		s.current &&
+		s.current.cwd === resolve(ctx.cwd) &&
+		s.current.binding.depositMode !== "run-only"
+	) {
+		try {
+			await deliverVerifiedSourceReceipt(s as DeliverySession, event, ctx, args);
+		} catch (error) {
+			const message = `来源回执校验未通过，未自动生成主题 Wiki 候选：${String((error as Error).message).slice(0, 500)}。`;
+			appendFooter(s, "主题知识：来源回执未通过校验，已仅保留原始研究笔记。");
+			s.api.notifyKnowledgeUi(message, "warning", ctx.sessionId || null);
+			appendBootstrap(s, `Host delivery status: ${message}`);
+		}
 		return;
 	}
 	if (!summaryDeliverable(s, event, ctx)) return;

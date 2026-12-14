@@ -1,5 +1,17 @@
+import { request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
-import { assertPublicUrl, FAKE_IP_CIDR, followRedirects } from "@gyoungwe/node-runtime/url-guard";
+import {
+	assertPublicUrl,
+	buildPinnedLookup,
+	FAKE_IP_CIDR,
+	followRedirects,
+	normalizeHostname,
+	type PinnedAddress,
+	REDIRECT_STATUSES,
+	requestPinnedHttpsStream,
+	resolvePinnedAddress,
+} from "@gyoungwe/node-runtime/url-guard";
 
 /**
  * Shared SSRF-guarded HTTP helpers and identifier normalizers for `literature_search`,
@@ -45,22 +57,110 @@ function makeHttpError(status: number, url: URL): HttpResponseError {
 	return error;
 }
 
+function requestPinnedHttpStream(
+	url: URL,
+	pinned: PinnedAddress,
+	headers: Record<string, string>,
+	signal: AbortSignal | undefined,
+): Promise<Response> {
+	return new Promise((resolveResponse, rejectResponse) => {
+		const host = normalizeHostname(url.hostname);
+		let settled = false;
+		const done = (res?: Response, err?: Error) => {
+			if (settled) return;
+			settled = true;
+			signal?.removeEventListener("abort", onAbort);
+			if (err) rejectResponse(err);
+			else if (res) resolveResponse(res);
+		};
+		const req = httpRequest(
+			{
+				hostname: host,
+				port: url.port ? Number(url.port) : 80,
+				path: `${url.pathname}${url.search}`,
+				method: "GET",
+				agent: false,
+				headers: { ...headers, host: url.host },
+				lookup: buildPinnedLookup(pinned),
+			},
+			(res) => {
+				const status = res.statusCode ?? 0;
+				const webHeaders = new Headers();
+				for (const [k, v] of Object.entries(res.headers)) {
+					if (v === undefined) continue;
+					for (const item of Array.isArray(v) ? v : [v]) webHeaders.append(k, item);
+				}
+				if (REDIRECT_STATUSES.has(status) || status === 204 || status === 205 || status === 304) {
+					res.resume();
+					done(new Response(null, { status, headers: webHeaders }));
+					return;
+				}
+				done(
+					new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers: webHeaders }),
+				);
+			},
+		);
+		const onAbort = () => {
+			const err = signal?.reason instanceof Error ? signal.reason : new Error("HTTP request aborted");
+			req.destroy(err);
+			done(undefined, err);
+		};
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
+		req.on("error", (err) => done(undefined, err instanceof Error ? err : new Error(String(err))));
+		req.end();
+	});
+}
+
+async function fetchPinned(
+	href: string,
+	init: { signal?: AbortSignal; headers: Record<string, string> },
+): Promise<Response> {
+	const target = new URL(href);
+	if (target.protocol !== "http:" && target.protocol !== "https:") {
+		throw new Error(`Unsupported protocol: ${target.protocol}`);
+	}
+	if (target.username || target.password) throw new Error("URL must not contain credentials");
+	const pinned = await resolvePinnedAddress(target.hostname, undefined, [FAKE_IP_CIDR]);
+	if (target.protocol === "https:") {
+		const outcome = await requestPinnedHttpsStream(target, pinned, {
+			headers: init.headers,
+			signal: init.signal,
+		});
+		if (outcome.kind === "redirect") {
+			const headers = new Headers();
+			if (outcome.location) headers.set("location", outcome.location);
+			return new Response(null, { status: outcome.status, headers });
+		}
+		return outcome.response;
+	}
+	return requestPinnedHttpStream(target, pinned, init.headers, init.signal);
+}
+
 async function fetchGuarded(
 	ports: PublicHttpPorts,
 	url: URL,
 	headers: Record<string, string>,
 	signal: AbortSignal | undefined,
 ): Promise<Response> {
+	const usePinned = ports.fetch === globalThis.fetch && !ports.assertUrl;
 	const check = ports.assertUrl ?? defaultAssertPublicUrl;
 	const timeout = AbortSignal.timeout(ports.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
 	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	const start = await check(url.href);
+	const start = usePinned ? new URL(url.href) : await check(url.href);
 	const { response } = await followRedirects(start, {
-		fetcher: (href, init) => ports.fetch(new URL(href), init),
+		fetcher: usePinned
+			? (href, init) => fetchPinned(href, init)
+			: (href, init) => ports.fetch(new URL(href), init),
 		headers,
 		signal: combined,
 		maxRedirects: MAX_REDIRECTS,
-		validateRedirect: (location, current) => check(new URL(location, current).href),
+		validateRedirect: usePinned
+			? (location, current) => new URL(location, current)
+			: (location, current) => check(new URL(location, current).href),
 		missingLocationError: (current, status) =>
 			new Error(`Redirect without Location from ${current.href} (HTTP ${status})`),
 		tooManyRedirectsError: (startUrl, max) =>

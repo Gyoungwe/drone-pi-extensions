@@ -8,8 +8,16 @@ export const DECISION_KEY_SLOT = "drone-decision-model";
 export const settingsPath = (dir: string) => join(droneDir(dir), "decision-model.json");
 export const authPath = (dir: string) => join(droneDir(dir), "credentials.json");
 
-export function decisionMode(mode: unknown) {
-	return mode === "local" || mode === "jev" ? mode : null;
+export function decisionMode(
+	mode: unknown,
+	legacy?: { readonly enabled?: unknown; readonly engine?: unknown },
+): "local" | "jev" | null {
+	if (mode === "local" || mode === "jev") return mode;
+	if (mode === null) return null;
+	if (mode === undefined && legacy?.enabled === true) {
+		return legacy.engine === "laya-local" ? "local" : "jev";
+	}
+	return null;
 }
 
 export function boundKey(auth: Record<string, unknown>, baseUrl: string) {
@@ -31,5 +39,8 @@ async function readStatusFile(path: string) {
 export async function readStatus(dir: string) {
 	const settings = await readStatusFile(settingsPath(dir));
 	const auth = await readStatusFile(authPath(dir));
-	return { mode: decisionMode(settings.mode), keySet: Boolean(boundKey(auth, JEV_OFFICIAL_BASE_URL)) };
+	return {
+		mode: decisionMode(settings.mode, settings),
+		keySet: Boolean(boundKey(auth, JEV_OFFICIAL_BASE_URL)),
+	};
 }

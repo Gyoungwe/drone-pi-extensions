@@ -51,24 +51,20 @@ function makeFakePi() {
 	return { pi, handlers };
 }
 
-describe("pi-fastbrain before_agent_start Prompt Cache preservation", () => {
+describe("pi-fastbrain before_agent_start without duplicate routing", () => {
 	beforeEach(() => {
 		decideMock.mockReset();
 		refreshMock.mockClear();
 		enabledMock.mockReturnValue(true);
 	});
 
-	it("returns a hidden custom message instead of overriding systemPrompt when a route matches", async () => {
-		decideMock.mockResolvedValue({
-			source: "model",
-			verdicts: { route: { value: "literature", confidence: 0.95 } },
-		});
+	it("refreshes classifier state without dispatching duplicate bot-dispatch.v1 routing", async () => {
 		const { pi, handlers } = makeFakePi();
 		fastbrain(pi);
 		const [beforeStart] = handlers.get("before_agent_start") ?? [];
 		expect(beforeStart).toBeTypeOf("function");
 
-		const out = (await beforeStart(
+		const out = await beforeStart(
 			{
 				type: "before_agent_start",
 				messageType: "user",
@@ -76,23 +72,14 @@ describe("pi-fastbrain before_agent_start Prompt Cache preservation", () => {
 				systemPrompt: "BASE",
 			},
 			{ model: undefined } as unknown as ExtensionContext,
-		)) as Record<string, unknown> | undefined;
+		);
 
-		expect(out).toEqual({
-			message: {
-				customType: "pi-fastbrain-route",
-				content: "Suggested research route: literature",
-				display: false,
-			},
-		});
-		expect(out?.systemPrompt).toBeUndefined();
+		expect(out).toBeUndefined();
+		expect(refreshMock).toHaveBeenCalledTimes(1);
+		expect(decideMock).not.toHaveBeenCalled();
 	});
 
-	it("returns undefined for custom triggerTurn runs (no prompt) and route=none", async () => {
-		decideMock.mockResolvedValue({
-			source: "model",
-			verdicts: { route: { value: "none", confidence: 0.9 } },
-		});
+	it("returns undefined for custom triggerTurn runs as well", async () => {
 		const { pi, handlers } = makeFakePi();
 		fastbrain(pi);
 		const [beforeStart] = handlers.get("before_agent_start") ?? [];
@@ -107,12 +94,7 @@ describe("pi-fastbrain before_agent_start Prompt Cache preservation", () => {
 			{ model: undefined } as unknown as ExtensionContext,
 		);
 		expect(customOut).toBeUndefined();
+		expect(refreshMock).toHaveBeenCalledTimes(1);
 		expect(decideMock).not.toHaveBeenCalled();
-
-		const noneOut = await beforeStart(
-			{ type: "before_agent_start", messageType: "user", prompt: "hello", systemPrompt: "BASE" },
-			{ model: undefined } as unknown as ExtensionContext,
-		);
-		expect(noneOut).toBeUndefined();
 	});
 });

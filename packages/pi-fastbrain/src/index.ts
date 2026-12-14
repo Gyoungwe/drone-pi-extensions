@@ -37,23 +37,9 @@ export default function fastbrain(pi: ExtensionAPI) {
 			return;
 		raw.answer(point.decide({ question: raw.question, input: raw.input }));
 	});
-	pi.on("before_agent_start", async (e, ctx) => {
+	pi.on("before_agent_start", async (_e, ctx) => {
 		active = ctx.model;
 		await refresh(ctx);
-		if (!classifier.enabled() || !("prompt" in e)) return;
-		const result = await point
-			.decide({ question: "bot-dispatch.v1", input: { request: e.prompt } })
-			.catch(() => undefined);
-		const route = result?.verdicts.route?.value;
-		if (result?.source === "model" && route && route !== "none") {
-			return {
-				message: {
-					customType: "pi-fastbrain-route",
-					content: `Suggested research route: ${route}`,
-					display: false,
-				},
-			};
-		}
 	});
 	registerCommand(pi, localLaya, classifier.refresh);
 	pi.on("session_shutdown", async () => {

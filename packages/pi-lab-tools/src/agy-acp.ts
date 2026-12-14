@@ -368,10 +368,11 @@ export function createAcpPool(bin: string, env: NodeJS.ProcessEnv, options?: { i
 			if (existing?.alive && expected && existing.sessionId === expected && !shouldRotate?.(existing.state))
 				return { session: existing, resumed: true };
 			if (existing) await existing.close();
+			let session: AcpSession | undefined;
 			const onClose = () => {
-				if (key && sessions.get(key) === session) sessions.delete(key);
+				if (key && session && sessions.get(key) === session) sessions.delete(key);
 			};
-			const session = await createAcpSession(bin, env, modelId, reasoning, idleTimeoutMs, onClose, signal);
+			session = await createAcpSession(bin, env, modelId, reasoning, idleTimeoutMs, onClose, signal);
 			return { session, resumed: false };
 		},
 		async release(key: string | undefined, session: AcpSession, keep: boolean) {

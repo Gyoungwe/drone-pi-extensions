@@ -118,25 +118,22 @@ function deriveMemoryWriteExpected(
 	const action = entry.outcome?.userAction;
 	if (!action) return undefined;
 	const wm = entry.jev?.verdicts?.worthMemory?.[0];
-	const wv = entry.jev?.verdicts?.worthVault?.[0];
 	const worthMemory = wm === true;
-	const worthVault = wv === true;
-	const hasPositive = worthMemory || worthVault;
 	if (action === "accepted") {
-		if (hasPositive) return { worthMemory, worthVault };
-		if (entry.jev?.source === "model" && typeof wm === "boolean" && typeof wv === "boolean") {
-			return { worthMemory: false, worthVault: false };
+		if (worthMemory) return { worthMemory: true };
+		if (entry.jev?.source === "model" && typeof wm === "boolean") {
+			return { worthMemory: false };
 		}
 		return undefined;
 	}
 	if (action === "edited") {
-		return hasPositive ? { worthMemory, worthVault } : undefined;
+		return worthMemory ? { worthMemory: true } : undefined;
 	}
 	if (action === "rejected") {
-		return hasPositive ? { worthMemory: false, worthVault: false } : undefined;
+		return worthMemory ? { worthMemory: false } : undefined;
 	}
 	if (action === "dismissed" || action === "ignored") {
-		return { worthMemory: false, worthVault: false };
+		return { worthMemory: false };
 	}
 	return undefined;
 }

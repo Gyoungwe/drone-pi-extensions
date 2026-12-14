@@ -24,7 +24,7 @@ export function phase4WriteTools(): ToolDefinition[] {
 			name: "experiment_ledger_record",
 			label: "Inquiry · experiment ledger record",
 			description:
-				"Record a hypothesis-experiment attempt (including positive, negative, inconclusive, or failed outcomes with negativeFindingNote) into the workspace JSONL ledger.（记录假设实验与阴性结论）",
+				"Explicitly record a hypothesis-experiment attempt into the workspace JSONL ledger. Distinguish outcome='negative' (scientific negative/null result) from outcome='failed' (runtime/environment error); never guess or fabricate provenance.（显式记录假设实验结果：区分科学阴性结果 negative 与运行故障 failed）",
 			parameters: {
 				type: "object",
 				properties: {
@@ -35,8 +35,13 @@ export function phase4WriteTools(): ToolDefinition[] {
 					parametersDiff: {},
 					planSha256: { type: "string" },
 					keyMetrics: { type: "object" },
-					outcome: { enum: [...EXPERIMENT_OUTCOMES] },
+					outcome: {
+						enum: [...EXPERIMENT_OUTCOMES],
+						description:
+							"positive=supported hypothesis, negative=scientific negative/null result, inconclusive=insufficient evidence, failed=runtime or environment execution error (not a scientific negative result).",
+					},
 					negativeFindingNote: { type: "string" },
+					failureReason: { type: "string" },
 				},
 				required: ["hypothesisId", "inputDatasetDigest", "outcome"],
 			},

@@ -38,6 +38,9 @@ export interface ParsedAnalysisRunParams {
 	readonly host?: string;
 	readonly kernelSessionId?: string;
 	readonly environment?: string;
+	readonly frozenPlanPath?: string;
+	readonly planSha256?: string;
+	readonly hypothesisId?: string;
 }
 
 export interface DifferentialResultsValidation {
@@ -131,6 +134,9 @@ export function parseAnalysisRunParams(raw: unknown): ParsedAnalysisRunParams {
 		host: readOptionalText(params.host, "host", 128),
 		kernelSessionId: readOptionalText(params.kernelSessionId, "kernelSessionId", 128),
 		environment: readOptionalText(params.environment, "environment", 512),
+		frozenPlanPath: readOptionalText(params.frozenPlanPath, "frozenPlanPath", 1024),
+		planSha256: readOptionalText(params.planSha256, "planSha256", 64),
+		hypothesisId: readOptionalText(params.hypothesisId, "hypothesisId", 128),
 	};
 }
 

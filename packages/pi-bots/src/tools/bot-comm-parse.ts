@@ -12,6 +12,7 @@ import type {
 } from "../types.js";
 
 const VALID_CHECK_STATUSES = new Set(["passed", "failed", "skipped"]);
+const VALID_FINDING_SEVERITIES = new Set(["info", "minor", "warning", "major", "error", "critical"]);
 
 export interface ReportValidationIssue {
 	field: string;
@@ -137,6 +138,37 @@ export function validateEvidence(
 			});
 			continue;
 		}
+		const itemBad: string[] = [];
+		if (
+			item.lineStart !== undefined &&
+			(!Number.isInteger(item.lineStart) || (item.lineStart as number) < 1)
+		) {
+			itemBad.push(`"lineStart" must be an integer >= 1`);
+		}
+		if (item.lineEnd !== undefined && (!Number.isInteger(item.lineEnd) || (item.lineEnd as number) < 1)) {
+			itemBad.push(`"lineEnd" must be an integer >= 1`);
+		}
+		if (
+			Number.isInteger(item.lineStart) &&
+			Number.isInteger(item.lineEnd) &&
+			(item.lineEnd as number) < (item.lineStart as number)
+		) {
+			itemBad.push(`"lineEnd" must be >= "lineStart"`);
+		}
+		if (item.quote !== undefined && typeof item.quote !== "string") {
+			itemBad.push(`"quote" must be a string`);
+		}
+		if (item.note !== undefined && typeof item.note !== "string") {
+			itemBad.push(`"note" must be a string`);
+		}
+		if (itemBad.length > 0) {
+			issues.push({
+				field: fieldPath,
+				index,
+				message: `${fieldPath}[${index}]: ${itemBad.join("; ")}.`,
+			});
+			continue;
+		}
 		evidence.push({
 			path: item.path.trim(),
 			...(typeof item.lineStart === "number" ? { lineStart: item.lineStart } : {}),
@@ -192,6 +224,16 @@ export function validateFindings(
 				field: "findings",
 				index,
 				message: `findings[${index}]: ${hint}. Expected { message: string, severity?: string, evidence?: [{ path, ... }] }.`,
+			});
+		}
+		if (
+			item.severity !== undefined &&
+			(typeof item.severity !== "string" || !VALID_FINDING_SEVERITIES.has(item.severity.trim()))
+		) {
+			itemIssues.push({
+				field: "findings",
+				index,
+				message: `findings[${index}]: invalid "severity"=${JSON.stringify(item.severity)} (expected one of info|minor|warning|major|error|critical).`,
 			});
 		}
 		itemIssues.push(...evRes.issues);

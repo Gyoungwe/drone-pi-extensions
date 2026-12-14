@@ -123,12 +123,13 @@ function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
 	const selectedModel = normalizeSelectedModel(raw.selectedModel);
 	const availableModels = normalizeAvailableModels(raw.availableModels);
+	const resolvedMode = decisionMode(raw.mode, raw);
 	return {
-		enabled: decisionMode(raw.mode) !== null,
+		enabled: resolvedMode !== null,
 		engine:
-			raw.mode === "local"
+			resolvedMode === "local"
 				? "laya-local"
-				: raw.mode === "jev"
+				: resolvedMode === "jev"
 					? "typesafe-cloud"
 					: normalizeEngine(raw.engine),
 		localModelDir: normalizeLocalModelDir(raw.localModelDir),

@@ -9,19 +9,19 @@ export type TokenKind = "urlCredential" | "knownToken" | "highEntropy";
 
 export const REDACTED = "[REDACTED]";
 
-const DOUBLE_QUOTED = `"(?:\\\\.|[^"\\\\])*"?`;
-const SINGLE_QUOTED = `'(?:\\\\.|[^'\\\\])*'?`;
+const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"?`;
+const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'?`;
 const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|secret[_-]?key|access[_-]?key";
 const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE)[A-Za-z0-9_-]{0,63}";
 const PRIVATE_KEY_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
 const PRIVATE_KEY_TAIL_RE =
-	/(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/g;
+	/(?:^[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gm;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
@@ -43,6 +43,7 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 		/\b(Authorization\s*:\s*(?!(?:Bearer|Basic)\s)(?:[A-Za-z][A-Za-z0-9-]{0,19}\s+)?)[^\s"']+/gi,
 	],
 	["authHeader", new RegExp(`\\b(${SECRET_HEADER}\\s*:\\s*)[^\\s"']+`, "gi")],
+	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	[
 		"secretFlag",
 		new RegExp(`((?:^|\\s)--?(?!no-)(?:[a-z]{1,12}-)?(?:${SECRET_FLAGS})(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
@@ -60,7 +61,6 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	["secretFlag", new RegExp(`(\\bsshpass\\s+-p\\s*)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", new RegExp(`(\\bredis-cli\\b[^\\n;&|]{0,500}?\\s-a\\s+)${QUOTED_OR_WORD}`, "g")],
-	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", /(\bcurl\b[^\n;&|]{0,500}?\s(?:-u\s*|--user(?:=|\s+))["']?[^\s:"']{0,128}:)[^\s"']+/g],
 	[
 		"secretFlag",
@@ -94,11 +94,19 @@ export function redactSecrets(
 	const marker = (kind: SecretKind | TokenKind) =>
 		typeof placeholder === "function" ? placeholder(kind) : placeholder;
 	for (const [kind, pattern] of SECRET_RULES) {
+		if (pattern === PRIVATE_KEY_TAIL_RE && !out.includes("-----END ")) continue;
 		const token = marker(kind);
 		out = out.replace(pattern, (match: string, keep: unknown) => {
 			const kept = typeof keep === "string" ? keep : "";
 			const val = match.slice(kept.length);
-			if (val === token || val === REDACTED || RECALL_SENTINEL_RE.test(val)) return match;
+			if (
+				val === token ||
+				val === REDACTED ||
+				val === `pass:${token}` ||
+				val === `pass:${REDACTED}` ||
+				RECALL_SENTINEL_RE.test(val)
+			)
+				return match;
 			count?.(kind);
 			return keepPrefix ? `${kept}${token}` : token;
 		});

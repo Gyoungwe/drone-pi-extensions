@@ -15,35 +15,57 @@ async function setup(trusted = true) {
 	const commands = new Map();
 	h.pi.registerCommand = (name, c) => commands.set(name, c);
 	h.pi.getSettings = () => ({ "pi-core": { summaryModel: "local/small" } });
+	h.events.on("pi-fastbrain:decide/v1", (req) => {
+		if (req.question === "memory-write-gate.v1") {
+			req.answer(
+				Promise.resolve({
+					traceId: "gate-obs-test",
+					source: "model",
+					verdicts: { worthMemory: { value: true, confidence: 0.92 } },
+				}),
+			);
+		}
+	});
 	h.ctx.modelRegistry = {
 		find: () => ({}),
 		complete: async () => ({
 			stopReason: "stop",
-			content: [{ type: "text", text: JSON.stringify({ title: "Format", body: "Always use TSV." }) }],
+			content: [
+				{
+					type: "text",
+					text: JSON.stringify({
+						title: "Format",
+						body: "Always use TSV.",
+						basis: "user-stated",
+						quote: "Remember to use TSV.",
+					}),
+				},
+			],
 		}),
 	};
 	registerObservations(h.pi);
-	const fire = (name, event) => h.handlers.get(name)[0](event, h.ctx);
-	const propose = () =>
-		fire("agent_end", {
+	const fire = (name, event) => h.handlers.get(name)?.[0]?.(event, h.ctx);
+	const propose = async () => {
+		await fire("agent_end", {
 			messages: [
 				{ role: "user", content: "Remember to use TSV." },
 				{ role: "assistant", content: [{ type: "text", text: "Agreed." }] },
 			],
 		});
+		await fire("agent_settled", { aborted: false });
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	};
 	return { ...h, fire, propose, review: () => commands.get("memory-review").handler("", h.ctx) };
 }
 it("gates observations and proposals by trust", async () => {
 	const h = await setup(false);
-	await h.fire("tool_result", { toolName: "bash", input: { command: "private" } });
+	expect(h.handlers.has("tool_result")).toBe(false);
 	await h.propose();
 	expect(h.entries).toHaveLength(0);
 });
 it("keeps raw tool data out and saves only a confirmed summary", async () => {
 	const h = await setup();
-	await h.fire("tool_result", { toolName: "bash", toolCallId: "a", input: { command: "private" } });
-	expect(h.entries).toHaveLength(1);
-	expect(JSON.stringify(h.entries)).not.toContain("private");
+	expect(h.handlers.has("tool_result")).toBe(false);
 	await h.propose();
 	expect(memoryBulkPrompt(h.project, null, null)).toBe("");
 	h.ctx.ui.select = async (_, options) => options[0];
@@ -112,21 +134,13 @@ it.each([
 	expect(h.entries[0].data.suggestedContent).toBe("Always use TSV.");
 });
 
-it("offers redacted originals for review and explains missing configuration once", async () => {
+it("skips auto-proposal cleanly when summaryModel is unconfigured (zero raw leakage)", async () => {
 	const h = await setup();
 	h.pi.getSettings = () => ({});
 	const notify = vi.spyOn(h.ctx.ui, "notify");
 	await h.propose();
-	await h.fire("agent_end", {
-		messages: [
-			{ role: "user", content: "TSV token=privateValue" },
-			{ role: "assistant", content: "OK" },
-		],
-	});
-	expect(h.entries).toHaveLength(2);
-	expect(h.entries[0].data.suggestedContent).toContain("Remember to use TSV.");
-	expect(h.entries[1].data.suggestedContent).toContain("TSV [redacted]");
-	expect(notify.mock.calls.filter(([msg]) => msg.includes("pi-core.summaryModel"))).toHaveLength(1);
+	expect(h.entries).toHaveLength(0);
+	expect(notify).not.toHaveBeenCalled();
 	expect(memoryBulkPrompt(h.project, null, null)).toBe("");
 });
 
