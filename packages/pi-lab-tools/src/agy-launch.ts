@@ -1,3 +1,5 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -149,4 +151,40 @@ export async function prepareAgyAcp(cwd: string) {
 	// Isolation is enforced via agyEnvironment() env vars; --app-data-dir/--gemini-dir expect relative names
 	// and cause agy acp to exit immediately if given absolute paths.
 	return ["acp", "--stdio", "--agent", "pi-model", "--include-default-customizations=false"];
+}
+
+const acpCleanup = { installed: false, entries: new Set<{ killSync: () => void }>() };
+const cleanupAllAcpSync = () => {
+	for (const entry of acpCleanup.entries) entry.killSync();
+	acpCleanup.entries.clear();
+};
+
+export function registerAcpCleanup(proc: ChildProcessWithoutNullStreams, cwd: string, clearIdle: () => void) {
+	const entry = {
+		killSync: () => {
+			clearIdle();
+			if (proc.exitCode === null) proc.kill();
+			try {
+				rmSync(cwd, { recursive: true, force: true });
+			} catch {
+				// Best-effort temp dir cleanup on process exit.
+			}
+		},
+	};
+	acpCleanup.entries.add(entry);
+	if (!acpCleanup.installed) {
+		acpCleanup.installed = true;
+		process.on("exit", cleanupAllAcpSync);
+		for (const sig of ["SIGINT", "SIGTERM"] as const) {
+			const onSig = () => {
+				cleanupAllAcpSync();
+				if (process.listenerCount(sig) === 1) {
+					process.off(sig, onSig);
+					process.kill(process.pid, sig);
+				}
+			};
+			process.on(sig, onSig);
+		}
+	}
+	return () => acpCleanup.entries.delete(entry);
 }

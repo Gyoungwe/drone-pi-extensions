@@ -1,42 +1,21 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { prepareAgyAcp } from "./agy-launch.js";
+import { prepareAgyAcp, registerAcpCleanup } from "./agy-launch.js";
 import {
+	type AcpPromptPart,
+	type AcpSessionState,
+	type AcpTurnCallbacks,
+	type AcpUsage,
 	AgyDiagnosticError,
 	type AgyErrorStage,
 	classifyAgyErrorKind,
 	isRetryableKind,
 } from "./agy-usage.js";
 
-export type AcpPromptPart =
-	| { type: "text"; text: string }
-	| { type: "image"; data: string; mimeType: string };
-export interface AcpUsage {
-	inputTokens?: number;
-	outputTokens?: number;
-	cachedReadTokens?: number;
-	cachedWriteTokens?: number;
-	thoughtTokens?: number;
-	totalTokens?: number;
-}
-export interface AcpTurnCallbacks {
-	onThought: (delta: string) => void;
-	onText: (delta: string) => void;
-	onUsage: (usage: AcpUsage) => void;
-}
-export interface AcpSessionState {
-	lastInstructionsHash: string | undefined;
-	lastToolsHash: string | undefined;
-	lastMessageCount: number;
-	lastTotalTokens: number;
-	lastToolCount: number;
-	lastUsageBasis?: string;
-	lastRotationReason?: string;
-}
+export type { AcpPromptPart, AcpSessionState, AcpTurnCallbacks, AcpUsage };
 export type AcpPool = ReturnType<typeof createAcpPool>;
 type AcpSession = Awaited<ReturnType<typeof createAcpSession>>;
 type JsonMap = Record<string, unknown>;
@@ -54,40 +33,8 @@ type ConfigOpt = { id?: string; options?: Array<{ value?: string }> };
 type RpcTransport = ReturnType<typeof createRpcTransport>;
 
 const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
+const HANDSHAKE_TIMEOUT_MS = 30_000;
 const CANCEL_KILL_GRACE_MS = 1_500;
-const processRegistry = { installed: false, entries: new Set<{ killSync: () => void }>() };
-const cleanupAllSync = () => {
-	for (const entry of processRegistry.entries) entry.killSync();
-	processRegistry.entries.clear();
-};
-function registerCleanup(proc: ChildProcessWithoutNullStreams, cwd: string, clearIdle: () => void) {
-	const entry = {
-		killSync: () => {
-			clearIdle();
-			if (proc.exitCode === null) proc.kill();
-			try {
-				rmSync(cwd, { recursive: true, force: true });
-			} catch {
-				// Best-effort temp dir cleanup on process exit.
-			}
-		},
-	};
-	processRegistry.entries.add(entry);
-	if (processRegistry.installed) return entry;
-	processRegistry.installed = true;
-	process.on("exit", cleanupAllSync);
-	for (const sig of ["SIGINT", "SIGTERM"] as const) {
-		const onSig = () => {
-			cleanupAllSync();
-			if (process.listenerCount(sig) === 1) {
-				process.off(sig, onSig);
-				process.kill(process.pid, sig);
-			}
-		};
-		process.on(sig, onSig);
-	}
-	return entry;
-}
 
 function asRecord(value: unknown): JsonMap | undefined {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonMap) : undefined;
@@ -128,7 +75,8 @@ function bindRpcReader(
 	getActive: () => ActiveTurn | undefined,
 	writeJson: (payload: JsonMap) => void,
 ) {
-	createInterface({ input: proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
+	const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+	rl.on("line", (line) => {
 		if (!line.trim()) return;
 		let msg: RpcMessage;
 		try {
@@ -155,6 +103,7 @@ function bindRpcReader(
 		}
 		if (msg.method === "session/update") dispatchSessionUpdate(msg.params, getActive());
 	});
+	return rl;
 }
 
 function sendRpcRequest(
@@ -176,6 +125,34 @@ function sendRpcRequest(
 	});
 }
 
+function killWithFallback(proc: ChildProcessWithoutNullStreams) {
+	if (proc.exitCode !== null) return;
+	proc.kill();
+	setTimeout(() => {
+		if (proc.exitCode === null) proc.kill("SIGKILL");
+	}, CANCEL_KILL_GRACE_MS).unref();
+}
+
+function attachProcEvents(
+	proc: ChildProcessWithoutNullStreams,
+	state: { stderr: string },
+	rejectPending: (reason: Error) => void,
+	close: () => Promise<void>,
+) {
+	proc.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+		state.stderr = (state.stderr + chunk).slice(-4096);
+	});
+	proc.stdin.on("error", () => void close());
+	proc.on("error", (err) => {
+		rejectPending(err);
+		void close();
+	});
+	proc.on("close", (code) => {
+		rejectPending(Error(state.stderr || `ACP process exited with code ${code ?? "null"}`));
+		void close();
+	});
+}
+
 function createRpcTransport(
 	proc: ChildProcessWithoutNullStreams,
 	cwd: string,
@@ -194,7 +171,7 @@ function createRpcTransport(
 		if (state.idleTimer) clearTimeout(state.idleTimer);
 		state.idleTimer = undefined;
 	};
-	const cleanupEntry = registerCleanup(proc, cwd, clearIdle);
+	const unregisterCleanup = registerAcpCleanup(proc, cwd, clearIdle);
 	const writeJson = (payload: JsonMap) => {
 		if (state.closed || proc.exitCode !== null) throw Error(state.stderr || "ACP process closed");
 		proc.stdin.write(`${JSON.stringify(payload)}\n`);
@@ -207,25 +184,16 @@ function createRpcTransport(
 		if (state.closed) return;
 		state.closed = true;
 		clearIdle();
-		processRegistry.entries.delete(cleanupEntry);
+		unregisterCleanup();
 		onClose();
 		rejectPending(Error(state.stderr || "ACP session closed"));
-		if (proc.exitCode === null) proc.kill();
-		await rm(cwd, { recursive: true, force: true });
+		rl.close();
+		proc.stdin.end();
+		killWithFallback(proc);
+		await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
 	};
-	proc.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-		state.stderr = (state.stderr + chunk).slice(-4096);
-	});
-	proc.stdin.on("error", () => void close());
-	proc.on("error", (err) => {
-		rejectPending(err);
-		void close();
-	});
-	proc.on("close", (code) => {
-		rejectPending(Error(state.stderr || `ACP process exited with code ${code ?? "null"}`));
-		void close();
-	});
-	bindRpcReader(
+	attachProcEvents(proc, state, rejectPending, close);
+	const rl = bindRpcReader(
 		proc,
 		pending,
 		() => state.stderr,
@@ -313,6 +281,35 @@ async function runPromptTurn(
 	}
 }
 
+async function handshakeWithGuard(
+	rpc: RpcTransport,
+	cwd: string,
+	modelId: string,
+	reasoning: string | undefined,
+	signal?: AbortSignal,
+) {
+	const onAbort = () => void rpc.close();
+	signal?.addEventListener("abort", onAbort, { once: true });
+	const timer = setTimeout(() => void rpc.close(), HANDSHAKE_TIMEOUT_MS);
+	timer.unref();
+	try {
+		return await handshakeAcpSession(rpc, cwd, modelId, reasoning);
+	} catch (error) {
+		await rpc.close();
+		if (signal?.aborted) {
+			throw new AgyDiagnosticError("ACP handshake cancelled", {
+				stage: "handshake",
+				kind: "cancel",
+				retryable: false,
+			});
+		}
+		throw error;
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", onAbort);
+	}
+}
+
 async function createAcpSession(
 	bin: string,
 	env: NodeJS.ProcessEnv,
@@ -320,19 +317,18 @@ async function createAcpSession(
 	reasoning: string | undefined,
 	idleTimeoutMs: number,
 	onClose: () => void,
+	signal?: AbortSignal,
 ) {
+	signal?.throwIfAborted();
 	const cwd = await mkdtemp(join(tmpdir(), "pi-agy-acp-"));
 	const proc = await prepareAgyAcp(cwd)
 		.then((args) => spawn(bin, args, { cwd, env, stdio: "pipe" }))
 		.catch(async (error) => {
-			await rm(cwd, { recursive: true, force: true });
+			await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
 			throw error;
 		});
 	const rpc = createRpcTransport(proc, cwd, idleTimeoutMs, onClose);
-	const meta = await handshakeAcpSession(rpc, cwd, modelId, reasoning).catch(async (error) => {
-		await rpc.close();
-		throw error;
-	});
+	const meta = await handshakeWithGuard(rpc, cwd, modelId, reasoning, signal);
 	rpc.touch();
 	const state: AcpSessionState = {
 		lastInstructionsHash: undefined,
@@ -347,8 +343,8 @@ async function createAcpSession(
 		get alive() {
 			return rpc.alive;
 		},
-		prompt: (parts: AcpPromptPart[], callbacks: AcpTurnCallbacks, signal?: AbortSignal) =>
-			runPromptTurn(rpc, meta.sessionId, parts, callbacks, signal),
+		prompt: (parts: AcpPromptPart[], callbacks: AcpTurnCallbacks, turnSignal?: AbortSignal) =>
+			runPromptTurn(rpc, meta.sessionId, parts, callbacks, turnSignal),
 		touch: rpc.touch,
 		close: rpc.close,
 	};
@@ -364,15 +360,18 @@ export function createAcpPool(bin: string, env: NodeJS.ProcessEnv, options?: { i
 			modelId: string,
 			reasoning?: string,
 			shouldRotate?: (state: AcpSessionState) => boolean,
+			signal?: AbortSignal,
 		) {
+			signal?.throwIfAborted();
 			const existing = key ? sessions.get(key) : undefined;
 			if (key) sessions.delete(key);
 			if (existing?.alive && expected && existing.sessionId === expected && !shouldRotate?.(existing.state))
 				return { session: existing, resumed: true };
 			if (existing) await existing.close();
-			const session = await createAcpSession(bin, env, modelId, reasoning, idleTimeoutMs, () => {
+			const onClose = () => {
 				if (key && sessions.get(key) === session) sessions.delete(key);
-			});
+			};
+			const session = await createAcpSession(bin, env, modelId, reasoning, idleTimeoutMs, onClose, signal);
 			return { session, resumed: false };
 		},
 		async release(key: string | undefined, session: AcpSession, keep: boolean) {

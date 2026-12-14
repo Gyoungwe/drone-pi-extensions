@@ -121,6 +121,14 @@ function assertNonEmptyText(text: string, stopReason?: string) {
 	throw Error("empty result");
 }
 
+function resolveToolCalls(text: string, tools: Tool[]) {
+	const parsed = parseToolCalls(text, tools);
+	const validated = validateToolFrame(parsed, text);
+	if (validated.calls.length > 0) return { calls: validated.calls, prose: parsed.prose };
+	if (text.trimStart().startsWith(marker)) throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
+	return null;
+}
+
 function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, tools: Tool[]) {
 	let active: ReturnType<typeof block> | undefined;
 	let kind: string | undefined;
@@ -149,17 +157,15 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 	const finalizeText = (fallbackText: string, stopReason?: string) => {
 		const text = pending || fallbackText;
 		assertNonEmptyText(text, stopReason);
-		const parsed = parseToolCalls(text, tools);
-		const validated = validateToolFrame(parsed, text);
-		if (validated.calls.length > 0) {
-			const cleanProse = sent === 0 ? stripProtocolStutter(parsed.prose) : parsed.prose;
+		const found = resolveToolCalls(text, tools);
+		if (found) {
+			const cleanProse = sent === 0 ? stripProtocolStutter(found.prose) : found.prose;
 			if (sent === 0 && cleanProse) append("text", cleanProse);
 			active?.end();
 			committedToolCalls = true;
-			emitToolCalls(stream, msg, validated.calls);
+			emitToolCalls(stream, msg, found.calls);
 			return;
 		}
-		if (text.trimStart().startsWith(marker)) throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
 		const rawRest = pending ? pending.slice(sent) : text;
 		const rest = sent === 0 ? stripProtocolStutter(rawRest) : rawRest;
 		if (rest) append("text", rest);
@@ -229,6 +235,8 @@ async function promptAcpWithRecovery(
 				isRecoverablePiToolError(err);
 			if (!retryable) throw err;
 			output.resetText();
+			Object.assign(msg.usage, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 });
+			delete (msg.usage as { reasoning?: number }).reasoning;
 		}
 	}
 }
@@ -256,6 +264,7 @@ async function runAcp(
 		model.id,
 		options?.reasoning,
 		shouldRotate,
+		options?.signal,
 	);
 	let keep = false;
 	try {
@@ -343,7 +352,7 @@ export function agyStream(bin: string, env: NodeJS.ProcessEnv, config?: AgyStrea
 		const stream = createAssistantMessageEventStream();
 		const msg = createInitialMessage(model);
 		stream.push({ type: "start", partial: msg });
-		const key = options?.sessionId && JSON.stringify([options.sessionId, model.id]);
+		const key = options?.sessionId && JSON.stringify([options.sessionId, model.id, options.reasoning ?? ""]);
 		const previous = messages.findLast((m) => m.role === "assistant");
 		const resume = key && previous?.responseId === sessions.get(key) ? previous?.responseId : undefined;
 		if (key) sessions.delete(key);

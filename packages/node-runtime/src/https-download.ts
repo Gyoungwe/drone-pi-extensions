@@ -53,14 +53,6 @@ export function stripSensitiveRedirectHeaders(headers: Record<string, string>): 
 	);
 }
 
-function headersForHop(
-	headers: Record<string, string>,
-	origin: string,
-	startOrigin: string,
-): Record<string, string> {
-	return origin === startOrigin ? headers : stripSensitiveRedirectHeaders(headers);
-}
-
 /** Parse a user-supplied download URL; only credential-free `https:` URLs are accepted. */
 export function parseHttpsUrl(value: string, base?: URL): URL {
 	const url = value.length <= MAX_URL_LENGTH ? URL.parse(value.trim(), base?.href) : null;
@@ -130,14 +122,16 @@ export async function followRedirects(
 ): Promise<{ response: BoundedResponse; url: URL }> {
 	const fetcher = options.fetcher ?? fetch;
 	const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
-	const validate = options.validateRedirect ?? ((loc: string, base: URL) => parseHttpsUrl(loc, base));
+	const validate = options.validateRedirect ?? ((loc: string, base: URL) => assertSafeHttpsUrl(loc, base));
 	let url = start;
+	let crossedOrigin = false;
 	for (let hop = 0; ; hop++) {
 		options.signal?.throwIfAborted();
+		const headers = crossedOrigin ? stripSensitiveRedirectHeaders(options.headers) : options.headers;
 		const response = await fetcher(url.href, {
 			...(options.method ? { method: options.method } : {}),
 			...(options.signal ? { signal: options.signal } : {}),
-			headers: headersForHop(options.headers, url.origin, start.origin),
+			headers,
 			redirect: "manual",
 		});
 		const status = response.status ?? 0;
@@ -150,7 +144,12 @@ export async function followRedirects(
 		if (hop === maxRedirects) {
 			throw options.tooManyRedirectsError?.(start, maxRedirects) ?? new Error("Download redirect is invalid");
 		}
-		url = await validate(location, url);
+		const nextUrl = await validate(location, url);
+		if (url.protocol === "https:" && nextUrl.protocol === "http:") {
+			throw new Error(`Refused HTTPS to HTTP redirect downgrade from ${url.href}`);
+		}
+		if (nextUrl.origin !== url.origin) crossedOrigin = true;
+		url = nextUrl;
 	}
 }
 

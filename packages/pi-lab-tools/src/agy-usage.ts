@@ -5,7 +5,31 @@ import {
 	getCurrentTools,
 	type Message,
 } from "@earendil-works/pi-ai";
-import type { AcpPromptPart, AcpSessionState } from "./agy-acp.js";
+export type AcpPromptPart =
+	| { type: "text"; text: string }
+	| { type: "image"; data: string; mimeType: string };
+export interface AcpUsage {
+	inputTokens?: number;
+	outputTokens?: number;
+	cachedReadTokens?: number;
+	cachedWriteTokens?: number;
+	thoughtTokens?: number;
+	totalTokens?: number;
+}
+export interface AcpTurnCallbacks {
+	onThought: (delta: string) => void;
+	onText: (delta: string) => void;
+	onUsage: (usage: AcpUsage) => void;
+}
+export interface AcpSessionState {
+	lastInstructionsHash: string | undefined;
+	lastToolsHash: string | undefined;
+	lastMessageCount: number;
+	lastTotalTokens: number;
+	lastToolCount: number;
+	lastUsageBasis?: string;
+	lastRotationReason?: string;
+}
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -63,12 +87,13 @@ export interface UsageLike {
 	output: number;
 	cacheRead: number;
 	cacheWrite?: number;
+	reasoning?: number;
 	totalTokens: number;
 }
 
 /**
  * Estimates the active context window snapshot without unconditionally summing input + cacheRead.
- * When upstream totalTokens matches input + output (+ optional cacheWrite) without cacheRead,
+ * When upstream totalTokens matches input + output (+ optional cacheWrite / reasoning) without cacheRead,
  * cacheRead is cumulative/inclusive and input alone reflects the active turn context.
  */
 export function estimateActiveContextTokens(usage: UsageLike): ActiveContextSnapshot {
@@ -76,9 +101,17 @@ export function estimateActiveContextTokens(usage: UsageLike): ActiveContextSnap
 	const output = Math.max(0, Number.isFinite(usage.output) ? usage.output : 0);
 	const cacheRead = Math.max(0, Number.isFinite(usage.cacheRead) ? usage.cacheRead : 0);
 	const cacheWrite = Math.max(0, Number.isFinite(usage.cacheWrite ?? 0) ? (usage.cacheWrite ?? 0) : 0);
+	const reasoning = Math.max(0, Number.isFinite(usage.reasoning ?? 0) ? (usage.reasoning ?? 0) : 0);
 	const total = Math.max(0, Number.isFinite(usage.totalTokens) ? usage.totalTokens : 0);
 	if (cacheRead === 0) return { tokens: input, basis: "input_only" };
-	if (total > 0 && input > 0 && (total === input + output || total === input + output + cacheWrite)) {
+	const base = input + output;
+	if (
+		total > 0 &&
+		input > 0 &&
+		(total === base ||
+			total === base + cacheWrite ||
+			(reasoning > 0 && (total === base + reasoning || total === base + cacheWrite + reasoning)))
+	) {
 		return { tokens: input, basis: "input_inclusive" };
 	}
 	return { tokens: Math.max(input, cacheRead), basis: "max_input_cache" };

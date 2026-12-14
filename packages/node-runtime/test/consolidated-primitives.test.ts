@@ -44,6 +44,16 @@ describe("scrub-secrets", () => {
 		expect(out).toContain(REDACTED);
 		expect(scrubText("Authorization: Bearer tok_secret_999\u0000\nnext", 40)).not.toContain("tok_secret_999");
 		expect(redactRecall("https://alice:pw@example.com/p?token=abc#frag")).toBe("https://example.com/p");
+		const edge = redactSecrets(
+			'Authorization: BEARER upper_tok_123 {"password":"abc\\"leaked_tail"} -token single_dash_tok cookie=sess99',
+			undefined,
+			REDACTED,
+			{ highEntropy: false },
+		);
+		expect(edge).not.toContain("upper_tok_123");
+		expect(edge).not.toContain("leaked_tail");
+		expect(edge).not.toContain("single_dash_tok");
+		expect(edge).not.toContain("sess99");
 	});
 });
 
@@ -79,6 +89,36 @@ describe("url-guard and https-download", () => {
 		expect(url.href).toBe("https://b.example/final");
 		expect(seen[0]?.auth).toBe("Bearer secret");
 		expect(seen[1]?.auth).toBeUndefined();
+	});
+
+	it("never re-attaches sensitive headers after a->b->a bounce and blocks https->http downgrade", async () => {
+		const seen: Array<{ url: string; auth?: string }> = [];
+		const { url } = await followRedirects(new URL("https://a.example/start"), {
+			headers: { authorization: "Bearer topsecret" },
+			fetcher: async (href, init) => {
+				seen.push({ url: href, auth: init.headers.authorization });
+				if (href.endsWith("/start")) {
+					return { ok: false, status: 302, headers: new Headers({ location: "https://b.example/bounce" }) };
+				}
+				if (href.endsWith("/bounce")) {
+					return { ok: false, status: 302, headers: new Headers({ location: "https://a.example/final" }) };
+				}
+				return { ok: true, status: 200, headers: new Headers() };
+			},
+		});
+		expect(url.href).toBe("https://a.example/final");
+		expect(seen.map((s) => s.auth)).toEqual(["Bearer topsecret", undefined, undefined]);
+		await expect(
+			followRedirects(new URL("https://a.example/start"), {
+				headers: {},
+				validateRedirect: (loc, base) => new URL(loc, base),
+				fetcher: async () => ({
+					ok: false,
+					status: 302,
+					headers: new Headers({ location: "http://a.example/plain" }),
+				}),
+			}),
+		).rejects.toThrow(/downgrade/i);
 	});
 });
 
