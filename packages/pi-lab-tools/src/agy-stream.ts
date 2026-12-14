@@ -17,10 +17,11 @@ import {
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { type AcpPool, type AcpPromptPart, type AcpUsage, createAcpPool } from "./agy-acp.js";
 import { prepareAgy } from "./agy-launch.js";
+import { type ParsedToolCall, PI_TOOL_OPEN, parseToolCalls } from "./agy-tool-parse.js";
 
 type Stream = NonNullable<ProviderConfig["streamSimple"]>;
 type Request = Parameters<Stream>;
-const marker = "<pi_tool>";
+const marker = PI_TOOL_OPEN;
 
 export interface AgyStreamOptions {
 	acp?: boolean;
@@ -28,6 +29,8 @@ export interface AgyStreamOptions {
 }
 
 export function diagnostic(message: string) {
+	if (/truncated_pi_tool/iu.test(message))
+		return "Antigravity 单次工具调用内容过长被截断，请发「继续」让助手分段写入。";
 	if (/invalid_pi_tool/iu.test(message))
 		return "Antigravity 返回的工具调用格式异常，请点重试或发「继续」恢复。";
 	if (/empty result/iu.test(message)) return "Antigravity 本轮未返回内容，请点重试或发「继续」恢复。";
@@ -55,38 +58,6 @@ function block(stream: AssistantMessageEventStream, partial: AssistantMessage, t
 			stream.push({ type: `${type}_end`, contentIndex, content, partial });
 		},
 	};
-}
-
-type ParsedToolCall = { name: string; arguments: Record<string, unknown> };
-const toolBlockRe = /<pi_tool>([\s\S]*?)<\/pi_tool>/gu;
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-	Boolean(v) && typeof v === "object" && !Array.isArray(v);
-
-function parseToolCalls(text: string, tools: Tool[]) {
-	const calls: ParsedToolCall[] = [];
-	let invalid = 0;
-	for (const match of text.matchAll(toolBlockRe)) {
-		try {
-			const data = JSON.parse((match[1] ?? "").trim()) as unknown;
-			if (!isPlainObject(data) || typeof data.name !== "string" || !tools.some((t) => t.name === data.name)) {
-				invalid++;
-				continue;
-			}
-			const args = data.arguments === undefined ? {} : data.arguments;
-			if (!isPlainObject(args)) {
-				invalid++;
-				continue;
-			}
-			calls.push({ name: data.name, arguments: args });
-		} catch {
-			invalid++;
-		}
-	}
-	const prose = text
-		.replaceAll(toolBlockRe, "")
-		.replaceAll(/```[^\n]*\n\s*```/gu, "")
-		.trim();
-	return { calls, invalid, prose };
 }
 
 function emitToolCalls(
@@ -148,6 +119,17 @@ function applyAcpUsage(msg: AssistantMessage, usage: AcpUsage) {
 	});
 }
 
+function applyLegacyUsage(msg: AssistantMessage, usage: Record<string, number> | undefined) {
+	if (!usage) return;
+	Object.assign(msg.usage, {
+		input: usage.input_tokens ?? 0,
+		output: usage.output_tokens ?? 0,
+		cacheRead: usage.cache_read_tokens ?? 0,
+		totalTokens: usage.total_tokens ?? 0,
+		reasoning: usage.thinking_tokens ?? 0,
+	});
+}
+
 function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, tools: Tool[]) {
 	let active: ReturnType<typeof block> | undefined;
 	let kind: string | undefined;
@@ -175,12 +157,15 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 	const finalizeText = (fallbackText: string) => {
 		const text = pending || fallbackText;
 		if (!text.trim()) throw Error("empty result");
-		const { calls, invalid, prose } = parseToolCalls(text, tools);
+		const { calls, invalid, prose, truncated } = parseToolCalls(text, tools);
 		if (calls.length > 0) {
 			if (sent === 0 && prose) append("text", prose);
 			active?.end();
 			emitToolCalls(stream, msg, calls);
 			return;
+		}
+		if (truncated) {
+			throw Error(`truncated_pi_tool: ${text.slice(0, 120)}`);
 		}
 		if ((invalid > 0 && !prose) || text.trimStart().startsWith(marker)) {
 			throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
@@ -210,15 +195,7 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 		finish(stderr: string) {
 			if (result?.status !== "SUCCESS") throw Error(result?.error || stderr);
 			msg.responseId = result.conversation_id ?? msg.responseId;
-			const usage = result.usage;
-			if (usage)
-				Object.assign(msg.usage, {
-					input: usage.input_tokens ?? 0,
-					output: usage.output_tokens ?? 0,
-					cacheRead: usage.cache_read_tokens ?? 0,
-					totalTokens: usage.total_tokens ?? 0,
-					reasoning: usage.thinking_tokens ?? 0,
-				});
+			applyLegacyUsage(msg, result.usage);
 			finalizeText(result.response || "");
 		},
 	};
