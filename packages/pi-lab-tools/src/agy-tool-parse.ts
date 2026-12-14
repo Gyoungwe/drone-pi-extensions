@@ -144,7 +144,7 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 			spans.push([start, end]);
 			continue;
 		}
-		const hasLaterOpen = text.indexOf(PI_TOOL_OPEN, start + PI_TOOL_OPEN.length) !== -1;
+		const hasLaterOpen = text.includes(PI_TOOL_OPEN, start + PI_TOOL_OPEN.length);
 		const closeStart = end - PI_TOOL_CLOSE.length;
 		if (!hasLaterOpen && lastCloseIdx > closeStart) {
 			const extendedInner = text.slice(start + PI_TOOL_OPEN.length, lastCloseIdx);
