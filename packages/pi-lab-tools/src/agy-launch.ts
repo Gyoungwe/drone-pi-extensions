@@ -46,10 +46,14 @@ Answer the Pi transcript. Never execute actions. To request a tool return ONLY
 <pi_tool>{"name":"tool_name","arguments":{}}</pi_tool>
 using a declared tool. Wait for Pi's tool result before continuing.`;
 
-export async function prepareAgy(cwd: string) {
+async function writeAgyAgent(cwd: string) {
 	const dir = join(cwd, ".agents", "agents", "pi-model");
 	await mkdir(dir, { recursive: true });
 	await writeFile(join(dir, "agent.md"), agent, { mode: 0o600 });
+}
+
+export async function prepareAgy(cwd: string) {
+	await writeAgyAgent(cwd);
 	return [
 		"--agent",
 		"pi-model",
@@ -64,4 +68,12 @@ export async function prepareAgy(cwd: string) {
 		"--output-format",
 		"stream-json",
 	];
+}
+
+export async function prepareAgyAcp(cwd: string, env: NodeJS.ProcessEnv) {
+	await writeAgyAgent(cwd);
+	const args = ["acp", "--stdio", "--agent", "pi-model", "--include-default-customizations=false"];
+	if (env.ANTIGRAVITY_APP_DATA_DIR) args.push("--app-data-dir", env.ANTIGRAVITY_APP_DATA_DIR);
+	if (env.GEMINI_HOME) args.push("--gemini-dir", env.GEMINI_HOME);
+	return args;
 }
