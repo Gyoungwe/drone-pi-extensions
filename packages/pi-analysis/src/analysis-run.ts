@@ -13,6 +13,7 @@ import {
 	validateDifferentialResults,
 } from "./analysis-run-helpers.js";
 import { createAnalysisEvidencePlan } from "./evidence-plan.js";
+import { type FrozenPlanBindingResult, verifyFrozenPlanBinding } from "./frozen-plan-binding.js";
 import type { AnalysisAdapterRegistry } from "./registry.js";
 
 const DISCOVERY_EXECUTE_TOOL = "discovery_execute_kernel";
@@ -184,6 +185,36 @@ async function delegateKernelExecution(
 	return { ok: true, sessionId, receipt };
 }
 
+function buildEvidenceCaptureInput(
+	context: ReturnType<typeof createAnalysisContext>,
+	plan: ReturnType<AnalysisAdapter["buildPlan"]>,
+	relativeRunDir: string,
+	receipt: Record<string, unknown> | undefined,
+	environmentFingerprint: string | undefined,
+	planBinding: FrozenPlanBindingResult,
+): Record<string, unknown> {
+	return {
+		analysisId: context.id,
+		runDir: relativeRunDir,
+		outputs: [
+			{
+				path: "differential-results.tsv",
+				role: "output",
+				mediaType: "text/tab-separated-values",
+				label: "Differential expression results",
+			},
+		],
+		...(receipt ? { executionReceipt: receipt } : {}),
+		...(environmentFingerprint ? { environmentFingerprint } : {}),
+		analysisPlan: createAnalysisEvidencePlan(context, plan),
+		...(planBinding.bound && planBinding.frozenPlanPath
+			? { frozenPlanPath: planBinding.frozenPlanPath }
+			: {}),
+		...(planBinding.bound && planBinding.planSha256 ? { planSha256: planBinding.planSha256 } : {}),
+		...(planBinding.bound && planBinding.hypothesisId ? { hypothesisId: planBinding.hypothesisId } : {}),
+	};
+}
+
 async function finalizeAnalysisRun(
 	pi: ExtensionAPI,
 	ctx: ExtensionToolContext,
@@ -194,31 +225,25 @@ async function finalizeAnalysisRun(
 	relativeRunDir: string,
 	delegated: { sessionId: string; receipt?: Record<string, unknown> },
 	validation: Awaited<ReturnType<typeof validateDifferentialResults>>,
+	planBinding: FrozenPlanBindingResult,
 	signal: AbortSignal | undefined,
 ): Promise<Record<string, unknown>> {
 	const environmentFingerprint = extractEnvironmentFingerprint(params.environment, delegated.receipt);
-	const evidence = await captureEvidenceForRun(
-		pi,
-		ctx,
-		{
-			analysisId: context.id,
-			runDir: relativeRunDir,
-			outputs: [
-				{
-					path: "differential-results.tsv",
-					role: "output",
-					mediaType: "text/tab-separated-values",
-					label: "Differential expression results",
-				},
-			],
-			...(delegated.receipt ? { executionReceipt: delegated.receipt } : {}),
-			...(environmentFingerprint ? { environmentFingerprint } : {}),
-			analysisPlan: createAnalysisEvidencePlan(context, plan),
-		},
-		signal,
+	const captureInput = buildEvidenceCaptureInput(
+		context,
+		plan,
+		relativeRunDir,
+		delegated.receipt,
+		environmentFingerprint,
+		planBinding,
 	);
+	const evidence = await captureEvidenceForRun(pi, ctx, captureInput, signal);
 	return {
 		status: "completed",
+		executionMode: planBinding.executionMode,
+		preregistered: planBinding.preregistered,
+		...(planBinding.label ? { exploratoryLabel: planBinding.label } : {}),
+		planBinding,
 		adapter: adapter.identity,
 		method: plan.method,
 		workflow: adapter.contract.workflow,
@@ -230,7 +255,7 @@ async function finalizeAnalysisRun(
 			plan.method,
 			params,
 			environmentFingerprint,
-			plan.assessment.inferentialClaimsAllowed,
+			plan.assessment.inferentialClaimsAllowed && planBinding.preregistered,
 		),
 		execution: { sessionId: delegated.sessionId, receipt: delegated.receipt },
 		evidence,
@@ -253,6 +278,10 @@ function unsupportedAdapterResponse(adapter: AnalysisAdapter): Record<string, un
  * 1) readiness gate, 2) trust + discovery_execute_kernel delegation,
  * 3) requiredOutputs validation, 4) evidence_capture.
  */
+function blockedResponse(reason: string, extra: Record<string, unknown>): Record<string, unknown> {
+	return { status: "blocked", reason, ...extra };
+}
+
 export async function executeAnalysisRun(
 	pi: ExtensionAPI,
 	registry: AnalysisAdapterRegistry,
@@ -274,25 +303,22 @@ export async function executeAnalysisRun(
 	});
 	const plan = adapter.buildPlan(context, params.spec, params.evidence);
 	if (!plan.assessment.ok) {
-		return {
-			status: "blocked",
-			reason: "readiness-failed",
+		return blockedResponse("readiness-failed", {
 			adapter: adapter.identity,
 			method: plan.method,
 			assessment: plan.assessment,
-		};
+		});
 	}
 	if (ctx?.isProjectTrusted?.() !== true) {
-		return {
-			status: "blocked",
-			reason: "untrusted-project",
+		return blockedResponse("untrusted-project", {
 			message: "Trust this project before running analysis_run.",
-		};
+		});
 	}
 	const cwd = typeof ctx.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
 	const { trustedCwd, trustedRunDir, relativeRunDir } = await resolveTrustedRunDir(cwd, params.runDir);
 	await assertTrustedInputPath(trustedCwd, params.inputs.countMatrix, "inputs.countMatrix");
 	await assertTrustedInputPath(trustedCwd, params.inputs.sampleDesign, "inputs.sampleDesign");
+	const planBinding = await verifyFrozenPlanBinding(trustedCwd, relativeRunDir, params, plan.method);
 	const delegated = await delegateKernelExecution(
 		pi,
 		ctx,
@@ -305,15 +331,13 @@ export async function executeAnalysisRun(
 	if (!delegated.ok) return delegated.response;
 	const validation = await validateDifferentialResults(trustedRunDir);
 	if (!validation.passed) {
-		return {
-			status: "blocked",
-			reason: "output-validation-failed",
+		return blockedResponse("output-validation-failed", {
 			adapter: adapter.identity,
 			method: plan.method,
 			runDir: relativeRunDir,
 			validation,
 			execution: delegated.receipt,
-		};
+		});
 	}
 	return finalizeAnalysisRun(
 		pi,
@@ -325,6 +349,7 @@ export async function executeAnalysisRun(
 		relativeRunDir,
 		delegated,
 		validation,
+		planBinding,
 		signal,
 	);
 }

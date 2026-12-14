@@ -192,6 +192,23 @@ export const analysisRunParameters = Type.Object(
 		environment: Type.Optional(
 			Type.String({ minLength: 1, maxLength: 512, description: "Optional runtime environment fingerprint" }),
 		),
+		frozenPlanPath: Type.Optional(
+			Type.String({
+				minLength: 1,
+				maxLength: 1024,
+				description: "Optional workspace-relative path to a frozen analysis-plan.json",
+			}),
+		),
+		planSha256: Type.Optional(
+			Type.String({
+				minLength: 64,
+				maxLength: 64,
+				description: "Optional expected SHA-256 digest of the frozen analysis plan",
+			}),
+		),
+		hypothesisId: Type.Optional(
+			Type.String({ minLength: 1, maxLength: 128, description: "Optional hypothesis identifier" }),
+		),
 	},
 	{ additionalProperties: true },
 );

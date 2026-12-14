@@ -1,27 +1,12 @@
 import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { atomicWriteFile, atomicWriteFileSync } from "./atomic-write.js";
-import { createLogger } from "./log.js";
+import { writeFileAtomic, writeFileAtomicSync } from "./fs-atomic.js";
 
-const log = createLogger("json-store");
-
-/**
- * 统一 JSON 持久化（8 处站点共用）：同目录 tmp + rename 原子写、损坏区分 ENOENT/损坏、
- * async 版 per-path 串行化防读改写竞态。
- *
- * 语义要点（spec D2）：
- * - **缓存不进 JsonStore**：各站点的内存 cache / normalize / mtime loader 原样保留，
- *   本类只是 IO 原语的统一实现。
- * - **read 系损坏回退 default**（记 warn）：插件系统/设置页依赖它不阻塞启动。
- * - **update 系损坏抛 `JsonStoreCorruptedError` 拒写**：update 紧跟整文件覆盖，
- *   静默继续 = 用 default 覆盖真数据（B6 根除）。调用方（IPC handler）把错误传给 renderer。
- */
-
-/** 读取结果的 tri-state：ok/missing 都有可用值，corrupted 只携带错误 */
+/** Tri-state read result: ok/missing carry a value; corrupted carries only the parse error. */
 export type ReadResult<T> = { kind: "ok" | "missing"; value: T } | { kind: "corrupted"; error: unknown };
 
-/** update 路径遇到损坏文件时抛出；message 面向用户（经 IPC 传给 renderer 展示） */
+/** Thrown on update paths when the existing file is corrupted so defaults never overwrite real data. */
 export class JsonStoreCorruptedError extends Error {
 	readonly code = "ESTATECORRUPTED";
 	constructor(
@@ -34,27 +19,28 @@ export class JsonStoreCorruptedError extends Error {
 }
 
 export interface JsonStoreOptions<T> {
-	/** 目标 JSON 文件绝对路径 */
+	/** Absolute path to the target JSON file. */
 	path: string;
-	/** StorageRegistry 中登记的稳定存储 ID；生产持久化不得使用未登记的匿名 store。 */
+	/** Stable storage ID registered by the owner; must not be empty. */
 	storageId: string;
-	/** 文件缺失/损坏时 read 系使用的回退值（每次调用现取，避免共享可变引用） */
+	/** Fallback value factory for missing/corrupted reads (called fresh each time). */
 	defaultValue: () => T;
-	/** 文件权限（如 auth 类 0600）；缺省走进程 umask */
+	/** Optional file mode (e.g. 0o600); defaults to process umask. */
 	mode?: number;
-	/** 解析钩子（默认 JSON.parse）；models.json 等 JSONC 文件用它先剥注释 */
+	/** Custom parser (defaults to JSON.parse). */
 	parse?: (raw: string) => T;
-	/** 序列化钩子；默认 JSON.stringify。用于 JSONL journals while retaining atomic writes. */
+	/** Custom serializer (defaults to pretty JSON.stringify). */
 	serialize?: (value: T) => string;
+	/** Optional warning sink for fallback reads; never logs raw payloads. */
+	onWarn?: (message: string, path: string, error: unknown) => void;
 }
 
-/** async 版 per-path 操作队列：串行化同路径的 update/write（load→merge→write 竞态修复）；空则清理 */
 const queues = new Map<string, Promise<void>>();
 
 function enqueue<T>(path: string, op: () => Promise<T>): Promise<T> {
 	const key = resolve(path);
 	const prev = queues.get(key) ?? Promise.resolve();
-	const next = prev.then(op, op); // 前序失败不影响本次执行
+	const next = prev.then(op, op);
 	const settled = next.then(
 		() => undefined,
 		() => undefined,
@@ -70,6 +56,10 @@ function isEnoent(err: unknown): boolean {
 	return typeof err === "object" && err !== null && (err as { code?: string }).code === "ENOENT";
 }
 
+const defaultWarn = (message: string): void => {
+	console.warn("json-store", message);
+};
+
 export class JsonStore<T> {
 	private readonly path: string;
 	readonly storageId: string;
@@ -77,6 +67,7 @@ export class JsonStore<T> {
 	private readonly mode: number | undefined;
 	private readonly parse: (raw: string) => T;
 	private readonly serialize: (value: T) => string;
+	private readonly onWarn: (message: string, path: string, error: unknown) => void;
 
 	constructor(options: JsonStoreOptions<T>) {
 		if (!options.storageId.trim()) throw new Error("JsonStore storageId cannot be empty");
@@ -86,9 +77,9 @@ export class JsonStore<T> {
 		this.mode = options.mode;
 		this.parse = options.parse ?? (JSON.parse as (raw: string) => T);
 		this.serialize = options.serialize ?? ((value) => JSON.stringify(value, null, 2));
+		this.onWarn = options.onWarn ?? defaultWarn;
 	}
 
-	/** 读取原始状态（不回退）：ENOENT → missing+default；解析失败 → corrupted；其他 IO 错误上抛 */
 	private classify(text: string): ReadResult<T> {
 		try {
 			return { kind: "ok", value: this.parse(text) };
@@ -119,29 +110,35 @@ export class JsonStore<T> {
 		return this.classify(text);
 	}
 
-	/** 同目录 tmp + rename 原子写；失败清理 tmp 后重抛（跨卷 EXDEV 不可能发生在同目录 rename） */
 	private async writeInternal(value: T, beforeCommit?: () => Promise<void>): Promise<void> {
-		await atomicWriteFile(this.path, `${this.serialize(value)}\n`, {
+		await writeFileAtomic(this.path, `${this.serialize(value)}\n`, {
 			mode: this.mode,
+			mkdir: true,
+			exactMode: true,
+			windowsRetry: true,
 			beforeCommit,
 		});
 	}
 
 	private writeInternalSync(value: T): void {
-		atomicWriteFileSync(this.path, `${this.serialize(value)}\n`, { mode: this.mode });
+		writeFileAtomicSync(this.path, `${this.serialize(value)}\n`, {
+			mode: this.mode,
+			mkdir: true,
+			exactMode: true,
+			windowsRetry: true,
+		});
 	}
 
-	/** 读取：缺失/损坏回退 default（损坏记 warn），其他 IO 错误上抛 */
 	async read(): Promise<T> {
 		try {
 			const result = await this.readRaw();
 			if (result.kind === "corrupted") {
-				log.warn("json 文件损坏，read 回退默认值", this.path, result.error);
+				this.onWarn("json 文件损坏，read 回退默认值", this.path, result.error);
 				return this.defaultValue();
 			}
 			return result.value;
 		} catch (err) {
-			log.warn("json 文件读取失败，read 回退默认值", this.path, err);
+			this.onWarn("json 文件读取失败，read 回退默认值", this.path, err);
 			return this.defaultValue();
 		}
 	}
@@ -150,17 +147,16 @@ export class JsonStore<T> {
 		try {
 			const result = this.readRawSync();
 			if (result.kind === "corrupted") {
-				log.warn("json 文件损坏，readSync 回退默认值", this.path, result.error);
+				this.onWarn("json 文件损坏，readSync 回退默认值", this.path, result.error);
 				return this.defaultValue();
 			}
 			return result.value;
 		} catch (err) {
-			log.warn("json 文件读取失败，readSync 回退默认值", this.path, err);
+			this.onWarn("json 文件读取失败，readSync 回退默认值", this.path, err);
 			return this.defaultValue();
 		}
 	}
 
-	/** Strict queued read without writing: waits for in-flight writes on the same path, missing → default; corrupted → JsonStoreCorruptedError; other IO errors propagate. */
 	async readStrict(): Promise<T> {
 		return enqueue(this.path, async () => {
 			const result = await this.readRaw();
@@ -169,18 +165,13 @@ export class JsonStore<T> {
 		});
 	}
 
-	/** Strict read without writing: missing → default; corrupted → JsonStoreCorruptedError; other IO errors propagate. */
 	readStrictSync(): T {
 		const result = this.readRawSync();
 		if (result.kind === "corrupted") throw new JsonStoreCorruptedError(this.path, result.error);
 		return result.value;
 	}
 
-	/**
-	 * 读改写（串行化）：损坏抛 `JsonStoreCorruptedError`；mutator 可原地改 draft 或返回替换值。
-	 * 返回最终写入的值。
-	 */
-	// biome-ignore lint/suspicious/noConfusingVoidType: 返回联合中的 void 是有意为之——块体 mutator（原地改 draft、无 return）推断为 void，必须与返回替换值的 mutator 同签兼容；改 undefined 会拒掉所有块体调用方
+	// biome-ignore lint/suspicious/noConfusingVoidType: block mutators return void while replacement mutators return T.
 	async update(mutator: (draft: T) => T | void): Promise<T> {
 		return enqueue(this.path, async () => {
 			const result = await this.readRaw();
@@ -193,7 +184,7 @@ export class JsonStore<T> {
 		});
 	}
 
-	// biome-ignore lint/suspicious/noConfusingVoidType: 同上——块体 mutator 的 void 返回须合法
+	// biome-ignore lint/suspicious/noConfusingVoidType: block mutators return void while replacement mutators return T.
 	updateSync(mutator: (draft: T) => T | void): T {
 		const result = this.readRawSync();
 		if (result.kind === "corrupted") throw new JsonStoreCorruptedError(this.path, result.error);
@@ -204,7 +195,6 @@ export class JsonStore<T> {
 		return value;
 	}
 
-	/** Capability boundaries supply containment/version checks; the same path queue includes readback. */
 	async writeChecked<R>(value: T, boundary: { check(): Promise<void>; readBack(): Promise<R> }): Promise<R> {
 		return enqueue(this.path, async () => {
 			await boundary.check();
@@ -213,7 +203,6 @@ export class JsonStore<T> {
 		});
 	}
 
-	/** Checked read-modify-write: boundary check before reading and again right before rename; readback stays in the queue. */
 	async updateChecked<R>(
 		mutator: (draft: T) => T,
 		boundary: { check(): Promise<void>; readBack(written: T): Promise<R> },
@@ -228,7 +217,6 @@ export class JsonStore<T> {
 		});
 	}
 
-	/** Checked removal shares the JSON writer queue; missing files are not reported as deleted. */
 	async removeChecked<R>(boundary: { check(): Promise<void>; readBack(): Promise<R> }): Promise<R> {
 		return enqueue(this.path, async () => {
 			await boundary.check();
@@ -237,7 +225,6 @@ export class JsonStore<T> {
 		});
 	}
 
-	/** 全量写入（调用方保证 value 是完整真相；同路径与其他 update/write 串行） */
 	async write(value: T): Promise<void> {
 		return enqueue(this.path, () => this.writeInternal(value));
 	}

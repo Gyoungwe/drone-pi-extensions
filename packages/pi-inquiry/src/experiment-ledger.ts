@@ -8,6 +8,15 @@ export const MAX_LEDGER_ENTRIES = 10_000;
 export const EXPERIMENT_OUTCOMES = ["positive", "negative", "inconclusive", "failed"] as const;
 export type ExperimentOutcome = (typeof EXPERIMENT_OUTCOMES)[number];
 
+/** Distinct semantics separating scientific negative results from runtime/environment failures. */
+export const EXPERIMENT_OUTCOME_SEMANTICS: Readonly<Record<ExperimentOutcome, string>> = {
+	positive: "Verified positive scientific finding supporting the hypothesis.",
+	negative: "Scientific negative result (hypothesis refuted or null effect under valid execution).",
+	inconclusive: "Valid execution with insufficient evidence to decide the hypothesis.",
+	failed:
+		"Runtime or environment execution failure (crash, OOM, missing dependency); not a scientific negative result.",
+};
+
 export interface ExperimentLedgerEntry {
 	readonly attemptId: string;
 	readonly hypothesisId: string;
@@ -18,6 +27,7 @@ export interface ExperimentLedgerEntry {
 	readonly keyMetrics?: Readonly<Record<string, number | string | boolean>>;
 	readonly outcome: ExperimentOutcome;
 	readonly negativeFindingNote?: string;
+	readonly failureReason?: string;
 	readonly recordedAt: string;
 }
 
@@ -26,6 +36,7 @@ export interface ExperimentLedgerSummary {
 	readonly countsByOutcome: Readonly<Record<ExperimentOutcome, number>>;
 	readonly verifiedPositives: readonly ExperimentLedgerEntry[];
 	readonly doNotRerunNegatives: readonly ExperimentLedgerEntry[];
+	readonly executionFailures: readonly ExperimentLedgerEntry[];
 	readonly hypothesisBranches: Readonly<Record<string, readonly ExperimentLedgerEntry[]>>;
 	readonly recoveryPrompt: string;
 }
@@ -90,6 +101,7 @@ export function normalizeExperimentLedgerEntry(
 	const parametersDiff = readParametersDiff(input.parametersDiff);
 	const keyMetrics = readKeyMetrics(input.keyMetrics);
 	const negativeFindingNote = readOptionalText(input.negativeFindingNote, "negativeFindingNote", 2000);
+	const failureReason = readOptionalText(input.failureReason, "failureReason", 2000);
 	return {
 		attemptId,
 		hypothesisId,
@@ -100,6 +112,7 @@ export function normalizeExperimentLedgerEntry(
 		...(keyMetrics ? { keyMetrics } : {}),
 		outcome: outcome as ExperimentOutcome,
 		...(negativeFindingNote ? { negativeFindingNote } : {}),
+		...(failureReason ? { failureReason } : {}),
 		recordedAt,
 	};
 }
@@ -147,17 +160,19 @@ export function summarizeExperimentLedger(
 	};
 	const verifiedPositives: ExperimentLedgerEntry[] = [];
 	const doNotRerunNegatives: ExperimentLedgerEntry[] = [];
+	const executionFailures: ExperimentLedgerEntry[] = [];
 	const branches: Record<string, ExperimentLedgerEntry[]> = {};
 	for (const entry of filtered) {
 		counts[entry.outcome] += 1;
 		if (entry.outcome === "positive") verifiedPositives.push(entry);
-		if (entry.outcome === "negative" || entry.outcome === "failed") doNotRerunNegatives.push(entry);
+		if (entry.outcome === "negative") doNotRerunNegatives.push(entry);
+		if (entry.outcome === "failed") executionFailures.push(entry);
 		const list = branches[entry.hypothesisId] ?? [];
 		list.push(entry);
 		branches[entry.hypothesisId] = list;
 	}
 	const lines = [
-		`Experiment Ledger Recovery (${filtered.length} attempts: ${counts.positive} positive, ${counts.negative} negative, ${counts.inconclusive} inconclusive, ${counts.failed} failed)`,
+		`Experiment Ledger Recovery (${filtered.length} attempts: ${counts.positive} positive, ${counts.negative} scientific negative, ${counts.inconclusive} inconclusive, ${counts.failed} execution failed)`,
 	];
 	if (verifiedPositives.length > 0) {
 		lines.push("Verified positives:");
@@ -167,10 +182,18 @@ export function summarizeExperimentLedger(
 		}
 	}
 	if (doNotRerunNegatives.length > 0) {
-		lines.push("Do-not-rerun negative/failed routes:");
+		lines.push("Scientific negative results (do not rerun identical design):");
 		for (const item of doNotRerunNegatives) {
 			const note = item.negativeFindingNote ? ` note=${item.negativeFindingNote}` : "";
-			lines.push(`- [${item.attemptId}] (${item.outcome}) hyp=${item.hypothesisId}${note}`);
+			lines.push(`- [${item.attemptId}] (negative) hyp=${item.hypothesisId}${note}`);
+		}
+	}
+	if (executionFailures.length > 0) {
+		lines.push("Execution/environment failures (runtime errors; fix environment before retrying):");
+		for (const item of executionFailures) {
+			const detail = item.failureReason ?? item.negativeFindingNote;
+			const reason = detail ? ` reason=${detail}` : "";
+			lines.push(`- [${item.attemptId}] (failed) hyp=${item.hypothesisId}${reason}`);
 		}
 	}
 	return {
@@ -178,6 +201,7 @@ export function summarizeExperimentLedger(
 		countsByOutcome: counts,
 		verifiedPositives,
 		doNotRerunNegatives,
+		executionFailures,
 		hypothesisBranches: branches,
 		recoveryPrompt: lines.join("\n"),
 	};

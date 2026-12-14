@@ -154,7 +154,7 @@ export async function settleDispatch(
 			outcome: input.outcome,
 			...(input.verdict ? { verdict: input.verdict } : {}),
 			handoffId: input.handoffId,
-			summary: input.summary.slice(0, 2000),
+			summary: input.summary.slice(0, 4000),
 			finishedAt: state === "finished" || state === "cancelled" ? new Date().toISOString() : undefined,
 		},
 		{ expectedRevision: input.expectedRevision, settled: true },

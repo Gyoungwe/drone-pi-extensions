@@ -139,9 +139,16 @@ it("persists positive and negative experiment ledger attempts across sessions an
 	]);
 	expect((summary.doNotRerunNegatives as Array<{ attemptId: string }>).map((e) => e.attemptId)).toEqual([
 		"exp-1",
+	]);
+	expect((summary.executionFailures as Array<{ attemptId: string }>).map((e) => e.attemptId)).toEqual([
 		"exp-3",
 	]);
-	expect(String(summary.recoveryPrompt)).toContain("Do-not-rerun negative/failed routes:");
+	expect(String(summary.recoveryPrompt)).toContain(
+		"Scientific negative results (do not rerun identical design):",
+	);
+	expect(String(summary.recoveryPrompt)).toContain(
+		"Execution/environment failures (runtime errors; fix environment before retrying):",
+	);
 	const negativesOnly = await piB.call(
 		"experiment_ledger_read",
 		{ action: "negatives", hypothesisId: "hyp-tp53" },

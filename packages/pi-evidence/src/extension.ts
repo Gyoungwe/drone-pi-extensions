@@ -65,11 +65,18 @@ const freezePlanParameters = {
 	properties: {
 		runDir: { type: "string", minLength: 1, maxLength: 1024 },
 		outputPath: { type: "string", minLength: 1, maxLength: 1024 },
+		preview: { type: "boolean" },
 		plan: {
 			type: "object",
 			properties: {
 				studyId: { type: "string", minLength: 1, maxLength: 128 },
 				hypothesisId: { type: "string", minLength: 1, maxLength: 128 },
+				planVersion: { type: "integer", minimum: 1 },
+				methodId: { type: "string", minLength: 1, maxLength: 128 },
+				inputDigests: {
+					type: "object",
+					additionalProperties: { type: "string", minLength: 64, maxLength: 64 },
+				},
 				groups: { type: "array", minItems: 1, items: { type: "string" } },
 				sampleSizePerGroup: { oneOf: [{ type: "integer", minimum: 1 }, { type: "object" }] },
 				powerEstimate: { type: "number" },
@@ -136,10 +143,10 @@ const freezePlanTool: ToolDefinition = {
 		"Validate a bio study & statistical analysis plan, compute its deterministic SHA-256 freeze digest, and atomically write and verify analysis-plan.json inside the trusted workspace.（冻结统计分析计划）",
 	annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 	namespace: {
-		name: "domain.writing-review",
+		name: "domain.research-planning",
 		description:
-			"Writing and review evidence capture: freezes analysis plans before heavy compute runs (证据捕获/复现核验/冻结分析计划).",
-		aliases: ["evidence", "replay"],
+			"Research planning and preregistration: freezes bio study & statistical analysis plans before heavy compute runs (研究规划/预注册/冻结分析计划).",
+		aliases: ["research-planning", "plan", "evidence"],
 	},
 	exposure: "deferred",
 	parameters: freezePlanParameters,

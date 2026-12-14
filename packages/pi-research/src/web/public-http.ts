@@ -1,5 +1,17 @@
+import { request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
-import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
+import {
+	assertPublicUrl,
+	buildPinnedLookup,
+	FAKE_IP_CIDR,
+	followRedirects,
+	normalizeHostname,
+	type PinnedAddress,
+	REDIRECT_STATUSES,
+	requestPinnedHttpsStream,
+	resolvePinnedAddress,
+} from "@gyoungwe/node-runtime/url-guard";
 
 /**
  * Shared SSRF-guarded HTTP helpers and identifier normalizers for `literature_search`,
@@ -9,8 +21,6 @@ import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB
 const MAX_REDIRECTS = 5;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const CROSS_ORIGIN_STRIP_HEADERS = new Set(["x-api-key", "authorization", "proxy-authorization", "cookie"]);
 
 export type AssertUrl = (rawUrl: string) => Promise<URL>;
 
@@ -47,12 +57,99 @@ function makeHttpError(status: number, url: URL): HttpResponseError {
 	return error;
 }
 
-function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
-	const cleaned: Record<string, string> = {};
-	for (const [key, value] of Object.entries(headers)) {
-		if (!CROSS_ORIGIN_STRIP_HEADERS.has(key.toLowerCase())) cleaned[key] = value;
+function requestPinnedHttpStream(
+	url: URL,
+	pinned: PinnedAddress,
+	headers: Record<string, string>,
+	signal: AbortSignal | undefined,
+): Promise<Response> {
+	return new Promise((resolveResponse, rejectResponse) => {
+		const host = normalizeHostname(url.hostname);
+		let settled = false;
+		let activeRes: { destroy(err?: Error): void; once(ev: string, fn: () => void): void } | undefined;
+		const detachAbort = () => signal?.removeEventListener("abort", onAbort);
+		const done = (res?: Response, err?: Error, keepAbort = false) => {
+			if (settled) return;
+			settled = true;
+			if (!keepAbort) detachAbort();
+			if (err) rejectResponse(err);
+			else if (res) resolveResponse(res);
+		};
+		const req = httpRequest(
+			{
+				hostname: host,
+				port: url.port ? Number(url.port) : 80,
+				path: `${url.pathname}${url.search}`,
+				method: "GET",
+				agent: false,
+				headers: { ...headers, host: url.host },
+				lookup: buildPinnedLookup(pinned),
+			},
+			(res) => {
+				const status = res.statusCode ?? 0;
+				const webHeaders = new Headers();
+				for (const [k, v] of Object.entries(res.headers)) {
+					if (v === undefined) continue;
+					for (const item of Array.isArray(v) ? v : [v]) webHeaders.append(k, item);
+				}
+				try {
+					if (REDIRECT_STATUSES.has(status) || status === 204 || status === 205 || status === 304) {
+						res.resume();
+						done(new Response(null, { status, headers: webHeaders }));
+						return;
+					}
+					activeRes = res;
+					res.once("close", detachAbort);
+					done(
+						new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers: webHeaders }),
+						undefined,
+						true,
+					);
+				} catch (err) {
+					res.resume();
+					done(undefined, err instanceof Error ? err : new Error(String(err)));
+				}
+			},
+		);
+		const onAbort = () => {
+			const err = signal?.reason instanceof Error ? signal.reason : new Error("HTTP request aborted");
+			req.destroy(err);
+			activeRes?.destroy(err);
+			done(undefined, err);
+		};
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
+		req.on("error", (err) => done(undefined, err instanceof Error ? err : new Error(String(err))));
+		req.end();
+	});
+}
+
+async function fetchPinned(
+	href: string,
+	init: { signal?: AbortSignal; headers: Record<string, string> },
+): Promise<Response> {
+	const target = new URL(href);
+	if (target.protocol !== "http:" && target.protocol !== "https:") {
+		throw new Error(`Unsupported protocol: ${target.protocol}`);
 	}
-	return cleaned;
+	if (target.username || target.password) throw new Error("URL must not contain credentials");
+	const pinned = await resolvePinnedAddress(target.hostname, undefined, [FAKE_IP_CIDR]);
+	if (target.protocol === "https:") {
+		const outcome = await requestPinnedHttpsStream(target, pinned, {
+			headers: init.headers,
+			signal: init.signal,
+		});
+		if (outcome.kind === "redirect") {
+			const headers = new Headers();
+			if (outcome.location) headers.set("location", outcome.location);
+			return new Response(null, { status: outcome.status, headers });
+		}
+		return outcome.response;
+	}
+	return requestPinnedHttpStream(target, pinned, init.headers, init.signal);
 }
 
 async function fetchGuarded(
@@ -61,27 +158,27 @@ async function fetchGuarded(
 	headers: Record<string, string>,
 	signal: AbortSignal | undefined,
 ): Promise<Response> {
+	const usePinned = ports.fetch === globalThis.fetch && !ports.assertUrl;
 	const check = ports.assertUrl ?? defaultAssertPublicUrl;
 	const timeout = AbortSignal.timeout(ports.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
 	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	let current = await check(url.href);
-	let currentHeaders = { ...headers };
-	for (let hop = 0; ; hop++) {
-		const response = await ports.fetch(current, {
-			headers: currentHeaders,
-			redirect: "manual",
-			signal: combined,
-		});
-		if (!REDIRECT_STATUSES.has(response.status)) return response;
-		const location = response.headers.get("location");
-		await response.body?.cancel();
-		if (!location)
-			throw new Error(`Redirect without Location from ${current.href} (HTTP ${response.status})`);
-		if (hop >= MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}) from ${url.href}`);
-		const next = await check(new URL(location, current).href);
-		if (next.origin !== current.origin) currentHeaders = stripSensitiveHeaders(currentHeaders);
-		current = next;
-	}
+	const start = usePinned ? new URL(url.href) : await check(url.href);
+	const { response } = await followRedirects(start, {
+		fetcher: usePinned
+			? (href, init) => fetchPinned(href, init)
+			: (href, init) => ports.fetch(new URL(href), init),
+		headers,
+		signal: combined,
+		maxRedirects: MAX_REDIRECTS,
+		validateRedirect: usePinned
+			? (location, current) => new URL(location, current)
+			: (location, current) => check(new URL(location, current).href),
+		missingLocationError: (current, status) =>
+			new Error(`Redirect without Location from ${current.href} (HTTP ${status})`),
+		tooManyRedirectsError: (startUrl, max) =>
+			new Error(`Too many redirects (max ${max}) from ${startUrl.href}`),
+	});
+	return response as Response;
 }
 
 function readBoundedText(response: Response, maxBytes: number, url: URL) {

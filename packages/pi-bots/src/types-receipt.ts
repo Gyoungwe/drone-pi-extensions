@@ -43,6 +43,7 @@ export interface EvidencePointer {
 
 export interface HandoffFinding {
 	message: string;
+	severity?: string;
 	evidence: EvidencePointer[];
 }
 

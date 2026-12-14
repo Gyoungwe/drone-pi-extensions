@@ -4,8 +4,12 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { readBinaryStateFile } from "@gyoungwe/node-runtime/binary-state-read";
-import { isRecord } from "@gyoungwe/node-runtime/json-guard";
-import { canonicalizePath } from "@gyoungwe/node-runtime/path-safety";
+import { isRecord, parseJson } from "@gyoungwe/node-runtime/json-guard";
+import {
+	canonicalizePath,
+	canonicalWorkspaceId,
+	selectNativeStateRoot,
+} from "@gyoungwe/node-runtime/path-safety";
 import { pendingCalls } from "@gyoungwe/node-runtime/pending-calls";
 import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
 import type { RootDescription, RuntimePorts } from "./ports.js";
@@ -44,10 +48,7 @@ export const HANDLES = {
 } as const;
 export const projectDirectory = (workspace: string) => join(workspace, ".pi", "pi-inquiry");
 export const legacyDirectory = (workspace: string) => join(workspace, "runs", ".drone-inquiry");
-export const canonicalId = (path: string) =>
-	process.platform === "darwin" || process.platform === "win32"
-		? path.replaceAll("\\", "/").toLowerCase()
-		: path;
+export const canonicalId = canonicalWorkspaceId;
 
 /** `PI_INQUIRY_DIR` > project settings > global settings (conventions section 1). */
 export function configuredDirectory(pi: ExtensionAPI): string | undefined {
@@ -56,27 +57,22 @@ export function configuredDirectory(pi: ExtensionAPI): string | undefined {
 	return pickSettingWithLegacy({ env: process.env, settings: own, key: "dir", envName: "PI_INQUIRY_DIR" });
 }
 
-async function realDirectory(path: string): Promise<boolean> {
-	try {
-		const stats = await lstat(path);
-		if (!stats.isDirectory() || stats.isSymbolicLink())
-			throw new Error(`Inquiry state path is not a real directory: ${path}`);
-		return true;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-		throw error;
-	}
-}
-
 /** Configured directory, else `<workspace>/.pi/pi-inquiry`, read in place from the legacy directory until moved. */
 export async function selectRoot(workspace: string, configured: string | undefined): Promise<Root> {
 	const workspaceIdentity = await lstat(workspace);
-	if (configured) return { path: await realpath(configured), workspace, workspaceIdentity, explicit: true };
-	const target = projectDirectory(workspace),
-		legacy = legacyDirectory(workspace);
-	if (!(await realDirectory(target)) && (await realDirectory(legacy)))
-		return { path: legacy, workspace, workspaceIdentity, explicit: false, migrateTo: target };
-	return { path: target, workspace, workspaceIdentity, explicit: false };
+	const selected = await selectNativeStateRoot({
+		projectDir: projectDirectory(workspace),
+		legacyDir: legacyDirectory(workspace),
+		configured,
+		label: "Inquiry state path",
+	});
+	return {
+		path: selected.root,
+		workspace,
+		workspaceIdentity,
+		explicit: selected.explicit,
+		...(selected.migrateTo ? { migrateTo: selected.migrateTo } : {}),
+	};
 }
 
 export async function verifyRoot(root: Root): Promise<void> {
@@ -161,7 +157,7 @@ async function readJson(name: string, input: unknown, caller: Caller) {
 	try {
 		return {
 			kind: "value",
-			value: JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")),
+			value: parseJson(bytes.toString("utf8")),
 			version: raw.version,
 		};
 	} catch (error) {

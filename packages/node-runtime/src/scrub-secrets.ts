@@ -1,7 +1,7 @@
 /**
- * Single source of truth for secret redaction across harness (`models/scrub`, `recall`)
- * and backend (`decisions/scrub-secrets`). Every pattern starts at a literal or word
- * boundary with bounded repeats so long inputs stay linear.
+ * Single source of truth for secret redaction across all Pi extensions.
+ * Aligned with Drone's `packages/contracts/src/scrub-secrets.ts`. Every pattern
+ * starts at a literal or word boundary with bounded repeats so long inputs stay linear.
  */
 
 export type SecretKind = "privateKey" | "authHeader" | "secretFlag" | "secretAssignment";
@@ -9,38 +9,44 @@ export type TokenKind = "urlCredential" | "knownToken" | "highEntropy";
 
 export const REDACTED = "[REDACTED]";
 
-const QUOTED_OR_WORD = `("[^"]*"?|'[^']*'?|[^\\s"';&|]+)`;
+const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"?`;
+const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'?`;
+const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
-	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
+	"password|passwd|pass|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|secret[_-]?key|access[_-]?key";
 const SECRET_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE)[A-Za-z0-9_-]{0,63}";
 const PRIVATE_KEY_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
+const PRIVATE_KEY_TAIL_RE =
+	/(?:^[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gm;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
-	"api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd";
+	"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd|cookie|authorization";
 const CONFIG_SECRET = "[^\\s=]{0,128}(?:secret|token|password|passwd|_auth|key)[^\\s=]{0,128}";
 const TOKENS = [
-	"sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
-	"xox[abposr]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}",
+	"sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{16,}",
+	"xox[abposr]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{12,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}",
 	"eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*",
 ].join("|");
 
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["privateKey", PRIVATE_KEY_RE],
-	["authHeader", /\b((?:[Bb]earer|[Bb]asic)\s+)[A-Za-z0-9._~+/=:-]{6,}/g],
+	["privateKey", PRIVATE_KEY_TAIL_RE],
+	["authHeader", /\b((?:bearer|basic)\s+)[^\s,;"']+/gi],
 	[
 		"authHeader",
 		/\b(Authorization\s*:\s*(?!(?:Bearer|Basic)\s)(?:[A-Za-z][A-Za-z0-9-]{0,19}\s+)?)[^\s"']+/gi,
 	],
 	["authHeader", new RegExp(`\\b(${SECRET_HEADER}\\s*:\\s*)[^\\s"']+`, "gi")],
+	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	[
 		"secretFlag",
-		new RegExp(`(--(?!no-)(?:[a-z]{1,12}-)?(?:${SECRET_FLAGS})(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
+		new RegExp(`((?:^|\\s)--?(?!no-)(?:[a-z]{1,12}-)?(?:${SECRET_FLAGS})(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
 	],
 	[
 		"secretFlag",
@@ -55,7 +61,6 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	["secretFlag", new RegExp(`(\\bsshpass\\s+-p\\s*)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", new RegExp(`(\\bredis-cli\\b[^\\n;&|]{0,500}?\\s-a\\s+)${QUOTED_OR_WORD}`, "g")],
-	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", /(\bcurl\b[^\n;&|]{0,500}?\s(?:-u\s*|--user(?:=|\s+))["']?[^\s:"']{0,128}:)[^\s"']+/g],
 	[
 		"secretFlag",
@@ -63,10 +68,13 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	["secretAssignment", new RegExp(`\\b(${SECRET_NAME}\\s*=\\s*)${QUOTED_OR_WORD}`, "gi")],
 	["secretAssignment", new RegExp(`\\b(${SECRET_COLON_NAME}\\s*:\\s*)${QUOTED_OR_WORD}`, "gi")],
-	["secretAssignment", new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)("[^"]*"?|'[^']*'?)`, "gi")],
+	[
+		"secretAssignment",
+		new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),
+	],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@:"'[]{20,256}(?=@)/gi],
-	["knownToken", new RegExp(`\\b(?:${TOKENS})`, "g")],
+	["knownToken", new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS})`, "g")],
 ];
 
 const HIGH_ENTROPY: readonly (readonly [RegExp, (run: string) => boolean])[] = [
@@ -79,19 +87,28 @@ export function redactSecrets(
 	text: string,
 	count?: (kind: SecretKind | TokenKind) => void,
 	placeholder: string | ((kind: SecretKind | TokenKind) => string) = REDACTED,
-	options?: { highEntropy?: boolean },
+	options?: { highEntropy?: boolean; keepPrefix?: boolean },
 ): string {
 	let out = text;
+	const keepPrefix = options?.keepPrefix !== false;
 	const marker = (kind: SecretKind | TokenKind) =>
 		typeof placeholder === "function" ? placeholder(kind) : placeholder;
 	for (const [kind, pattern] of SECRET_RULES) {
+		if (pattern === PRIVATE_KEY_TAIL_RE && !out.includes("-----END ")) continue;
 		const token = marker(kind);
 		out = out.replace(pattern, (match: string, keep: unknown) => {
 			const kept = typeof keep === "string" ? keep : "";
 			const val = match.slice(kept.length);
-			if (val === token || val === REDACTED || RECALL_SENTINEL_RE.test(val)) return match;
+			if (
+				val === token ||
+				val === REDACTED ||
+				val === `pass:${token}` ||
+				val === `pass:${REDACTED}` ||
+				RECALL_SENTINEL_RE.test(val)
+			)
+				return match;
 			count?.(kind);
-			return `${kept}${token}`;
+			return keepPrefix ? `${kept}${token}` : token;
 		});
 	}
 	if (options?.highEntropy !== false) {
@@ -107,6 +124,7 @@ export function redactSecrets(
 	return out;
 }
 
+/** Scrub secrets, strip control characters, fold whitespace and cut to `limit` characters. */
 export function scrubText(text: string, limit: number): string {
 	const clean = redactSecrets(text.replaceAll(/(?![\n\t])\p{Cc}/gu, ""))
 		.replaceAll(/\s+/g, " ")

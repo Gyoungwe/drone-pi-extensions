@@ -146,7 +146,14 @@ it("records a redacted navigation error when a knowledge turn has no bound Vault
 	expect(entries).toEqual([
 		{
 			customType: "drone-knowledge-navigation",
-			data: { v: 1, status: "error", errorKind: "vault_unavailable" },
+			data: {
+				v: 1,
+				status: "error",
+				errorKind: "vault_unavailable",
+				stage: "binding",
+				errorClass: "vault_unavailable",
+				consecutiveCount: 1,
+			},
 		},
 	]);
 	expect(result).not.toHaveProperty("message");
@@ -156,6 +163,9 @@ it("records a redacted navigation error when a knowledge turn has no bound Vault
 		v: 1,
 		status: "error",
 		errorKind: "vault_unavailable",
+		stage: "binding",
+		errorClass: "vault_unavailable",
+		consecutiveCount: 1,
 	});
 });
 
@@ -190,7 +200,14 @@ it("adopts the route message after before_agent_start and filters a local false 
 	expect(adopted?.messages?.some((message) => message.customType === "drone-knowledge-navigation")).toBe(
 		true,
 	);
-	expect(positive.entries.at(-1)?.data).toEqual({ v: 1, status: "error", errorKind: "vault_unavailable" });
+	expect(positive.entries.at(-1)?.data).toEqual({
+		v: 1,
+		status: "error",
+		errorKind: "vault_unavailable",
+		stage: "binding",
+		errorClass: "vault_unavailable",
+		consecutiveCount: 1,
+	});
 	expect(start).not.toHaveProperty("message");
 });
 

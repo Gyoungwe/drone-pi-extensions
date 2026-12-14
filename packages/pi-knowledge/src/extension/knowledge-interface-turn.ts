@@ -98,37 +98,110 @@ export function isKnowledgeRequest(
 }
 
 export type NavigationErrorKind = "prepare_failed" | "vault_unavailable" | "timeout";
+export type NavigationFailureStage = "binding" | "routing" | "prepare" | "cancelled";
+export type NavigationErrorClass =
+	| "vault_unavailable"
+	| "timeout"
+	| "cancelled"
+	| "binding_changed"
+	| "not_prepared"
+	| "session_disposed"
+	| "fs_error"
+	| "network_error"
+	| "permission_error"
+	| "service_error"
+	| "unknown";
+
+export interface NavigationErrorDetails {
+	v: 1;
+	status: "error";
+	errorKind: NavigationErrorKind;
+	stage: NavigationFailureStage;
+	errorClass: NavigationErrorClass;
+	consecutiveCount: number;
+}
+
+export interface NavigationFailureTracker {
+	key: string;
+	count: number;
+}
 
 interface NavigationErrorState {
 	pi: Pick<KnowledgePi, "appendEntry">;
 	navigationErrorRecorded: boolean;
 	navigationErrorKind: NavigationErrorKind | null;
+	navigationErrorDetails?: NavigationErrorDetails | null;
+	navigationFailureTracker?: NavigationFailureTracker | null;
+	turnBinding?: Pick<KnowledgeBinding, "vaultId" | "revision"> | null;
+	current?: { binding: Pick<KnowledgeBinding, "vaultId" | "revision"> } | null;
 	bootstrap: Session["bootstrap"];
 }
 
-function navigationErrorKind(error: unknown): NavigationErrorKind {
+const FS_ERROR_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EBUSY", "EIO", "EMFILE"]);
+const PERM_ERROR_CODES = new Set(["EACCES", "EPERM"]);
+const NET_ERROR_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH"]);
+
+function classifyNavigationError(
+	error: unknown,
+	stage?: NavigationFailureStage,
+): { errorKind: NavigationErrorKind; stage: NavigationFailureStage; errorClass: NavigationErrorClass } {
 	const value = recordOf(error);
-	if (value?.code === "vault-unavailable") return "vault_unavailable";
+	const code = typeof value?.code === "string" ? value.code : "";
+	const name = typeof value?.name === "string" ? value.name : "";
 	const message = typeof value?.message === "string" ? value.message : "";
+	if (code === "vault-unavailable") {
+		return { errorKind: "vault_unavailable", stage: stage ?? "binding", errorClass: "vault_unavailable" };
+	}
+	if (stage === "cancelled" || name === "AbortError" || code === "ABORT_ERR") {
+		return { errorKind: "timeout", stage: "cancelled", errorClass: "cancelled" };
+	}
 	if (
-		value?.name === "TimeoutError" ||
-		value?.name === "AbortError" ||
-		value?.code === "ETIMEDOUT" ||
+		name === "TimeoutError" ||
+		code === "ETIMEDOUT" ||
 		/timeout|timed? out|deadline exceeded/i.test(message)
-	)
-		return "timeout";
-	return "prepare_failed";
+	) {
+		return { errorKind: "timeout", stage: stage ?? "prepare", errorClass: "timeout" };
+	}
+	let errorClass: NavigationErrorClass = "unknown";
+	if (FS_ERROR_CODES.has(code)) errorClass = "fs_error";
+	else if (PERM_ERROR_CODES.has(code) || /permission|trust.*revoked/i.test(message))
+		errorClass = "permission_error";
+	else if (NET_ERROR_CODES.has(code)) errorClass = "network_error";
+	else if (code === "not-prepared") errorClass = "not_prepared";
+	else if (/disposed/i.test(message)) errorClass = "session_disposed";
+	else if (/binding changed/i.test(message)) errorClass = "binding_changed";
+	else if (code) errorClass = "service_error";
+	return { errorKind: "prepare_failed", stage: stage ?? "prepare", errorClass };
 }
 
-export function recordNavigationFailure(s: NavigationErrorState, error: unknown) {
-	const errorKind = s.navigationErrorKind ?? navigationErrorKind(error);
-	if (!s.navigationErrorRecorded) {
-		const details = { v: 1 as const, status: "error" as const, errorKind };
+export function recordNavigationFailure(
+	s: NavigationErrorState,
+	error: unknown,
+	stage?: NavigationFailureStage,
+) {
+	const classified = classifyNavigationError(error, stage);
+	let details = s.navigationErrorDetails ?? null;
+	if (!s.navigationErrorRecorded || !details) {
+		const errorKind = s.navigationErrorKind ?? classified.errorKind;
+		const binding = s.turnBinding ?? s.current?.binding ?? null;
+		const bindingKey = binding ? `${binding.vaultId}:${binding.revision}` : "unbound";
+		const failureKey = `${bindingKey}|${errorKind}|${classified.stage}|${classified.errorClass}`;
+		const consecutiveCount =
+			s.navigationFailureTracker?.key === failureKey ? s.navigationFailureTracker.count + 1 : 1;
+		s.navigationFailureTracker = { key: failureKey, count: consecutiveCount };
+		details = {
+			v: 1 as const,
+			status: "error" as const,
+			errorKind,
+			stage: classified.stage,
+			errorClass: classified.errorClass,
+			consecutiveCount,
+		};
 		s.navigationErrorRecorded = true;
 		s.navigationErrorKind = errorKind;
+		s.navigationErrorDetails = details;
 		s.pi.appendEntry("drone-knowledge-navigation", details);
 	}
-	const details = { v: 1 as const, status: "error" as const, errorKind };
 	s.bootstrap = {
 		role: "custom",
 		customType: "drone-knowledge-navigation",
@@ -219,31 +292,43 @@ function navigationFlow(prepared: { navigation: KnowledgeNoteReadResult[] }) {
 
 export async function prepare(s: Session, ctx: Context, query = "") {
 	assertSessionActive(s);
+	let stage: NavigationFailureStage = "binding";
 	try {
-		return await prepareFromBinding(s, ctx, query);
+		return await prepareFromBinding(s, ctx, query, (next) => {
+			stage = next;
+		});
 	} catch (error) {
-		recordNavigationFailure(s, error);
+		recordNavigationFailure(s, error, stage);
 		throw error;
 	}
 }
 
-async function prepareFromBinding(s: Session, ctx: Context, query: string) {
+async function prepareFromBinding(
+	s: Session,
+	ctx: Context,
+	query: string,
+	setStage: (stage: NavigationFailureStage) => void,
+) {
 	const { api } = s;
 	s.current = null;
 	s.topicMemory = null;
 	s.bootstrap = null;
 	s.navigationErrorRecorded = false;
 	s.navigationErrorKind = null;
+	s.navigationErrorDetails = null;
 	const binding = await api.readKnowledgeBinding();
 	if (!binding)
 		throw Object.assign(new Error("Run /obsidian-setup to bind the application knowledge Vault"), {
 			code: "vault-unavailable",
 		});
+	s.turnBinding = binding;
+	setStage("prepare");
 	const service = await api.getKnowledgeService(binding),
 		project = await api.currentProject(ctx.cwd, ctx);
 	api.updateKnowledgeFlow(ctx, { phase: "preparing" });
 	const prepared = await service.prepare({ cwd: ctx.cwd, project, query });
 	assertSessionActive(s);
+	s.navigationFailureTracker = null;
 	api.updateKnowledgeFlow(ctx, { project, phase: "navigation", navigation: navigationFlow(prepared) });
 	s.current = {
 		service,

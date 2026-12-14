@@ -6,6 +6,18 @@ import { Readable } from "node:stream";
 import { type Cidr, isAllowedIp, normalizeHostname } from "./url-guard-ip.js";
 
 export {
+	assertPublicUrl,
+	assertSafeHttpsUrl,
+	type BoundedResponse,
+	type FollowRedirectsOptions,
+	fetchSafeHttpsBuffer,
+	fetchSafeHttpsText,
+	followRedirects,
+	type HttpsDownloadFetcher,
+	parseHttpsUrl,
+	stripSensitiveRedirectHeaders,
+} from "./https-download.js";
+export {
 	type Cidr,
 	type EndpointHostScope,
 	endpointHostScope,
@@ -42,7 +54,7 @@ export interface PinnedHttpsRequestOptions {
 	readonly requestImpl?: typeof httpsRequest;
 }
 
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 type LookupCallback = (error: Error | null, address: string | LookupAddress[], family?: number) => void;

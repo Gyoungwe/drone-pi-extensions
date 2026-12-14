@@ -17,8 +17,10 @@ export {
 export { runStudioCheck, type StudioCheckOptions } from "./check.js";
 export {
 	assertSafeBundleRelativePath,
+	assertUniqueBundlePaths,
 	buildScriptsReview,
 	hasBlockingSecurityFindings,
+	hasControlChars,
 	isAllowedSkillBundlePath,
 	isExecutableScriptPath,
 	MAX_BUNDLE_DEPTH,

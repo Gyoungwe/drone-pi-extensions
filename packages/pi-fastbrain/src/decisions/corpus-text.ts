@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { redactRecall } from "../scrub-secrets.js";
+import { redactRecall } from "@gyoungwe/node-runtime/scrub-secrets";
 import type { CorpusOutcome, CorpusTeacherJudgment } from "./corpus-schema.js";
 import type { DecisionValue } from "./questions.js";
 import { scrubCommand } from "./scrub.js";

@@ -7,8 +7,10 @@ import { isIP } from "node:net";
 import {
 	isPublicIp,
 	normalizeHostname,
+	REDIRECT_STATUSES,
 	requestPinnedHttpsStream,
 	resolvePinnedAddress,
+	stripSensitiveRedirectHeaders,
 } from "@gyoungwe/node-runtime/url-guard";
 import type { TextFetcher } from "./omics-manifest.js";
 
@@ -17,8 +19,6 @@ export type OmicsDnsLookupFn = (hostname: string) => Promise<Array<{ address: st
 
 export const ALLOWED_OMICS_DOMAINS = ["ebi.ac.uk", "ncbi.nlm.nih.gov", "ddbj.nig.ac.jp"] as const;
 const MAX_REDIRECTS = 5;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const STRIP_ON_CROSS_ORIGIN = new Set(["authorization", "cookie", "proxy-authorization", "x-api-key"]);
 
 export const isPublicOmicsIp: (rawIp: string) => boolean = isPublicIp;
 
@@ -75,9 +75,6 @@ export async function assertSafeOmicsUrl(
 	return url;
 }
 
-const stripCrossOriginHeaders = (headers: Record<string, string>): Record<string, string> =>
-	Object.fromEntries(Object.entries(headers).filter(([k]) => !STRIP_ON_CROSS_ORIGIN.has(k.toLowerCase())));
-
 export async function fetchOmicsGuarded(options: {
 	url: string;
 	headers: Record<string, string>;
@@ -122,7 +119,7 @@ export async function fetchOmicsGuarded(options: {
 		if (!location) throw new Error(`Redirect without Location from ${current.href}`);
 		if (hop >= MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}) for ${options.url}`);
 		const next = await checkUrl(new URL(location, current).href, false);
-		if (next.url.origin !== current.origin) currentHeaders = stripCrossOriginHeaders(currentHeaders);
+		if (next.url.origin !== current.origin) currentHeaders = stripSensitiveRedirectHeaders(currentHeaders);
 		current = next.url;
 		pinned = next.pinned;
 	}

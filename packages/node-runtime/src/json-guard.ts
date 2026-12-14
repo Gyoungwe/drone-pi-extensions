@@ -25,9 +25,21 @@ export function readBoundedText(
 export const readText = (v: unknown, label: string, maxLength = 256): string =>
 	readBoundedText(v, label, { maxLength, normalize: true });
 
+export function stripBom(raw: string): string {
+	return raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+}
+
+export function parseJson<T = unknown>(raw: string): T {
+	return JSON.parse(stripBom(raw)) as T;
+}
+
+export function parseJsonObject(raw: string, label = "JSON value"): Record<string, unknown> {
+	return asRecord(parseJson<unknown>(raw), label);
+}
+
 export function readJsonSafe<T = unknown>(filePath: string): T | undefined {
 	try {
-		return JSON.parse(readFileSync(filePath, "utf8")) as T;
+		return parseJson<T>(readFileSync(filePath, "utf8"));
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw e;
@@ -36,7 +48,7 @@ export function readJsonSafe<T = unknown>(filePath: string): T | undefined {
 
 export async function readJsonIfExists<T = unknown>(filePath: string): Promise<T | undefined> {
 	try {
-		return JSON.parse(await readFile(filePath, "utf8")) as T;
+		return parseJson<T>(await readFile(filePath, "utf8"));
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw e;

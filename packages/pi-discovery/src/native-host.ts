@@ -2,6 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import {
+	canonicalWorkspaceId,
+	isRealDirectory,
+	selectNativeStateRoot,
+} from "@gyoungwe/node-runtime/path-safety";
 import { pendingCalls } from "@gyoungwe/node-runtime/pending-calls";
 import { filePath, read } from "./native-state.js";
 import type { RuntimePorts } from "./runtime-ports.js";
@@ -45,10 +50,7 @@ export interface DiscoverySettings {
 export const HANDLE = "native-state";
 export const projectDirectory = (workspace: string) => join(workspace, ".pi", "pi-discovery");
 export const legacyDirectory = (workspace: string) => join(workspace, "runs", ".drone-discovery");
-const canonicalId = (path: string) =>
-	process.platform === "darwin" || process.platform === "win32"
-		? path.replaceAll("\\", "/").toLowerCase()
-		: path;
+const canonicalId = canonicalWorkspaceId;
 
 /** `PI_DISCOVERY_*` environment variables > project settings > global settings (conventions section 1). */
 export function discoverySettings(pi: ExtensionAPI): DiscoverySettings {
@@ -69,36 +71,22 @@ export function discoverySettings(pi: ExtensionAPI): DiscoverySettings {
 	};
 }
 
-async function realDirectory(path: string): Promise<boolean> {
-	try {
-		const stats = await lstat(path);
-		if (stats.isSymbolicLink() || !stats.isDirectory())
-			throw new Error(`Discovery state path is not a real directory: ${path}`);
-		return true;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-		throw error;
-	}
-}
+const realDirectory = (path: string) => isRealDirectory(path, "Discovery state path");
 
 async function selectRoot(workspace: string, workspaceId: string, configured: string | undefined) {
-	if (configured) {
-		const root = await realpath(configured);
-		const stored = await read(root, "workspace-binding.json");
+	const selected = await selectNativeStateRoot({
+		projectDir: projectDirectory(workspace),
+		legacyDir: legacyDirectory(workspace),
+		configured,
+		label: "Discovery state path",
+		checkParents: true,
+	});
+	if (selected.explicit) {
+		const stored = await read(selected.root, "workspace-binding.json");
 		if (stored.kind === "value" && (stored.value as { workspaceId?: unknown }).workspaceId !== workspaceId)
 			throw new Error("Configured discovery directory belongs to another workspace");
-		return { root, explicit: true };
 	}
-	const target = projectDirectory(workspace),
-		legacy = legacyDirectory(workspace);
-	await realDirectory(join(workspace, ".pi"));
-	if (
-		!(await realDirectory(target)) &&
-		(await realDirectory(join(workspace, "runs"))) &&
-		(await realDirectory(legacy))
-	)
-		return { root: legacy, explicit: false, migrateTo: target };
-	return { root: target, explicit: false };
+	return selected;
 }
 
 async function readPort(name: string, input: unknown, caller: NativeCaller): Promise<unknown> {

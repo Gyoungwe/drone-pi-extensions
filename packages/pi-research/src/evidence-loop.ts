@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { type BranchRead, branchReads } from "./evidence-branch.js";
@@ -64,13 +65,24 @@ export function registerDepositTool(pi: Pi, files: SourceFiles = nodeSourceFiles
 			const slug = safeSegment(params?.slug || String(params.title).slice(0, 48).replaceAll(/\s+/g, "-"));
 			const path = join(cwd, ".pi", "research-notes", `${slug}.md`);
 			if (!contained(cwd, path)) throw new Error("note path escapes workspace");
-			await writeFileAtomic(path, noteText(String(params.title), String(params.markdown), sources), {
-				mkdir: true,
-			});
+			const body = noteText(String(params.title), String(params.markdown), sources);
+			await writeFileAtomic(path, body, { mkdir: true });
+			const noteSha256 = createHash("sha256").update(body, "utf8").digest("hex");
 			return versionedResult({
 				path: relative(cwd, path).split(sep).join("/"),
 				status: "written",
+				title: String(params.title).trim(),
+				slug,
+				note_sha256: noteSha256,
 				source_ids: ids,
+				delivery_receipt: {
+					sources: sources.map((source) => ({
+						path: source.file,
+						sha256: source.hash,
+						title: source.title,
+						uri: source.uri,
+					})),
+				},
 				scientificallyVerified: false,
 			});
 		},

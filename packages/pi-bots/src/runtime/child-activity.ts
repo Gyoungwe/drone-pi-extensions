@@ -1,3 +1,4 @@
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import type { ActiveToolCall, SubagentActivityEvent, SubagentUpdateDetails } from "../types.js";
 
 const MAX_RECENT_ACTIVITIES = 12;
@@ -6,10 +7,6 @@ const MAX_ARGUMENT_LENGTH = 160;
 const MAX_MESSAGE_LENGTH = 240;
 const DEFAULT_UPDATE_THROTTLE_MS = 300;
 const SENSITIVE_KEY = /token|secret|pass(?:word|wd)|api[-_]?key|auth|cookie|credential|private[-_]?key/i;
-const CREDENTIAL_VALUE =
-	/\bBearer\s+[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9_]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bglpat-[A-Za-z0-9_-]{8,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAIza[A-Za-z0-9_-]{12,}|\bBasic\s+[A-Za-z0-9+/=]{12,}|https?:\/\/[^/\s:@]+:[^@/\s]+@/gi;
-const CREDENTIAL_ASSIGNMENT =
-	/(?:\{\{PASSWORD_[^}]+\}\}|\b(?:token|secret|pass(?:word|wd)|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key))["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
 
 export interface ChildActivitySession {
 	subscribe?: (listener: (event: unknown) => void) => () => void;
@@ -37,9 +34,7 @@ function clip(value: string, limit: number): string {
 }
 
 function redactText(value: string): string {
-	return value
-		.replaceAll(CREDENTIAL_VALUE, "[redacted]")
-		.replaceAll(CREDENTIAL_ASSIGNMENT, "credential=[redacted]");
+	return redactSecrets(value, undefined, "[redacted]", { highEntropy: false, keepPrefix: false });
 }
 
 function safeValue(value: unknown, depth = 0): string {

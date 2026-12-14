@@ -1,11 +1,20 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { readHandoff } from "../store/handoffs.js";
 import { readRunRecord } from "../store/runs.js";
-import type { RunRecord, RunStatus, SubagentUpdateDetails } from "../types.js";
+import type {
+	EvidencePointer,
+	HandoffRecord,
+	RunRecord,
+	RunStatus,
+	SubagentUpdateDetails,
+} from "../types.js";
 import type { ChildSessionHandle } from "./child-session.js";
 import { runCompletionGate } from "./completion-gate.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { transitionDispatch } from "./dispatch-coordinator.js";
 import type { DispatchChildInput, PreparedDispatch } from "./dispatch-plan.js";
+
+const MAX_OUTCOME_TEXT_LENGTH = 4000;
 
 export interface DispatchChildOutcome {
 	runId: string;
@@ -59,12 +68,74 @@ export function outcomeDetails(record: RunRecord, base: SubagentUpdateDetails): 
 	};
 }
 
+function formatEvidenceRef(item: EvidencePointer): string {
+	const lineRange =
+		item.lineStart !== undefined
+			? item.lineEnd !== undefined && item.lineEnd !== item.lineStart
+				? `:${item.lineStart}-${item.lineEnd}`
+				: `:${item.lineStart}`
+			: "";
+	const extra = [item.note, item.quote].filter(Boolean).join(" — ");
+	return extra ? `${item.path}${lineRange} (${extra})` : `${item.path}${lineRange}`;
+}
+
+function formatHandoffOutcomeText(handoff: HandoffRecord): string {
+	const summary = handoff.summary.trim();
+	if (handoff.reportSource === "system") return summary.slice(0, MAX_OUTCOME_TEXT_LENGTH);
+	const sections: string[] = [];
+	if (summary) sections.push(summary);
+	if (handoff.verdict) sections.push(`Verdict: ${handoff.verdict}`);
+	if (handoff.findings.length > 0) {
+		const lines = handoff.findings.map((finding) => {
+			const refs = finding.evidence.map(formatEvidenceRef).join("; ");
+			return refs ? `- ${finding.message} [${refs}]` : `- ${finding.message}`;
+		});
+		sections.push(`Findings:\n${lines.join("\n")}`);
+	}
+	if (handoff.evidence.length > 0) {
+		sections.push(`Evidence:\n${handoff.evidence.map((e) => `- ${formatEvidenceRef(e)}`).join("\n")}`);
+	}
+	if (handoff.artifacts && handoff.artifacts.length > 0) {
+		const lines = handoff.artifacts.map((a) => {
+			const kind = a.kind ? ` (${a.kind})` : "";
+			const note = a.summary ? `: ${a.summary}` : "";
+			return `- ${a.path}${kind}${note}`;
+		});
+		sections.push(`Artifacts:\n${lines.join("\n")}`);
+	}
+	if (handoff.checksRun && handoff.checksRun.length > 0) {
+		const lines = handoff.checksRun.map(
+			(c) => `- ${c.name}: ${c.status}${c.summary ? ` (${c.summary})` : ""}`,
+		);
+		sections.push(`Checks:\n${lines.join("\n")}`);
+	}
+	if (handoff.openQuestions && handoff.openQuestions.length > 0) {
+		sections.push(`Open questions:\n${handoff.openQuestions.map((q) => `- ${q}`).join("\n")}`);
+	}
+	const combined = sections.join("\n\n");
+	if (combined.length <= MAX_OUTCOME_TEXT_LENGTH) return combined;
+	return `${combined.slice(0, MAX_OUTCOME_TEXT_LENGTH - 1).trimEnd()}…`;
+}
+
+function resolveOutcomeText(record: RunRecord, handle: ChildSessionHandle, agentDir?: string): string {
+	if (record.handoffId) {
+		try {
+			const handoff = readHandoff(record.handoffId, agentDir);
+			if (handoff) return formatHandoffOutcomeText(handoff);
+		} catch {
+			// Fall back to persisted run summary when handoff file cannot be read.
+		}
+	}
+	return record.summary ?? handle.getLastAssistantText?.() ?? "";
+}
+
 export function buildOutcome(
 	record: RunRecord,
 	base: SubagentUpdateDetails,
 	handle: ChildSessionHandle,
+	agentDir?: string,
 ): DispatchChildOutcome {
-	const text = record.summary ?? handle.getLastAssistantText?.() ?? "";
+	const text = resolveOutcomeText(record, handle, agentDir);
 	return {
 		runId: record.runId,
 		dispatchId: record.dispatchId ?? record.runId,
@@ -93,7 +164,7 @@ async function finishAttempt(options: AttemptOptions): Promise<void> {
 	live.record = current;
 	if (current.state === "needs_input") {
 		reportProgress(options, current.summary ?? "Blocked; awaiting input.");
-		resolveSettled(buildOutcome(current, prepared.baseDetails, live.handle));
+		resolveSettled(buildOutcome(current, prepared.baseDetails, live.handle, prepared.agentDir));
 		return;
 	}
 	if (current.state === "running") {
@@ -106,7 +177,7 @@ async function finishAttempt(options: AttemptOptions): Promise<void> {
 	const latest = readRunRecord(prepared.runCtx.runId, prepared.agentDir) ?? live.record;
 	live.record = latest;
 	reportProgress(options, latest.summary ?? `Run ${latest.state}.`);
-	resolveSettled(buildOutcome(latest, prepared.baseDetails, live.handle));
+	resolveSettled(buildOutcome(latest, prepared.baseDetails, live.handle, prepared.agentDir));
 }
 
 async function failAttempt(options: AttemptOptions, error: unknown): Promise<void> {
@@ -119,7 +190,7 @@ async function failAttempt(options: AttemptOptions, error: unknown): Promise<voi
 	const latest = readRunRecord(prepared.runCtx.runId, prepared.agentDir) ?? live.record;
 	live.record = latest;
 	reportProgress(options, message);
-	resolveSettled(buildOutcome(latest, prepared.baseDetails, live.handle));
+	resolveSettled(buildOutcome(latest, prepared.baseDetails, live.handle, prepared.agentDir));
 }
 
 export function createAttemptRunner(options: AttemptOptions): (prompt: string) => Promise<void> {

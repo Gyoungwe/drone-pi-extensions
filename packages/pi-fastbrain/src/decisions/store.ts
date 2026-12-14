@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { JsonStore } from "@gyoungwe/node-runtime/json-store";
 import {
 	DEFAULT_DECISION_POINTS,
 	type DecisionFallbackReason,
@@ -6,7 +7,6 @@ import {
 	type DecisionPointsConfig,
 	SAFE_JEV_MODEL_RE,
 } from "../contracts.js";
-import { JsonStore } from "../json-store.js";
 import { droneDir } from "../storage/drone-dir.js";
 import type { DecisionUsage } from "./client.js";
 import type { DecisionQuestionId, DecisionValue } from "./questions.js";
@@ -123,12 +123,13 @@ function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
 	const selectedModel = normalizeSelectedModel(raw.selectedModel);
 	const availableModels = normalizeAvailableModels(raw.availableModels);
+	const resolvedMode = decisionMode(raw.mode, raw);
 	return {
-		enabled: decisionMode(raw.mode) !== null,
+		enabled: resolvedMode !== null,
 		engine:
-			raw.mode === "local"
+			resolvedMode === "local"
 				? "laya-local"
-				: raw.mode === "jev"
+				: resolvedMode === "jev"
 					? "typesafe-cloud"
 					: normalizeEngine(raw.engine),
 		localModelDir: normalizeLocalModelDir(raw.localModelDir),

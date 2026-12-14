@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { parseJson } from "@gyoungwe/node-runtime/json-guard";
 import {
 	defaultAgentDirectory,
 	type KnowledgeSettings,
@@ -82,7 +83,7 @@ export function vaultIdentity(vault: string): string {
 async function legacyVault(stateDir: string): Promise<string | null> {
 	let value: unknown;
 	try {
-		value = JSON.parse((await readFile(join(stateDir, "binding.json"), "utf8")).replace(/^\uFEFF/, ""));
+		value = parseJson(await readFile(join(stateDir, "binding.json"), "utf8"));
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") return null;
 		throw new Error(`Legacy knowledge binding cannot be read: ${errorMessage(error)}`);

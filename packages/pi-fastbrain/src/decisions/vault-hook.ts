@@ -22,6 +22,11 @@ export function listenVault(pi: ExtensionAPI, ctx: ExtensionContext) {
 				input,
 				cwd,
 				reply: (work: Promise<unknown>) => {
+					if (response !== undefined) {
+						// Ignore redundant replies from overlapping sessions without leaking unhandled rejections.
+						void Promise.resolve(work).catch(() => undefined);
+						return;
+					}
 					response = work;
 				},
 			});

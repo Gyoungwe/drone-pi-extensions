@@ -34,12 +34,11 @@ const samplePlan = {
 	acceptanceCriteria: ["padj < 0.05", "abs(log2FoldChange) >= 1.0"],
 };
 
-test("freezeBioStudyPlan produces deterministic SHA-256 and detects tampering", () => {
-	const fixedNow = "2026-12-06T00:00:00.000Z";
-	const frozenA = library.freezeBioStudyPlan(samplePlan, fixedNow);
+test("freezeBioStudyPlan produces deterministic SHA-256 independent of frozenAt and detects tampering", () => {
+	const frozenA = library.freezeBioStudyPlan(samplePlan, "2026-12-06T00:00:00.000Z");
 	const frozenB = library.freezeBioStudyPlan(
 		{ ...samplePlan, sampleSizePerGroup: { treated: 6, control: 6 } },
-		fixedNow,
+		"2026-12-15T12:34:56.000Z",
 	);
 	assert.equal(frozenA.planSha256, frozenB.planSha256);
 	assert.match(frozenA.planSha256, /^[a-f0-9]{64}$/);
@@ -55,13 +54,47 @@ test("freezeBioStudyPlan produces deterministic SHA-256 and detects tampering", 
 	);
 });
 
-test("evidence_freeze_plan writes analysis-plan.json and readonly validate catches tampering", async () => {
+test("evidence_freeze_plan mounts in domain.research-planning, matches preview digest, and refuses conflicting overwrite", async () => {
 	const workdir = await mkdtemp(join(tmpdir(), "pi-evidence-freeze-plan-"));
 	try {
 		const freezeTool = collectTools(fullExt.default).get("evidence_freeze_plan");
 		const validateTool = collectTools(readonlyExt.default).get("evidence_validate_analysis_plan");
 		assert.equal(freezeTool.exposure, "deferred");
-		assert.equal(freezeTool.namespace.name, "domain.writing-review");
+		assert.equal(freezeTool.namespace.name, "domain.research-planning");
+
+		const previewRes = await freezeTool.execute(
+			"preview-1",
+			{ preview: true, plan: samplePlan },
+			new AbortController().signal,
+			() => undefined,
+			{ cwd: workdir },
+		);
+		assert.equal(previewRes.details.preview, true);
+		assert.equal(
+			previewRes.details.planPath.endsWith(".pi/plans/study-rnaseq-2026-v1.analysis-plan.json"),
+			true,
+		);
+		await assert.rejects(() => readFile(previewRes.details.planPath, "utf8"));
+
+		const frozenDefaultRes = await freezeTool.execute(
+			"freeze-default",
+			{ plan: samplePlan },
+			new AbortController().signal,
+			() => undefined,
+			{ cwd: workdir },
+		);
+		assert.equal(frozenDefaultRes.details.planSha256, previewRes.details.planSha256);
+		await assert.rejects(
+			() =>
+				freezeTool.execute(
+					"freeze-conflict",
+					{ plan: { ...samplePlan, multipleTestingCorrection: "Bonferroni" } },
+					new AbortController().signal,
+					() => undefined,
+					{ cwd: workdir },
+				),
+			/Refusing to overwrite existing frozen analysis plan/,
+		);
 
 		const frozenRes = await freezeTool.execute(
 			"freeze-1",
@@ -72,6 +105,7 @@ test("evidence_freeze_plan writes analysis-plan.json and readonly validate catch
 		);
 		const { planPath, planSha256 } = frozenRes.details;
 		assert.equal(planPath.endsWith("runs/exp-1/analysis-plan.json"), true);
+		assert.equal(planSha256, previewRes.details.planSha256);
 		const onDisk = JSON.parse(await readFile(planPath, "utf8"));
 		assert.equal(onDisk.planSha256, planSha256);
 

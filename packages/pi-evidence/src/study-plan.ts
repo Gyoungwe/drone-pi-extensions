@@ -8,6 +8,9 @@ export type StudySampleSize = number | Readonly<Record<string, number>>;
 export interface BioStudyPlan {
 	readonly studyId: string;
 	readonly hypothesisId: string;
+	readonly planVersion?: number;
+	readonly methodId?: string;
+	readonly inputDigests?: Readonly<Record<string, string>>;
 	readonly groups: readonly string[];
 	readonly sampleSizePerGroup: StudySampleSize;
 	readonly powerEstimate?: number;
@@ -98,10 +101,29 @@ function readIsoTimestamp(value: unknown, fallback?: string): string {
 	return text;
 }
 
+function readInputDigests(value: unknown): Readonly<Record<string, string>> | undefined {
+	if (value === undefined) return undefined;
+	const record = asObject(value, "inputDigests");
+	const keys = Object.keys(record).sort();
+	if (keys.length === 0) return undefined;
+	const normalized: Record<string, string> = {};
+	for (const key of keys) {
+		const trimmedKey = readRequiredString(key, "inputDigests key", 256);
+		const digest = readRequiredString(record[key], `inputDigests.${trimmedKey}`, 64).toLowerCase();
+		if (!isSha256(digest)) throw new Error(`inputDigests.${trimmedKey} must be a valid SHA-256 digest`);
+		normalized[trimmedKey] = digest;
+	}
+	return normalized;
+}
+
 function normalizeStudyPlanBody(raw: unknown, fallbackNow?: string): FrozenPlanBody {
 	const input = asObject(raw, "studyPlan");
 	const studyId = readRequiredString(input.studyId, "studyId", 128);
 	const hypothesisId = readRequiredString(input.hypothesisId, "hypothesisId", 128);
+	const planVersion =
+		input.planVersion === undefined ? undefined : readPositiveInt(input.planVersion, "planVersion");
+	const methodId = readOptionalString(input.methodId, "methodId", 128);
+	const inputDigests = readInputDigests(input.inputDigests);
 	const groups = readStringList(input.groups, "groups", { nonEmpty: true });
 	if (new Set(groups).size !== groups.length) throw new Error("groups must not contain duplicates");
 	const sampleSizePerGroup = readSampleSize(input.sampleSizePerGroup, groups);
@@ -124,6 +146,9 @@ function normalizeStudyPlanBody(raw: unknown, fallbackNow?: string): FrozenPlanB
 		version: FROZEN_ANALYSIS_PLAN_VERSION,
 		studyId,
 		hypothesisId,
+		...(planVersion === undefined ? {} : { planVersion }),
+		...(methodId === undefined ? {} : { methodId }),
+		...(inputDigests === undefined ? {} : { inputDigests }),
 		groups,
 		sampleSizePerGroup,
 		...(powerEstimate === undefined ? {} : { powerEstimate }),
@@ -136,9 +161,10 @@ function normalizeStudyPlanBody(raw: unknown, fallbackNow?: string): FrozenPlanB
 	};
 }
 
-/** Deterministic SHA-256 digest over a normalized frozen bio study plan body. */
-export function computeStudyPlanSha256(body: FrozenPlanBody): string {
-	return digestJson(body);
+/** Deterministic SHA-256 digest over a normalized frozen bio study plan content body (excluding `frozenAt`). */
+export function computeStudyPlanSha256(body: FrozenPlanBody | Omit<FrozenPlanBody, "frozenAt">): string {
+	const { frozenAt: _ignored, ...content } = body as FrozenPlanBody;
+	return digestJson(content);
 }
 
 /** Validate a bio study plan and attach its deterministic SHA-256 freeze digest. */

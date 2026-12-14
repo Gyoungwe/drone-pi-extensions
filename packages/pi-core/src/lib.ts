@@ -111,15 +111,36 @@ export function findMemoriesBySource(
 
 export { copyProjectMemories, projectMemoryCount } from "./memory/migrate.js";
 export {
+	FASTBRAIN_DECIDE_TOPIC,
+	FASTBRAIN_OUTCOME_TOPIC,
+	listPendingMemoryProposals,
+	MEMORY_PROPOSAL_ENTRY,
+	MEMORY_RESOLUTION_ENTRY,
+	MEMORY_WRITE_GATE_QUESTION,
+	type MemoryProposalResolutionEntry,
+	type PendingMemoryProposal,
+	type ResolveMemoryProposalInput,
+	type ResolveMemoryProposalResult,
+	resolveMemoryProposal,
+} from "./memory/proposals.js";
+export {
+	DAILY_RETENTION_DAYS,
+	emptyUsageSnapshot,
 	extractSkillNameFromPath,
+	isUsageCategory,
+	mutateUsageStats,
 	type RecordUsageOptions,
 	readUsageStats,
 	recordUsageStat,
+	resetUsageStats,
 	sanitizeUsageKey,
+	USAGE_CATEGORIES,
 	USAGE_STATS_MAX_ENTRIES,
 	USAGE_STATS_VERSION,
 	type UsageCategory,
 	type UsageCounter,
+	type UsageDailyBucket,
 	type UsageStatsSnapshot,
 	usageStatsPath,
+	withUsageFileLock,
 } from "./usage-stats.js";

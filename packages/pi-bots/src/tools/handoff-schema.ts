@@ -1,6 +1,6 @@
 import { Type } from "@gyoungwe/node-runtime/schema";
 
-const evidencePointerSchema = Type.Object(
+export const evidencePointerSchema = Type.Object(
 	{
 		path: Type.String({ minLength: 1, description: "Workspace-relative or absolute file path for evidence" }),
 		lineStart: Type.Optional(Type.Integer({ minimum: 1, description: "Starting line number (1-based)" })),
@@ -11,9 +11,22 @@ const evidencePointerSchema = Type.Object(
 	{ additionalProperties: true, description: "File-backed evidence pointer" },
 );
 
-const handoffFindingSchema = Type.Object(
+export const handoffFindingSchema = Type.Object(
 	{
 		message: Type.String({ minLength: 1, description: "Specific finding or issue description" }),
+		severity: Type.Optional(
+			Type.Union(
+				[
+					Type.Literal("info"),
+					Type.Literal("minor"),
+					Type.Literal("warning"),
+					Type.Literal("major"),
+					Type.Literal("error"),
+					Type.Literal("critical"),
+				],
+				{ description: "Optional finding severity level" },
+			),
+		),
 		evidence: Type.Optional(
 			Type.Array(evidencePointerSchema, {
 				description: "Evidence pointers supporting this finding (findings without evidence are dropped)",
@@ -23,7 +36,7 @@ const handoffFindingSchema = Type.Object(
 	{ additionalProperties: true, description: "Evidence-backed finding" },
 );
 
-const handoffCandidateSchema = Type.Object(
+export const handoffCandidateSchema = Type.Object(
 	{
 		id: Type.Optional(Type.String({ description: "Optional stable candidate identifier" })),
 		kind: Type.Optional(Type.String({ description: "Candidate kind (e.g. note, patch, figure, dataset)" })),
@@ -39,7 +52,7 @@ const handoffCandidateSchema = Type.Object(
 	{ additionalProperties: true, description: "Proposed candidate deliverable for parent review" },
 );
 
-const handoffStepSchema = Type.Object(
+export const handoffStepSchema = Type.Object(
 	{
 		n: Type.Integer({ minimum: 1, description: "1-based step number" }),
 		status: Type.Union([Type.Literal("done"), Type.Literal("skipped"), Type.Literal("blocked")], {

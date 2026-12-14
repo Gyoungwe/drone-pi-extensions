@@ -16,7 +16,9 @@ import {
 	extractSkillNameFromPath,
 	readUsageStats,
 	recordUsageStat,
+	resetUsageStats,
 	sanitizeUsageKey,
+	USAGE_CATEGORIES,
 	USAGE_STATS_VERSION,
 	usageStatsPath,
 } from "../dist/lib.mjs";
@@ -41,12 +43,18 @@ it("records skills, tools, and ui counts atomically with 0o600 permissions and z
 	recordUsageStat("skills", "research-vault", { filePath: statsFile, now: t1 });
 	recordUsageStat("ui", "settings.extensions", { filePath: statsFile, now: t2 });
 
-	const snap = readUsageStats(statsFile);
+	const snap = readUsageStats(statsFile, undefined, t2);
 	expect(snap).toEqual({
 		version: USAGE_STATS_VERSION,
 		skills: { "research-vault": { count: 1, lastUsedAt: t1.toISOString() } },
+		mcp: {},
+		connectors: {},
+		plugins: {},
 		tools: { knowledge_search: { count: 2, lastUsedAt: t2.toISOString() } },
 		ui: { "settings.extensions": { count: 1, lastUsedAt: t2.toISOString() } },
+		daily: {
+			"2026-12-13": { total: 4, skills: 1, mcp: 0, connectors: 0, plugins: 0, tools: 2, ui: 1 },
+		},
 	});
 
 	if (process.platform !== "win32") {
@@ -175,7 +183,16 @@ it("blocks prototype-pollution keys, symlinked agentDir/lock files, and recovers
 
 	// Corrupt JSON recovers cleanly to an empty snapshot on read and next write.
 	writeFileSync(statsFile, "{broken-json", "utf8");
-	expect(readUsageStats(statsFile)).toEqual({ version: USAGE_STATS_VERSION, skills: {}, tools: {}, ui: {} });
+	expect(readUsageStats(statsFile)).toEqual({
+		version: USAGE_STATS_VERSION,
+		skills: {},
+		mcp: {},
+		connectors: {},
+		plugins: {},
+		tools: {},
+		ui: {},
+		daily: {},
+	});
 	recordUsageStat("tools", "knowledge_read", { filePath: statsFile });
 	expect(readUsageStats(statsFile).tools.knowledge_read?.count).toBe(1);
 
@@ -262,4 +279,43 @@ it("swallows malformed tool_call events and hostile getters without blocking exe
 		if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = prevDir;
 	}
+});
+
+it("supports all 6 categories, scoped package keys, reset, and lossless legacy 3-category reads", () => {
+	expect(USAGE_CATEGORIES).toEqual(["skills", "mcp", "connectors", "plugins", "tools", "ui"]);
+	const statsFile = usageStatsPath(env.root);
+	mkdirSync(join(env.root, "drone"), { recursive: true });
+	const t1 = new Date("2026-12-14T08:00:00.000Z");
+	writeFileSync(
+		statsFile,
+		JSON.stringify({
+			version: 1,
+			skills: { "nature-figure": { count: 3, lastUsedAt: t1.toISOString() } },
+			tools: { bash: { count: 5, lastUsedAt: t1.toISOString() } },
+			ui: { "settings.usage": { count: 2, lastUsedAt: t1.toISOString() } },
+		}),
+		"utf8",
+	);
+	const legacy = readUsageStats(statsFile, undefined, t1);
+	expect(legacy.skills["nature-figure"]?.count).toBe(3);
+	expect(legacy.tools.bash?.count).toBe(5);
+	expect(legacy.ui["settings.usage"]?.count).toBe(2);
+	expect(legacy.mcp).toEqual({});
+	expect(legacy.connectors).toEqual({});
+	expect(legacy.plugins).toEqual({});
+	expect(legacy.daily).toEqual({});
+
+	recordUsageStat("mcp", "github", { filePath: statsFile, now: t1 });
+	recordUsageStat("connectors", "pubmed", { filePath: statsFile, now: t1 });
+	recordUsageStat("plugins", "@gyoungwe/pi-core", { filePath: statsFile, now: t1 });
+	const updated = readUsageStats(statsFile, undefined, t1);
+	expect(updated.mcp.github?.count).toBe(1);
+	expect(updated.connectors.pubmed?.count).toBe(1);
+	expect(updated.plugins["@gyoungwe/pi-core"]?.count).toBe(1);
+	expect(updated.daily["2026-12-14"]?.total).toBe(3);
+
+	const afterReset = resetUsageStats("plugins", { filePath: statsFile, now: t1 });
+	expect(afterReset.plugins).toEqual({});
+	expect(afterReset.mcp.github?.count).toBe(1);
+	expect(afterReset.daily["2026-12-14"]?.total).toBe(2);
 });

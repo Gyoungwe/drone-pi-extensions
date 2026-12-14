@@ -344,7 +344,7 @@ export async function cancelBackgroundTask(
 			}
 			if (isProcessGroupAlive(pid)) {
 				killProcessGroup(pid, "SIGKILL");
-				const killDeadline = Date.now() + 250;
+				const killDeadline = Date.now() + 1500;
 				while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
 					await new Promise((r) => setTimeout(r, 20));
 				}
@@ -352,6 +352,7 @@ export async function cancelBackgroundTask(
 		}
 		live.child?.stdout?.destroy();
 		live.child?.stderr?.destroy();
+		await Promise.race([live.exited, new Promise((r) => setTimeout(r, 300))]);
 		finalizeTask(live, "cancelled", live.child?.exitCode ?? null);
 	})();
 	await live.cancelPromise;

@@ -78,12 +78,21 @@ describe("evidence across the two entries", () => {
 			markdown: "Twelve ranges.",
 			source_ids: [id],
 		});
-		expect(note.details).toEqual({
+		expect(note.details).toMatchObject({
 			v: 1,
 			path: ".pi/research-notes/ranges.md",
 			status: "written",
+			title: "Ranges",
+			slug: "ranges",
 			source_ids: [id],
 			scientificallyVerified: false,
+		});
+		expect(note.details.note_sha256).toMatch(/^[a-f0-9]{64}$/);
+		const receipt = note.details.delivery_receipt as { sources: Array<Record<string, unknown>> };
+		expect(receipt.sources).toHaveLength(1);
+		expect(receipt.sources[0]).toMatchObject({
+			path: "source.md",
+			title: "source",
 		});
 		expect(await readFile(join(cwd, ".pi/research-notes/ranges.md"), "utf8")).toContain(`(sha256: `);
 		expect((await pi.call("research_status", {})).details).toMatchObject({ v: 1, reads: 1, deposits: 1 });
