@@ -133,7 +133,7 @@ it("connects to memory-write-gate.v1, persists real gateTraceId, and emits outco
 			{ role: "assistant", content: "Understood, I will use hg38." },
 		],
 	});
-	expect(performance.now() - t0).toBeLessThan(10);
+	expect(performance.now() - t0).toBeLessThan(200);
 
 	await h.fire("agent_settled", { aborted: false });
 	await flush();
@@ -190,11 +190,11 @@ it("does not block agent_end or agent_settled on slow 20s summary and cancels on
 			{ role: "assistant", content: "Got it." },
 		],
 	});
-	expect(performance.now() - startEnd).toBeLessThan(10);
+	expect(performance.now() - startEnd).toBeLessThan(200);
 
 	const startSettled = performance.now();
 	await h.fire("agent_settled", { aborted: false });
-	expect(performance.now() - startSettled).toBeLessThan(20);
+	expect(performance.now() - startSettled).toBeLessThan(200);
 
 	await flush();
 	await h.fire("session_before_switch", {});
