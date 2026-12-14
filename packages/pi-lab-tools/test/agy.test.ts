@@ -231,9 +231,11 @@ rl.createInterface({input:process.stdin}).on("line",line=>{
   const finish=()=>{
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 1; "}}}});
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 2"}}}});
-   const out=text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
-   send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(0,4)}}}});
-   send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(4)}}}});
+   const out=text.includes("multitool")?'<pi_tool>{"name":"bot","arguments":{"id":"1"}}</pi_tool>\\n<pi_tool>{"name":"bot"}</pi_tool>':text.includes("prosetool")?'Checking.\\n<pi_tool>{"name":"bot","arguments":{"id":"p"}}</pi_tool>':text.includes("fencetool")?'\`\`\`xml\\n<pi_tool>{"name":"bot","arguments":{"id":"f"}}</pi_tool>\\n\`\`\`':text.includes("badtool")?'<pi_tool>{broken}</pi_tool>':text.includes("emptyout")?"":text.includes("mentiontool")?"Explain <pi_tool> tag.":text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
+   if(out){
+    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(0,4)}}}});
+    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(4)}}}});
+   }
    send({jsonrpc:"2.0",id:msg.id,result:{stopReason:"end_turn",usage:{inputTokens:100,outputTokens:25,cachedReadTokens:10,cachedWriteTokens:5,thoughtTokens:12,totalTokens:125}}});
   };
   if(text.includes("askperm")){st.pendingPerm=finish;send({jsonrpc:"2.0",id:999,method:"session/request_permission",params:{tool:"bash"}});return;}
@@ -266,8 +268,7 @@ it("streams ACP thought/text deltas, maps usage, parses tools, and reuses the se
 		types.push(e.type);
 		if (e.type === "thinking_delta") thoughts.push(e.delta);
 	}
-	expect(types).toContain("thinking_start");
-	expect(types).toContain("thinking_end");
+	expect(types).toEqual(expect.arrayContaining(["thinking_start", "thinking_end"]));
 	expect(thoughts.join("")).toBe("step 1; step 2");
 	const r1 = await s1.result();
 	expect(r1.content).toMatchObject([
@@ -282,14 +283,12 @@ it("streams ACP thought/text deltas, maps usage, parses tools, and reuses the se
 		reasoning: 12,
 		totalTokens: 125,
 	});
-	// Second turn reuses the same ACP subprocess and sends only incremental user message.
 	const r2 = await config
 		.streamSimple(model, normalizeContext({ messages: [user("hello first"), r1, user("second turn")] }), {
 			sessionId: "s-acp",
 		})
 		.result();
 	expect(r2.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T2" });
-	// Third turn with <pi_tool> parses tool call without leaking marker text.
 	const r3 = await config
 		.streamSimple(
 			model,
@@ -302,8 +301,7 @@ it("streams ACP thought/text deltas, maps usage, parses tools, and reuses the se
 	expect(r3.stopReason).toBe("toolUse");
 	expect(r3.content.at(-1)).toMatchObject({ type: "toolCall", name: "bot", arguments: { id: "x" } });
 	const log = await readLog();
-	const spawns = log.filter((e) => e.event === "spawn");
-	expect(spawns).toHaveLength(2); // 1 pooled for s-acp (turns 1+2), 1 unkeyed for turn 3
+	expect(log.filter((e) => e.event === "spawn")).toHaveLength(2);
 	expect(log.find((e) => e.event === "set_model")).toMatchObject({ modelId: "gemini-4-neon-medium" });
 	const prompts = log.filter((e) => e.event === "prompt");
 	expect(String(prompts[1]?.text)).not.toContain("hello first");
@@ -319,23 +317,15 @@ it("passes native image blocks, denies permission requests, and enforces isolate
 	);
 	const model = config.models[0];
 	if (!model) throw Error();
-	const reply = await config
-		.streamSimple(
-			model,
-			normalizeContext({
-				messages: [
-					{
-						role: "user",
-						content: [
-							{ type: "text", text: "askperm inspect image" },
-							{ type: "image", data: "QUJD", mimeType: "image/png" },
-						],
-						timestamp: 1,
-					},
-				],
-			}),
-		)
-		.result();
+	const imgMsg = {
+		role: "user" as const,
+		content: [
+			{ type: "text" as const, text: "askperm inspect image" },
+			{ type: "image" as const, data: "QUJD", mimeType: "image/png" },
+		],
+		timestamp: 1,
+	};
+	const reply = await config.streamSimple(model, normalizeContext({ messages: [imgMsg] })).result();
 	expect(reply.content.at(-1)).toMatchObject({ type: "text", text: "SAW_IMAGE" });
 	const log = await readLog();
 	const spawnEvt = log.find((e) => e.event === "spawn") as {
@@ -363,26 +353,39 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 	const { config, readLog } = await fakeAcp();
 	const model = config.models[0];
 	if (!model) throw Error();
+	const tools = [{ name: "bot", description: "bot", parameters: { type: "object" } }];
+	const ask = (prompt: string, opts?: Parameters<typeof config.streamSimple>[2]) =>
+		config.streamSimple(model, normalizeContext({ messages: [user(prompt)], tools }), opts).result();
 	const ac = new AbortController();
-	const abortedStream = config.streamSimple(model, normalizeContext({ messages: [user("hangcancel")] }), {
-		sessionId: "s-cancel",
-		signal: ac.signal,
-	});
+	const aborted = ask("hangcancel", { sessionId: "s-cancel", signal: ac.signal });
 	setTimeout(() => ac.abort(), 120);
-	const aborted = await abortedStream.result();
-	expect(aborted.stopReason).toBe("aborted");
-	expect(aborted.errorMessage).toBe("已取消");
-	const quota = await config.streamSimple(model, normalizeContext({ messages: [user("quota429")] })).result();
-	expect(quota.errorMessage).toContain("额度");
-	const auth = await config.streamSimple(model, normalizeContext({ messages: [user("auth401")] })).result();
-	expect(auth.errorMessage).toContain("登录");
-	const crashed = await config
-		.streamSimple(model, normalizeContext({ messages: [user("crashnow")] }), { sessionId: "s-crash" })
-		.result();
-	expect(crashed.stopReason).toBe("error");
-	const recovered = await config
-		.streamSimple(model, normalizeContext({ messages: [user("after crash")] }), { sessionId: "s-crash" })
-		.result();
-	expect(recovered.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T1" });
+	expect(await aborted).toMatchObject({ stopReason: "aborted", errorMessage: "已取消" });
+	expect((await ask("quota429")).errorMessage).toContain("额度");
+	expect((await ask("auth401")).errorMessage).toContain("登录");
+	expect((await ask("crashnow", { sessionId: "s-crash" })).stopReason).toBe("error");
+	expect((await ask("after crash", { sessionId: "s-crash" })).content.at(-1)).toMatchObject({
+		type: "text",
+		text: "ACP_T1",
+	});
 	expect((await readLog()).some((e) => e.event === "cancel")).toBe(true);
+	const multi = await ask("multitool");
+	expect(multi.stopReason).toBe("toolUse");
+	expect(multi.content.filter((c) => c.type === "toolCall")).toMatchObject([
+		{ name: "bot", arguments: { id: "1" } },
+		{ name: "bot", arguments: {} },
+	]);
+	const prose = await ask("prosetool");
+	expect(prose.stopReason).toBe("toolUse");
+	expect(prose.content.filter((c) => c.type === "text")).toMatchObject([{ text: "Checking.\n" }]);
+	expect(prose.content.at(-1)).toMatchObject({ type: "toolCall", name: "bot", arguments: { id: "p" } });
+	const fenced = await ask("fencetool");
+	expect(fenced.stopReason).toBe("toolUse");
+	expect(fenced.content.filter((c) => c.type === "text")).toEqual([]);
+	expect(fenced.content.at(-1)).toMatchObject({ type: "toolCall", name: "bot", arguments: { id: "f" } });
+	expect((await ask("mentiontool")).content.at(-1)).toMatchObject({
+		type: "text",
+		text: "Explain <pi_tool> tag.",
+	});
+	expect((await ask("badtool")).errorMessage).toContain("工具调用格式异常");
+	expect((await ask("emptyout")).errorMessage).toContain("未返回内容");
 });

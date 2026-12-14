@@ -28,6 +28,9 @@ export interface AgyStreamOptions {
 }
 
 export function diagnostic(message: string) {
+	if (/invalid_pi_tool/iu.test(message))
+		return "Antigravity 返回的工具调用格式异常，请点重试或发「继续」恢复。";
+	if (/empty result/iu.test(message)) return "Antigravity 本轮未返回内容，请点重试或发「继续」恢复。";
 	if (/quota|credits balance|429|resource.exhausted|rate.limit|usage limit/iu.test(message))
 		return "Antigravity 额度不足或已达上限，请用 agy usage 查看恢复时间。";
 	if (/login|log in|auth|sign.in|credential|401|onboard/iu.test(message))
@@ -54,25 +57,67 @@ function block(stream: AssistantMessageEventStream, partial: AssistantMessage, t
 	};
 }
 
-function tool(stream: AssistantMessageEventStream, partial: AssistantMessage, text: string, tools: Tool[]) {
-	const match = /^<pi_tool>([\s\S]*)<\/pi_tool>$/u.exec(text.trim());
-	if (!match) throw Error("invalid tool");
-	const data = JSON.parse(match[1] ?? "");
-	if (
-		!tools.some((t) => t.name === data.name) ||
-		!data.arguments ||
-		typeof data.arguments !== "object" ||
-		Array.isArray(data.arguments)
-	)
-		throw Error("invalid tool");
-	const contentIndex = partial.content.length;
-	const toolCall = { type: "toolCall" as const, id: randomUUID(), name: data.name, arguments: {} };
-	partial.content.push(toolCall);
-	stream.push({ type: "toolcall_start", contentIndex, partial });
-	toolCall.arguments = data.arguments;
-	stream.push({ type: "toolcall_delta", delta: JSON.stringify(data.arguments), contentIndex, partial });
-	stream.push({ type: "toolcall_end", toolCall, contentIndex, partial });
+type ParsedToolCall = { name: string; arguments: Record<string, unknown> };
+const toolBlockRe = /<pi_tool>([\s\S]*?)<\/pi_tool>/gu;
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+	Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+function parseToolCalls(text: string, tools: Tool[]) {
+	const calls: ParsedToolCall[] = [];
+	let invalid = 0;
+	for (const match of text.matchAll(toolBlockRe)) {
+		try {
+			const data = JSON.parse((match[1] ?? "").trim()) as unknown;
+			if (!isPlainObject(data) || typeof data.name !== "string" || !tools.some((t) => t.name === data.name)) {
+				invalid++;
+				continue;
+			}
+			const args = data.arguments === undefined ? {} : data.arguments;
+			if (!isPlainObject(args)) {
+				invalid++;
+				continue;
+			}
+			calls.push({ name: data.name, arguments: args });
+		} catch {
+			invalid++;
+		}
+	}
+	const prose = text
+		.replaceAll(toolBlockRe, "")
+		.replaceAll(/```[^\n]*\n\s*```/gu, "")
+		.trim();
+	return { calls, invalid, prose };
+}
+
+function emitToolCalls(
+	stream: AssistantMessageEventStream,
+	partial: AssistantMessage,
+	calls: ParsedToolCall[],
+) {
+	for (const call of calls) {
+		const contentIndex = partial.content.length;
+		const toolCall = { type: "toolCall" as const, id: randomUUID(), name: call.name, arguments: {} };
+		partial.content.push(toolCall);
+		stream.push({ type: "toolcall_start", contentIndex, partial });
+		toolCall.arguments = call.arguments as typeof toolCall.arguments;
+		stream.push({ type: "toolcall_delta", delta: JSON.stringify(call.arguments), contentIndex, partial });
+		stream.push({ type: "toolcall_end", toolCall, contentIndex, partial });
+	}
 	partial.stopReason = "toolUse";
+}
+
+function flushLimit(pending: string, sent: number) {
+	const idx = pending.indexOf(marker, sent);
+	if (idx !== -1) {
+		const prefix = pending.slice(sent, idx);
+		return sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(prefix) ? sent : idx;
+	}
+	if (sent === 0 && /^\s*`{1,3}[^\n]*\n?$/u.test(pending)) return 0;
+	const tail = pending.slice(sent);
+	for (let len = Math.min(marker.length - 1, tail.length); len > 0; len--) {
+		if (marker.startsWith(tail.slice(-len))) return pending.length - len;
+	}
+	return pending.length;
 }
 
 interface Frame {
@@ -121,21 +166,27 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 	const pushText = (delta: string) => {
 		if (!delta) return;
 		pending += delta;
-		const candidate = pending.trimStart();
-		if (!marker.startsWith(candidate) && !candidate.startsWith(marker)) {
-			append("text", pending.slice(sent));
-			sent = pending.length;
+		const end = flushLimit(pending, sent);
+		if (end > sent) {
+			append("text", pending.slice(sent, end));
+			sent = end;
 		}
 	};
 	const finalizeText = (fallbackText: string) => {
 		const text = pending || fallbackText;
 		if (!text.trim()) throw Error("empty result");
-		if (text.trimStart().startsWith(marker)) {
+		const { calls, invalid, prose } = parseToolCalls(text, tools);
+		if (calls.length > 0) {
+			if (sent === 0 && prose) append("text", prose);
 			active?.end();
-			tool(stream, msg, text, tools);
+			emitToolCalls(stream, msg, calls);
 			return;
 		}
-		if (!pending || marker.startsWith(text.trimStart())) append("text", text);
+		if ((invalid > 0 && !prose) || text.trimStart().startsWith(marker)) {
+			throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
+		}
+		const rest = pending ? pending.slice(sent) : text;
+		if (rest) append("text", rest);
 		active?.end();
 	};
 	return {
