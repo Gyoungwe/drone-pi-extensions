@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,6 @@ import {
 	createAssistantMessageEventStream,
 	getCurrentSystemPrompt,
 	getCurrentTools,
-	type Message,
 	type Tool,
 } from "@earendil-works/pi-ai";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
@@ -22,6 +21,7 @@ import {
 	type AcpUsage,
 	createAcpPool,
 } from "./agy-acp.js";
+import { validateToolFrame } from "./agy-frame-guard.js";
 import {
 	applyAcpUsage,
 	applyLegacyUsage,
@@ -37,14 +37,20 @@ import {
 	parseToolCalls,
 	stripProtocolStutter,
 } from "./agy-tool-parse.js";
+import {
+	ACP_ROTATE_CONTEXT_TOKENS,
+	AgyDiagnosticError,
+	buildAcpPrompt,
+	createInitialMessage,
+	estimateActiveContextTokens,
+	evaluateAcpRotation,
+} from "./agy-usage.js";
 
-export { diagnostic };
+export { ACP_ROTATE_CONTEXT_TOKENS, diagnostic };
 
 type Stream = NonNullable<ProviderConfig["streamSimple"]>;
 type Request = Parameters<Stream>;
 const marker = PI_TOOL_OPEN;
-export const ACP_ROTATE_CONTEXT_TOKENS = 320_000;
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export interface AgyStreamOptions {
 	acp?: boolean;
@@ -102,11 +108,25 @@ interface Frame {
 	};
 }
 
+function assertNonEmptyText(text: string, stopReason?: string) {
+	if (text.trim()) return;
+	if (stopReason === "max_tokens" || stopReason === "length") {
+		throw new AgyDiagnosticError("truncated_pi_tool: max_tokens with empty text", {
+			stage: "parse",
+			kind: "truncated",
+			retryable: true,
+			stopReason,
+		});
+	}
+	throw Error("empty result");
+}
+
 function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, tools: Tool[]) {
 	let active: ReturnType<typeof block> | undefined;
 	let kind: string | undefined;
 	let pending = "";
 	let sent = 0;
+	let committedToolCalls = false;
 	let result: Frame["result"];
 	const append = (type: "text" | "thinking", delta: string) => {
 		if (!delta) return;
@@ -126,23 +146,20 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 			sent = end;
 		}
 	};
-	const finalizeText = (fallbackText: string) => {
+	const finalizeText = (fallbackText: string, stopReason?: string) => {
 		const text = pending || fallbackText;
-		if (!text.trim()) throw Error("empty result");
-		const { calls, invalid, prose, truncated } = parseToolCalls(text, tools);
-		if (calls.length > 0) {
-			const cleanProse = sent === 0 ? stripProtocolStutter(prose) : prose;
+		assertNonEmptyText(text, stopReason);
+		const parsed = parseToolCalls(text, tools);
+		const validated = validateToolFrame(parsed, text);
+		if (validated.calls.length > 0) {
+			const cleanProse = sent === 0 ? stripProtocolStutter(parsed.prose) : parsed.prose;
 			if (sent === 0 && cleanProse) append("text", cleanProse);
 			active?.end();
-			emitToolCalls(stream, msg, calls);
+			committedToolCalls = true;
+			emitToolCalls(stream, msg, validated.calls);
 			return;
 		}
-		if (truncated) {
-			throw Error(`truncated_pi_tool: ${text.slice(0, 120)}`);
-		}
-		if ((invalid > 0 && !prose) || text.trimStart().startsWith(marker)) {
-			throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
-		}
+		if (text.trimStart().startsWith(marker)) throw Error(`invalid_pi_tool: ${text.slice(0, 120)}`);
 		const rawRest = pending ? pending.slice(sent) : text;
 		const rest = sent === 0 ? stripProtocolStutter(rawRest) : rawRest;
 		if (rest) append("text", rest);
@@ -152,11 +169,12 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 		pushThought: (delta: string) => append("thinking", delta),
 		pushText,
 		hasStreamedVisibleText: () => sent > 0 && pending.slice(0, sent).trim().length > 0,
+		hasCommittedToolCalls: () => committedToolCalls,
 		resetText: () => {
 			pending = "";
 			sent = 0;
 		},
-		finishAcp: () => finalizeText(""),
+		finishAcp: (stopReason?: string) => finalizeText("", stopReason),
 		accept(frame: Frame) {
 			if (frame.conversation_id) msg.responseId = frame.conversation_id;
 			if (frame.result) result = frame.result;
@@ -176,41 +194,6 @@ function decoder(stream: AssistantMessageEventStream, msg: AssistantMessage, too
 	};
 }
 
-function buildAcpPrompt(
-	messages: readonly Message[],
-	resumed: boolean,
-	supportsImage: boolean,
-	state: AcpSessionState,
-) {
-	const instructions = getCurrentSystemPrompt(messages);
-	const tools = getCurrentTools(messages);
-	const instructionsHash = sha256(instructions ?? "");
-	const toolsHash = sha256(JSON.stringify(tools));
-	const start = resumed ? messages.findLastIndex((m) => m.role === "assistant") + 1 : 0;
-	const images: AcpPromptPart[] = [];
-	const slice = messages
-		.slice(start)
-		.filter((m) => m.role !== "system")
-		.map((m) => {
-			if (!supportsImage || m.role !== "user" || !Array.isArray(m.content)) return m;
-			const content = m.content.map((part) => {
-				if (part.type !== "image") return part;
-				const index = images.length;
-				images.push({ type: "image", data: part.data, mimeType: part.mimeType });
-				return { type: "image_ref", index, mimeType: part.mimeType };
-			});
-			return { ...m, content };
-		});
-	const includeInstructions = !resumed || instructionsHash !== state.lastInstructionsHash;
-	const includeTools = !resumed || toolsHash !== state.lastToolsHash;
-	const text = JSON.stringify({
-		...(includeInstructions ? { instructions } : {}),
-		...(includeTools ? { tools } : {}),
-		messages: slice,
-	});
-	return { parts: [{ type: "text" as const, text }, ...images], instructionsHash, toolsHash };
-}
-
 async function promptAcpWithRecovery(
 	session: Awaited<ReturnType<AcpPool["acquire"]>>["session"],
 	parts: AcpPromptPart[],
@@ -225,15 +208,24 @@ async function promptAcpWithRecovery(
 	};
 	for (let attempt = 0; ; attempt++) {
 		const turnParts = attempt === 0 ? parts : [{ type: "text" as const, text: PI_TOOL_RECOVERY_PROMPT }];
-		await session.prompt(turnParts, callbacks, signal);
+		const stopReason = await session.prompt(turnParts, callbacks, signal);
+		if (stopReason === "cancelled" || signal?.aborted) {
+			throw new AgyDiagnosticError("ACP turn cancelled", {
+				stage: "prompt",
+				kind: "cancel",
+				retryable: false,
+				stopReason,
+			});
+		}
 		try {
-			output.finishAcp();
+			output.finishAcp(stopReason);
 			return;
 		} catch (err) {
 			const retryable =
 				attempt === 0 &&
 				!signal?.aborted &&
 				!output.hasStreamedVisibleText() &&
+				!output.hasCommittedToolCalls() &&
 				isRecoverablePiToolError(err);
 			if (!retryable) throw err;
 			output.resetText();
@@ -251,8 +243,13 @@ async function runAcp(
 ) {
 	const [model, { messages }, options] = request;
 	options?.signal?.throwIfAborted();
-	const shouldRotate = (s: AcpSessionState) =>
-		s.lastTotalTokens >= ACP_ROTATE_CONTEXT_TOKENS || messages.length < s.lastMessageCount;
+	const currentTools = getCurrentTools(messages);
+	let rotationReason: string | undefined;
+	const shouldRotate = (s: AcpSessionState) => {
+		const decision = evaluateAcpRotation(s, messages.length, currentTools.length);
+		rotationReason = decision.reason;
+		return decision.rotate;
+	};
 	const { session, resumed } = await pool.acquire(
 		key,
 		expectedSessionId,
@@ -273,11 +270,15 @@ async function runAcp(
 		await options?.onResponse?.({ status: 200, headers: {} }, model);
 		msg.responseId = session.sessionId;
 		await promptAcpWithRecovery(session, parts, msg, output, options?.signal);
+		const snapshot = estimateActiveContextTokens(msg.usage);
 		Object.assign(session.state, {
 			lastInstructionsHash: instructionsHash,
 			lastToolsHash: toolsHash,
 			lastMessageCount: messages.length,
-			lastTotalTokens: msg.usage.input + msg.usage.cacheRead,
+			lastTotalTokens: snapshot.tokens,
+			lastToolCount: currentTools.length,
+			lastUsageBasis: snapshot.basis,
+			...(rotationReason ? { lastRotationReason: rotationReason } : {}),
 		});
 		keep = true;
 	} finally {
@@ -334,26 +335,6 @@ async function runLegacy(
 	}
 }
 
-function createInitialMessage(model: Request[0]): AssistantMessage {
-	return {
-		role: "assistant",
-		api: model.api,
-		model: model.id,
-		provider: model.provider,
-		content: [],
-		timestamp: Date.now(),
-		stopReason: "stop",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-	};
-}
-
 export function agyStream(bin: string, env: NodeJS.ProcessEnv, config?: AgyStreamOptions): Stream {
 	const sessions = new Map<string, string>();
 	const pool = config?.acp ? createAcpPool(bin, env, { idleTimeoutMs: config.idleTimeoutMs }) : undefined;
@@ -381,9 +362,11 @@ export function agyStream(bin: string, env: NodeJS.ProcessEnv, config?: AgyStrea
 			if (key && msg.responseId) sessions.set(key, msg.responseId);
 			stream.push({ type: "done", reason: msg.stopReason === "toolUse" ? "toolUse" : "stop", message: msg });
 		})().catch((error) => {
-			const reason = options?.signal?.aborted ? "aborted" : "error";
+			const isCancel =
+				Boolean(options?.signal?.aborted) || (error instanceof AgyDiagnosticError && error.kind === "cancel");
+			const reason = isCancel ? "aborted" : "error";
 			msg.stopReason = reason;
-			msg.errorMessage = reason === "aborted" ? "已取消" : diagnostic(String(error));
+			msg.errorMessage = reason === "aborted" ? "已取消" : diagnostic(error);
 			stream.push({ type: "error", reason, error: msg });
 		});
 		return stream;

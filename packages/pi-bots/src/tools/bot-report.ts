@@ -9,11 +9,13 @@ import { normalizeSingleLineSummary, sanitizeBotArtifacts, sanitizeBotText } fro
 import { assertNotForgedSender, resolveCallerBotId } from "./bot-comm.js";
 import {
 	asRecord,
+	formatReportValidationError,
 	parseCandidates,
-	parseEvidence,
-	parseFindings,
 	parseReceiptFields,
 	requiredString,
+	validateChecks,
+	validateEvidence,
+	validateFindings,
 } from "./bot-comm-parse.js";
 import { botReportParameters } from "./bot-comm-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
@@ -144,6 +146,7 @@ function formatReportResult(
 			verdict: receipt.verdict,
 			isReview: receipt.isReview,
 			signed: receipt.signed,
+			invalidItems: 0,
 			droppedWithoutEvidence: dropped,
 			candidateCount,
 			...(receipt.stepsSummary ? { stepsSummary: receipt.stepsSummary } : {}),
@@ -211,7 +214,16 @@ export async function executeUnifiedReport(
 			: typeof params.blockingReason === "string"
 				? params.blockingReason
 				: undefined;
-	const evidence = parseEvidence(params.evidence);
+	const evidenceRes = validateEvidence(params.evidence, "evidence");
+	const checksRes = validateChecks(params.checksRun);
+	const callerBotId = resolveCallerBotId(sessionId);
+	const requireEvidence = mode === "handoff_report" || callerBotId === "review";
+	const findingsRes = validateFindings(params.findings, requireEvidence);
+	const validationIssues = [...checksRes.issues, ...evidenceRes.issues, ...findingsRes.issues];
+	if (validationIssues.length > 0) {
+		throw new Error(formatReportValidationError(validationIssues));
+	}
+	const { evidence } = evidenceRes;
 	if (
 		mode === "handoff_report" &&
 		evidence.length === 0 &&
@@ -220,9 +232,7 @@ export async function executeUnifiedReport(
 	) {
 		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
 	}
-	const callerBotId = resolveCallerBotId(sessionId);
-	const requireEvidence = mode === "handoff_report" || callerBotId === "review";
-	const { findings, dropped } = parseFindings(params.findings, requireEvidence);
+	const { findings, dropped } = findingsRes;
 	const candidates = parseCandidates(params.candidates);
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
@@ -236,6 +246,7 @@ export async function executeUnifiedReport(
 		droppedWithoutEvidence: dropped,
 		candidates,
 		...parseReceiptFields(params, ctx.cwd),
+		checksRun: checksRes.checks,
 		...(blockingReason ? { blockingReason } : {}),
 		...(openQuestions.length > 0 ? { openQuestions } : {}),
 		...(itemId ? { itemId } : {}),

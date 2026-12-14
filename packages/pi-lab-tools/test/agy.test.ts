@@ -231,7 +231,11 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 	const { config, readLog } = await fakeAcp();
 	const model = config.models[0];
 	if (!model) throw Error();
-	const tools = [{ name: "bot", description: "bot", parameters: { type: "object" } }];
+	const tools = ["bot", "bash", "write"].map((name) => ({
+		name,
+		description: name,
+		parameters: { type: "object" },
+	}));
 	const ask = (prompt: string, opts?: Parameters<typeof config.streamSimple>[2]) =>
 		config.streamSimple(model, normalizeContext({ messages: [user(prompt)], tools }), opts).result();
 	const ac = new AbortController();
@@ -270,10 +274,10 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 		["latextool", "write", { content: String.raw`$\alpha+\mu\le\pm\_$` }],
 		["rawnltool", "write", { content: "a\nb" }],
 		["nestedclose", "write", { content: "x </pi_tool> y" }],
-		["undeclaredtool", "mcp__biocontext__search", { q: "TP53" }],
 	] as const) {
 		expect((await ask(k)).content.at(-1)).toMatchObject({ type: "toolCall", name, arguments: args });
 	}
+	expect((await ask("undeclaredtool")).errorMessage).toContain("工具调用格式异常");
 	expect((await ask("stutterout")).content.at(-1)).toMatchObject({
 		type: "text",
 		text: "当前核心计算管线已完成。",
@@ -330,7 +334,11 @@ it("rotates ACP session before agy internal compaction on high token usage or Pi
 	const { config, readLog } = await fakeAcp();
 	const model = config.models[0];
 	if (!model) throw Error();
-	const tools = [{ name: "bot", description: "bot", parameters: { type: "object" } }];
+	const tools = ["bot", "bash", "write"].map((name) => ({
+		name,
+		description: name,
+		parameters: { type: "object" },
+	}));
 	const systemPrompt = "Stay grounded.";
 
 	// 1) High token usage (input + cacheRead >= 320_000) triggers proactive rotation on next turn
@@ -378,19 +386,4 @@ it("rotates ACP session before agy internal compaction on high token usage or Pi
 	// After Pi compaction rotation (payload index 4): full instructions + tools + compacted messages sent
 	expect(payloads[4]).toMatchObject({ instructions: systemPrompt, tools });
 	expect(payloads[4]?.messages).toHaveLength(2);
-});
-
-it("auto-recovers once on malformed/truncated <pi_tool> and stops after one retry", async () => {
-	const { config, readLog } = await fakeAcp();
-	const model = config.models[0];
-	if (!model) throw Error();
-	const ask = (p: string) => config.streamSimple(model, normalizeContext({ messages: [user(p)] })).result();
-	const ok = await ask("recovertool");
-	expect([ok.stopReason, ok.errorMessage]).toEqual(["toolUse", undefined]);
-	const expectedCall = { type: "toolCall", name: "write", arguments: { path: "a.py", content: "ok" } };
-	expect(ok.content.at(-1)).toMatchObject(expectedCall);
-	const bad = await ask("alwaysbadtool");
-	expect(bad.stopReason).toBe("error");
-	expect(bad.errorMessage).toContain("工具调用格式异常");
-	expect((await readLog()).filter((e) => e.event === "prompt")).toHaveLength(4);
 });

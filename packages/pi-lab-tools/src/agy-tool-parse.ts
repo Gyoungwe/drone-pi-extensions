@@ -1,4 +1,7 @@
 import type { Tool } from "@earendil-works/pi-ai";
+import { hasUnclosedJson, parseToolJson, repairToolJsonString } from "./agy-frame-guard.js";
+
+export { parseToolJson, repairToolJsonString };
 
 export const PI_TOOL_OPEN = "<pi_tool>";
 export const PI_TOOL_CLOSE = "</pi_tool>";
@@ -11,8 +14,6 @@ const stutterCueRe =
 	/^(?:wait\b|oops\b|sorry\b|hold on\b|no[,!:]|actually\b|don'?t\b|do not\b|never\b|just\b|emit\b|output\b|use\b|put\b|stop\b|my bad\b|scratch that\b|ignore\b|let me\b|i shouldn'?t\b|i should\b)/iu;
 const stutterMetaRe = /(?:pi_tool|emit\s+only|output\s+only|don'?t\s+put|oops|wait:|`{2,}|<\/)/iu;
 const validToolNameRe = /^[a-zA-Z0-9_.:-]{1,128}$/u;
-const validEscapeChars = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
-const hex4Re = /^[0-9a-fA-F]{4}$/u;
 
 export interface ParsedToolCall {
 	name: string;
@@ -22,6 +23,8 @@ export interface ParsedToolCall {
 export interface ParseToolCallsResult {
 	calls: ParsedToolCall[];
 	invalid: number;
+	undeclaredTools: string[];
+	hasProtocolStutter: boolean;
 	prose: string;
 	truncated: boolean;
 }
@@ -36,83 +39,23 @@ export interface BalancedJsonResult {
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 	Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
-export function repairToolJsonString(raw: string): string {
-	let out = "";
-	let inString = false;
-	for (let i = 0; i < raw.length; i++) {
-		const ch = raw[i] ?? "";
-		if (!inString) {
-			if (ch === '"') inString = true;
-			out += ch;
-			continue;
-		}
-		if (ch === '"') {
-			inString = false;
-			out += ch;
-			continue;
-		}
-		if (ch === "\\") {
-			const next = raw[i + 1];
-			if (next !== undefined && validEscapeChars.has(next)) {
-				out += `\\${next}`;
-				i++;
-			} else if (next === "u" && hex4Re.test(raw.slice(i + 2, i + 6))) {
-				out += raw.slice(i, i + 6);
-				i += 5;
-			} else {
-				// Double-escape non-JSON backslashes (e.g. LaTeX \alpha, \mu, \le, \pm, \_, \%)
-				out += "\\\\";
-			}
-			continue;
-		}
-		if (ch === "\n") out += "\\n";
-		else if (ch === "\r") out += "\\r";
-		else if (ch === "\t") out += "\\t";
-		else out += ch;
-	}
-	return out;
-}
+type ToolCallCheck = { call: ParsedToolCall } | { undeclared: string } | undefined;
 
-export function parseToolJson(raw: string): unknown {
-	const trimmed = raw.trim();
-	try {
-		return JSON.parse(trimmed) as unknown;
-	} catch {
-		return JSON.parse(repairToolJsonString(trimmed)) as unknown;
-	}
-}
-
-function hasUnclosedJson(raw: string): boolean {
-	const trimmed = raw.trim();
-	if (!trimmed) return false;
-	let inString = false;
-	let escaped = false;
-	let depth = 0;
-	for (const ch of trimmed) {
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (ch === "\\") escaped = true;
-			else if (ch === '"') inString = false;
-			continue;
-		}
-		if (ch === '"') inString = true;
-		else if (ch === "{" || ch === "[") depth++;
-		else if (ch === "}" || ch === "]") depth--;
-	}
-	return inString || depth > 0;
-}
-
-function toToolCall(data: unknown, tools: readonly Tool[]): ParsedToolCall | undefined {
+function toToolCall(data: unknown, tools: readonly Tool[]): ToolCallCheck {
 	if (!isPlainObject(data) || typeof data.name !== "string") return undefined;
 	const name = data.name.trim();
 	if (!name) return undefined;
-	if (!validToolNameRe.test(name) && !tools.some((t) => t.name === name)) return undefined;
+	if (tools.length > 0) {
+		if (!tools.some((t) => t.name === name)) return { undeclared: name };
+	} else if (!validToolNameRe.test(name)) {
+		return undefined;
+	}
 	const args = data.arguments === undefined ? {} : data.arguments;
 	if (!isPlainObject(args)) return undefined;
-	return { name, arguments: args };
+	return { call: { name, arguments: args } };
 }
 
-function tryParseCall(raw: string, tools: readonly Tool[]): ParsedToolCall | undefined {
+function tryParseCall(raw: string, tools: readonly Tool[]): ToolCallCheck {
 	try {
 		return toToolCall(parseToolJson(raw), tools);
 	} catch {
@@ -197,6 +140,7 @@ function consumeTrailingClose(text: string, index: number, consumeFence: boolean
 
 interface BlockOutcome {
 	call?: ParsedToolCall;
+	undeclared?: string;
 	span?: [number, number];
 	invalid?: boolean;
 	unclosed?: boolean;
@@ -233,18 +177,24 @@ function parsePairedBlock(
 	const end = closeIdx + PI_TOOL_CLOSE.length;
 	const rawInner = text.slice(openEnd, closeIdx);
 	const parsed = tryParseCall(rawInner, tools);
-	if (parsed) return { call: parsed, span: [openIdx, end], nextCursor: end };
+	if (parsed && "call" in parsed) return { call: parsed.call, span: [openIdx, end], nextCursor: end };
+	if (parsed && "undeclared" in parsed) {
+		return { invalid: true, undeclared: parsed.undeclared, span: [openIdx, end], nextCursor: end };
+	}
 
 	const extracted = extractBalancedJsonObject(text, openEnd);
 	if (extracted.json !== undefined && extracted.endIndex !== undefined) {
 		const balanced = tryParseCall(extracted.json, tools);
-		if (balanced) {
+		if (balanced && "call" in balanced) {
 			const consumeFence = Boolean(extracted.hadOpeningFence) || !hasUnmatchedFenceBefore(text, openIdx);
 			let consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
 			if (consumedEnd <= closeIdx && isJsonTailResidue(text.slice(extracted.endIndex, closeIdx))) {
 				consumedEnd = consumeTrailingClose(text, end, consumeFence);
 			}
-			return { call: balanced, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+			return { call: balanced.call, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+		}
+		if (balanced && "undeclared" in balanced) {
+			return { invalid: true, undeclared: balanced.undeclared, span: [openIdx, end], nextCursor: end };
 		}
 	}
 
@@ -252,9 +202,12 @@ function parsePairedBlock(
 	if (!hasLaterOpen && lastCloseIdx > closeIdx) {
 		const extendedInner = text.slice(openEnd, lastCloseIdx);
 		const extended = tryParseCall(extendedInner, tools);
-		if (extended) {
+		if (extended && "call" in extended) {
 			const extendedEnd = lastCloseIdx + PI_TOOL_CLOSE.length;
-			return { call: extended, span: [openIdx, extendedEnd], nextCursor: extendedEnd };
+			return { call: extended.call, span: [openIdx, extendedEnd], nextCursor: extendedEnd };
+		}
+		if (extended && "undeclared" in extended) {
+			return { invalid: true, undeclared: extended.undeclared, span: [openIdx, end], nextCursor: end };
 		}
 		return { invalid: true, unclosed: hasUnclosedJson(extendedInner), span: [openIdx, end], nextCursor: end };
 	}
@@ -269,7 +222,16 @@ function parseUnclosedBlock(text: string, openIdx: number, tools: readonly Tool[
 		const consumeFence = Boolean(extracted.hadOpeningFence) || !hasUnmatchedFenceBefore(text, openIdx);
 		const consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
 		const parsed = tryParseCall(extracted.json, tools);
-		if (parsed) return { call: parsed, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+		if (parsed && "call" in parsed)
+			return { call: parsed.call, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+		if (parsed && "undeclared" in parsed) {
+			return {
+				invalid: true,
+				undeclared: parsed.undeclared,
+				span: [openIdx, consumedEnd],
+				nextCursor: consumedEnd,
+			};
+		}
 		return { invalid: true, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
 	}
 	return { unclosed: extracted.unclosed, nextCursor: openEnd };
@@ -277,6 +239,7 @@ function parseUnclosedBlock(text: string, openIdx: number, tools: readonly Tool[
 
 export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolCallsResult {
 	const calls: ParsedToolCall[] = [];
+	const undeclaredTools: string[] = [];
 	const spans: Array<[number, number]> = [];
 	let invalid = 0;
 	let unclosedInner = false;
@@ -294,6 +257,7 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 			? parsePairedBlock(text, openIdx, closeIdx, lastCloseIdx, tools)
 			: parseUnclosedBlock(text, openIdx, tools);
 		if (outcome.call) calls.push(outcome.call);
+		if (outcome.undeclared) undeclaredTools.push(outcome.undeclared);
 		if (outcome.invalid) invalid++;
 		if (outcome.unclosed) unclosedInner = true;
 		if (outcome.span) spans.push(outcome.span);
@@ -304,8 +268,16 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 		.replaceAll(/```[^\n]*\n\s*```/gu, "")
 		.trim();
 	const prose = calls.length > 0 ? cleanToolProse(rawProse) : rawProse;
-	const truncated = calls.length === 0 && startsWithToolMarker(text) && unclosedInner;
-	return { calls, invalid, prose, truncated };
+	const hasProtocolStutter =
+		invalid > 0 ||
+		undeclaredTools.length > 0 ||
+		prose !== rawProse ||
+		(rawProse.length > 0 &&
+			(stutterCueRe.test(rawProse) ||
+				stutterMetaRe.test(rawProse) ||
+				stripProtocolStutter(rawProse) !== rawProse));
+	const truncated = unclosedInner && (calls.length > 0 || startsWithToolMarker(text));
+	return { calls, invalid, undeclaredTools, hasProtocolStutter, prose, truncated };
 }
 
 function isLeadingProtocolStutter(text: string, firstClose: number): boolean {

@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { AcpUsage } from "./agy-acp.js";
+import type { AgyErrorInfo } from "./agy-usage.js";
 
 export interface Profile {
 	home: string;
@@ -44,25 +45,54 @@ excludeDefaultComponents: true
 tools: []
 ---
 # Instructions
-Answer the Pi transcript. Never execute actions. To request a tool return ONLY
-<pi_tool>{"name":"tool_name","arguments":{}}</pi_tool>
-using a declared tool. Wait for Pi's tool result before continuing.
-Never emit a stray </pi_tool> or discuss <pi_tool> tags outside a tool call.
+Answer the Pi transcript. Never execute actions. To request a tool from the current turn's declared tools list, return ONLY a <pi_tool>...</pi_tool> block containing a single JSON object with exact keys "name" (must exactly match a name from the current turn's tools list) and "arguments" (a JSON object). Wait for Pi's tool result before continuing.
+Never invent placeholder tool names, never emit a stray </pi_tool>, and never discuss <pi_tool> tags outside a tool call.
 Keep each <pi_tool> JSON call concise (under ~8 KB / ~200 lines); for large files or multi-file batch setups, write one file or smaller chunk per tool call so JSON stays valid and never hits the output token cap.`;
 
 export const PI_TOOL_RECOVERY_PROMPT =
-	"Your previous <pi_tool> JSON call was malformed or truncated near the output limit. Re-emit a single valid, smaller <pi_tool>{...}</pi_tool> call now (split large writes into smaller single-file calls). Do not apologize.";
+	"Your previous <pi_tool> JSON call was malformed, undeclared, or truncated near the output limit. Re-emit a single valid, smaller <pi_tool>{...}</pi_tool> call using an exact declared tool name now (split large writes into smaller single-file calls). Do not apologize.";
 
-export function diagnostic(message: string) {
-	if (/truncated_pi_tool/iu.test(message))
+function readErrorInfo(error: unknown): Partial<AgyErrorInfo> {
+	if (!error || typeof error !== "object") return {};
+	const rec = error as Record<string, unknown>;
+	return {
+		...(typeof rec.stage === "string" ? { stage: rec.stage as AgyErrorInfo["stage"] } : {}),
+		...(typeof rec.kind === "string" ? { kind: rec.kind as AgyErrorInfo["kind"] } : {}),
+		...(typeof rec.rpcCode === "number" ? { rpcCode: rec.rpcCode } : {}),
+		...(typeof rec.retryable === "boolean" ? { retryable: rec.retryable } : {}),
+	};
+}
+
+export function diagnostic(error: unknown) {
+	const raw = error instanceof Error ? error.message : String(error);
+	const info = readErrorInfo(error);
+	if (/truncated_pi_tool/iu.test(raw) || info.kind === "truncated")
 		return "Antigravity 单次工具调用内容过长被截断，请发「继续」让助手分段写入。";
-	if (/invalid_pi_tool/iu.test(message))
+	if (/invalid_pi_tool/iu.test(raw) || info.kind === "protocol")
 		return "Antigravity 返回的工具调用格式异常，请点重试或发「继续」恢复。";
-	if (/empty result/iu.test(message)) return "Antigravity 本轮未返回内容，请点重试或发「继续」恢复。";
-	if (/quota|credits balance|429|resource.exhausted|rate.limit|usage limit/iu.test(message))
+	if (/empty result/iu.test(raw)) return "Antigravity 本轮未返回内容，请点重试或发「继续」恢复。";
+	if (info.kind === "cancel") return "已取消";
+	if (
+		info.kind === "quota" ||
+		/quota|credits balance|429|resource.exhausted|rate.limit|usage limit/iu.test(raw)
+	)
 		return "Antigravity 额度不足或已达上限，请用 agy usage 查看恢复时间。";
-	if (/login|log in|auth|sign.in|credential|401|onboard/iu.test(message))
+	if (info.kind === "auth" || /login|log in|auth|sign.in|credential|401|onboard/iu.test(raw))
 		return "Antigravity 尚未登录或授权已过期，请运行 agy login 或在提供商设置中重新登录。";
+	if (info.kind === "timeout" || /timeout|timed?\s*out|deadline/iu.test(raw)) {
+		const stage = info.stage ? ` [${info.stage}]` : "";
+		return `Antigravity CLI 请求超时${stage}，请点重试或发「继续」恢复。`;
+	}
+	if (info.kind === "rpc" || info.stage) {
+		const parts = [
+			info.stage ? `stage=${info.stage}` : undefined,
+			info.kind ? `kind=${info.kind}` : undefined,
+			typeof info.rpcCode === "number" ? `code=${info.rpcCode}` : undefined,
+			typeof info.retryable === "boolean" ? `retryable=${info.retryable}` : undefined,
+		].filter((p): p is string => Boolean(p));
+		const suffix = parts.length > 0 ? `（${parts.join(", ")}）` : "";
+		return `Antigravity CLI 请求失败${suffix}，请检查 agy 版本、网络与登录状态。`;
+	}
 	return "Antigravity CLI 请求失败，请检查 agy 版本、网络与登录状态。";
 }
 

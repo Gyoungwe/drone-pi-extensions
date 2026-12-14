@@ -17,7 +17,12 @@ import type {
 	KnowledgeToolArgs,
 	KnowledgeTopicMemory,
 } from "./knowledge-interface-shared.js";
-import { requireTurn } from "./knowledge-interface-turn.js";
+import {
+	type NavigationErrorDetails,
+	type NavigationErrorKind,
+	type NavigationFailureTracker,
+	requireTurn,
+} from "./knowledge-interface-turn.js";
 
 const RECOVERY_TYPE = "drone-knowledge-recovery-v1";
 export const CONTEXT_EVICTED_EVENT = "pi-knowledge:host.context-evicted";
@@ -52,7 +57,7 @@ export interface KnowledgeBootstrap {
 	customType?: string;
 	display?: boolean;
 	timestamp?: number;
-	details?: { v: 1; status: "error"; errorKind: "prepare_failed" | "vault_unavailable" | "timeout" };
+	details?: NavigationErrorDetails;
 	content: string;
 }
 
@@ -81,7 +86,9 @@ export interface KnowledgeSessionState extends Omit<KnowledgeSessionBase, "recov
 	turnKnowledgeRequested: boolean;
 	turnHarnessDecision: boolean | null;
 	navigationErrorRecorded: boolean;
-	navigationErrorKind: "prepare_failed" | "vault_unavailable" | "timeout" | null;
+	navigationErrorKind: NavigationErrorKind | null;
+	navigationErrorDetails: NavigationErrorDetails | null;
+	navigationFailureTracker: NavigationFailureTracker | null;
 	turnBinding: KnowledgeBinding | null;
 	preparing: Promise<unknown> | null;
 	explainerArchived: boolean;
@@ -215,6 +222,8 @@ export function createSessionState(
 		turnHarnessDecision: null,
 		navigationErrorRecorded: false,
 		navigationErrorKind: null,
+		navigationErrorDetails: null,
+		navigationFailureTracker: null,
 		turnBinding: null,
 		preparing: null,
 		explainerArchived: false,

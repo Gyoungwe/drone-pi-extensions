@@ -1,13 +1,13 @@
-const compactArtifactSchema = {
-	type: "object",
-	properties: {
-		path: { type: "string", minLength: 1 },
-		kind: { type: "string" },
-		summary: { type: "string" },
-	},
-	required: ["path"],
-	additionalProperties: false,
-};
+import {
+	artifactSchema,
+	checkSchema,
+	evidencePointerSchema,
+	handoffCandidateSchema,
+	handoffFindingSchema,
+	handoffStepSchema,
+} from "./handoff-schema.js";
+
+const compactArtifactSchema = artifactSchema;
 
 export const botSendParameters = {
 	type: "object",
@@ -48,17 +48,17 @@ export const botReportParameters = {
 		body: { type: "string" },
 		verdict: { type: "string", enum: ["pass", "issue", "blocked"] },
 		to: { type: "string" },
-		artifacts: { type: "array", items: { type: "object" } },
-		checksRun: { type: "array", items: { type: "object" } },
+		artifacts: { type: "array", items: artifactSchema },
+		checksRun: { type: "array", items: checkSchema },
 		reportPath: { type: "string" },
 		blockingReason: { type: "string" },
 		openQuestions: { type: "array", items: { type: "string" } },
 		nextAction: { type: "string" },
-		evidence: { type: "array", items: { type: "object" } },
-		findings: { type: "array", items: { type: "object" } },
-		candidates: { type: "array", items: { type: "object" } },
+		evidence: { type: "array", items: evidencePointerSchema },
+		findings: { type: "array", items: handoffFindingSchema },
+		candidates: { type: "array", items: handoffCandidateSchema },
 		reviewedFiles: { type: "array", items: { type: "string" } },
-		steps: { type: "array", items: { type: "object" } },
+		steps: { type: "array", items: handoffStepSchema },
 		expectedSteps: { type: "integer" },
 		itemId: { type: "string" },
 	},

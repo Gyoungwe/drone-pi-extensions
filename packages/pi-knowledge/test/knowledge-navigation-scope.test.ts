@@ -147,7 +147,7 @@ it("records only a bounded error kind when navigation preparation fails", () => 
 		pi: { appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }) },
 		navigationErrorRecorded: false,
 		navigationErrorKind: null,
-		bootstrap: null,
+		bootstrap: null as { content: string } | null,
 	};
 	recordNavigationFailure(session, new Error("sensitive query and /private/Vault path"));
 	recordNavigationFailure(session, new Error("second error"));
@@ -155,28 +155,131 @@ it("records only a bounded error kind when navigation preparation fails", () => 
 	expect(entries).toEqual([
 		{
 			customType: "drone-knowledge-navigation",
-			data: { v: 1, status: "error", errorKind: "prepare_failed" },
+			data: {
+				v: 1,
+				status: "error",
+				errorKind: "prepare_failed",
+				stage: "prepare",
+				errorClass: "unknown",
+				consecutiveCount: 1,
+			},
 		},
 	]);
 	expect(JSON.stringify(entries)).not.toContain("private");
 	expect(JSON.stringify(entries)).not.toContain("sensitive query");
 });
 
-it("classifies unavailable Vaults and timeouts with safe error enums", () => {
+it("classifies unavailable Vaults, timeouts, stages, sanitized error classes, and aggregates consecutive failures per binding version", () => {
 	const entries: unknown[] = [];
-	const makeSession = () => ({
+	const makeSession = (vaultId = "v1", revision = 1) => ({
 		pi: { appendEntry: (_customType: string, data: unknown) => entries.push(data) },
 		navigationErrorRecorded: false,
 		navigationErrorKind: null,
-		bootstrap: null,
+		navigationErrorDetails: null,
+		navigationFailureTracker: null,
+		turnBinding: {
+			vaultId,
+			revision,
+			vaultPath: "/secret/vault/path",
+			scope: "application" as const,
+		},
+		bootstrap: null as { content: string } | null,
 	});
 	recordNavigationFailure(
 		makeSession(),
 		Object.assign(new Error("not configured"), { code: "vault-unavailable" }),
+		"binding",
 	);
-	recordNavigationFailure(makeSession(), new Error("prepare deadline exceeded"));
+	recordNavigationFailure(makeSession(), new Error("prepare deadline exceeded"), "prepare");
+	recordNavigationFailure(
+		makeSession(),
+		Object.assign(new Error("aborted while reading /secret/vault/note.md"), { name: "AbortError" }),
+		"cancelled",
+	);
+
 	expect(entries).toEqual([
-		{ v: 1, status: "error", errorKind: "vault_unavailable" },
-		{ v: 1, status: "error", errorKind: "timeout" },
+		{
+			v: 1,
+			status: "error",
+			errorKind: "vault_unavailable",
+			stage: "binding",
+			errorClass: "vault_unavailable",
+			consecutiveCount: 1,
+		},
+		{
+			v: 1,
+			status: "error",
+			errorKind: "timeout",
+			stage: "prepare",
+			errorClass: "timeout",
+			consecutiveCount: 1,
+		},
+		{
+			v: 1,
+			status: "error",
+			errorKind: "timeout",
+			stage: "cancelled",
+			errorClass: "cancelled",
+			consecutiveCount: 1,
+		},
 	]);
+});
+
+it("aggregates consecutive identical navigation failures per binding version without leaking paths", () => {
+	const entries: unknown[] = [];
+	const shared = {
+		pi: { appendEntry: (_customType: string, data: unknown) => entries.push(data) },
+		navigationErrorRecorded: false,
+		navigationErrorKind: null as "prepare_failed" | "vault_unavailable" | "timeout" | null,
+		navigationErrorDetails: null,
+		navigationFailureTracker: null,
+		turnBinding: { vaultId: "vault-a", revision: 3 },
+		bootstrap: null as { content: string } | null,
+	};
+	const nextTurn = (revision?: number) => {
+		shared.navigationErrorRecorded = false;
+		shared.navigationErrorKind = null;
+		shared.navigationErrorDetails = null;
+		if (revision !== undefined) shared.turnBinding = { vaultId: "vault-a", revision };
+	};
+	const enoent = (file: string) =>
+		Object.assign(new Error(`ENOENT /secret/vault/${file}`), { code: "ENOENT" });
+	recordNavigationFailure(shared, enoent("note.md"), "prepare");
+	recordNavigationFailure(shared, enoent("note.md"), "prepare");
+	nextTurn();
+	recordNavigationFailure(shared, enoent("other.md"), "prepare");
+	nextTurn(4);
+	recordNavigationFailure(
+		shared,
+		Object.assign(new Error("EACCES /secret/vault/other.md"), { code: "EACCES" }),
+		"routing",
+	);
+	expect(entries).toEqual([
+		{
+			v: 1,
+			status: "error",
+			errorKind: "prepare_failed",
+			stage: "prepare",
+			errorClass: "fs_error",
+			consecutiveCount: 1,
+		},
+		{
+			v: 1,
+			status: "error",
+			errorKind: "prepare_failed",
+			stage: "prepare",
+			errorClass: "fs_error",
+			consecutiveCount: 2,
+		},
+		{
+			v: 1,
+			status: "error",
+			errorKind: "prepare_failed",
+			stage: "routing",
+			errorClass: "permission_error",
+			consecutiveCount: 1,
+		},
+	]);
+	expect(JSON.stringify(entries)).not.toContain("/secret/vault");
+	expect(shared.bootstrap?.content).toContain("Do not claim the Vault was read or searched.");
 });

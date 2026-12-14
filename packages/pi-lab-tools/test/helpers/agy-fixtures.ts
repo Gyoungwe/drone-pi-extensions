@@ -109,17 +109,30 @@ rl.createInterface({input:process.stdin}).on("line",line=>{
   if(text.includes("quota429")){send({jsonrpc:"2.0",id:msg.id,error:{code:-32000,message:"429 resource_exhausted"}});return;}
   if(text.includes("auth401")){send({jsonrpc:"2.0",id:msg.id,error:{code:-32000,message:"401 unauthenticated"}});return;}
   if(text.includes("crashnow")){process.exit(1);}
-  if(text.includes("hangcancel")){st.pendingCancel=msg.id;return;}
+  if(text.includes("hangcancel")){
+   st.pendingCancel=msg.id;
+   setTimeout(()=>send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,requestId:msg.id,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"LATE_STALE_CHUNK"}}}}),180);
+   return;
+  }
+  if(text.includes("stopcancelled")){
+   send({jsonrpc:"2.0",id:msg.id,result:{stopReason:"cancelled",usage:{inputTokens:10,outputTokens:0,totalTokens:10}}});
+   return;
+  }
+  if(text.includes("maxtokenempty")){
+   st.lastBad="truncatedtool";
+   send({jsonrpc:"2.0",id:msg.id,result:{stopReason:"max_tokens",usage:{inputTokens:10,outputTokens:0,totalTokens:10}}});
+   return;
+  }
   const finish=()=>{
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 1; "}}}});
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 2"}}}});
-   const isRecovery=text.includes("Your previous <pi_tool> JSON call was malformed or truncated");
+   const isRecovery=text.includes("Your previous <pi_tool> JSON call was malformed");
    const out=isRecovery?(st.lastBad==="recovertool"?'<pi_tool>{"name":"write","arguments":{"path":"a.py","content":"ok"}}</pi_tool>':st.lastBad==="truncatedtool"?'<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"cut...':st.lastBad==="unclosedinvalid"?'<pi_tool>{"arguments":"bad"}':'<pi_tool>{broken}</pi_tool>'):text.includes("recovertool")?(st.lastBad="recovertool",'<pi_tool>{"name":"write","arguments":{"content":"unterminated...'):text.includes("alwaysbadtool")?(st.lastBad="alwaysbadtool",'<pi_tool>{broken}</pi_tool>'):text.includes("stutterout")?"×</pi_tool> Wait: oops, don't put ×! </pi_tool> ... emit ONLY \`\`! 当前核心计算管线已完成。":text.includes("multitool")?'<pi_tool>{"name":"bot","arguments":{"id":"1"}}</pi_tool>\\n<pi_tool>{"name":"bot"}</pi_tool>':text.includes("omittedclose")?'<pi_tool>{"name":"bash","arguments":{"command":"ls -la"}}':text.includes("misspelledclose")?'<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"ok"}}</tool>':text.includes("unclosedinvalid")?(st.lastBad="unclosedinvalid",'<pi_tool>{"arguments":"bad"}'):text.includes("prosetool")?'Checking.\\n<pi_tool>{"name":"bot","arguments":{"id":"p"}}</pi_tool>':text.includes("fencetool")?'\`\`\`xml\\n<pi_tool>{"name":"bot","arguments":{"id":"f"}}</pi_tool>\\n\`\`\`':text.includes("latextool")?'<pi_tool>{"name":"write","arguments":{"content":"$\\\\alpha+\\\\mu\\\\le\\\\pm\\\\_$"}}</pi_tool>':text.includes("rawnltool")?'<pi_tool>{"name":"write","arguments":{"content":"a\\nb"}}</pi_tool>':text.includes("nestedclose")?'<pi_tool>{"name":"write","arguments":{"content":"x </pi_tool> y"}}</pi_tool>':text.includes("undeclaredtool")?'<pi_tool>{"name":"mcp__biocontext__search","arguments":{"q":"TP53"}}</pi_tool>':text.includes("truncatedtool")?(st.lastBad="truncatedtool",'<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"cut...'):text.includes("badtool")?(st.lastBad="badtool",'<pi_tool>{broken}</pi_tool>'):text.includes("emptyout")?"":text.includes("mentiontool")?"Explain <pi_tool> tag.":text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
    if(out){
     send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(0,4)}}}});
     send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(4)}}}});
    }
-   const usage=text.includes("highusage")?{inputTokens:20000,outputTokens:25,cachedReadTokens:300000,cachedWriteTokens:5,thoughtTokens:12,totalTokens:320025}:{inputTokens:100,outputTokens:25,cachedReadTokens:10,cachedWriteTokens:5,thoughtTokens:12,totalTokens:125};
+   const usage=text.includes("cumulativecache")?{inputTokens:150000,outputTokens:21905,cachedReadTokens:2952698,cachedWriteTokens:0,thoughtTokens:12,totalTokens:171905}:text.includes("highusage")?{inputTokens:330000,outputTokens:25,cachedReadTokens:10000,cachedWriteTokens:5,thoughtTokens:12,totalTokens:330025}:{inputTokens:100,outputTokens:25,cachedReadTokens:10,cachedWriteTokens:5,thoughtTokens:12,totalTokens:125};
    send({jsonrpc:"2.0",id:msg.id,result:{stopReason:"end_turn",usage}});
   };
   if(text.includes("askperm")){st.pendingPerm=finish;send({jsonrpc:"2.0",id:999,method:"session/request_permission",params:{tool:"bash"}});return;}

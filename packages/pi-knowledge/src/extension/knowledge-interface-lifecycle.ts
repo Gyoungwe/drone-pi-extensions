@@ -11,6 +11,7 @@ import {
 	ensureTurn,
 	harnessKnowledgeDecision,
 	isKnowledgeRequest,
+	type NavigationFailureStage,
 	prepare,
 	probeNamedTopic,
 	recordNavigationFailure,
@@ -83,6 +84,7 @@ function resetMessageTurn(s: Session, query: string, continuation: boolean) {
 	s.turnPrompt = query;
 	s.navigationErrorRecorded = false;
 	s.navigationErrorKind = null;
+	s.navigationErrorDetails = null;
 	s.turnHarnessDecision = null;
 	if (s.activeTopic && !continuation) s.activeTopic = null;
 	s.topicMemory = null;
@@ -147,7 +149,7 @@ async function revalidateBinding(s: Session) {
 		}
 	} catch (error) {
 		s.current = null;
-		recordNavigationFailure(s, error);
+		recordNavigationFailure(s, error, "binding");
 	}
 }
 
@@ -213,30 +215,35 @@ async function followContextHarnessDecision(s: Session, ctx: Context | undefined
 	}
 	if (decision === true) s.turnKnowledgeRequested = true;
 	if (s.bootstrap || !ctx) return;
+	let stage: NavigationFailureStage = "binding";
 	try {
 		if (!s.api.knowledgeAvailable()) {
 			if (s.turnKnowledgeRequested)
 				recordNavigationFailure(
 					s,
 					Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+					"binding",
 				);
 			return;
 		}
+		stage = "routing";
 		const binding = await bindTurn(s, ctx, s.turnPrompt);
 		if (!s.turnKnowledgeRequested) return;
 		if (!binding) {
 			recordNavigationFailure(
 				s,
 				Object.assign(new Error("Vault unavailable"), { code: "vault-unavailable" }),
+				"binding",
 			);
 			return;
 		}
+		stage = "prepare";
 		s.api.beginKnowledgeFlow(ctx, binding);
 		s.specialists.begin(s.turnPrompt);
 		await prepare(s, ctx, s.turnPrompt);
 		appendNavigationGuidance(s);
 	} catch (error) {
-		recordNavigationFailure(s, error);
+		recordNavigationFailure(s, error, stage);
 	}
 }
 
@@ -297,6 +304,7 @@ function resetStartTurn(s: Session, event: KnowledgeStartEvent, ctx: Context) {
 	s.awaitingUserStart = true;
 	s.navigationErrorRecorded = false;
 	s.navigationErrorKind = null;
+	s.navigationErrorDetails = null;
 	s.turnHarnessDecision = null;
 	s.bootstrap = null;
 	s.turnKnowledgeRequested = isKnowledgeRequest(s, event.prompt || "", startContinues(s, event.prompt));

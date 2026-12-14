@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { prepareAgyAcp } from "./agy-launch.js";
+import {
+	AgyDiagnosticError,
+	type AgyErrorStage,
+	classifyAgyErrorKind,
+	isRetryableKind,
+} from "./agy-usage.js";
 
 export type AcpPromptPart =
 	| { type: "text"; text: string }
@@ -27,11 +33,15 @@ export interface AcpSessionState {
 	lastToolsHash: string | undefined;
 	lastMessageCount: number;
 	lastTotalTokens: number;
+	lastToolCount: number;
+	lastUsageBasis?: string;
+	lastRotationReason?: string;
 }
 export type AcpPool = ReturnType<typeof createAcpPool>;
 type AcpSession = Awaited<ReturnType<typeof createAcpSession>>;
 type JsonMap = Record<string, unknown>;
-type PendingRpc = { resolve: (value: JsonMap) => void; reject: (error: Error) => void };
+type PendingRpc = { resolve: (value: JsonMap) => void; reject: (error: Error) => void; stage: AgyErrorStage };
+type ActiveTurn = { requestId: number; sessionId: string; callbacks: AcpTurnCallbacks };
 type RpcError = { code?: number; message?: string; data?: unknown };
 type RpcMessage = {
 	id?: number | string;
@@ -82,23 +92,32 @@ function registerCleanup(proc: ChildProcessWithoutNullStreams, cwd: string, clea
 function asRecord(value: unknown): JsonMap | undefined {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonMap) : undefined;
 }
-function formatRpcError(err: RpcError, stderr: string) {
+function formatRpcError(err: RpcError, stderr: string, stage: AgyErrorStage) {
 	const parts = [err.message, typeof err.data === "string" ? err.data : undefined, stderr.trim()].filter(
 		(part): part is string => Boolean(part),
 	);
-	return Error(parts.join(": ") || `ACP error ${err.code ?? "unknown"}`);
+	const message = parts.join(": ") || `ACP error ${err.code ?? "unknown"}`;
+	const kind = classifyAgyErrorKind(message, err.code);
+	return new AgyDiagnosticError(message, {
+		stage,
+		kind,
+		rpcCode: err.code,
+		retryable: isRetryableKind(kind),
+	});
 }
 
-function dispatchSessionUpdate(params: JsonMap | undefined, active: AcpTurnCallbacks | undefined) {
+function dispatchSessionUpdate(params: JsonMap | undefined, active: ActiveTurn | undefined) {
 	if (!active) return;
+	if (typeof params?.sessionId === "string" && params.sessionId !== active.sessionId) return;
+	if (typeof params?.requestId === "number" && params.requestId !== active.requestId) return;
 	const update = asRecord(params?.update);
 	const kind = update?.sessionUpdate;
 	const text = asRecord(update?.content)?.text;
-	if (kind === "agent_thought_chunk" && typeof text === "string" && text) active.onThought(text);
-	else if (kind === "agent_message_chunk" && typeof text === "string" && text) active.onText(text);
+	if (kind === "agent_thought_chunk" && typeof text === "string" && text) active.callbacks.onThought(text);
+	else if (kind === "agent_message_chunk" && typeof text === "string" && text) active.callbacks.onText(text);
 	else if (kind === "usage_update") {
 		const turnUsage = asRecord(asRecord(asRecord(update?._meta)?.antigravity)?.turnUsage);
-		if (turnUsage) active.onUsage(turnUsage as AcpUsage);
+		if (turnUsage) active.callbacks.onUsage(turnUsage as AcpUsage);
 	}
 }
 
@@ -106,7 +125,7 @@ function bindRpcReader(
 	proc: ChildProcessWithoutNullStreams,
 	pending: Map<number, PendingRpc>,
 	getStderr: () => string,
-	getActive: () => AcpTurnCallbacks | undefined,
+	getActive: () => ActiveTurn | undefined,
 	writeJson: (payload: JsonMap) => void,
 ) {
 	createInterface({ input: proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
@@ -130,7 +149,7 @@ function bindRpcReader(
 		if (typeof msg.id === "number" && pending.has(msg.id)) {
 			const waiter = pending.get(msg.id);
 			pending.delete(msg.id);
-			if (msg.error) waiter?.reject(formatRpcError(msg.error, getStderr()));
+			if (msg.error) waiter?.reject(formatRpcError(msg.error, getStderr(), waiter.stage));
 			else waiter?.resolve(asRecord(msg.result) ?? {});
 			return;
 		}
@@ -143,10 +162,11 @@ function sendRpcRequest(
 	id: number,
 	method: string,
 	params: JsonMap,
+	stage: AgyErrorStage,
 	writeJson: (payload: JsonMap) => void,
 ) {
 	return new Promise<JsonMap>((resolve, reject) => {
-		pending.set(id, { resolve, reject });
+		pending.set(id, { resolve, reject, stage });
 		try {
 			writeJson({ jsonrpc: "2.0", id, method, params });
 		} catch (error) {
@@ -167,7 +187,7 @@ function createRpcTransport(
 		nextId: 1,
 		stderr: "",
 		closed: false,
-		active: undefined as AcpTurnCallbacks | undefined,
+		active: undefined as ActiveTurn | undefined,
 		idleTimer: undefined as ReturnType<typeof setTimeout> | undefined,
 	};
 	const clearIdle = () => {
@@ -216,12 +236,16 @@ function createRpcTransport(
 		get alive() {
 			return !state.closed && proc.exitCode === null;
 		},
-		setActive: (callbacks: AcpTurnCallbacks | undefined) => {
-			state.active = callbacks;
+		setActive: (active: ActiveTurn | undefined) => {
+			state.active = active;
 		},
+		clearActive: (requestId: number) => {
+			if (state.active?.requestId === requestId) state.active = undefined;
+		},
+		allocId: () => state.nextId++,
 		notify: (method: string, params: JsonMap) => writeJson({ jsonrpc: "2.0", method, params }),
-		request: (method: string, params: JsonMap) =>
-			sendRpcRequest(pending, state.nextId++, method, params, writeJson),
+		request: (method: string, params: JsonMap, stage: AgyErrorStage = "handshake", explicitId?: number) =>
+			sendRpcRequest(pending, explicitId ?? state.nextId++, method, params, stage, writeJson),
 		clearIdle,
 		touch: () => {
 			clearIdle();
@@ -262,9 +286,12 @@ async function runPromptTurn(
 ) {
 	signal?.throwIfAborted();
 	rpc.clearIdle();
-	rpc.setActive(callbacks);
+	const requestId = rpc.allocId();
+	rpc.setActive({ requestId, sessionId, callbacks });
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	const onAbort = () => {
+		// Immediately detach active stream callbacks so late chunks cannot pollute the next turn.
+		rpc.clearActive(requestId);
 		try {
 			rpc.notify("session/cancel", { sessionId });
 		} catch {
@@ -275,14 +302,14 @@ async function runPromptTurn(
 	};
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		const res = await rpc.request("session/prompt", { sessionId, prompt: parts });
+		const res = await rpc.request("session/prompt", { sessionId, prompt: parts }, "prompt", requestId);
 		const usage = asRecord(res.usage);
 		if (usage) callbacks.onUsage(usage as AcpUsage);
 		return typeof res.stopReason === "string" ? res.stopReason : "end_turn";
 	} finally {
 		if (killTimer) clearTimeout(killTimer);
 		signal?.removeEventListener("abort", onAbort);
-		rpc.setActive(undefined);
+		rpc.clearActive(requestId);
 	}
 }
 
@@ -312,6 +339,7 @@ async function createAcpSession(
 		lastToolsHash: undefined,
 		lastMessageCount: 0,
 		lastTotalTokens: 0,
+		lastToolCount: 0,
 	};
 	return {
 		...meta,

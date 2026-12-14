@@ -11,10 +11,20 @@ import type {
 	ReviewedFileDigest,
 } from "../types.js";
 
+const VALID_CHECK_STATUSES = new Set(["passed", "failed", "skipped"]);
+
+export interface ReportValidationIssue {
+	field: string;
+	index: number;
+	message: string;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
 export function asRecord(value: unknown): Record<string, unknown> {
-	return value && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {};
+	return isPlainRecord(value) ? value : {};
 }
 
 export function requiredString(params: Record<string, unknown>, key: string): string {
@@ -38,62 +48,184 @@ export function parseArtifacts(value: unknown): HandoffArtifact[] {
 	});
 }
 
-export function parseChecks(value: unknown): HandoffCheck[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((item) => {
-		const data = asRecord(item);
-		if (
-			typeof data.name !== "string" ||
-			(data.status !== "passed" && data.status !== "failed" && data.status !== "skipped")
-		) {
-			return [];
+export function validateChecks(value: unknown): {
+	checks: HandoffCheck[];
+	issues: ReportValidationIssue[];
+} {
+	if (value === undefined) return { checks: [], issues: [] };
+	if (!Array.isArray(value)) {
+		return {
+			checks: [],
+			issues: [
+				{
+					field: "checksRun",
+					index: -1,
+					message:
+						'checksRun must be an array of { name: string, status: "passed" | "failed" | "skipped", summary?: string }.',
+				},
+			],
+		};
+	}
+	const checks: HandoffCheck[] = [];
+	const issues: ReportValidationIssue[] = [];
+	for (const [index, item] of value.entries()) {
+		if (!isPlainRecord(item)) {
+			issues.push({
+				field: "checksRun",
+				index,
+				message: `checksRun[${index}]: expected object { name, status: "passed"|"failed"|"skipped", summary? }.`,
+			});
+			continue;
 		}
-		return [
-			{
-				name: data.name,
-				status: data.status,
-				...(typeof data.summary === "string" ? { summary: data.summary } : {}),
-			},
-		];
-	});
+		const name = typeof item.name === "string" ? item.name.trim() : "";
+		const status = item.status;
+		const badKeys: string[] = [];
+		if (!name) badKeys.push("check" in item ? 'missing "name" (found "check")' : 'missing non-empty "name"');
+		if (typeof status !== "string" || !VALID_CHECK_STATUSES.has(status)) {
+			badKeys.push(
+				"result" in item
+					? `invalid "status" (found "result"=${JSON.stringify(item.result)}; expected "passed"|"failed"|"skipped")`
+					: `invalid "status"=${JSON.stringify(status)} (expected "passed"|"failed"|"skipped")`,
+			);
+		}
+		if (badKeys.length > 0) {
+			issues.push({
+				field: "checksRun",
+				index,
+				message: `checksRun[${index}]: ${badKeys.join("; ")}. Expected { name: string, status: "passed"|"failed"|"skipped", summary?: string }.`,
+			});
+			continue;
+		}
+		checks.push({
+			name,
+			status: status as HandoffCheck["status"],
+			...(typeof item.summary === "string" ? { summary: item.summary } : {}),
+		});
+	}
+	return { checks, issues };
+}
+
+export function parseChecks(value: unknown): HandoffCheck[] {
+	return validateChecks(value).checks;
+}
+
+export function validateEvidence(
+	value: unknown,
+	fieldPath = "evidence",
+): { evidence: EvidencePointer[]; issues: ReportValidationIssue[] } {
+	if (value === undefined) return { evidence: [], issues: [] };
+	if (!Array.isArray(value)) {
+		return {
+			evidence: [],
+			issues: [
+				{
+					field: fieldPath,
+					index: -1,
+					message: `${fieldPath}: expected array of { path: string, lineStart?, lineEnd?, quote?, note? } objects, got ${typeof value}.`,
+				},
+			],
+		};
+	}
+	const evidence: EvidencePointer[] = [];
+	const issues: ReportValidationIssue[] = [];
+	for (const [index, item] of value.entries()) {
+		if (!isPlainRecord(item) || typeof item.path !== "string" || !item.path.trim()) {
+			issues.push({
+				field: fieldPath,
+				index,
+				message: `${fieldPath}[${index}]: requires object with non-empty string "path" (expected { path, lineStart?, lineEnd?, quote?, note? }).`,
+			});
+			continue;
+		}
+		evidence.push({
+			path: item.path.trim(),
+			...(typeof item.lineStart === "number" ? { lineStart: item.lineStart } : {}),
+			...(typeof item.lineEnd === "number" ? { lineEnd: item.lineEnd } : {}),
+			...(typeof item.quote === "string" ? { quote: item.quote } : {}),
+			...(typeof item.note === "string" ? { note: item.note } : {}),
+		});
+	}
+	return { evidence, issues };
 }
 
 export function parseEvidence(value: unknown): EvidencePointer[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((item) => {
-		const data = asRecord(item);
-		if (typeof data.path !== "string" || !data.path.trim()) return [];
-		return [
-			{
-				path: data.path.trim(),
-				...(typeof data.lineStart === "number" ? { lineStart: data.lineStart } : {}),
-				...(typeof data.lineEnd === "number" ? { lineEnd: data.lineEnd } : {}),
-				...(typeof data.quote === "string" ? { quote: data.quote } : {}),
-				...(typeof data.note === "string" ? { note: data.note } : {}),
-			},
-		];
-	});
+	return validateEvidence(value).evidence;
+}
+
+export function validateFindings(
+	value: unknown,
+	requireEvidence: boolean,
+): { findings: HandoffFinding[]; dropped: number; issues: ReportValidationIssue[] } {
+	if (value === undefined) return { findings: [], dropped: 0, issues: [] };
+	if (!Array.isArray(value)) {
+		return {
+			findings: [],
+			dropped: 0,
+			issues: [
+				{
+					field: "findings",
+					index: -1,
+					message:
+						"findings must be an array of { message: string, severity?: string, evidence?: EvidencePointer[] }.",
+				},
+			],
+		};
+	}
+	const findings: HandoffFinding[] = [];
+	const issues: ReportValidationIssue[] = [];
+	let dropped = 0;
+	for (const [index, item] of value.entries()) {
+		if (!isPlainRecord(item)) {
+			issues.push({
+				field: "findings",
+				index,
+				message: `findings[${index}]: expected object { message: string, severity?: string, evidence?: [{ path, ... }] }.`,
+			});
+			continue;
+		}
+		const message = typeof item.message === "string" ? item.message.trim() : "";
+		const evRes = validateEvidence(item.evidence, `findings[${index}].evidence`);
+		const itemIssues: ReportValidationIssue[] = [];
+		if (!message) {
+			const hint = "summary" in item ? 'missing "message" (found "summary")' : 'missing non-empty "message"';
+			itemIssues.push({
+				field: "findings",
+				index,
+				message: `findings[${index}]: ${hint}. Expected { message: string, severity?: string, evidence?: [{ path, ... }] }.`,
+			});
+		}
+		itemIssues.push(...evRes.issues);
+		if (itemIssues.length > 0) {
+			issues.push(...itemIssues);
+			continue;
+		}
+		if (requireEvidence && evRes.evidence.length === 0) {
+			dropped += 1;
+			continue;
+		}
+		findings.push({
+			message,
+			...(typeof item.severity === "string" && item.severity.trim()
+				? { severity: item.severity.trim() }
+				: {}),
+			evidence: evRes.evidence,
+		});
+	}
+	return { findings, dropped, issues };
 }
 
 export function parseFindings(
 	value: unknown,
 	requireEvidence: boolean,
 ): { findings: HandoffFinding[]; dropped: number } {
-	if (!Array.isArray(value)) return { findings: [], dropped: 0 };
-	const findings: HandoffFinding[] = [];
-	let dropped = 0;
-	for (const item of value) {
-		const data = asRecord(item);
-		const message = typeof data.message === "string" ? data.message.trim() : "";
-		if (!message) continue;
-		const evidence = parseEvidence(data.evidence);
-		if (requireEvidence && evidence.length === 0) {
-			dropped += 1;
-			continue;
-		}
-		findings.push({ message, evidence });
-	}
+	const { findings, dropped } = validateFindings(value, requireEvidence);
 	return { findings, dropped };
+}
+
+export function formatReportValidationError(issues: readonly ReportValidationIssue[]): string {
+	const lines = issues.slice(0, 12).map((issue) => `- ${issue.message}`);
+	const extra = issues.length > 12 ? `\n- ... and ${issues.length - 12} more validation error(s).` : "";
+	return `Report rejected due to ${issues.length} invalid structured field item(s) (invalidItems=${issues.length}); nothing was saved or signed. Fix these fields and resubmit:\n${lines.join("\n")}${extra}`;
 }
 
 export function parseCandidates(value: unknown): HandoffCandidate[] {
