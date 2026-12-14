@@ -211,7 +211,7 @@ function isJsonTailResidue(tail: string): boolean {
 
 function cleanToolProse(prose: string): string {
 	if (!prose.includes(PI_TOOL_CLOSE) && !prose.includes(PI_TOOL_OPEN)) return prose;
-	const withoutTrailing = prose.replace(/(?:^|\s)[\]},":`\\][^\n]*?<\/pi_tool>\s*$/gu, "").trim();
+	const withoutTrailing = prose.replaceAll(/(?:^|\s)[\]},":`\\][^\n]*?<\/pi_tool>\s*$/gu, "").trim();
 	if (!withoutTrailing) return "";
 	if (!withoutTrailing.includes(PI_TOOL_CLOSE) && !withoutTrailing.includes(PI_TOOL_OPEN)) {
 		return withoutTrailing;
@@ -219,8 +219,8 @@ function cleanToolProse(prose: string): string {
 	const stripped = withoutTrailing
 		.replaceAll(PI_TOOL_OPEN, "")
 		.replaceAll(PI_TOOL_CLOSE, "")
-		.replace(/"[^"]*"\s*:\s*(?:"[^"]*"|-?\d+(?:\.\d+)?|true|false|null)/gu, "")
-		.replace(/[\[\]{},:"'`\\\s]/gu, "");
+		.replaceAll(/"[^"]*"\s*:\s*(?:"[^"]*"|-?\d+(?:\.\d+)?|true|false|null)/gu, "")
+		.replaceAll(/[\[\]{},:"'`\\\s]/gu, "");
 	return /[a-zA-Z\u4e00-\u9fff]{2,}/u.test(stripped) ? withoutTrailing : "";
 }
 
