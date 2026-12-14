@@ -231,7 +231,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 					await live.handle.abort?.();
 				} finally {
 					await finish();
-					resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle));
+					resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle, prepared.agentDir));
 				}
 			}
 		};
@@ -262,7 +262,12 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	const controller = await launchChildBot(input);
 	const waitMs = boundedWait(input);
 	if (waitMs === 0)
-		return buildOutcome(controller.live.record, controller.baseDetails, controller.live.handle);
+		return buildOutcome(
+			controller.live.record,
+			controller.baseDetails,
+			controller.live.handle,
+			controller.live.agentDir,
+		);
 	let timeout: ReturnType<typeof setTimeout> | number | undefined;
 	const timeoutResult = new Promise<undefined>((resolve) => {
 		timeout = setTimeout(resolve, waitMs);
@@ -272,5 +277,5 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	if (settled) return settled;
 	const run = readRunRecord(controller.live.record.runId, controller.live.agentDir) ?? controller.live.record;
 	controller.live.record = run;
-	return buildOutcome(run, controller.baseDetails, controller.live.handle);
+	return buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);
 }

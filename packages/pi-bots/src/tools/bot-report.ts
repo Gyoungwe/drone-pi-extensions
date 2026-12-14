@@ -19,6 +19,7 @@ import { botReportParameters } from "./bot-comm-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 
+const MAX_RECEIPT_SUMMARY_LENGTH = 4000;
 const VALID_OUTCOMES = new Set<HandoffOutcome>(["succeeded", "failed", "blocked"]);
 const VALID_VERDICTS = new Set<HandoffVerdict>(["pass", "issue", "blocked"]);
 
@@ -228,7 +229,8 @@ export async function executeUnifiedReport(
 	const receipt = await saveChildReceipt(pi, sessionId, {
 		verdict,
 		outcome,
-		summary: mode === "bot_report" ? normalizeSingleLineSummary(rawSummary) : rawSummary,
+		summary:
+			mode === "bot_report" ? sanitizeBotText(rawSummary).slice(0, MAX_RECEIPT_SUMMARY_LENGTH) : rawSummary,
 		evidence,
 		findings,
 		droppedWithoutEvidence: dropped,

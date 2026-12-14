@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
+import { buildOutcome } from "../src/runtime/dispatch-attempt.js";
 import {
 	type LiveDispatch,
 	registerLiveDispatch,
 	resetDispatchesForTests,
 } from "../src/runtime/dispatch-coordinator.js";
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { readHandoff } from "../src/store/handoffs.js";
 import { listBotMessages, readBotMessage } from "../src/store/messages.js";
-import { upsertRunRecord } from "../src/store/runs.js";
+import { readRunRecord, upsertRunRecord } from "../src/store/runs.js";
 import { makeBotAskParentTool, makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
 import { makeContactSupervisorTool, makeHandoffReportTool } from "../src/tools/child-tools.js";
 import type { BotMessageEnvelope, RunRecord } from "../src/types.js";
@@ -317,4 +319,79 @@ it("validates bot_report outcome and keeps legacy aliases compatible", async () 
 	)) as { details: { kind: string; delivered: boolean } };
 	expect(supRes.details).toMatchObject({ kind: "progress_update", delivered: true });
 	expect(steerSpy).toHaveBeenCalledWith("Halfway done");
+});
+
+it("preserves full 300+ char multi-field bot_report receipt in handoff and parent outcome text while keeping envelope compact", async () => {
+	const host = createFakeHost({ cwd: envState.tempDir, sessionId: "child-review-sess" });
+	piBots(host.pi);
+	const { live } = makeChildDispatch(host.pi, {
+		runId: "run-review-full",
+		dispatchId: "disp-review-full",
+		sessionId: "child-review-sess",
+		parentSessionId: "main-sess",
+		to: "review",
+	});
+	const longSummary = [
+		"Completed full audit of all 7 analysis tables and verified numerical consistency across cohorts.",
+		"Section 1-4: sample counts (n=1,248), p-values, and FDR adjustments match raw TSV outputs.",
+		"Section 5-7: differential expression fold-changes (log2FC=2.34, padj=1.2e-6) and pathway enrichment scores confirmed.",
+		"Final conclusion: all 7 sections verified with zero discrepancies — ready for manuscript export.",
+	].join("\n");
+	expect(longSummary.length).toBeGreaterThan(300);
+
+	const reported = (await host.tools.get("bot_report")?.execute(
+		"c-full-report",
+		{
+			outcome: "succeeded",
+			verdict: "pass",
+			summary: longSummary,
+			findings: [
+				{
+					message: "Cohort B batch effect properly normalized",
+					evidence: [{ path: "results/cohort_b_qc.tsv", lineStart: 12, lineEnd: 18, note: "PCA variance" }],
+				},
+			],
+			evidence: [{ path: "results/summary_metrics.json", lineStart: 1, quote: "fdr_pass=true" }],
+			artifacts: [{ path: "results/audit_report.md", kind: "report", summary: "Full 7-section audit" }],
+			checksRun: [{ name: "stats-cross-check", status: "passed", summary: "7/7 tables matched" }],
+			openQuestions: ["Should supplementary Table S4 also be exported to XLSX?"],
+		},
+		undefined,
+		undefined,
+		host.ctx,
+	)) as { details: { handoffId: string; summary: string; envelope: BotMessageEnvelope } };
+
+	expect(reported.details.envelope.summary.length).toBeLessThanOrEqual(MAX_BOT_SUMMARY_LENGTH);
+	expect(reported.details.envelope.summary).not.toContain("\n");
+
+	const savedHandoff = readHandoff(reported.details.handoffId, envState.tempDir);
+	expect(savedHandoff?.summary).toBe(longSummary);
+
+	const settledRun = readRunRecord("run-review-full", envState.tempDir);
+	expect(settledRun?.summary).toBe(longSummary);
+	expect(settledRun?.handoffId).toBe(reported.details.handoffId);
+
+	const outcome = buildOutcome(
+		settledRun ?? live.record,
+		{
+			v: 1,
+			runId: "run-review-full",
+			rootRunId: "run-review-full",
+			from: "main",
+			to: "review",
+			depth: 1,
+			round: 1,
+			status: "completed",
+		},
+		live.handle,
+		envState.tempDir,
+	);
+	expect(outcome.text).toContain(longSummary);
+	expect(outcome.text).toContain("ready for manuscript export.");
+	expect(outcome.text).toContain("Verdict: pass");
+	expect(outcome.text).toContain("Cohort B batch effect properly normalized");
+	expect(outcome.text).toContain("results/summary_metrics.json:1");
+	expect(outcome.text).toContain("results/audit_report.md (report): Full 7-section audit");
+	expect(outcome.text).toContain("stats-cross-check: passed (7/7 tables matched)");
+	expect(outcome.text).toContain("Should supplementary Table S4 also be exported to XLSX?");
 });

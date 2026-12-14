@@ -224,3 +224,38 @@ it("strips trailing JSON + </pi_tool> protocol residue while preserving leading 
 		truncated: false,
 	});
 });
+
+it("strips leading broken JSON + <pi_tool> self-correction draft [1298] and holds back streaming", () => {
+	const leadingDraft =
+		'],"name":"codemode"}\n```\nWait—oops! I almost emitted extra text outside `<pi_tool>`. Remember: return ONLY ``. Let\'s emit it cleanly.\n';
+	const raw = `${leadingDraft}<pi_tool>{"name":"codemode","arguments":{"code":"return 42;"}}</pi_tool>`;
+
+	expect(flushLimit('],"name":"codemode"}\n', 0)).toBe(0);
+	expect(flushLimit(leadingDraft, 0)).toBe(0);
+	expect(
+		flushLimit(
+			`${leadingDraft}<pi_tool>{"name":"codemode","arguments":{"code":"${"x".repeat(300)}"}}</pi_tool>`,
+			0,
+		),
+	).toBe(0);
+	expect(flushLimit("}, oops", 0)).toBe(0);
+	expect(flushLimit(", wait", 0)).toBe(0);
+	expect(flushLimit("×", 0)).toBe(0);
+
+	const parsed = parseToolCalls(raw, []);
+	expect(parsed).toEqual({
+		calls: [{ name: "codemode", arguments: { code: "return 42;" } }],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+
+	const noTagDraft =
+		'],"name":"codemode"}\n```\nWait—oops! Let\'s emit the tool cleanly.\n<pi_tool>{"name":"codemode","arguments":{"code":"1+1"}}</pi_tool>';
+	expect(parseToolCalls(noTagDraft, [])).toEqual({
+		calls: [{ name: "codemode", arguments: { code: "1+1" } }],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+});

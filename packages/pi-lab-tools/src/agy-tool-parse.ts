@@ -4,6 +4,9 @@ export const PI_TOOL_OPEN = "<pi_tool>";
 export const PI_TOOL_CLOSE = "</pi_tool>";
 export const STUTTER_LEAD_LIMIT = 240;
 const STUTTER_SPAN_LIMIT = 600;
+const STUTTER_JSON_PREFIX_LIMIT = 280;
+const leadingJunkRe = /^\s*[\]},×]/u;
+const leadingJsonDraftCueRe = /(?:"name"|oops|emit|tool)/iu;
 const stutterCueRe =
 	/^(?:wait\b|oops\b|sorry\b|hold on\b|no[,!:]|actually\b|don'?t\b|do not\b|never\b|just\b|emit\b|output\b|use\b|put\b|stop\b|my bad\b|scratch that\b|ignore\b|let me\b|i shouldn'?t\b|i should\b)/iu;
 const stutterMetaRe = /(?:pi_tool|emit\s+only|output\s+only|don'?t\s+put|oops|wait:|`{2,}|<\/)/iu;
@@ -210,18 +213,13 @@ function isJsonTailResidue(tail: string): boolean {
 }
 
 function cleanToolProse(prose: string): string {
-	if (!prose.includes(PI_TOOL_CLOSE) && !prose.includes(PI_TOOL_OPEN)) return prose;
 	const withoutTrailing = prose.replaceAll(/(?:^|\s)[\]},":`\\][^\n]*?<\/pi_tool>\s*$/gu, "").trim();
 	if (!withoutTrailing) return "";
-	if (!withoutTrailing.includes(PI_TOOL_CLOSE) && !withoutTrailing.includes(PI_TOOL_OPEN)) {
-		return withoutTrailing;
+	if (/<\/?pi_tool/iu.test(withoutTrailing)) return "";
+	if (/^\s*[\]},]/u.test(withoutTrailing) && leadingJsonDraftCueRe.test(withoutTrailing)) {
+		return "";
 	}
-	const stripped = withoutTrailing
-		.replaceAll(PI_TOOL_OPEN, "")
-		.replaceAll(PI_TOOL_CLOSE, "")
-		.replaceAll(/"[^"]*"\s*:\s*(?:"[^"]*"|-?\d+(?:\.\d+)?|true|false|null)/gu, "")
-		.replaceAll(/[\[\]{},:"'`\\\s]/gu, "");
-	return /[a-zA-Z\u4e00-\u9fff]{2,}/u.test(stripped) ? withoutTrailing : "";
+	return withoutTrailing;
 }
 
 function parsePairedBlock(
@@ -348,6 +346,15 @@ export function stripProtocolStutter(text: string): string {
 
 export function flushLimit(pending: string, sent: number): number {
 	if (sent === 0) {
+		if (leadingJunkRe.test(pending)) {
+			const openIdx = pending.indexOf(PI_TOOL_OPEN);
+			if (
+				pending.length < STUTTER_JSON_PREFIX_LIMIT ||
+				(openIdx !== -1 && openIdx < STUTTER_JSON_PREFIX_LIMIT)
+			) {
+				return 0;
+			}
+		}
 		const closeIdx = pending.indexOf(PI_TOOL_CLOSE);
 		if (closeIdx !== -1 && closeIdx <= STUTTER_LEAD_LIMIT) return 0;
 		if (pending.length <= STUTTER_LEAD_LIMIT) {
