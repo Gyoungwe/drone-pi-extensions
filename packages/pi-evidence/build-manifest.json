@@ -3,8 +3,8 @@
 	"generator": "packages/pi-evidence/scripts/build.mjs",
 	"inputsSha256": "794e4ce77253b20e07535e5a43a7021e75ce76ab8f382a769ae40ac2b8993c7b",
 	"outputs": {
-		"dist/index.mjs": "ad65ee275828dc087720a313ecea2360f5249e1cdec7c062db3c26a73c6e8da7",
-		"dist/index.readonly.mjs": "c22f3fd15dde9a25f28313b39d62c722f235820b29519ff96c49a8ddaa5cd5b4",
-		"dist/extension.mjs": "80591e47b90ddceebdc41e7a5c93361f6983cfa675f2b4e5a8ddd1d46da14f2c"
+		"dist/index.mjs": "02573f717463ea5326eb897f282c2ff79fd287dc162f24e59f72c48e006f593d",
+		"dist/index.readonly.mjs": "b3944b111bec1fd08f3af3806bf530d782a272bff9d2b2832befee7faacb3ec0",
+		"dist/extension.mjs": "c74e98f08661f9996f8a58397e6b9950a61d99d8dc6056d8deecc88ef66fb1a2"
 	}
 }
