@@ -1,3 +1,4 @@
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import type { SshProbeSnapshot } from "./contracts.js";
 
 /**
@@ -11,17 +12,6 @@ export const SSH_PROBE_REMOTE_COMMAND = [
 	'if [ -r /proc/meminfo ]; then awk \'/^MemTotal:/{print "MEM_TOTAL_KB="$2} /^MemAvailable:/{print "MEM_AVAIL_KB="$2}\' /proc/meminfo 2>/dev/null; elif command -v sysctl >/dev/null 2>&1; then printf "MEM_TOTAL_B=%s\\n" "$(sysctl -n hw.memsize 2>/dev/null)"; fi',
 	'df -Pk / 2>/dev/null | awk \'NR==2{print "DISK_KB="$2" "$4" "$5}\'',
 ].join("; ");
-
-const SECRET_ASSIGN_RE =
-	/\b[A-Za-z0-9_.-]*(?:token|password|passwd|secret|key|authorization)=(?:"[^"]*"|'[^']*'|\S+)/giu;
-const SECRET_FLAG_RE = /(?:--?(?:password|passwd|token|secret|api-key))\s+(?:"[^"]*"|'[^']*'|\S+)/giu;
-const BASIC_USER_FLAG_RE = /(?:^|\s)(?:--user|-u)\s+(?:"[^"]*:[^"]*"|'[^']*:[^']*'|\S+:\S+)/giu;
-const SSHPASS_FLAG_RE = /\bsshpass\s+-p\s+(?:"[^"]*"|'[^']*'|\S+)/giu;
-const URL_CRED_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu;
-const AUTH_HEADER_RE =
-	/((?:authorization|x-api-key|api-key)\s*:\s*(?:(?:bearer|basic|token|apikey)\s+)?)\S+/giu;
-const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*/gu;
-const KNOWN_TOKEN_RE = /\b(?:ghp_|github_pat_|sk-[A-Za-z0-9_-]{6,}|xox[baprs]-|AKIA[0-9A-Z]{12,})[^\s"'`]*/gu;
 
 function parsePositiveInt(raw: string | undefined): number | undefined {
 	if (!raw) return undefined;
@@ -115,16 +105,7 @@ export function sanitizeCommandPreview(command: string, maxLen = 180): string {
 		.replaceAll(/[\r\n]+/gu, " ")
 		.replaceAll(/\s+/gu, " ")
 		.trim();
-	const redacted = singleLine
-		.replaceAll(PEM_KEY_RE, "[REDACTED]")
-		.replaceAll(URL_CRED_RE, "$1[REDACTED]@")
-		.replaceAll(SSHPASS_FLAG_RE, "sshpass -p [REDACTED]")
-		.replaceAll(BASIC_USER_FLAG_RE, " -u [REDACTED]")
-		.replaceAll(SECRET_ASSIGN_RE, "[REDACTED]")
-		.replaceAll(SECRET_FLAG_RE, "[REDACTED]")
-		.replaceAll(AUTH_HEADER_RE, "$1[REDACTED]")
-		.replaceAll(KNOWN_TOKEN_RE, "[REDACTED]")
-		.trim();
+	const redacted = redactSecrets(singleLine, undefined, "[REDACTED]", { highEntropy: false }).trim();
 	if (redacted.length <= maxLen) return redacted;
 	if (maxLen <= 3) return redacted.slice(0, Math.max(0, maxLen));
 	return `${redacted.slice(0, maxLen - 3)}...`;

@@ -1,7 +1,7 @@
 import { chmod, mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import { followRedirects } from "@gyoungwe/node-runtime/https-download";
 import type { LocalLayaInstallStage } from "../contracts.js";
-import { followRedirects } from "../https-download.js";
 import { assertAllowedLayaUrl } from "./local-laya-manifest.js";
 import { fileSizeIfExists } from "./local-laya-tar.js";
 

@@ -214,3 +214,59 @@ export async function resolveSafeRelativeFile(
 	}
 	return realTarget;
 }
+
+/** Case-insensitive canonical workspace ID on macOS/Windows, exact path on POSIX. */
+export function canonicalWorkspaceId(path: string): string {
+	return process.platform === "darwin" || process.platform === "win32"
+		? path.replaceAll("\\", "/").toLowerCase()
+		: path;
+}
+
+/** Returns true if `path` is a real (non-symlink) directory, false on ENOENT, throws otherwise. */
+export async function isRealDirectory(path: string, label = "State path"): Promise<boolean> {
+	try {
+		const info = await lstat(path);
+		if (info.isSymbolicLink() || !info.isDirectory()) {
+			throw new Error(`${label} is not a real directory: ${path}`);
+		}
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
+}
+
+export interface SelectNativeStateRootOptions {
+	readonly projectDir: string;
+	readonly legacyDir: string;
+	readonly configured?: string;
+	readonly label: string;
+	readonly checkParents?: boolean;
+}
+
+/** Resolve configured root, else `<projectDir>`, falling back to `<legacyDir>` with `migrateTo` if present. */
+export async function selectNativeStateRoot(
+	options: SelectNativeStateRootOptions,
+): Promise<{ root: string; explicit: boolean; migrateTo?: string }> {
+	if (options.configured) {
+		return { root: await realpath(options.configured), explicit: true };
+	}
+	if (options.checkParents) {
+		await isRealDirectory(dirname(options.projectDir), options.label);
+		if (
+			!(await isRealDirectory(options.projectDir, options.label)) &&
+			(await isRealDirectory(dirname(options.legacyDir), options.label)) &&
+			(await isRealDirectory(options.legacyDir, options.label))
+		) {
+			return { root: options.legacyDir, explicit: false, migrateTo: options.projectDir };
+		}
+		return { root: options.projectDir, explicit: false };
+	}
+	if (
+		!(await isRealDirectory(options.projectDir, options.label)) &&
+		(await isRealDirectory(options.legacyDir, options.label))
+	) {
+		return { root: options.legacyDir, explicit: false, migrateTo: options.projectDir };
+	}
+	return { root: options.projectDir, explicit: false };
+}

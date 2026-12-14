@@ -4,7 +4,12 @@
  * Secrets go before bodies are cut, so a kept head never holds part of a secret.
  */
 
-import { REDACTED, redactSecrets, type SecretKind, type TokenKind } from "../scrub-secrets.js";
+import {
+	REDACTED,
+	redactSecrets,
+	type SecretKind,
+	type TokenKind,
+} from "@gyoungwe/node-runtime/scrub-secrets";
 
 type BodyKind = "control" | "heredoc" | "hereString" | "longLiteral" | "longArguments";
 export type ScrubKind = BodyKind | SecretKind | TokenKind;

@@ -1,3 +1,5 @@
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+
 /** Host seams used by knowledge runtime modules.
  *
  * The domain package owns the stateful implementation; desktop/CLI hosts inject
@@ -12,7 +14,7 @@ export type FlowCardBuilder = (toolName: string) => unknown;
 export type DeliveryContract = (prompt: string, options?: Record<string, unknown>) => unknown;
 export function diagnosticText(value: unknown, limit = 4096): string {
 	if (typeof value !== "string" && typeof value !== "number") return "";
-	return String(value)
+	const urlsStripped = String(value)
 		.slice(0, 8192)
 		.replaceAll(/https?:\/\/[^\s<>"']+/gi, (raw) => {
 			try {
@@ -25,13 +27,8 @@ export function diagnosticText(value: unknown, limit = 4096): string {
 			} catch {
 				return "[URL omitted]";
 			}
-		})
-		.replaceAll(/(?:bearer\s+)[^\s,;"']+/gi, "Bearer [redacted]")
-		.replaceAll(
-			/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|authorization|cookie)["']?\s*[=:]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi,
-			"$1[redacted]",
-		)
-		.replaceAll(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
+		});
+	return redactSecrets(urlsStripped, undefined, "[redacted]", { highEntropy: false })
 		.replaceAll(/[\u0000-\u001f\u007f<>]/g, " ")
 		.slice(0, Math.max(0, limit));
 }

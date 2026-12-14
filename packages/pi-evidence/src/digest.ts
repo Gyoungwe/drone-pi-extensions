@@ -1,13 +1,11 @@
 import {
+	isSha256,
 	canonicalJson as runtimeCanonicalJson,
-	isSha256 as runtimeIsSha256,
-	sha256Hex as runtimeSha256Hex,
+	digestJson as runtimeDigestJson,
+	sha256Hex,
 } from "@gyoungwe/node-runtime/digest";
 
-export const sha256Hex: (value: string | Uint8Array) => string = runtimeSha256Hex;
-export function isSha256(value: unknown): value is string {
-	return runtimeIsSha256(value);
-}
+export { isSha256, sha256Hex };
 
 /** Deterministic JSON used by every evidence digest. */
 export function stableJson(value: unknown): string {
@@ -19,5 +17,5 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function digestJson(value: unknown): string {
-	return sha256Hex(canonicalJson(value));
+	return runtimeDigestJson(value, { undefinedInObject: "null", trailingNewline: true });
 }

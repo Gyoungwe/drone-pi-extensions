@@ -1,5 +1,5 @@
+import { scrubText } from "@gyoungwe/node-runtime/scrub-secrets";
 import { expect, test } from "vitest";
-import { scrubText } from "../src/scrub-secrets.js";
 
 test("scrubs credentials before folding and clipping", () => {
 	for (const sample of ["API_TOKEN=synthetic", "https://user:synthetic@example.org/path"]) {

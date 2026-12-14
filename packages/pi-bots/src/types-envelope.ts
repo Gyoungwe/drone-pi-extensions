@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import type { HandoffArtifact, HandoffOutcome, HandoffVerdict } from "./types-receipt.js";
 
@@ -23,13 +24,6 @@ export interface BotMessageEnvelope {
 
 export const MAX_BOT_SUMMARY_LENGTH = 140;
 
-const CREDENTIAL_VALUE_RE =
-	/\bBearer\s+[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9_]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bglpat-[A-Za-z0-9_-]{8,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAIza[A-Za-z0-9_-]{12,}|\bAKIA[0-9A-Z]{12,}|\bBasic\s+[A-Za-z0-9+/=]{12,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/giu;
-const URL_CRED_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu;
-const CREDENTIAL_ASSIGNMENT_RE =
-	/\b[A-Za-z0-9_.-]*(?:token|secret|pass(?:word|wd)|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
-const CREDENTIAL_FLAG_RE =
-	/(?:--?[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[-_]?key|credential))(?:\s+|=)(?:"[^"]*"|'[^']*'|\S+)/giu;
 const PATH_TOKEN_RE = /(?:~\/[A-Za-z0-9._~+-]+|\/[A-Za-z0-9._-]+)(?:\/[A-Za-z0-9._~+-]+)*/gu;
 
 function stripControlChars(value: string): string {
@@ -52,11 +46,9 @@ function redactSensitivePaths(text: string, home = homedir()): string {
 
 /** Redacts credentials, control characters, and sensitive filesystem paths while preserving line breaks. */
 export function sanitizeBotText(value: string, home = homedir()): string {
-	const redacted = stripControlChars(value)
-		.replaceAll(URL_CRED_RE, "$1[redacted]@")
-		.replaceAll(CREDENTIAL_VALUE_RE, "[redacted]")
-		.replaceAll(CREDENTIAL_FLAG_RE, "--secret [redacted]")
-		.replaceAll(CREDENTIAL_ASSIGNMENT_RE, "credential=[redacted]");
+	const redacted = redactSecrets(stripControlChars(value), undefined, "[redacted]", {
+		highEntropy: false,
+	});
 	return redactSensitivePaths(redacted, home).trim();
 }
 

@@ -5,6 +5,7 @@ import { homedir as osHomedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { parseJson, parseJsonObject } from "@gyoungwe/node-runtime/json-guard";
 import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import { zoteroLibraryEnvValue } from "./zotero-library.js";
 import {
@@ -112,7 +113,7 @@ export async function probeZoteroLocalApi({
 export async function readZoteroMcp({ agentDirectory }: Record<string, any> = {}) {
 	const path = mcpPath(agentDirectory);
 	if (!existsSync(path)) return { path, registered: false, disabled: true, command: null };
-	const value = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
+	const value = parseJson(await readFile(path, "utf8"));
 	return { path, ...readZoteroMcpConfig(value) };
 }
 
@@ -126,10 +127,7 @@ export async function registerZoteroMcp({
 	const path = mcpPath(agentDirectory);
 	let value: Record<string, any> = {};
 	if (existsSync(path)) {
-		const parsed = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-			throw new Error(`${path} must contain an object`);
-		value = parsed;
+		value = parseJsonObject(await readFile(path, "utf8"), path);
 	}
 	value = mergeZoteroMcpConfig(value, command, { enable, libraryType });
 	await writeJsonAtomic(path, value, { mkdir: true, mode: 0o600 });
@@ -363,32 +361,15 @@ export async function bootstrapZotero({
 			);
 			if (!allowed) return { cancelled: "install", status, steps };
 		}
-		steps.push(
-			await installZoteroMcp({
-				installer,
-				execFileImpl,
-				whichImpl,
-				homeDir,
-			}),
-		);
+		steps.push(await installZoteroMcp({ installer, execFileImpl, whichImpl, homeDir }));
 		commands = steps.at(-1)?.commands;
 	}
 	let mcp = status.mcp;
 	if (commands.zoteroMcp) {
-		mcp = await registerZoteroMcp({
-			agentDirectory,
-			command: commands.zoteroMcp,
-			enable: enableMcp,
-		});
+		mcp = await registerZoteroMcp({ agentDirectory, command: commands.zoteroMcp, enable: enableMcp });
 		steps.push({ action: "register-mcp", mcp });
 	}
-	const final = await inspectZotero({
-		agentDirectory,
-		fetchImpl,
-		whichImpl,
-		execFileImpl,
-		homeDir,
-	});
+	const final = await inspectZotero({ agentDirectory, fetchImpl, whichImpl, execFileImpl, homeDir });
 	return { cancelled: null, status: final, steps, remaining: final.remaining };
 }
 

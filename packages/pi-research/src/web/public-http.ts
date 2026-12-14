@@ -1,5 +1,5 @@
 import { readLimitedText } from "@gyoungwe/node-runtime/response-text";
-import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
+import { assertPublicUrl, FAKE_IP_CIDR, followRedirects } from "@gyoungwe/node-runtime/url-guard";
 
 /**
  * Shared SSRF-guarded HTTP helpers and identifier normalizers for `literature_search`,
@@ -9,8 +9,6 @@ import { assertPublicUrl, FAKE_IP_CIDR } from "./ip-guard.js";
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB
 const MAX_REDIRECTS = 5;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const CROSS_ORIGIN_STRIP_HEADERS = new Set(["x-api-key", "authorization", "proxy-authorization", "cookie"]);
 
 export type AssertUrl = (rawUrl: string) => Promise<URL>;
 
@@ -47,14 +45,6 @@ function makeHttpError(status: number, url: URL): HttpResponseError {
 	return error;
 }
 
-function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
-	const cleaned: Record<string, string> = {};
-	for (const [key, value] of Object.entries(headers)) {
-		if (!CROSS_ORIGIN_STRIP_HEADERS.has(key.toLowerCase())) cleaned[key] = value;
-	}
-	return cleaned;
-}
-
 async function fetchGuarded(
 	ports: PublicHttpPorts,
 	url: URL,
@@ -64,24 +54,19 @@ async function fetchGuarded(
 	const check = ports.assertUrl ?? defaultAssertPublicUrl;
 	const timeout = AbortSignal.timeout(ports.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
 	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	let current = await check(url.href);
-	let currentHeaders = { ...headers };
-	for (let hop = 0; ; hop++) {
-		const response = await ports.fetch(current, {
-			headers: currentHeaders,
-			redirect: "manual",
-			signal: combined,
-		});
-		if (!REDIRECT_STATUSES.has(response.status)) return response;
-		const location = response.headers.get("location");
-		await response.body?.cancel();
-		if (!location)
-			throw new Error(`Redirect without Location from ${current.href} (HTTP ${response.status})`);
-		if (hop >= MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}) from ${url.href}`);
-		const next = await check(new URL(location, current).href);
-		if (next.origin !== current.origin) currentHeaders = stripSensitiveHeaders(currentHeaders);
-		current = next;
-	}
+	const start = await check(url.href);
+	const { response } = await followRedirects(start, {
+		fetcher: (href, init) => ports.fetch(new URL(href), init),
+		headers,
+		signal: combined,
+		maxRedirects: MAX_REDIRECTS,
+		validateRedirect: (location, current) => check(new URL(location, current).href),
+		missingLocationError: (current, status) =>
+			new Error(`Redirect without Location from ${current.href} (HTTP ${status})`),
+		tooManyRedirectsError: (startUrl, max) =>
+			new Error(`Too many redirects (max ${max}) from ${startUrl.href}`),
+	});
+	return response as Response;
 }
 
 function readBoundedText(response: Response, maxBytes: number, url: URL) {

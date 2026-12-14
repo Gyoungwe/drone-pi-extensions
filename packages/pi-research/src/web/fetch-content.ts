@@ -2,9 +2,15 @@ import http from "node:http";
 import https from "node:https";
 import { Readable, type Transform } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import {
+	assertPublicUrl,
+	type Cidr,
+	FAKE_IP_CIDR,
+	followRedirects,
+	guardedLookup,
+} from "@gyoungwe/node-runtime/url-guard";
 import { WEB_READ } from "../tool-meta.js";
 import { htmlToText } from "./html-to-text.js";
-import { assertPublicUrl, type Cidr, FAKE_IP_CIDR, guardedLookup } from "./ip-guard.js";
 
 /**
  * `fetch_content{url}`: Drone's `webfetch` moved into pi-research (T768f). It reads one public
@@ -15,8 +21,6 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
 const MAX_REDIRECTS = 5;
 const DEFAULT_MAX_CHARS = 30_000;
-/** Real redirects only; 300/304/305 carry no Location semantics and fail as non-2xx. */
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 /** Types decoded as text; PDFs, images and archives are not, to keep noise out of context. */
 const TEXTUAL_CONTENT_TYPE =
 	/^text\/|application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|xhtml\+xml|javascript|x-javascript|ecmascript|yaml|x-yaml|x-www-form-urlencoded)/i;
@@ -81,19 +85,17 @@ function getOnce(url: URL, signal: AbortSignal, lookup: ReturnType<typeof guarde
 /** GET that follows redirects by hand and checks each hop again. */
 async function fetchPublic(start: URL, signal: AbortSignal, allowRanges: readonly Cidr[]): Promise<Fetched> {
 	const lookup = guardedLookup(allowRanges);
-	let url = start;
-	for (let hop = 0; ; hop++) {
-		const response = await getOnce(url, signal, lookup);
-		if (!REDIRECT_STATUSES.has(response.status)) return { response, url };
-		const location = response.headers.get("location");
-		await response.body?.cancel();
-		if (!location)
-			throw new Error(
-				`fetch_content: redirect without Location from ${url.href} (status ${response.status})`,
-			);
-		if (hop >= MAX_REDIRECTS) throw new Error(`fetch_content: too many redirects (max ${MAX_REDIRECTS})`);
-		url = await assertPublicUrl(new URL(location, url).href, allowRanges);
-	}
+	const { response, url } = await followRedirects(start, {
+		fetcher: (href) => getOnce(new URL(href), signal, lookup),
+		headers: REQUEST_HEADERS,
+		signal,
+		maxRedirects: MAX_REDIRECTS,
+		validateRedirect: (location, current) => assertPublicUrl(new URL(location, current).href, allowRanges),
+		missingLocationError: (current, status) =>
+			new Error(`fetch_content: redirect without Location from ${current.href} (status ${status})`),
+		tooManyRedirectsError: (_start, max) => new Error(`fetch_content: too many redirects (max ${max})`),
+	});
+	return { response: response as Response, url };
 }
 
 /** The body up to MAX_BYTES, decoded with the declared charset (UTF-8 when unknown). */

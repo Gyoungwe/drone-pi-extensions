@@ -1,5 +1,5 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
-import { splitFrontmatterBlock, unquoteYamlScalar } from "@gyoungwe/node-runtime/frontmatter";
+import { parseYamlFrontmatter } from "@gyoungwe/node-runtime/frontmatter-yaml";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 
@@ -31,8 +31,14 @@ export function isValidSlug(value: string): boolean {
 	return SAFE_SLUG_RE.test(value) && !value.includes("..");
 }
 
+function asScalarString(value: unknown): string {
+	if (typeof value === "string") return value.trim();
+	if (typeof value === "number" || typeof value === "boolean") return String(value);
+	return "";
+}
+
 export function parseSkillDocument(raw: string): ParsedSkillDocument {
-	const { hasFrontmatter, frontmatter, body } = splitFrontmatterBlock(raw);
+	const { hasFrontmatter, frontmatter, body } = parseYamlFrontmatter(raw);
 	if (!hasFrontmatter) {
 		return {
 			hasFrontmatter: false,
@@ -43,29 +49,16 @@ export function parseSkillDocument(raw: string): ParsedSkillDocument {
 			bodyBytes: Buffer.byteLength(body, "utf8"),
 		};
 	}
-	let name = "";
-	let description = "";
-	let license = "";
+	const name = asScalarString(frontmatter.name);
+	const description = asScalarString(frontmatter.description);
+	const license = asScalarString(frontmatter.license);
 	const metadata: Record<string, string> = {};
-	let inMetadata = false;
-	for (const line of frontmatter.split("\n")) {
-		if (!line.trim() || line.trim().startsWith("#")) continue;
-		if (inMetadata && /^\s{2,}[A-Za-z0-9_-]+\s*:/u.test(line)) {
-			const idx = line.indexOf(":");
-			const key = line.slice(0, idx).trim();
-			const val = unquoteYamlScalar(line.slice(idx + 1));
-			if (key) metadata[key] = val;
-			continue;
+	const rawMeta = frontmatter.metadata;
+	if (rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)) {
+		for (const [key, val] of Object.entries(rawMeta as Record<string, unknown>)) {
+			const cleanKey = key.trim();
+			if (cleanKey) metadata[cleanKey] = asScalarString(val);
 		}
-		inMetadata = false;
-		const colonIdx = line.indexOf(":");
-		if (colonIdx <= 0) continue;
-		const key = line.slice(0, colonIdx).trim();
-		const val = unquoteYamlScalar(line.slice(colonIdx + 1));
-		if (key === "name") name = val;
-		else if (key === "description") description = val;
-		else if (key === "license") license = val;
-		else if (key === "metadata" && val === "") inMetadata = true;
 	}
 	const resolvedLicense = license || metadata.license || undefined;
 	return {

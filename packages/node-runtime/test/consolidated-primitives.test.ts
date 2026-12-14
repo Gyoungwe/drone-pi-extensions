@@ -1,0 +1,158 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseYamlFrontmatter } from "../src/frontmatter-yaml.js";
+import { assertSafeHttpsUrl, followRedirects, parseHttpsUrl } from "../src/https-download.js";
+import { parseJson, parseJsonObject, stripBom } from "../src/json-guard.js";
+import { JsonStore, JsonStoreCorruptedError } from "../src/json-store.js";
+import { canonicalWorkspaceId, isRealDirectory, selectNativeStateRoot } from "../src/path-safety.js";
+import { REDACTED, redactRecall, redactSecrets, scrubText } from "../src/scrub-secrets.js";
+import {
+	isZeroTarBlock,
+	nextTarBlockOffset,
+	readTarNumber,
+	readTarString,
+	TAR_BLOCK_SIZE,
+	verifyTarHeaderChecksum,
+} from "../src/tar-ustar.js";
+import { FAKE_IP_CIDR, isAllowedIp, isPrivateOrReservedIp, isPublicIp } from "../src/url-guard.js";
+
+const tempDirs: string[] = [];
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe("scrub-secrets", () => {
+	it("redacts tokens, flags, headers, URL credentials, and PEM keys", () => {
+		const input =
+			"OPENAI_API_KEY=sk-testsecret123456 --api_key val123 https://u:pass@example.com/x ghp_1234567890abcdef";
+		const out = redactSecrets(input, undefined, REDACTED, { highEntropy: false });
+		expect(out).not.toContain("sk-testsecret123456");
+		expect(out).not.toContain("val123");
+		expect(out).not.toContain("pass@");
+		expect(out).not.toContain("ghp_1234567890abcdef");
+		expect(out).toContain(REDACTED);
+		expect(scrubText("Authorization: Bearer tok_secret_999\u0000\nnext", 40)).not.toContain("tok_secret_999");
+		expect(redactRecall("https://alice:pw@example.com/p?token=abc#frag")).toBe("https://example.com/p");
+	});
+});
+
+describe("url-guard and https-download", () => {
+	it("blocks RFC 5737 TEST-NET, CGNAT, and TUN Fake-IP unless explicitly allowed", () => {
+		expect(isPublicIp("198.18.0.1")).toBe(false);
+		expect(isAllowedIp("198.18.0.1", [FAKE_IP_CIDR])).toBe(true);
+		expect(isPrivateOrReservedIp("198.51.100.5")).toBe(true);
+		expect(isPrivateOrReservedIp("203.0.113.9")).toBe(true);
+		expect(isPrivateOrReservedIp("100.64.0.1")).toBe(true);
+		expect(() => assertSafeHttpsUrl("http://example.com")).toThrow(/https/i);
+		expect(() => assertSafeHttpsUrl("https://127.0.0.1/secret")).toThrow(/private|loopback/i);
+		expect(parseHttpsUrl("https://example.com/file.tgz").hostname).toBe("example.com");
+	});
+
+	it("follows redirects and strips sensitive headers across origins", async () => {
+		const seen: Array<{ url: string; auth?: string }> = [];
+		const { response, url } = await followRedirects(new URL("https://a.example/start"), {
+			headers: { authorization: "Bearer secret", "user-agent": "test" },
+			fetcher: async (href, init) => {
+				seen.push({ url: href, auth: init.headers.authorization });
+				if (href.includes("a.example")) {
+					return {
+						ok: false,
+						status: 302,
+						headers: new Headers({ location: "https://b.example/final" }),
+					};
+				}
+				return { ok: true, status: 200, headers: new Headers() };
+			},
+		});
+		expect(response.ok).toBe(true);
+		expect(url.href).toBe("https://b.example/final");
+		expect(seen[0]?.auth).toBe("Bearer secret");
+		expect(seen[1]?.auth).toBeUndefined();
+	});
+});
+
+describe("json-guard, json-store, and tar-ustar", () => {
+	it("strips UTF-8 BOM and parses objects safely", () => {
+		expect(stripBom("\uFEFFhello")).toBe("hello");
+		expect(parseJson("\uFEFF[1,2]")).toEqual([1, 2]);
+		expect(parseJsonObject('\uFEFF{"ok":true}')).toEqual({ ok: true });
+		expect(() => parseJsonObject("[]", "cfg")).toThrow(/cfg must be an object/);
+	});
+
+	it("persists and guards corrupted JSON in JsonStore", async () => {
+		const dir = makeTempDir("node-rt-store-");
+		const file = join(dir, "state.json");
+		const store = new JsonStore<{ count: number }>({
+			path: file,
+			storageId: "test-store",
+			defaultValue: () => ({ count: 0 }),
+			onWarn: () => undefined,
+		});
+		expect(await store.read()).toEqual({ count: 0 });
+		await store.update((draft) => {
+			draft.count += 2;
+		});
+		expect(await store.readStrict()).toEqual({ count: 2 });
+		writeFileSync(file, "{bad-json", "utf8");
+		await expect(store.readStrict()).rejects.toBeInstanceOf(JsonStoreCorruptedError);
+		expect(await store.read()).toEqual({ count: 0 });
+	});
+
+	it("parses USTAR headers and checksums", () => {
+		const header = Buffer.alloc(TAR_BLOCK_SIZE);
+		expect(isZeroTarBlock(header, 0)).toBe(true);
+		header.write("file.txt", 0, "utf8");
+		header.write("00000000010\0", 124, "utf8");
+		header.fill(32, 148, 156);
+		const checksum = header.reduce((sum, byte) => sum + byte, 0);
+		header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, "utf8");
+		expect(readTarString(header, 0, 100)).toBe("file.txt");
+		expect(readTarNumber(header, 124, 12)).toBe(8);
+		expect(verifyTarHeaderChecksum(header)).toBe(true);
+		expect(nextTarBlockOffset(512, 10)).toBe(1024);
+	});
+});
+
+describe("path-safety native root and yaml frontmatter", () => {
+	it("selects legacy root with migrateTo when project dir is absent", async () => {
+		const ws = makeTempDir("node-rt-root-");
+		const projectDir = join(ws, ".pi", "pi-test");
+		const legacyDir = join(ws, "runs", ".drone-test");
+		mkdirSync(legacyDir, { recursive: true });
+		expect(await isRealDirectory(legacyDir)).toBe(true);
+		const selected = await selectNativeStateRoot({
+			projectDir,
+			legacyDir,
+			label: "Test state path",
+			checkParents: true,
+		});
+		expect(selected).toEqual({ root: legacyDir, explicit: false, migrateTo: projectDir });
+		expect(canonicalWorkspaceId("/Users/Test")).toBe(
+			process.platform === "darwin" || process.platform === "win32" ? "/users/test" : "/Users/Test",
+		);
+	});
+
+	it("parses YAML frontmatter with nested metadata", () => {
+		const parsed = parseYamlFrontmatter(
+			'---\nname: "demo-skill"\ndescription: A test skill\nmetadata:\n  license: MIT\n---\n# Body\n',
+		);
+		expect(parsed.hasFrontmatter).toBe(true);
+		expect(parsed.frontmatter).toEqual({
+			name: "demo-skill",
+			description: "A test skill",
+			metadata: { license: "MIT" },
+		});
+		expect(parsed.body).toBe("# Body");
+	});
+});

@@ -1,7 +1,7 @@
 /**
- * Single source of truth for secret redaction across harness (`models/scrub`, `recall`)
- * and backend (`decisions/scrub-secrets`). Every pattern starts at a literal or word
- * boundary with bounded repeats so long inputs stay linear.
+ * Single source of truth for secret redaction across all Pi extensions.
+ * Aligned with Drone's `packages/contracts/src/scrub-secrets.ts`. Every pattern
+ * starts at a literal or word boundary with bounded repeats so long inputs stay linear.
  */
 
 export type SecretKind = "privateKey" | "authHeader" | "secretFlag" | "secretAssignment";
@@ -11,11 +11,11 @@ export const REDACTED = "[REDACTED]";
 
 const QUOTED_OR_WORD = `("[^"]*"?|'[^']*'?|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
-	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
+	"password|passwd|pass|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|secret[_-]?key|access[_-]?key";
 const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
 const PRIVATE_KEY_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
@@ -24,8 +24,8 @@ const JSON_SECRET =
 	"api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd";
 const CONFIG_SECRET = "[^\\s=]{0,128}(?:secret|token|password|passwd|_auth|key)[^\\s=]{0,128}";
 const TOKENS = [
-	"sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
-	"xox[abposr]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}",
+	"sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{16,}",
+	"xox[abposr]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{12,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}",
 	"eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*",
 ].join("|");
 
@@ -79,9 +79,10 @@ export function redactSecrets(
 	text: string,
 	count?: (kind: SecretKind | TokenKind) => void,
 	placeholder: string | ((kind: SecretKind | TokenKind) => string) = REDACTED,
-	options?: { highEntropy?: boolean },
+	options?: { highEntropy?: boolean; keepPrefix?: boolean },
 ): string {
 	let out = text;
+	const keepPrefix = options?.keepPrefix !== false;
 	const marker = (kind: SecretKind | TokenKind) =>
 		typeof placeholder === "function" ? placeholder(kind) : placeholder;
 	for (const [kind, pattern] of SECRET_RULES) {
@@ -91,7 +92,7 @@ export function redactSecrets(
 			const val = match.slice(kept.length);
 			if (val === token || val === REDACTED || RECALL_SENTINEL_RE.test(val)) return match;
 			count?.(kind);
-			return `${kept}${token}`;
+			return keepPrefix ? `${kept}${token}` : token;
 		});
 	}
 	if (options?.highEntropy !== false) {
@@ -107,6 +108,7 @@ export function redactSecrets(
 	return out;
 }
 
+/** Scrub secrets, strip control characters, fold whitespace and cut to `limit` characters. */
 export function scrubText(text: string, limit: number): string {
 	const clean = redactSecrets(text.replaceAll(/(?![\n\t])\p{Cc}/gu, ""))
 		.replaceAll(/\s+/g, " ")

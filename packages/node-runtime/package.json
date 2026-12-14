@@ -18,14 +18,19 @@
 		"./fs-atomic": "./src/fs-atomic.ts",
 		"./path-safety": "./src/path-safety.ts",
 		"./json-guard": "./src/json-guard.ts",
+		"./json-store": "./src/json-store.ts",
 		"./pi-settings": "./src/pi-settings.ts",
 		"./error-message": "./src/error-message.ts",
 		"./digest": "./src/digest.ts",
+		"./https-download": "./src/https-download.ts",
 		"./url-guard": "./src/url-guard.ts",
 		"./bus-protocol": "./src/bus-protocol.ts",
 		"./identifiers": "./src/identifiers.ts",
 		"./frontmatter": "./src/frontmatter.ts",
-		"./schema": "./src/schema.ts"
+		"./frontmatter-yaml": "./src/frontmatter-yaml.ts",
+		"./schema": "./src/schema.ts",
+		"./scrub-secrets": "./src/scrub-secrets.ts",
+		"./tar-ustar": "./src/tar-ustar.ts"
 	},
 	"scripts": {
 		"test": "vitest run",

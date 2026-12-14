@@ -10,7 +10,7 @@ import {
 	readTarNumber,
 	readTarString,
 	TAR_BLOCK_SIZE,
-} from "../tar-ustar.js";
+} from "@gyoungwe/node-runtime/tar-ustar";
 
 const gunzip = promisify(gunzipCb);
 const DEFAULT_MAX_EXTRACT_BYTES = 512 * 1024 * 1024;
