@@ -104,21 +104,30 @@ export function resolveMemoryProposal(input: ResolveMemoryProposalInput): Resolv
 	let userAction: ResolveMemoryProposalResult["userAction"] = "rejected";
 
 	if (choice === "project" || choice === "global") {
-		const finalName = input.editedName !== undefined ? input.editedName.trim() : proposal.name;
-		const finalBody = input.editedBody !== undefined ? input.editedBody.trim() : proposal.body;
+		const normalizeName = (s: string) => s.replaceAll(/\s+/gu, " ").trim();
+		const normalizeBody = (s: string) => s.replaceAll(/\r\n?/gu, "\n").trim();
+		const rawName = (input.editedName !== undefined ? input.editedName : proposal.name).trim();
+		const rawBody = (input.editedBody !== undefined ? input.editedBody : proposal.body).trim();
+		const finalName = normalizeName(rawName);
+		const finalBody = normalizeBody(rawBody);
 		if (!finalName || !finalBody) throw new Error("name and body are required");
 		const store = openMemoryLayer({
 			layer: choice,
 			projectPath: input.projectPath,
 			globalDir: input.globalDir,
 		});
-		const change = store.save(USER_AUTHOR, { type: "project", name: finalName, body: finalBody });
+		const change = store.save(USER_AUTHOR, { type: "project", name: rawName, body: rawBody });
 		const verified = store.read(change.file);
 		if (verified?.body !== finalBody || verified.name !== finalName) {
+			try {
+				store.undo(USER_AUTHOR, change.revisionId);
+			} catch {
+				// Best-effort rollback on read-back mismatch.
+			}
 			throw new Error("Memory read-back mismatch");
 		}
 		saved = { layer: choice, file: change.file, revisionId: change.revisionId };
-		const edited = finalName !== proposal.name || finalBody !== proposal.body;
+		const edited = finalName !== normalizeName(proposal.name) || finalBody !== normalizeBody(proposal.body);
 		userAction = edited ? "edited" : "accepted";
 	} else if (choice !== "discard") {
 		throw new Error(`Unsupported memory proposal choice: ${String(choice)}`);

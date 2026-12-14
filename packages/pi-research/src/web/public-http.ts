@@ -66,10 +66,12 @@ function requestPinnedHttpStream(
 	return new Promise((resolveResponse, rejectResponse) => {
 		const host = normalizeHostname(url.hostname);
 		let settled = false;
-		const done = (res?: Response, err?: Error) => {
+		let activeRes: { destroy(err?: Error): void; once(ev: string, fn: () => void): void } | undefined;
+		const detachAbort = () => signal?.removeEventListener("abort", onAbort);
+		const done = (res?: Response, err?: Error, keepAbort = false) => {
 			if (settled) return;
 			settled = true;
-			signal?.removeEventListener("abort", onAbort);
+			if (!keepAbort) detachAbort();
 			if (err) rejectResponse(err);
 			else if (res) resolveResponse(res);
 		};
@@ -90,19 +92,29 @@ function requestPinnedHttpStream(
 					if (v === undefined) continue;
 					for (const item of Array.isArray(v) ? v : [v]) webHeaders.append(k, item);
 				}
-				if (REDIRECT_STATUSES.has(status) || status === 204 || status === 205 || status === 304) {
+				try {
+					if (REDIRECT_STATUSES.has(status) || status === 204 || status === 205 || status === 304) {
+						res.resume();
+						done(new Response(null, { status, headers: webHeaders }));
+						return;
+					}
+					activeRes = res;
+					res.once("close", detachAbort);
+					done(
+						new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers: webHeaders }),
+						undefined,
+						true,
+					);
+				} catch (err) {
 					res.resume();
-					done(new Response(null, { status, headers: webHeaders }));
-					return;
+					done(undefined, err instanceof Error ? err : new Error(String(err)));
 				}
-				done(
-					new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers: webHeaders }),
-				);
 			},
 		);
 		const onAbort = () => {
 			const err = signal?.reason instanceof Error ? signal.reason : new Error("HTTP request aborted");
 			req.destroy(err);
+			activeRes?.destroy(err);
 			done(undefined, err);
 		};
 		if (signal?.aborted) {

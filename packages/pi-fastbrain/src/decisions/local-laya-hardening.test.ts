@@ -152,6 +152,10 @@ function tarEntry(name: string, data: Buffer, typeFlag = "0"): Buffer {
 	header.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124, 12, "utf8");
 	header.write(typeFlag, 156, 1, "utf8");
 	header.write("ustar\0", 257, 6, "utf8");
+	header.fill(0x20, 148, 156);
+	let sum = 0;
+	for (let i = 0; i < 512; i += 1) sum += header[i] ?? 0;
+	header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
 	return Buffer.concat([header, data, Buffer.alloc((512 - (data.length % 512)) % 512, 0)]);
 }
 

@@ -43,7 +43,7 @@ function makeFrozenPlan(inputDigests, methodId = "DESeq2") {
 	return {
 		...body,
 		frozenAt: "2026-12-15T00:00:00.000Z",
-		planSha256: sha256(canonicalJson(body)),
+		planSha256: sha256(`${canonicalJson(body)}\n`),
 	};
 }
 

@@ -144,20 +144,20 @@ async function askMemoryWriteGate(
 		},
 	});
 	if (!reply) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
 	const decision = (await Promise.race([
 		reply.catch(() => undefined),
 		new Promise<undefined>((resolve) => {
-			const timer = setTimeout(() => resolve(undefined), GATE_TIMEOUT_MS);
-			signal.addEventListener(
-				"abort",
-				() => {
-					clearTimeout(timer);
-					resolve(undefined);
-				},
-				{ once: true },
-			);
+			timer = setTimeout(() => resolve(undefined), GATE_TIMEOUT_MS);
+			timer.unref?.();
+			onAbort = () => resolve(undefined);
+			signal.addEventListener("abort", onAbort, { once: true });
 		}),
-	])) as GateDecision | undefined;
+	]).finally(() => {
+		if (timer) clearTimeout(timer);
+		if (onAbort) signal.removeEventListener("abort", onAbort);
+	})) as GateDecision | undefined;
 	if (signal.aborted || !decision) return;
 	if (decision.source !== "model") return;
 	if (decision.verdicts?.worthMemory?.value !== true) return;
@@ -243,6 +243,7 @@ async function runProposalPipeline(
 	const draft = await summarize(ctx, model, snapshot.prompt, signal);
 	if (!draft || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
 	if (!(await writable(pi, ctx)).length) return;
+	if (signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
 	const existing = listPendingMemoryProposals(ctx.sessionManager.getBranch());
 	if (existing.some((item) => item.name === draft.suggestedTitle && item.body === draft.suggestedContent)) {
 		return;
@@ -319,16 +320,18 @@ export function registerObservations(pi: ExtensionAPI) {
 		inFlight.clear();
 	};
 
+	pi.on("before_agent_start", (_, ctx) => cancelSession(ctx.sessionManager.getSessionId()));
 	pi.on("agent_end", (event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
 		const snapshot = captureSnapshot(event.messages, ctx);
 		if (snapshot) snapshots.set(snapshot.sessionId, snapshot);
+		else snapshots.delete(sessionId);
 	});
 	pi.on("agent_settled", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const snapshot = snapshots.get(sessionId);
-		snapshots.delete(sessionId);
-		if (event.aborted || !snapshot) return;
 		cancelSession(sessionId);
+		if (event.aborted || !snapshot) return;
 		const generation = ++nextGeneration;
 		const controller = new AbortController();
 		inFlight.set(sessionId, { generation, controller });

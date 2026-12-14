@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { relative, sep } from "node:path";
+import { digestJson } from "@gyoungwe/node-runtime/digest";
 import { resolveTrustedPath } from "@gyoungwe/node-runtime/path-safety";
 import type { AnalysisIdentity } from "./analysis-contract.js";
 import type { ParsedAnalysisRunParams } from "./analysis-run-helpers.js";
-import { canonicalPlanJson } from "./canonical.js";
 
 const SHA256_RE = /^[a-f0-9]{64}$/iu;
 
@@ -61,7 +61,7 @@ function exploratoryResult(
 
 function recomputeFrozenPlanSha256(plan: Record<string, unknown>): string {
 	const { planSha256: _sha, frozenAt: _at, ...content } = plan;
-	return sha256Buffer(canonicalPlanJson(content));
+	return digestJson(content, { undefinedInObject: "null", trailingNewline: true });
 }
 
 function methodMatchesPlan(plan: Record<string, unknown>, method: AnalysisIdentity): boolean {
@@ -146,7 +146,7 @@ export async function verifyFrozenPlanBinding(
 	}
 	const planHypothesisId =
 		typeof plan.hypothesisId === "string" && plan.hypothesisId.trim() ? plan.hypothesisId.trim() : undefined;
-	if (params.hypothesisId && planHypothesisId && params.hypothesisId !== planHypothesisId) {
+	if (params.hypothesisId && params.hypothesisId !== planHypothesisId) {
 		return exploratoryResult("hypothesis-mismatch", inputDigests);
 	}
 	if (!methodMatchesPlan(plan, method)) {

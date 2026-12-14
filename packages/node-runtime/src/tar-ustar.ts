@@ -32,9 +32,11 @@ export function isZeroTarBlock(tar: Buffer, offset: number): boolean {
 }
 
 export function verifyTarHeaderChecksum(header: Buffer): boolean {
-	const raw = readTarString(header, 148, 8).trim();
+	if (header.length < TAR_BLOCK_SIZE) return false;
+	const block = header.subarray(0, TAR_BLOCK_SIZE);
+	const raw = readTarString(block, 148, 8).trim();
 	if (!OCTAL_RE.test(raw)) return false;
-	const checksum = header.reduce((sum, byte, index) => sum + (index < 148 || index >= 156 ? byte : 32), 0);
+	const checksum = block.reduce((sum, byte, index) => sum + (index < 148 || index >= 156 ? byte : 32), 0);
 	return checksum === Number.parseInt(raw, 8);
 }
 
