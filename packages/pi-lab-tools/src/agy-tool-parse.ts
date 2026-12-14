@@ -2,7 +2,6 @@ import type { Tool } from "@earendil-works/pi-ai";
 
 export const PI_TOOL_OPEN = "<pi_tool>";
 const PI_TOOL_CLOSE = "</pi_tool>";
-const toolBlockRe = /<pi_tool>([\s\S]*?)<\/pi_tool>/gu;
 const validToolNameRe = /^[a-zA-Z0-9_.:-]{1,128}$/u;
 const validEscapeChars = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 const hex4Re = /^[0-9a-fA-F]{4}$/u;
@@ -17,6 +16,13 @@ export interface ParseToolCallsResult {
 	invalid: number;
 	prose: string;
 	truncated: boolean;
+}
+
+export interface BalancedJsonResult {
+	json?: string;
+	endIndex?: number;
+	hadOpeningFence?: boolean;
+	unclosed: boolean;
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
@@ -127,6 +133,118 @@ function startsWithToolMarker(text: string): boolean {
 		.startsWith(PI_TOOL_OPEN);
 }
 
+export function extractBalancedJsonObject(text: string, fromIndex: number): BalancedJsonResult {
+	let pos = fromIndex;
+	while (pos < text.length && /\s/u.test(text[pos] ?? "")) pos++;
+	const fenceMatch = /^`{1,3}[^\n]*(?:\r?\n|$)/u.exec(text.slice(pos));
+	let hadOpeningFence = false;
+	if (fenceMatch) {
+		hadOpeningFence = true;
+		pos += fenceMatch[0].length;
+		while (pos < text.length && /\s/u.test(text[pos] ?? "")) pos++;
+	}
+	if (pos >= text.length) return { unclosed: true, hadOpeningFence };
+	if (text[pos] !== "{") return { unclosed: false, hadOpeningFence };
+	let depth = 0;
+	let inString = false;
+	for (let i = pos; i < text.length; i++) {
+		const ch = text[i];
+		if (inString) {
+			if (ch === "\\") i++;
+			else if (ch === '"') inString = false;
+			continue;
+		}
+		if (ch === '"') inString = true;
+		else if (ch === "{") depth++;
+		else if (ch === "}") {
+			depth--;
+			if (depth === 0) {
+				return { json: text.slice(pos, i + 1), endIndex: i + 1, hadOpeningFence, unclosed: false };
+			}
+		}
+	}
+	return { unclosed: true, hadOpeningFence };
+}
+
+function hasUnmatchedFenceBefore(text: string, index: number): boolean {
+	const matches = text.slice(0, index).match(/```/gu);
+	return (matches?.length ?? 0) % 2 === 1;
+}
+
+function consumeTrailingClose(text: string, index: number, consumeFence: boolean): number {
+	let pos = index;
+	const closingFenceRe = /^\s*`{1,3}(?=[ \t]*(?:\r?\n|$|<\/))/u;
+	if (consumeFence) {
+		const fence = closingFenceRe.exec(text.slice(pos));
+		if (fence) pos += fence[0].length;
+	}
+	const closeTag = /^\s*<\/[a-zA-Z_][a-zA-Z0-9_:-]*\s*>/u.exec(text.slice(pos));
+	if (closeTag) pos += closeTag[0].length;
+	if (consumeFence) {
+		const fenceAfter = closingFenceRe.exec(text.slice(pos));
+		if (fenceAfter) pos += fenceAfter[0].length;
+	}
+	return pos;
+}
+
+interface BlockOutcome {
+	call?: ParsedToolCall;
+	span?: [number, number];
+	invalid?: boolean;
+	unclosed?: boolean;
+	nextCursor: number;
+}
+
+function parsePairedBlock(
+	text: string,
+	openIdx: number,
+	closeIdx: number,
+	lastCloseIdx: number,
+	tools: readonly Tool[],
+): BlockOutcome {
+	const openEnd = openIdx + PI_TOOL_OPEN.length;
+	const end = closeIdx + PI_TOOL_CLOSE.length;
+	const rawInner = text.slice(openEnd, closeIdx);
+	const parsed = tryParseCall(rawInner, tools);
+	if (parsed) return { call: parsed, span: [openIdx, end], nextCursor: end };
+
+	const extracted = extractBalancedJsonObject(text, openEnd);
+	if (extracted.json !== undefined && extracted.endIndex !== undefined) {
+		const balanced = tryParseCall(extracted.json, tools);
+		if (balanced) {
+			const consumeFence = Boolean(extracted.hadOpeningFence) || !hasUnmatchedFenceBefore(text, openIdx);
+			const consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
+			return { call: balanced, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+		}
+	}
+
+	const hasLaterOpen = text.includes(PI_TOOL_OPEN, openEnd);
+	if (!hasLaterOpen && lastCloseIdx > closeIdx) {
+		const extendedInner = text.slice(openEnd, lastCloseIdx);
+		const extended = tryParseCall(extendedInner, tools);
+		if (extended) {
+			const extendedEnd = lastCloseIdx + PI_TOOL_CLOSE.length;
+			return { call: extended, span: [openIdx, extendedEnd], nextCursor: extendedEnd };
+		}
+		return { invalid: true, unclosed: hasUnclosedJson(extendedInner), span: [openIdx, end], nextCursor: end };
+	}
+
+	return { invalid: true, unclosed: hasUnclosedJson(rawInner), span: [openIdx, end], nextCursor: end };
+}
+
+function parseUnclosedBlock(text: string, openIdx: number, tools: readonly Tool[]): BlockOutcome {
+	const openEnd = openIdx + PI_TOOL_OPEN.length;
+	const extracted = extractBalancedJsonObject(text, openEnd);
+	if (extracted.json !== undefined && extracted.endIndex !== undefined) {
+		const consumeFence = Boolean(extracted.hadOpeningFence) || !hasUnmatchedFenceBefore(text, openIdx);
+		const consumedEnd = consumeTrailingClose(text, extracted.endIndex, consumeFence);
+		const parsed = tryParseCall(extracted.json, tools);
+		if (parsed) return { call: parsed, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+		return { invalid: true, span: [openIdx, consumedEnd], nextCursor: consumedEnd };
+	}
+	return { unclosed: extracted.unclosed, nextCursor: openEnd };
+}
+
 export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolCallsResult {
 	const calls: ParsedToolCall[] = [];
 	const spans: Array<[number, number]> = [];
@@ -134,38 +252,27 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParseToolC
 	let unclosedInner = false;
 	const lastCloseIdx = text.lastIndexOf(PI_TOOL_CLOSE);
 
-	for (const match of text.matchAll(toolBlockRe)) {
-		const start = match.index ?? 0;
-		const end = start + match[0].length;
-		const rawInner = match[1] ?? "";
-		const parsed = tryParseCall(rawInner, tools);
-		if (parsed) {
-			calls.push(parsed);
-			spans.push([start, end]);
-			continue;
-		}
-		const hasLaterOpen = text.includes(PI_TOOL_OPEN, start + PI_TOOL_OPEN.length);
-		const closeStart = end - PI_TOOL_CLOSE.length;
-		if (!hasLaterOpen && lastCloseIdx > closeStart) {
-			const extendedInner = text.slice(start + PI_TOOL_OPEN.length, lastCloseIdx);
-			const extended = tryParseCall(extendedInner, tools);
-			if (extended) {
-				calls.push(extended);
-				spans.push([start, lastCloseIdx + PI_TOOL_CLOSE.length]);
-				break;
-			}
-			if (hasUnclosedJson(extendedInner)) unclosedInner = true;
-		} else if (hasUnclosedJson(rawInner)) {
-			unclosedInner = true;
-		}
-		invalid++;
-		spans.push([start, end]);
+	let cursor = 0;
+	while (cursor < text.length) {
+		const openIdx = text.indexOf(PI_TOOL_OPEN, cursor);
+		if (openIdx === -1) break;
+		const openEnd = openIdx + PI_TOOL_OPEN.length;
+		const closeIdx = text.indexOf(PI_TOOL_CLOSE, openEnd);
+		const nextOpenIdx = text.indexOf(PI_TOOL_OPEN, openEnd);
+		const hasPairedClose = closeIdx !== -1 && (nextOpenIdx === -1 || closeIdx < nextOpenIdx);
+		const outcome = hasPairedClose
+			? parsePairedBlock(text, openIdx, closeIdx, lastCloseIdx, tools)
+			: parseUnclosedBlock(text, openIdx, tools);
+		if (outcome.call) calls.push(outcome.call);
+		if (outcome.invalid) invalid++;
+		if (outcome.unclosed) unclosedInner = true;
+		if (outcome.span) spans.push(outcome.span);
+		cursor = outcome.nextCursor;
 	}
 
 	const prose = stripSpans(text, spans)
 		.replaceAll(/```[^\n]*\n\s*```/gu, "")
 		.trim();
-	const truncated =
-		calls.length === 0 && startsWithToolMarker(text) && (lastCloseIdx === -1 || unclosedInner);
+	const truncated = calls.length === 0 && startsWithToolMarker(text) && unclosedInner;
 	return { calls, invalid, prose, truncated };
 }

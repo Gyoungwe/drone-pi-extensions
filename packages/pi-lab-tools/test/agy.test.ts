@@ -231,7 +231,7 @@ rl.createInterface({input:process.stdin}).on("line",line=>{
   const finish=()=>{
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 1; "}}}});
    send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"step 2"}}}});
-   const out=text.includes("multitool")?'<pi_tool>{"name":"bot","arguments":{"id":"1"}}</pi_tool>\\n<pi_tool>{"name":"bot"}</pi_tool>':text.includes("prosetool")?'Checking.\\n<pi_tool>{"name":"bot","arguments":{"id":"p"}}</pi_tool>':text.includes("fencetool")?'\`\`\`xml\\n<pi_tool>{"name":"bot","arguments":{"id":"f"}}</pi_tool>\\n\`\`\`':text.includes("latextool")?'<pi_tool>{"name":"write","arguments":{"content":"$\\\\alpha+\\\\mu\\\\le\\\\pm\\\\_$"}}</pi_tool>':text.includes("rawnltool")?'<pi_tool>{"name":"write","arguments":{"content":"a\\nb"}}</pi_tool>':text.includes("nestedclose")?'<pi_tool>{"name":"write","arguments":{"content":"x </pi_tool> y"}}</pi_tool>':text.includes("undeclaredtool")?'<pi_tool>{"name":"mcp__biocontext__search","arguments":{"q":"TP53"}}</pi_tool>':text.includes("truncatedtool")?'<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"cut...':text.includes("badtool")?'<pi_tool>{broken}</pi_tool>':text.includes("emptyout")?"":text.includes("mentiontool")?"Explain <pi_tool> tag.":text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
+   const out=text.includes("multitool")?'<pi_tool>{"name":"bot","arguments":{"id":"1"}}</pi_tool>\\n<pi_tool>{"name":"bot"}</pi_tool>':text.includes("omittedclose")?'<pi_tool>{"name":"bash","arguments":{"command":"ls -la"}}':text.includes("misspelledclose")?'<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"ok"}}</tool>':text.includes("unclosedinvalid")?'<pi_tool>{"arguments":"bad"}':text.includes("prosetool")?'Checking.\\n<pi_tool>{"name":"bot","arguments":{"id":"p"}}</pi_tool>':text.includes("fencetool")?'\`\`\`xml\\n<pi_tool>{"name":"bot","arguments":{"id":"f"}}</pi_tool>\\n\`\`\`':text.includes("latextool")?'<pi_tool>{"name":"write","arguments":{"content":"$\\\\alpha+\\\\mu\\\\le\\\\pm\\\\_$"}}</pi_tool>':text.includes("rawnltool")?'<pi_tool>{"name":"write","arguments":{"content":"a\\nb"}}</pi_tool>':text.includes("nestedclose")?'<pi_tool>{"name":"write","arguments":{"content":"x </pi_tool> y"}}</pi_tool>':text.includes("undeclaredtool")?'<pi_tool>{"name":"mcp__biocontext__search","arguments":{"q":"TP53"}}</pi_tool>':text.includes("truncatedtool")?'<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"cut...':text.includes("badtool")?'<pi_tool>{broken}</pi_tool>':text.includes("emptyout")?"":text.includes("mentiontool")?"Explain <pi_tool> tag.":text.includes("callbot")?'<pi_tool>{"name":"bot","arguments":{"id":"x"}}</pi_tool>':prompt.some(p=>p.type==="image")?"SAW_IMAGE":"ACP_T"+st.turn;
    if(out){
     send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(0,4)}}}});
     send({jsonrpc:"2.0",method:"session/update",params:{sessionId:st.sid,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:out.slice(4)}}}});
@@ -363,10 +363,8 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 	expect((await ask("quota429")).errorMessage).toContain("额度");
 	expect((await ask("auth401")).errorMessage).toContain("登录");
 	expect((await ask("crashnow", { sessionId: "s-crash" })).stopReason).toBe("error");
-	expect((await ask("after crash", { sessionId: "s-crash" })).content.at(-1)).toMatchObject({
-		type: "text",
-		text: "ACP_T1",
-	});
+	const after = await ask("after crash", { sessionId: "s-crash" });
+	expect(after.content.at(-1)).toMatchObject({ type: "text", text: "ACP_T1" });
 	expect((await readLog()).some((e) => e.event === "cancel")).toBe(true);
 	const multi = await ask("multitool");
 	expect(multi.stopReason).toBe("toolUse");
@@ -382,14 +380,15 @@ it("handles ACP abort cancellation, error diagnostics, and process crash recover
 	expect(fenced.stopReason).toBe("toolUse");
 	expect(fenced.content.filter((c) => c.type === "text")).toEqual([]);
 	expect(fenced.content.at(-1)).toMatchObject({ type: "toolCall", name: "bot", arguments: { id: "f" } });
-	expect((await ask("mentiontool")).content.at(-1)).toMatchObject({
-		type: "text",
-		text: "Explain <pi_tool> tag.",
-	});
+	const mention = await ask("mentiontool");
+	expect(mention.content.at(-1)).toMatchObject({ type: "text", text: "Explain <pi_tool> tag." });
 	expect((await ask("badtool")).errorMessage).toContain("工具调用格式异常");
+	expect((await ask("unclosedinvalid")).errorMessage).toContain("工具调用格式异常");
 	expect((await ask("truncatedtool")).errorMessage).toContain("单次工具调用内容过长被截断");
 	expect((await ask("emptyout")).errorMessage).toContain("未返回内容");
 	for (const [k, name, args] of [
+		["omittedclose", "bash", { command: "ls -la" }],
+		["misspelledclose", "write", { path: "a.md", content: "ok" }],
 		["latextool", "write", { content: String.raw`$\alpha+\mu\le\pm\_$` }],
 		["rawnltool", "write", { content: "a\nb" }],
 		["nestedclose", "write", { content: "x </pi_tool> y" }],

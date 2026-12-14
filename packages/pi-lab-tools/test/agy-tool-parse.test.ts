@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { diagnostic } from "../src/agy-stream.js";
-import { parseToolCalls, parseToolJson, repairToolJsonString } from "../src/agy-tool-parse.js";
+import {
+	extractBalancedJsonObject,
+	parseToolCalls,
+	parseToolJson,
+	repairToolJsonString,
+} from "../src/agy-tool-parse.js";
 
 it("repairs LaTeX backslashes while preserving valid JSON escapes and unicode sequences", () => {
 	const raw = String.raw`<pi_tool>{"name":"write","arguments":{"path":"plan.md","content":"$\alpha + \mu \le 0.05 \pm 0.01$ p\_val 5\% \u003c 1 \uXYZ\nnext"}}</pi_tool>`;
@@ -71,4 +76,95 @@ it("distinguishes truncated <pi_tool> output from malformed <pi_tool> JSON", () 
 	expect(diagnostic("Error: invalid_pi_tool: <pi_tool>...")).toBe(
 		"Antigravity 返回的工具调用格式异常，请点重试或发「继续」恢复。",
 	);
+});
+
+it("recovers complete JSON tool calls when </pi_tool> is omitted or misspelled", () => {
+	const omitted = parseToolCalls('<pi_tool>{"name":"bash","arguments":{"command":"ls -la"}}', []);
+	expect(omitted).toEqual({
+		calls: [{ name: "bash", arguments: { command: "ls -la" } }],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+
+	const misspelled = parseToolCalls(
+		String.raw`<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"$p=8.47\\times 10^{-16}$ and \\alpha"}}</tool>`,
+		[],
+	);
+	expect(misspelled.invalid).toBe(0);
+	expect(misspelled.truncated).toBe(false);
+	expect(misspelled.prose).toBe("");
+	expect(misspelled.calls).toEqual([
+		{
+			name: "write",
+			arguments: { path: "a.md", content: String.raw`$p=8.47\times 10^{-16}$ and \alpha` },
+		},
+	]);
+
+	const rawLatexMisspelled = parseToolCalls(
+		String.raw`<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"$p=8.47\times 10^{-16}$ and \alpha"}}</pi_tools>`,
+		[],
+	);
+	expect(rawLatexMisspelled.invalid).toBe(0);
+	expect(rawLatexMisspelled.truncated).toBe(false);
+	expect(rawLatexMisspelled.prose).toBe("");
+	expect(rawLatexMisspelled.calls).toHaveLength(1);
+});
+
+it("recovers consecutive unclosed calls and preserves leading prose", () => {
+	const multi = parseToolCalls(
+		'<pi_tool>{"name":"read","arguments":{"path":"a"}}\n<pi_tool>{"name":"read","arguments":{"path":"b"}}',
+		[],
+	);
+	expect(multi).toEqual({
+		calls: [
+			{ name: "read", arguments: { path: "a" } },
+			{ name: "read", arguments: { path: "b" } },
+		],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+
+	const withProse = parseToolCalls(
+		'Let me check the files first.\n<pi_tool>{"name":"read","arguments":{"path":"a.ts"}}',
+		[],
+	);
+	expect(withProse).toEqual({
+		calls: [{ name: "read", arguments: { path: "a.ts" } }],
+		invalid: 0,
+		prose: "Let me check the files first.",
+		truncated: false,
+	});
+
+	const fencedInner = parseToolCalls(
+		'<pi_tool>\n```json\n{"name":"bash","arguments":{"command":"pwd"}}\n```',
+		[],
+	);
+	expect(fencedInner).toEqual({
+		calls: [{ name: "bash", arguments: { command: "pwd" } }],
+		invalid: 0,
+		prose: "",
+		truncated: false,
+	});
+});
+
+it("classifies truly truncated JSON as truncated and structurally invalid unclosed JSON as invalid", () => {
+	const truncated = parseToolCalls(
+		'<pi_tool>{"name":"write","arguments":{"path":"a.md","content":"very long text...',
+		[],
+	);
+	expect(truncated.calls).toEqual([]);
+	expect(truncated.truncated).toBe(true);
+
+	const invalidShape = parseToolCalls('<pi_tool>{"arguments":"not-an-object"}', []);
+	expect(invalidShape.calls).toEqual([]);
+	expect(invalidShape.invalid).toBe(1);
+	expect(invalidShape.truncated).toBe(false);
+
+	expect(extractBalancedJsonObject('  ```json\n{"a":1}\n```', 0)).toMatchObject({
+		json: '{"a":1}',
+		unclosed: false,
+	});
+	expect(extractBalancedJsonObject('{"a":"unclosed', 0)).toMatchObject({ unclosed: true });
 });
