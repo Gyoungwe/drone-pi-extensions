@@ -41,6 +41,8 @@ const FORBIDDEN_ENV: NodeJS.ProcessEnv = {
 	AWS_CREDENTIAL: "cred",
 	LC_INSPECT: "deny",
 	LC_API_KEY: "deny",
+	LC_ınspeCt: "deny",
+	LC_credentıal: "deny",
 	NODE_OPTIONS: "--inspect",
 	DRONE_PRIVATE: "deny",
 };
@@ -58,6 +60,8 @@ it("writes both HOME and USERPROFILE in profile mode without case-duplicate key 
 			PATH: "C:\\new",
 			Home: "C:\\Users\\real",
 			UserProfile: "C:\\Users\\real",
+			Gemini_Home: "C:\\Users\\real\\.gemini",
+			Antigravity_App_Data_Dir: "C:\\Users\\real\\appdata",
 			LocalAppData: "C:\\Users\\real\\AppData\\Local",
 			OPENAI_API_KEY: "sk-leak",
 		},
@@ -86,17 +90,20 @@ it("writes both HOME and USERPROFILE in profile mode without case-duplicate key 
 	expect(keysByUpper.get("PATH")).toEqual(["PATH"]);
 	expect(keysByUpper.get("HOME")).toEqual(["HOME"]);
 	expect(keysByUpper.get("USERPROFILE")).toEqual(["USERPROFILE"]);
+	expect(keysByUpper.get("GEMINI_HOME")).toEqual(["GEMINI_HOME"]);
+	expect(keysByUpper.get("ANTIGRAVITY_APP_DATA_DIR")).toEqual(["ANTIGRAVITY_APP_DATA_DIR"]);
 });
 
-it("finds agy.exe via mixed-case Path with empty segments on win32", async () => {
+it("finds agy.exe via mixed-case Path with empty segments, quotes, and blank AGY_BIN on win32", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "win-agy-path-"));
 	roots.push(dir);
 	const exe = join(dir, "agy.exe");
 	await writeFile(exe, "#!/bin/sh\n", { mode: 0o700 });
 	expect(await executable({ Path: `;;${dir}; ` }, "win32")).toBe(exe);
+	expect(await executable({ AGY_BIN: "   ", Path: `;"${dir}";""` }, "win32")).toBe(exe);
 });
 
-it("finds agy.exe in official LOCALAPPDATA\\agy\\bin\\agy.exe path on win32", async () => {
+it("finds agy.exe in official LOCALAPPDATA\\agy\\bin\\agy.exe and rejects traversal or directories", async () => {
 	const localAppData = await mkdtemp(join(tmpdir(), "win-agy-local-"));
 	roots.push(localAppData);
 	const binDir = join(localAppData, "agy", "bin");
@@ -104,6 +111,15 @@ it("finds agy.exe in official LOCALAPPDATA\\agy\\bin\\agy.exe path on win32", as
 	const exe = join(binDir, "agy.exe");
 	await writeFile(exe, "#!/bin/sh\n", { mode: 0o700 });
 	expect(await executable({ Path: "", LocalAppData: localAppData }, "win32")).toBe(exe);
+
+	const nested = join(localAppData, "nested");
+	await mkdir(nested, { recursive: true });
+	expect(await executable({ Path: "", LocalAppData: `${nested}/..` }, "win32")).toBeUndefined();
+
+	const dirTrap = await mkdtemp(join(tmpdir(), "win-agy-dir-"));
+	roots.push(dirTrap);
+	await mkdir(join(dirTrap, "agy.exe"), { recursive: true });
+	expect(await executable({ Path: `${dirTrap};${binDir}` }, "win32")).toBe(exe);
 });
 
 it("passes windowsHide: true on win32 in all agy spawn call sites", async () => {

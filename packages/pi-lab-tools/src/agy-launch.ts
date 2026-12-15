@@ -58,8 +58,9 @@ export function agyEnvironment(env: NodeJS.ProcessEnv, profile?: Profile): NodeJ
 	const base: NodeJS.ProcessEnv = {};
 	const seen = new Map<string, string>();
 	for (const [key, value] of Object.entries(env)) {
-		if (value === undefined || SENSITIVE_ENV.test(key)) continue;
+		if (value === undefined) continue;
 		const upper = key.toUpperCase();
+		if (SENSITIVE_ENV.test(key) || SENSITIVE_ENV.test(upper)) continue;
 		if (ALLOWED_ENV.has(upper) || upper.startsWith("LC_")) setEnvVar(base, seen, key, value);
 	}
 	setEnvVar(base, seen, "AGY_CLI_DISABLE_AUTO_UPDATE", "1");
