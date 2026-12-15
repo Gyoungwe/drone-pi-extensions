@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { researchConfig } from "./config.js";
 import { registerDepositTool } from "./evidence-loop.js";
+import { nodeSourceFiles } from "./evidence-node-files.js";
 import { registerPdfPageCliFallback } from "./pdf-page-render-cli.js";
 import { registerResearchLoop } from "./research-loop.js";
 import { registerZoteroWriteTools } from "./zotero-tools.js";
@@ -25,7 +26,7 @@ export default function piResearch(pi: ExtensionAPI): void {
 	registerPdfPageCliFallback(pi);
 	// A pi-subagent child neither writes nor runs research of its own; its parent does.
 	if (process.env.PI_SUBAGENT_CHILD === "1") return;
-	registerDepositTool(host);
+	registerDepositTool(host, nodeSourceFiles, () => researchConfig(pi.getSettings()).extraSourceDirs);
 	registerResearchLoop({ registerTool: register, on: pi.on.bind(pi), events: pi.events });
 	registerZoteroWriteTools(host);
 }

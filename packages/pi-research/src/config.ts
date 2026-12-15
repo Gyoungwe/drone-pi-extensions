@@ -1,5 +1,6 @@
 import { isRecord } from "@gyoungwe/node-runtime/json-guard";
 import { pickSettingWithLegacy } from "@gyoungwe/node-runtime/pi-settings";
+import { type ExtraSourceDirDiagnostic, resolveExtraSourceDirs } from "./extra-source-dirs.js";
 
 /**
  * Package configuration (docs/PI-EXTENSION-CONVENTIONS.md §1): the `"pi-research"` key of Pi
@@ -37,6 +38,10 @@ export const DEFAULT_SEARCH_MODEL = "deepseek/deepseek-flash";
 
 export interface ResearchConfig {
 	sourceDir: string;
+	/** Read-only global source directories allowed across workspaces (`pi-research.extraSourceDirs` + `PI_RESEARCH_EXTRA_SOURCE_DIRS`). */
+	extraSourceDirs: string[];
+	/** Non-fatal diagnostics for ignored or blocked `extraSourceDirs` entries. */
+	extraSourceDirsDiagnostics: ExtraSourceDirDiagnostic[];
 	/** "provider/model" that `web_search` asks to search the web. */
 	searchModel: string;
 	contactEmail?: string;
@@ -68,8 +73,11 @@ export function researchConfig(settings: unknown, env: Env = process.env): Resea
 			legacy,
 		});
 	const zotero = record(own.zotero);
+	const resolvedExtra = resolveExtraSourceDirs(own.extraSourceDirs, env.PI_RESEARCH_EXTRA_SOURCE_DIRS);
 	return {
 		sourceDir: value("sourceDir") ?? "research-sources",
+		extraSourceDirs: resolvedExtra.dirs,
+		extraSourceDirsDiagnostics: resolvedExtra.diagnostics,
 		searchModel: text(env.PI_RESEARCH_SEARCH_MODEL) ?? text(own.searchModel) ?? DEFAULT_SEARCH_MODEL,
 		contactEmail: value("contactEmail"),
 		replyLanguage: value("replyLanguage"),

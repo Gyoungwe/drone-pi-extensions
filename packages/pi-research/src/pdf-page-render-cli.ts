@@ -3,8 +3,8 @@ import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, parse, resolve } from "node:path";
 import { promisify } from "node:util";
-import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { contained } from "./evidence-sources.js";
+import { isSensitiveSourcePath } from "./extra-source-dirs.js";
 import {
 	getPdfCliFallbackBridge,
 	PDF_RENDER_LIMITS,
@@ -259,7 +259,7 @@ function isFilesystemRoot(resolvedPath: string): boolean {
 
 export async function isSensitivePdfPath(realPath: string, customHome?: string): Promise<boolean> {
 	const canonicalHome = customHome ?? (await realpath(homedir()).catch(() => resolve(homedir())));
-	return isSensitivePath(realPath, canonicalHome);
+	return isSensitiveSourcePath(realPath, canonicalHome);
 }
 
 async function hasPdfHeader(resolvedFile: string): Promise<boolean> {

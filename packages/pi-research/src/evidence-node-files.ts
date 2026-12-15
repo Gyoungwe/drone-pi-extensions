@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import { errnoCode, type SourceEntryKind, type SourceFiles } from "./evidence-sources.js";
@@ -133,5 +133,6 @@ export const nodeSourceFiles: SourceFiles = {
 	},
 	readText: (path) => readFile(path, "utf8"),
 	readPdfText,
+	realpath: (path) => realpath(path),
 	maxPdfBytes: MAX_PDF_BYTES,
 };

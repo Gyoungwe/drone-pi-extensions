@@ -24,6 +24,7 @@ export default function piResearchReadOnly(pi: ExtensionAPI): void {
 		registerEvidenceReadTools(host, {
 			files: nodeSourceFiles,
 			sourceDir: () => researchConfig(pi.getSettings()).sourceDir,
+			extraSourceDirs: () => researchConfig(pi.getSettings()).extraSourceDirs,
 		});
 	registerPiConnectors(host);
 	registerZoteroStatusTool(host);

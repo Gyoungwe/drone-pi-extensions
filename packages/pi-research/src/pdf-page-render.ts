@@ -2,6 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { contained, type SourceRecord } from "./evidence-sources.js";
 import type { Loop, Pi } from "./evidence-tools.js";
+import { expandTilde, isFilesystemRoot, isSensitiveSourcePath } from "./extra-source-dirs.js";
 import {
 	getPdfCliFallbackBridge,
 	isBrandedPdfRenderReply,
@@ -116,17 +117,18 @@ async function resolveSafePdfPath(
 	const explicitPath = typeof pathRaw === "string" && pathRaw.trim() ? pathRaw.trim() : undefined;
 	if (!sourceId && !explicitPath) throw new Error("Provide either source_id or path to a local .pdf file");
 	const cwd = resolve(String(ctx?.cwd || process.cwd()));
+	const extraDirs = loop.extraSourceDirs();
 	let candidate: string;
 	let resolvedSourceId: string | undefined;
-	let allowedRoots: string[] = [cwd];
+	let allowedRoots: string[] = [cwd, ...extraDirs];
 	const record = sourceId ? lookupSource(loop, ctx, sourceId) : undefined;
 	if (record) {
 		candidate = record.path;
 		resolvedSourceId = sourceId;
-		allowedRoots = [cwd, record.root];
+		allowedRoots = [cwd, record.root, ...extraDirs];
 	} else if (explicitPath) {
 		if (explicitPath.includes("\0")) throw new Error("path must not contain NUL bytes");
-		candidate = resolve(cwd, explicitPath);
+		candidate = resolve(cwd, expandTilde(explicitPath));
 		const state = loop.stateFor(ctx);
 		for (const item of [...state.index.values(), ...state.reads.values()]) allowedRoots.push(item.root);
 	} else {
@@ -140,11 +142,16 @@ async function resolveSafePdfPath(
 	if (extname(resolvedFile).toLowerCase() !== ".pdf") {
 		throw new Error("Resolved file must have a .pdf extension");
 	}
-	const resolvedRoots = await Promise.all(
-		[...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))),
-	);
+	if (isSensitiveSourcePath(resolvedFile)) {
+		throw new Error("PDF path refuses sensitive system or credential paths");
+	}
+	const resolvedRoots = (
+		await Promise.all([...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))))
+	).filter((root) => !isFilesystemRoot(root) && !isSensitiveSourcePath(root));
 	if (!resolvedRoots.some((root) => contained(root, resolvedFile))) {
-		throw new Error("PDF path must stay inside the current workspace or indexed source directory");
+		throw new Error(
+			"PDF path must stay inside the current workspace, indexed source directory, or configured extraSourceDirs",
+		);
 	}
 	const info = await stat(resolvedFile);
 	if (!info.isFile()) throw new Error("PDF path must point to a regular file");
