@@ -61,7 +61,7 @@ try {
 	const latest = JSON.parse(run("npm", ["view", host, "dist-tags.latest", "--json"], root, env));
 	const matrix = [];
 	for (const [target, version] of [
-		["locked", "1.9.0"],
+		["locked", "1.10.0"],
 		["latest", latest],
 	]) {
 		const prefix = join(root, target);
