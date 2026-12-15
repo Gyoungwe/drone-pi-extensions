@@ -6,12 +6,31 @@ import type { ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-age
 import { agyEnvironment, type Profile } from "./agy-launch.js";
 import { agyStream } from "./agy-stream.js";
 
-async function executable(env: NodeJS.ProcessEnv) {
-	const file = process.platform === "win32" ? "agy.exe" : "agy";
-	const candidates = env.AGY_BIN
-		? [env.AGY_BIN]
+function readEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+	if (env[name] !== undefined) return env[name];
+	const target = name.toUpperCase();
+	for (const [key, value] of Object.entries(env)) {
+		if (value !== undefined && key.toUpperCase() === target) return value;
+	}
+	return undefined;
+}
+
+export async function executable(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) {
+	const isWin = platform === "win32";
+	const file = isWin ? "agy.exe" : "agy";
+	const sep = isWin ? ";" : delimiter;
+	const agyBin = readEnv(env, "AGY_BIN");
+	const pathEnv = readEnv(env, "PATH") ?? "";
+	const localAppData = isWin ? readEnv(env, "LOCALAPPDATA") : undefined;
+	const candidates = agyBin
+		? [agyBin]
 		: [
-				...(env.PATH ?? "").split(delimiter).map((dir) => join(dir, file)),
+				...pathEnv
+					.split(sep)
+					.map((dir) => dir.trim())
+					.filter(Boolean)
+					.map((dir) => join(dir, file)),
+				...(localAppData ? [join(localAppData, "agy", "bin", file)] : []),
 				join(homedir(), ".local", "bin", file),
 			];
 	for (const path of candidates) {
@@ -29,7 +48,11 @@ async function executable(env: NodeJS.ProcessEnv) {
 
 async function query(path: string, args: string[], env: NodeJS.ProcessEnv, timeout: number) {
 	return await new Promise<{ stdout: string; stderr: string }>((resolve) => {
-		const child = spawn(path, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(path, args, {
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+			...(process.platform === "win32" ? { windowsHide: true } : {}),
+		});
 		let stdout = "";
 		let stderr = "";
 		let done = false;

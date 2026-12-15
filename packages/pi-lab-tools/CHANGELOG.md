@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3 (2026-12-15)
+
+- Fixed Windows `agy.provider` environment filtering to preserve case-insensitive Windows system/proxy variables and set both `HOME` and `USERPROFILE` (without case-duplicate collisions) in isolated profile mode.
+- Added case-insensitive `PATH` lookup and `%LOCALAPPDATA%\agy\bin\agy.exe` discovery in `executable()`, and enabled `windowsHide: true` on `win32` across all `agy` `spawn` call sites.
+
 ## 0.3.3 (2026-12-08)
 
 - Hardened `show_image` security checks, consolidated `node-runtime` helpers across SSH/bio/image modules, and pre-split `bio/databases.ts` into `bio/databases-queries.ts` (T891, #158, #159).

@@ -322,7 +322,14 @@ async function createAcpSession(
 	signal?.throwIfAborted();
 	const cwd = await mkdtemp(join(tmpdir(), "pi-agy-acp-"));
 	const proc = await prepareAgyAcp(cwd)
-		.then((args) => spawn(bin, args, { cwd, env, stdio: "pipe" }))
+		.then((args) =>
+			spawn(bin, args, {
+				cwd,
+				env,
+				stdio: "pipe",
+				...(process.platform === "win32" ? { windowsHide: true } : {}),
+			}),
+		)
 		.catch(async (error) => {
 			await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
 			throw error;
