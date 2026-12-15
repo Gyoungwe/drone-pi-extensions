@@ -177,3 +177,66 @@ test("analysis_run marks unbound and tampered runs as exploratory and never clai
 		await rm(cwd, { recursive: true, force: true });
 	}
 });
+
+test("analysis_run rejects path-keyed inputDigests swapped from original.tsv to actual.tsv and accepts matching normalized paths", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "pi-analysis-path-bind-"));
+	try {
+		await mkdir(join(cwd, "data"), { recursive: true });
+		await mkdir(join(cwd, ".pi/plans"), { recursive: true });
+		const originalCounts = "gene\ts1\ts2\nTP53\t10\t20\n";
+		const actualCounts = "gene\ts1\ts2\nTP53\t999\t888\n";
+		const design = "sample\tcondition\tdonor\ns1\tcontrol\td1\n";
+		await writeFile(join(cwd, "data/original.tsv"), originalCounts);
+		await writeFile(join(cwd, "data/actual.tsv"), actualCounts);
+		await writeFile(join(cwd, "data/design.tsv"), design);
+
+		const planOriginal = makeFrozenPlan(
+			{ "data/original.tsv": sha256(originalCounts), "data/design.tsv": sha256(design) },
+			"DESeq2",
+		);
+		await writeFile(join(cwd, ".pi/plans/original.json"), JSON.stringify(planOriginal));
+
+		const { tool, ctx, capturedPayloads } = createAnalysisTool(cwd);
+		// Swap attack: plan locks data/original.tsv (untouched on disk), but run executes on data/actual.tsv.
+		const swapped = await tool.execute(
+			"run-swapped",
+			makeBaseParams({
+				inputs: { countMatrix: "data/actual.tsv", sampleDesign: "data/design.tsv" },
+				frozenPlanPath: ".pi/plans/original.json",
+				planSha256: planOriginal.planSha256,
+			}),
+			undefined,
+			undefined,
+			ctx,
+		);
+		assert.equal(swapped.details.executionMode, "exploratory");
+		assert.equal(swapped.details.preregistered, false);
+		assert.equal(swapped.details.planBinding.bound, false);
+		assert.equal(swapped.details.planBinding.reason, "input-path-mismatch");
+		assert.equal(capturedPayloads[0].planSha256, undefined);
+
+		// Matching normalized path (./data/original.tsv vs data/original.tsv) binds cleanly as preregistered.
+		const planNormalized = makeFrozenPlan(
+			{ "./data/original.tsv": sha256(originalCounts), "data/design.tsv": sha256(design) },
+			"DESeq2",
+		);
+		await writeFile(join(cwd, ".pi/plans/normalized.json"), JSON.stringify(planNormalized));
+		const matched = await tool.execute(
+			"run-matched",
+			makeBaseParams({
+				inputs: { countMatrix: "data/original.tsv", sampleDesign: "data/design.tsv" },
+				frozenPlanPath: ".pi/plans/normalized.json",
+				planSha256: planNormalized.planSha256,
+			}),
+			undefined,
+			undefined,
+			ctx,
+		);
+		assert.equal(matched.details.executionMode, "preregistered");
+		assert.equal(matched.details.preregistered, true);
+		assert.equal(matched.details.planBinding.bound, true);
+		assert.equal(capturedPayloads[1].planSha256, planNormalized.planSha256);
+	} finally {
+		await rm(cwd, { recursive: true, force: true });
+	}
+});

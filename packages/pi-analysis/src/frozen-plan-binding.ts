@@ -7,6 +7,8 @@ import type { AnalysisIdentity } from "./analysis-contract.js";
 import type { ParsedAnalysisRunParams } from "./analysis-run-helpers.js";
 
 const SHA256_RE = /^[a-f0-9]{64}$/iu;
+const INPUT_SLOT_KEYS = new Set(["countMatrix", "sampleDesign"]);
+const PLAN_DIGEST_OPTS = { undefinedInObject: "null", trailingNewline: true } as const;
 
 export interface FrozenPlanBindingResult {
 	readonly bound: boolean;
@@ -20,29 +22,45 @@ export interface FrozenPlanBindingResult {
 	readonly inputDigests: Readonly<Record<string, string>>;
 }
 
+interface ActualExecutionInputs {
+	readonly bySlot: Readonly<Record<string, string>>;
+	readonly byResolvedPath: ReadonlyMap<string, string>;
+}
+
 function sha256Buffer(bytes: Buffer | string): string {
 	return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function tryHashTrustedFile(trustedCwd: string, rawPath: string): Promise<string | undefined> {
+async function tryResolveAndHashTrustedFile(
+	trustedCwd: string,
+	rawPath: string,
+): Promise<{ readonly resolvedPath: string; readonly digest: string } | undefined> {
 	try {
-		const target = await resolveTrustedPath(trustedCwd, rawPath, "input", "trusted project directory");
-		return sha256Buffer(await readFile(target));
+		const resolvedPath = await resolveTrustedPath(trustedCwd, rawPath, "input", "trusted project directory");
+		return { resolvedPath, digest: sha256Buffer(await readFile(resolvedPath)) };
 	} catch {
 		return undefined;
 	}
 }
 
-async function collectInputDigests(
+async function collectActualInputs(
 	trustedCwd: string,
 	params: ParsedAnalysisRunParams,
-): Promise<Record<string, string>> {
-	const digests: Record<string, string> = {};
-	const countHash = await tryHashTrustedFile(trustedCwd, params.inputs.countMatrix);
-	if (countHash) digests.countMatrix = countHash;
-	const designHash = await tryHashTrustedFile(trustedCwd, params.inputs.sampleDesign);
-	if (designHash) digests.sampleDesign = designHash;
-	return digests;
+): Promise<ActualExecutionInputs> {
+	const bySlot: Record<string, string> = {};
+	const byResolvedPath = new Map<string, string>();
+	const slots: readonly (readonly [string, string])[] = [
+		["countMatrix", params.inputs.countMatrix],
+		["sampleDesign", params.inputs.sampleDesign],
+	];
+	for (const [slot, rawPath] of slots) {
+		const hashed = await tryResolveAndHashTrustedFile(trustedCwd, rawPath);
+		if (hashed) {
+			bySlot[slot] = hashed.digest;
+			byResolvedPath.set(hashed.resolvedPath, hashed.digest);
+		}
+	}
+	return { bySlot, byResolvedPath };
 }
 
 function exploratoryResult(
@@ -59,9 +77,16 @@ function exploratoryResult(
 	};
 }
 
-function recomputeFrozenPlanSha256(plan: Record<string, unknown>): string {
-	const { planSha256: _sha, frozenAt: _at, ...content } = plan;
-	return digestJson(content, { undefinedInObject: "null", trailingNewline: true });
+function matchFrozenPlanSha256(plan: Record<string, unknown>, declared: string): string | undefined {
+	const { planSha256: _sha, ...bodyWithTimestamp } = plan;
+	const { frozenAt: _at, ...canonicalBody } = bodyWithTimestamp;
+	const canonical = digestJson(canonicalBody, PLAN_DIGEST_OPTS);
+	if (declared === canonical) return canonical;
+	if (typeof plan.frozenAt === "string" && plan.frozenAt.trim()) {
+		const legacy = digestJson(bodyWithTimestamp, PLAN_DIGEST_OPTS);
+		if (declared === legacy) return legacy;
+	}
+	return undefined;
 }
 
 function methodMatchesPlan(plan: Record<string, unknown>, method: AnalysisIdentity): boolean {
@@ -82,20 +107,28 @@ function methodMatchesPlan(plan: Record<string, unknown>, method: AnalysisIdenti
 async function verifyDeclaredInputDigests(
 	trustedCwd: string,
 	declared: Record<string, unknown>,
-	actual: Readonly<Record<string, string>>,
-): Promise<boolean> {
+	actual: ActualExecutionInputs,
+): Promise<string | undefined> {
 	for (const [key, expectedRaw] of Object.entries(declared)) {
-		if (typeof expectedRaw !== "string" || !SHA256_RE.test(expectedRaw)) return false;
+		if (typeof expectedRaw !== "string" || !SHA256_RE.test(expectedRaw)) {
+			return "input-digest-mismatch";
+		}
 		const expected = expectedRaw.toLowerCase();
-		const direct = actual[key];
-		if (direct !== undefined) {
-			if (direct !== expected) return false;
+		if (INPUT_SLOT_KEYS.has(key)) {
+			if (actual.bySlot[key] !== expected) return "input-digest-mismatch";
 			continue;
 		}
-		const hashedPath = await tryHashTrustedFile(trustedCwd, key);
-		if (!hashedPath || hashedPath !== expected) return false;
+		let resolvedDeclaredPath: string;
+		try {
+			resolvedDeclaredPath = await resolveTrustedPath(trustedCwd, key, "input", "trusted project directory");
+		} catch {
+			return "input-path-mismatch";
+		}
+		const actualDigest = actual.byResolvedPath.get(resolvedDeclaredPath);
+		if (actualDigest === undefined) return "input-path-mismatch";
+		if (actualDigest !== expected) return "input-digest-mismatch";
 	}
-	return true;
+	return undefined;
 }
 
 /**
@@ -109,7 +142,8 @@ export async function verifyFrozenPlanBinding(
 	params: ParsedAnalysisRunParams,
 	method: AnalysisIdentity,
 ): Promise<FrozenPlanBindingResult> {
-	const inputDigests = await collectInputDigests(trustedCwd, params);
+	const actualInputs = await collectActualInputs(trustedCwd, params);
+	const inputDigests = actualInputs.bySlot;
 	if (!params.frozenPlanPath && !params.planSha256) {
 		return exploratoryResult("no-frozen-plan", inputDigests);
 	}
@@ -137,11 +171,11 @@ export async function verifyFrozenPlanBinding(
 	if (typeof plan.planSha256 !== "string" || !SHA256_RE.test(plan.planSha256)) {
 		return exploratoryResult("frozen-plan-invalid-digest", inputDigests);
 	}
-	const recomputed = recomputeFrozenPlanSha256(plan);
-	if (plan.planSha256.toLowerCase() !== recomputed) {
+	const matchedSha = matchFrozenPlanSha256(plan, plan.planSha256.toLowerCase());
+	if (!matchedSha) {
 		return exploratoryResult("frozen-plan-tampered", inputDigests);
 	}
-	if (params.planSha256 && params.planSha256.toLowerCase() !== recomputed) {
+	if (params.planSha256 && params.planSha256.toLowerCase() !== matchedSha) {
 		return exploratoryResult("plan-sha256-mismatch", inputDigests);
 	}
 	const planHypothesisId =
@@ -153,12 +187,12 @@ export async function verifyFrozenPlanBinding(
 		return exploratoryResult("method-mismatch", inputDigests);
 	}
 	if (plan.inputDigests && typeof plan.inputDigests === "object" && !Array.isArray(plan.inputDigests)) {
-		const okInputs = await verifyDeclaredInputDigests(
+		const mismatchReason = await verifyDeclaredInputDigests(
 			trustedCwd,
 			plan.inputDigests as Record<string, unknown>,
-			inputDigests,
+			actualInputs,
 		);
-		if (!okInputs) return exploratoryResult("input-digest-mismatch", inputDigests);
+		if (mismatchReason) return exploratoryResult(mismatchReason, inputDigests);
 	}
 	const relPlanPath = relative(trustedCwd, resolvedPlanPath).split(sep).join("/");
 	return {
@@ -166,7 +200,7 @@ export async function verifyFrozenPlanBinding(
 		preregistered: true,
 		executionMode: "preregistered",
 		frozenPlanPath: relPlanPath,
-		planSha256: recomputed,
+		planSha256: matchedSha,
 		...(planHypothesisId ? { hypothesisId: planHypothesisId } : {}),
 		inputDigests,
 	};

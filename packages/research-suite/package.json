@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/research-suite",
-	"version": "1.3.1",
+	"version": "1.3.2",
 	"description": "Pi research suite: pi-core, pi-knowledge and pi-research bundled as one Pi package",
 	"keywords": [
 		"pi-package",
@@ -51,7 +51,7 @@
 	},
 	"dependencies": {
 		"@gyoungwe/pi-core": "1.4.1",
-		"@gyoungwe/pi-knowledge": "1.4.1",
+		"@gyoungwe/pi-knowledge": "1.4.2",
 		"@gyoungwe/pi-research": "1.2.1"
 	},
 	"bundleDependencies": [

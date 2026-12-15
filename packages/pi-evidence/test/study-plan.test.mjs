@@ -54,6 +54,55 @@ test("freezeBioStudyPlan produces deterministic SHA-256 independent of frozenAt 
 	);
 });
 
+test("validateFrozenAnalysisPlan accepts untampered legacy v1 plans with frozenAt in digest and rejects tampering", () => {
+	const legacyBody = {
+		format: library.FROZEN_ANALYSIS_PLAN_FORMAT,
+		version: library.FROZEN_ANALYSIS_PLAN_VERSION,
+		studyId: samplePlan.studyId,
+		hypothesisId: samplePlan.hypothesisId,
+		methodId: "DESeq2",
+		inputDigests: { countMatrix: "a".repeat(64) },
+		groups: samplePlan.groups,
+		sampleSizePerGroup: samplePlan.sampleSizePerGroup,
+		powerEstimate: samplePlan.powerEstimate,
+		batchCovariates: samplePlan.batchCovariates,
+		controls: samplePlan.controls,
+		statisticalTests: samplePlan.statisticalTests,
+		multipleTestingCorrection: samplePlan.multipleTestingCorrection,
+		acceptanceCriteria: samplePlan.acceptanceCriteria,
+		frozenAt: "2026-12-01T08:00:00.000Z",
+	};
+	const legacySha = library.digestJson(legacyBody);
+	const legacyPlan = { ...legacyBody, planSha256: legacySha };
+	assert.notEqual(legacySha, library.computeStudyPlanSha256(legacyBody));
+
+	const validated = library.validateFrozenAnalysisPlan(legacyPlan, legacySha);
+	assert.equal(validated.planSha256, legacySha);
+	assert.equal(validated.frozenAt, legacyBody.frozenAt);
+
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan({ ...legacyPlan, hypothesisId: "hyp-tampered" }),
+		/SHA-256 mismatch/,
+	);
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan({ ...legacyPlan, methodId: "edgeR" }),
+		/SHA-256 mismatch/,
+	);
+	assert.throws(
+		() =>
+			library.validateFrozenAnalysisPlan({ ...legacyPlan, inputDigests: { countMatrix: "b".repeat(64) } }),
+		/SHA-256 mismatch/,
+	);
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan({ ...legacyPlan, frozenAt: "2026-12-02T08:00:00.000Z" }),
+		/SHA-256 mismatch/,
+	);
+	assert.throws(
+		() => library.validateFrozenAnalysisPlan(legacyPlan, "c".repeat(64)),
+		/does not match expectedPlanSha256/,
+	);
+});
+
 test("evidence_freeze_plan mounts in domain.research-planning, matches preview digest, and refuses conflicting overwrite", async () => {
 	const workdir = await mkdtemp(join(tmpdir(), "pi-evidence-freeze-plan-"));
 	try {

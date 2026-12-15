@@ -1,6 +1,6 @@
 # 纯 Pi extension 约定
 
-> 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.9.0`（开发依赖、锁文件与 CI 均用它，peer 下限见第 7 节）。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
+> 适用于本仓（[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)）发布的全部包（T729，2026-12-02 负责人定）。基线 Pi `1.10.0`（开发依赖、锁文件与 CI 均用它，peer 下限见第 7 节）。本仓只发布 Pi extension（扩展），没有“插件”这个概念：装进普通 Pi 就能用，不依赖 Drone 宿主；界面由 Drone 宿主自带，扩展不带界面。Drone 把本仓发布的扩展随 App 内置，和宿主跑在同一进程。
 
 ## 1. 配置：放进 Pi settings
 
@@ -114,6 +114,6 @@ harness 是 Drone 主仓里随 App 内置的几个扩展，按本文消费各扩
 
 ## 7. Pi 版本与 peer 下限
 
-- 基线 Pi `1.9.0`：根目录开发依赖、overrides、锁文件和 CI 的真实 Pi CLI 回归都用它。升级基线时这几处一起改。
+- 基线 Pi `1.10.0`：根目录开发依赖、overrides、锁文件和 CI 的真实 Pi CLI 回归都用它。升级基线时这几处一起改。
 - 各包 `peerDependencies["@earendil-works/pi-coding-agent"]` 的下限由包自己定：取包实际用到的 Pi 接口里最晚出现的那个版本，上限 `<2.0.0`。`annotations`、`namespace`、`exposure` 在 1.1.0 已有，只用这些的包下限保持 `>=1.1.0`；用到更新接口的包把下限提到对应版本，并在 README 写明原因。下限只升不降。
 - 写事件处理者时按 1.7 语义：`before_agent_start` 是联合类型，空闲时 `pi.sendMessage(..., { triggerTurn: true })` 起的运行 `messageType` 为 `"custom"`、没有 `prompt`，处理者要显式决定这类运行做什么（通常只保持系统提示稳定，不当成新的用户问题）。运行开始期间 `pi.sendUserMessage` 不带 `deliverAs` 会丢消息，扩展一律带 `deliverAs: "followUp"`（空闲时会立即起新运行）。

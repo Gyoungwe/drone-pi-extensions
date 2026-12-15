@@ -111,19 +111,32 @@ it("sanitizes JSON-quoted secrets and chunk-split secrets on disk and on task_re
 	// Also simulate a chunk-split secret landing on disk to verify read-time redaction defense-in-depth.
 	writeFileSync(
 		taskOutputPath(taskId, testDirs.agentDir),
-		'{"api_key": "supersecret999"}\nghp_1234567890abcdef\n',
+		[
+			'{"api_key": "supersecret999"}',
+			'{"DB_PASSWORD":"fixture-password","MY_API_KEY":"sk-test-12345","SMTP_TOKEN":"tok_abc"}',
+			'{"passwordPolicy":"strict","tokenCount":42,"maxTokens":4096,"secretCount":0}',
+			"ghp_1234567890abcdef",
+			"",
+		].join("\n"),
 		"utf8",
 	);
 
 	const page = await readTool.execute(
 		"r-sec",
-		{ taskId, cursor: 0, tailBytes: 256 },
+		{ taskId, cursor: 0, tailBytes: 512 },
 		undefined,
 		undefined,
 		makeCtx(),
 	);
 	expect(page.details.output).not.toContain("supersecret999");
+	expect(page.details.output).not.toContain("fixture-password");
+	expect(page.details.output).not.toContain("sk-test-12345");
+	expect(page.details.output).not.toContain("tok_abc");
 	expect(page.details.output).not.toContain("ghp_1234567890abcdef");
+	expect(page.details.output).toContain('"passwordPolicy":"strict"');
+	expect(page.details.output).toContain('"tokenCount":42');
+	expect(page.details.output).toContain('"maxTokens":4096');
+	expect(page.details.output).toContain('"secretCount":0');
 	expect(page.details.nextCursor).toBe(page.details.totalBytes);
 });
 
