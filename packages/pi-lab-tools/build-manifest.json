@@ -1,9 +1,9 @@
 {
   "version": 1,
   "generator": "packages/pi-lab-tools/scripts/build.mjs",
-  "inputsSha256": "756e34fb7f304ace94e282fda5b65725a2e870449dc8f469899f79a6d907831c",
+  "inputsSha256": "b91a5812ad42223150c124b0301e6adb5b7692ee08af28e2d5233594d2e95f6a",
   "outputs": {
-    "dist/agy.provider.mjs": "3054dc30666809507d7d4e3dc4d2555aeb59879840f72bb80642b5ad2846dd00",
+    "dist/agy.provider.mjs": "2ac38eb8fd113d50c1acf85e47eff763aade351e3aba95b83817b36152069cb6",
     "dist/chunks/chunk-YI7FFOGG.mjs": "3f0706a1c0304a8ef57c262078a2d387aa374d31197d6a9aff94128d51e2130a",
     "dist/chunks/chunk-YJJKVNPY.mjs": "128f1bf83ab6a17a4bd83b0abecb0c2f762fa905cc229aebe3cb3494faa97886",
     "dist/index.mjs": "1b547cdd57797aa014fc64f18fd44ef7bced647dd0d382a0e7dff77b5f2a3b2a",
