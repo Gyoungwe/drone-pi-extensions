@@ -12,29 +12,66 @@ export interface Profile {
 	appDataDir: string;
 }
 
-const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"]);
+const ALLOWED_ENV = new Set([
+	"PATH",
+	"HOME",
+	"LANG",
+	"TMPDIR",
+	"USER",
+	"SHELL",
+	"USERPROFILE",
+	"SYSTEMROOT",
+	"WINDIR",
+	"TEMP",
+	"TMP",
+	"APPDATA",
+	"LOCALAPPDATA",
+	"COMSPEC",
+	"PATHEXT",
+	"OS",
+	"USERNAME",
+	"PROGRAMDATA",
+	"HOMEDRIVE",
+	"HOMEPATH",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"ALL_PROXY",
+	"NO_PROXY",
+]);
+
+const SENSITIVE_ENV = /inspect|key|secret|token|pass(word|wd)|credential/iu;
+
+function setEnvVar(
+	target: NodeJS.ProcessEnv,
+	seen: Map<string, string>,
+	key: string,
+	value: string | undefined,
+) {
+	const upper = key.toUpperCase();
+	const prev = seen.get(upper);
+	if (prev && prev !== key) delete target[prev];
+	target[key] = value;
+	seen.set(upper, key);
+}
 
 export function agyEnvironment(env: NodeJS.ProcessEnv, profile?: Profile): NodeJS.ProcessEnv {
 	const base: NodeJS.ProcessEnv = {};
+	const seen = new Map<string, string>();
 	for (const [key, value] of Object.entries(env)) {
-		if (
-			allowed.has(key) ||
-			(key.startsWith("LC_") && !/inspect|key|secret|token|pass(word|wd)|credential/iu.test(key))
-		)
-			base[key] = value;
+		if (value === undefined) continue;
+		const upper = key.toUpperCase();
+		if (SENSITIVE_ENV.test(key) || SENSITIVE_ENV.test(upper)) continue;
+		if (ALLOWED_ENV.has(upper) || upper.startsWith("LC_")) setEnvVar(base, seen, key, value);
 	}
-	return {
-		...base,
-		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
-		...(profile
-			? {
-					HOME: profile.home,
-					GEMINI_HOME: profile.geminiDir,
-					ANTIGRAVITY_APP_DATA_DIR: profile.appDataDir,
-					AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-				}
-			: {}),
-	};
+	setEnvVar(base, seen, "AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+	if (profile) {
+		setEnvVar(base, seen, "HOME", profile.home);
+		setEnvVar(base, seen, "USERPROFILE", profile.home);
+		setEnvVar(base, seen, "GEMINI_HOME", profile.geminiDir);
+		setEnvVar(base, seen, "ANTIGRAVITY_APP_DATA_DIR", profile.appDataDir);
+		setEnvVar(base, seen, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+	}
+	return base;
 }
 // The CLI only generates text. Never give it the project or native executors.
 const agent = `---

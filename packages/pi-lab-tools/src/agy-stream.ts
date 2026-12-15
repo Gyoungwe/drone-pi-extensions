@@ -319,7 +319,13 @@ async function runLegacy(
 		args.push("--effort", options.reasoning === "minimal" ? "low" : options.reasoning);
 	if (resume) args.push("--conversation", resume);
 	options?.signal?.throwIfAborted();
-	const child = spawn(bin, args, { cwd, env, signal: options?.signal, stdio: "pipe" });
+	const child = spawn(bin, args, {
+		cwd,
+		env,
+		signal: options?.signal,
+		stdio: "pipe",
+		...(process.platform === "win32" ? { windowsHide: true } : {}),
+	});
 	let stderr = "";
 	child.stderr.setEncoding("utf8").on("data", (s) => {
 		stderr = (stderr + s).slice(-4096);

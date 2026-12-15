@@ -1,35 +1,76 @@
 import { spawn } from "node:child_process";
-import { access, constants } from "node:fs/promises";
+import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { agyEnvironment, type Profile } from "./agy-launch.js";
 import { agyStream } from "./agy-stream.js";
 
-async function executable(env: NodeJS.ProcessEnv) {
-	const file = process.platform === "win32" ? "agy.exe" : "agy";
-	const candidates = env.AGY_BIN
-		? [env.AGY_BIN]
+function readEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+	const target = name.toUpperCase();
+	let found: string | undefined;
+	for (const [key, value] of Object.entries(env)) {
+		if (value !== undefined && key.toUpperCase() === target) found = value;
+	}
+	return found ?? env[name];
+}
+
+function cleanPathEntry(value: string | undefined, isWin: boolean): string {
+	const trimmed = value?.trim() ?? "";
+	if (!trimmed) return "";
+	return isWin ? trimmed.replace(/^"+|"+$/gu, "").trim() : trimmed;
+}
+
+function hasTraversalSegment(path: string): boolean {
+	return /(?:^|[\\/])\.\.(?:$|[\\/])/u.test(path);
+}
+
+export async function executable(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) {
+	const isWin = platform === "win32";
+	const file = isWin ? "agy.exe" : "agy";
+	const sep = isWin ? ";" : delimiter;
+	const agyBin = cleanPathEntry(readEnv(env, "AGY_BIN"), isWin);
+	const pathEnv = readEnv(env, "PATH") ?? "";
+	const localAppData = isWin ? cleanPathEntry(readEnv(env, "LOCALAPPDATA"), true) : "";
+	const localCandidate =
+		localAppData && isAbsolute(localAppData) && !hasTraversalSegment(localAppData)
+			? [join(localAppData, "agy", "bin", file)]
+			: [];
+	const candidates = agyBin
+		? [agyBin]
 		: [
-				...(env.PATH ?? "").split(delimiter).map((dir) => join(dir, file)),
+				...pathEnv
+					.split(sep)
+					.map((dir) => cleanPathEntry(dir, isWin))
+					.filter(Boolean)
+					.map((dir) => join(dir, file)),
+				...localCandidate,
 				join(homedir(), ".local", "bin", file),
 			];
 	for (const path of candidates) {
 		if (!isAbsolute(path)) continue;
-		if (
-			await access(path, constants.X_OK).then(
-				() => true,
-				() => false,
+		const isExecutableFile = await stat(path)
+			.then((info) =>
+				info.isFile()
+					? access(path, constants.X_OK).then(
+							() => true,
+							() => false,
+						)
+					: false,
 			)
-		)
-			return path;
+			.catch(() => false);
+		if (isExecutableFile) return path;
 	}
 	return undefined;
 }
 
 async function query(path: string, args: string[], env: NodeJS.ProcessEnv, timeout: number) {
 	return await new Promise<{ stdout: string; stderr: string }>((resolve) => {
-		const child = spawn(path, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(path, args, {
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+			...(process.platform === "win32" ? { windowsHide: true } : {}),
+		});
 		let stdout = "";
 		let stderr = "";
 		let done = false;
