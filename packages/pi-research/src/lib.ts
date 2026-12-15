@@ -280,6 +280,13 @@ export {
 	registerResearchExtension,
 } from "./extension.js";
 export {
+	type ExtraSourceDirDiagnostic,
+	type ExtraSourceDirReason,
+	type ExtraSourceDirsResolution,
+	isSensitiveSourcePath,
+	resolveExtraSourceDirs,
+} from "./extra-source-dirs.js";
+export {
 	PDF_RENDER_BRAND,
 	PDF_RENDER_LIMITS,
 	PDF_RENDER_TOPIC,

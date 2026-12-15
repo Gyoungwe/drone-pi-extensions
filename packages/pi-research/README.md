@@ -25,6 +25,7 @@ settings; an environment variable overrides each key (environment > project > gl
 | Setting | Environment | Default | Used for |
 |---|---|---|---|
 | `sourceDir` | `PI_RESEARCH_SOURCE_DIR` | `research-sources` | Workspace-relative directory `research_search_sources` reads when a call names none. |
+| `extraSourceDirs` | `PI_RESEARCH_EXTRA_SOURCE_DIRS` (`path.delimiter`-separated) | `[]` | Read-only global source directories (e.g. a local Zotero PDF library) allowed across workspaces for `research_search_sources`, `research_read_source`, and `research_read_pdf_pages`. Expands `~`, validates realpath, and hard-blocks filesystem/home roots and sensitive directories (`~/.pi`, `~/.ssh`, `/etc`, etc.). |
 | `contactEmail` | `PI_RESEARCH_CONTACT_EMAIL` | none | Unpaywall / OpenAlex polite pool (library `resolveOpenAccess`). `UNPAYWALL_EMAIL` still works. |
 | `searchModel` | `PI_RESEARCH_SEARCH_MODEL` | `deepseek/deepseek-flash` | `provider/model` that `web_search` asks to search the web; see "Web tools". |
 | `replyLanguage` | `PI_RESEARCH_REPLY_LANGUAGE` | English | Language of the library's Cloudflare card (`cloudflareAskCopy`). |

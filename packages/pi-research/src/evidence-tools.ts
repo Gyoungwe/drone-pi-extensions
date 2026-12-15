@@ -17,15 +17,17 @@ import {
 	termsFor,
 } from "./evidence-loop-parse.js";
 import {
+	assertAllowedSourcePath,
 	currentReads,
 	MAX_RESULTS,
 	type ReadRange,
 	type ReadReceipt,
 	type ResearchState,
 	readSource,
+	resolveSearchRoots,
 	type SourceFiles,
 	type SourceRecord,
-	sourceRoot,
+	selectCandidatePaths,
 	walkSources,
 } from "./evidence-sources.js";
 import { registerPdfPageReadTool } from "./pdf-page-render.js";
@@ -52,6 +54,8 @@ export type Loop = {
 	files: SourceFiles;
 	/** Workspace-relative source directory used when a call names none (`pi-research.sourceDir`). */
 	sourceDir(): string;
+	/** Read-only global source directories allowed across workspaces (`pi-research.extraSourceDirs`). */
+	extraSourceDirs(): readonly string[];
 };
 
 export interface EvidenceToolOptions {
@@ -59,6 +63,7 @@ export interface EvidenceToolOptions {
 	/** Where sources are read from. */
 	files: SourceFiles;
 	sourceDir(): string;
+	extraSourceDirs?(): readonly string[];
 }
 
 export const result = versionedResult;
@@ -74,6 +79,7 @@ function publicSource(source: SourceRecord) {
 		uri: source.uri,
 		doi: source.doi,
 		path: source.relativePath,
+		source_root: source.root,
 		hash: source.hash,
 	};
 }
@@ -86,16 +92,25 @@ async function indexSources(
 	limit: number,
 ): Promise<SourceRecord[]> {
 	const files = loop.files;
-	const root = await sourceRoot(files, ctx, sourceDir || loop.sourceDir());
+	const roots = await resolveSearchRoots(
+		files,
+		ctx,
+		sourceDir,
+		() => loop.sourceDir(),
+		() => loop.extraSourceDirs(),
+	);
 	const words = termsFor(query);
 	const records: Array<SourceRecord & { _score: number }> = [];
 
-	for (const path of await walkSources(files, root)) {
-		const source = await readSource(files, root, path);
-		if (!source) continue;
-		const haystack = normalize(`${source.title}\n${source.text}`);
-		const score = words.reduce((sum, term) => sum + (haystack.includes(term) ? 1 : 0), 0);
-		if (!words.length || score > 0) records.push({ ...source, _score: score });
+	for (const root of roots) {
+		const candidates = selectCandidatePaths(root, await walkSources(files, root), words);
+		for (const path of candidates) {
+			const source = await readSource(files, root, path).catch(() => null);
+			if (!source) continue;
+			const haystack = normalize(`${source.title}\n${source.relativePath}\n${source.text}`);
+			const score = words.reduce((sum, term) => sum + (haystack.includes(term) ? 1 : 0), 0);
+			if (!words.length || score > 0) records.push({ ...source, _score: score });
+		}
 	}
 	return records
 		.sort((a, b) => b._score - a._score || a.relativePath.localeCompare(b.relativePath))
@@ -200,7 +215,15 @@ function registerReadTool(pi: Pi, loop: Loop) {
 			const state = loop.stateFor(ctx);
 			const source = state.index.get(String(params?.source_id || ""));
 			if (!source) throw new Error("source_id must come from the latest research_search_sources result");
-			const current = await readSource(loop.files, source.root, source.path).catch(() => null);
+			const cwd = resolve(String(ctx?.cwd || process.cwd()));
+			const { realRoot, realPath } = await assertAllowedSourcePath(
+				loop.files,
+				cwd,
+				source.root,
+				source.path,
+				() => loop.extraSourceDirs(),
+			);
+			const current = await readSource(loop.files, realRoot, realPath).catch(() => null);
 			if (!current || current.hash !== source.hash) {
 				await loop.report("source-changed-mid-read", id);
 				throw new Error("source changed after search; search again before reading");
@@ -209,7 +232,6 @@ function registerReadTool(pi: Pi, loop: Loop) {
 			const body = parseFrontmatter(current.text).body;
 			const lines = selectReadLines(body, params?.start_line ?? 1, maxChars);
 			const pages = pageRange(lines.readText);
-			const cwd = resolve(String(ctx?.cwd || process.cwd()));
 			return readSourceResult(
 				current,
 				state,
@@ -245,8 +267,14 @@ function registerAnswerTool(pi: Pi, loop: Loop) {
 			const ids = (Array.isArray(params?.source_ids) ? params.source_ids : [...state.reads.keys()]).map(
 				String,
 			);
-			const reads = await currentReads(loop.files, state, [...new Set<string>(ids)], () =>
-				loop.report("source-changed-mid-read", id),
+			const cwd = resolve(String(ctx?.cwd || process.cwd()));
+			const reads = await currentReads(
+				loop.files,
+				state,
+				[...new Set<string>(ids)],
+				() => loop.report("source-changed-mid-read", id),
+				cwd,
+				() => loop.extraSourceDirs(),
 			);
 			if (reads.length < 2) {
 				await loop.report("insufficient-distinct-sources", id);
@@ -314,7 +342,12 @@ function registerStatusTool(pi: Pi, loop: Loop) {
 }
 
 /** Read receipts live only in this registration's memory, per session; nothing about them is written. */
-export function createLoop({ failureCandidateSink, files, sourceDir }: EvidenceToolOptions): Loop {
+export function createLoop({
+	failureCandidateSink,
+	files,
+	sourceDir,
+	extraSourceDirs = () => [],
+}: EvidenceToolOptions): Loop {
 	const stateBySession = new Map<string, ResearchState>();
 	return {
 		stateFor(ctx) {
@@ -331,6 +364,7 @@ export function createLoop({ failureCandidateSink, files, sourceDir }: EvidenceT
 		},
 		files,
 		sourceDir,
+		extraSourceDirs,
 	};
 }
 

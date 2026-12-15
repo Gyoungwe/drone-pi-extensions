@@ -1,4 +1,6 @@
 import { relative, sep } from "node:path";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { safeRealpathSync } from "./extra-source-dirs.js";
 import type { Context } from "./research-loop-tool.js";
 import { RESEARCH_DETAILS_VERSION } from "./tool-meta.js";
 
@@ -22,9 +24,18 @@ const posix = (path: string) => path.split(sep).join("/");
 const recordOf = (value: unknown): Record<string, unknown> =>
 	value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
-/** Where a read source lives, relative to the workspace, for `research_read_source` details. */
+/** Where a read source lives: workspace-relative inside `cwd`, or canonical absolute for `extraSourceDirs`. */
 export function workspaceLocation(cwd: string, source: { root: string; path: string }) {
-	return { source_root: posix(relative(cwd, source.root)) || ".", file: posix(relative(cwd, source.path)) };
+	const canonicalCwd = safeRealpathSync(cwd);
+	const canonicalRoot = safeRealpathSync(source.root);
+	const canonicalPath = safeRealpathSync(source.path);
+	if (isPathWithin(canonicalRoot, canonicalCwd) && isPathWithin(canonicalPath, canonicalCwd)) {
+		return {
+			source_root: posix(relative(canonicalCwd, canonicalRoot)) || ".",
+			file: posix(relative(canonicalCwd, canonicalPath)),
+		};
+	}
+	return { source_root: canonicalRoot, file: canonicalPath };
 }
 
 type ToolResult = { toolName: string; isError: boolean; details: Record<string, unknown> };

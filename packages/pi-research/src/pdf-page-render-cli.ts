@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { open, realpath, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, parse, resolve } from "node:path";
 import { promisify } from "node:util";
-import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { contained } from "./evidence-sources.js";
+import { isSensitiveSourcePath, nativeRealpath } from "./extra-source-dirs.js";
 import {
 	getPdfCliFallbackBridge,
 	PDF_RENDER_LIMITS,
@@ -258,8 +258,8 @@ function isFilesystemRoot(resolvedPath: string): boolean {
 }
 
 export async function isSensitivePdfPath(realPath: string, customHome?: string): Promise<boolean> {
-	const canonicalHome = customHome ?? (await realpath(homedir()).catch(() => resolve(homedir())));
-	return isSensitivePath(realPath, canonicalHome);
+	const canonicalHome = customHome ?? (await nativeRealpath(homedir()).catch(() => resolve(homedir())));
+	return isSensitiveSourcePath(realPath, canonicalHome);
 }
 
 async function hasPdfHeader(resolvedFile: string): Promise<boolean> {
@@ -280,7 +280,7 @@ export async function validateCliPdfPath(rawPath: string, allowedRoots?: readonl
 	if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) {
 		throw new Error("PDF CLI fallback requires non-empty allowedRoots");
 	}
-	const resolvedFile = await realpath(rawPath);
+	const resolvedFile = await nativeRealpath(rawPath);
 	if (extname(resolvedFile).toLowerCase() !== ".pdf") {
 		throw new Error("Resolved PDF path must have a .pdf extension");
 	}
@@ -288,7 +288,7 @@ export async function validateCliPdfPath(rawPath: string, allowedRoots?: readonl
 		throw new Error("PDF CLI fallback refuses sensitive system or credential paths");
 	}
 	const resolvedRoots = await Promise.all(
-		[...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))),
+		[...new Set(allowedRoots)].map((root) => nativeRealpath(root).catch(() => resolve(root))),
 	);
 	const validRoots: string[] = [];
 	for (const root of resolvedRoots) {
