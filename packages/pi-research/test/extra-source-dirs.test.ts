@@ -283,3 +283,55 @@ it("refuses any write into extraSourceDirs via symlinked .pi/research-notes or o
 		}),
 	).rejects.toThrow(/extraSourceDirs/i);
 });
+
+it("refuses case-variant cwd writes into extraSourceDirs, blocks revoked extraSourceDirs in PDF page render, and resolves symlinked customHome in isSensitiveSourcePath", async () => {
+	const fakeHome = await tempDir("pi-research-symlink-home-");
+	const piDir = join(fakeHome, ".pi");
+	await mkdir(piDir, { recursive: true });
+	expect(isSensitiveSourcePath(await realpath(piDir), fakeHome)).toBe(true);
+
+	const parent = await tempDir("pi-research-case-");
+	const mixedLib = join(parent, "Literature-PDFs");
+	await mkdir(mixedLib, { recursive: true });
+	const pdfPath = join(mixedLib, "paper.pdf");
+	await writeFile(pdfPath, makeMinimalPdf("Case sensitivity regression test"));
+
+	const settings: Record<string, unknown> = { "pi-research": { extraSourceDirs: [mixedLib] } };
+	const cwd = await tempDir("pi-research-revoke-ws-");
+	const pi = fakePi({ cwd, settings });
+	attachMockHostRenderer(pi);
+
+	const search = await pi.call("research_search_sources", { query: "Case sensitivity" });
+	const sid = (search.details as { hits: Array<{ source_id: string }> }).hits[0]?.source_id ?? "";
+	expect(sid).not.toBe("");
+	await pi.call("research_read_source", { source_id: sid });
+
+	// Revoke extraSourceDirs mid-session -> research_read_pdf_pages must immediately reject both source_id and path
+	settings["pi-research"] = { extraSourceDirs: [] };
+	await expect(pi.call("research_read_pdf_pages", { source_id: sid, pages: [1] })).rejects.toThrow(
+		/must stay inside/i,
+	);
+	await expect(pi.call("research_read_pdf_pages", { path: pdfPath, pages: [1] })).rejects.toThrow(
+		/must stay inside/i,
+	);
+
+	// On case-insensitive macOS/Windows volumes, lowercase cwd pointing to mixed-case extraSourceDirs must still refuse writes
+	if (process.platform === "darwin" || process.platform === "win32") {
+		const lowerLib = join(parent, "literature-pdfs");
+		const piCaseVariant = fakePi({
+			cwd: lowerLib,
+			settings: { "pi-research": { extraSourceDirs: [mixedLib] } },
+		});
+		const sCase = await piCaseVariant.call("research_search_sources", { query: "Case sensitivity" });
+		const idCase = (sCase.details as { hits: Array<{ source_id: string }> }).hits[0]?.source_id ?? "";
+		expect(idCase).not.toBe("");
+		await piCaseVariant.call("research_read_source", { source_id: idCase });
+		await expect(
+			piCaseVariant.call("research_deposit_research_note", {
+				title: "Case Variant Write",
+				markdown: "Must refuse case-variant write into extraSourceDirs",
+				source_ids: [idCase],
+			}),
+		).rejects.toThrow(/extraSourceDirs/i);
+	}
+});

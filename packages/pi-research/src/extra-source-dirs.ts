@@ -1,4 +1,5 @@
 import { realpathSync, statSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, parse, resolve } from "node:path";
 import { canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
@@ -27,10 +28,24 @@ function normalizePosixLower(pathValue: string): string {
 	return pathValue.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
 }
 
+function nativeRealpathSync(targetPath: string): string {
+	return typeof realpathSync.native === "function"
+		? realpathSync.native(targetPath)
+		: realpathSync(targetPath);
+}
+
+/**
+ * Resolves symlinks and, on macOS/Windows case-insensitive volumes, normalizes to the
+ * canonical on-disk casing via `node:fs/promises` `realpath` (backed by native realpath).
+ */
+export async function nativeRealpath(targetPath: string): Promise<string> {
+	return realpath(targetPath);
+}
+
 export function safeRealpathSync(targetPath: string): string {
 	const resolved = resolve(targetPath);
 	try {
-		return realpathSync(resolved);
+		return nativeRealpathSync(resolved);
 	} catch {
 		return resolved;
 	}
@@ -63,7 +78,7 @@ function isPiDir(realPath: string, homePath: string): boolean {
  */
 export function isSensitiveSourcePath(realPath: string, customHome?: string): boolean {
 	const rawHome = resolve(customHome ?? homedir());
-	const canonicalHome = customHome ? resolve(customHome) : safeRealpathSync(rawHome);
+	const canonicalHome = safeRealpathSync(rawHome);
 	return (
 		isSensitivePath(realPath, canonicalHome) ||
 		isSensitivePath(realPath, rawHome) ||
@@ -103,7 +118,7 @@ function validateExtraDir(
 
 	let realDir: string;
 	try {
-		realDir = realpathSync(expanded);
+		realDir = nativeRealpathSync(expanded);
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException | undefined)?.code;
 		return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "not-found" : "invalid" };

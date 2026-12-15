@@ -1,8 +1,8 @@
-import { realpath, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { contained, type SourceRecord } from "./evidence-sources.js";
 import type { Loop, Pi } from "./evidence-tools.js";
-import { expandTilde, isFilesystemRoot, isSensitiveSourcePath } from "./extra-source-dirs.js";
+import { expandTilde, isFilesystemRoot, isSensitiveSourcePath, nativeRealpath } from "./extra-source-dirs.js";
 import {
 	getPdfCliFallbackBridge,
 	isBrandedPdfRenderReply,
@@ -120,17 +120,14 @@ async function resolveSafePdfPath(
 	const extraDirs = loop.extraSourceDirs();
 	let candidate: string;
 	let resolvedSourceId: string | undefined;
-	let allowedRoots: string[] = [cwd, ...extraDirs];
+	const allowedRoots: string[] = [cwd, ...extraDirs];
 	const record = sourceId ? lookupSource(loop, ctx, sourceId) : undefined;
 	if (record) {
 		candidate = record.path;
 		resolvedSourceId = sourceId;
-		allowedRoots = [cwd, record.root, ...extraDirs];
 	} else if (explicitPath) {
 		if (explicitPath.includes("\0")) throw new Error("path must not contain NUL bytes");
 		candidate = resolve(cwd, expandTilde(explicitPath));
-		const state = loop.stateFor(ctx);
-		for (const item of [...state.index.values(), ...state.reads.values()]) allowedRoots.push(item.root);
 	} else {
 		throw new Error("source_id not found in current session; call research_search_sources or pass path");
 	}
@@ -138,7 +135,7 @@ async function resolveSafePdfPath(
 	if (extname(candidate).toLowerCase() !== ".pdf") {
 		throw new Error("research_read_pdf_pages only accepts local .pdf files");
 	}
-	const resolvedFile = await realpath(candidate);
+	const resolvedFile = await nativeRealpath(candidate);
 	if (extname(resolvedFile).toLowerCase() !== ".pdf") {
 		throw new Error("Resolved file must have a .pdf extension");
 	}
@@ -146,7 +143,9 @@ async function resolveSafePdfPath(
 		throw new Error("PDF path refuses sensitive system or credential paths");
 	}
 	const resolvedRoots = (
-		await Promise.all([...new Set(allowedRoots)].map((root) => realpath(root).catch(() => resolve(root))))
+		await Promise.all(
+			[...new Set(allowedRoots)].map((root) => nativeRealpath(root).catch(() => resolve(root))),
+		)
 	).filter((root) => !isFilesystemRoot(root) && !isSensitiveSourcePath(root));
 	if (!resolvedRoots.some((root) => contained(root, resolvedFile))) {
 		throw new Error(

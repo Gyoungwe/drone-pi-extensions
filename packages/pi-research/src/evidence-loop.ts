@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
-import { assertNoSymlinkEscape, canonicalizePath } from "@gyoungwe/node-runtime/path-safety";
+import {
+	assertNoSymlinkEscape,
+	canonicalizePath,
+	canonicalWorkspaceId,
+} from "@gyoungwe/node-runtime/path-safety";
 import { type BranchRead, branchReads } from "./evidence-branch.js";
 import { safeSegment } from "./evidence-loop-parse.js";
 import { nodeSourceFiles } from "./evidence-node-files.js";
@@ -13,6 +17,7 @@ import {
 	type SourceFiles,
 } from "./evidence-sources.js";
 import type { Pi } from "./evidence-tools.js";
+import { safeRealpathSync } from "./extra-source-dirs.js";
 import type { Context } from "./research-loop-tool.js";
 import { versionedResult, WRITES_WORKSPACE } from "./tool-meta.js";
 
@@ -41,6 +46,13 @@ async function currentBranchReads(
 		current.push(read);
 	}
 	return current;
+}
+
+function isWithinReadOnlyDir(dir: string, targetPath: string): boolean {
+	if (contained(dir, targetPath)) return true;
+	const normDir = canonicalWorkspaceId(safeRealpathSync(dir)).replace(/\/+$/u, "");
+	const normTarget = canonicalWorkspaceId(resolve(targetPath)).replace(/\/+$/u, "");
+	return normTarget === normDir || normTarget.startsWith(`${normDir}/`);
 }
 
 function noteText(title: string, markdown: string, sources: readonly BranchRead[]) {
@@ -77,7 +89,7 @@ export function registerDepositTool(
 				...new Set<string>((Array.isArray(params?.source_ids) ? params.source_ids : []).map(String)),
 			];
 			if (!ids.length) throw new Error("source_ids must contain at least one source read this session");
-			const cwd = resolve(String(ctx?.cwd || process.cwd()));
+			const cwd = safeRealpathSync(String(ctx?.cwd || process.cwd()));
 			const extraDirs = extraSourceDirs();
 			const sources = await currentBranchReads(files, ctx, cwd, ids, extraDirs);
 			const slug = safeSegment(params?.slug || String(params.title).slice(0, 48).replaceAll(/\s+/g, "-"));
@@ -85,7 +97,9 @@ export function registerDepositTool(
 			if (!contained(cwd, path)) throw new Error("note path escapes workspace");
 			await assertNoSymlinkEscape(path, cwd, "note path", "workspace");
 			const canonicalNotePath = await canonicalizePath(path);
-			if (extraDirs.some((dir) => contained(dir, canonicalNotePath))) {
+			if (
+				extraDirs.some((dir) => isWithinReadOnlyDir(dir, canonicalNotePath) || isWithinReadOnlyDir(dir, cwd))
+			) {
 				throw new Error("refusing to write inside read-only extraSourceDirs");
 			}
 			const body = noteText(String(params.title), String(params.markdown), sources);

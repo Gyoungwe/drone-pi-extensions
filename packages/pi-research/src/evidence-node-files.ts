@@ -1,7 +1,8 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import { errnoCode, type SourceEntryKind, type SourceFiles } from "./evidence-sources.js";
+import { nativeRealpath } from "./extra-source-dirs.js";
 
 // pdf.js disables worker threads in Node. Register its bundled handler so the
 // published extension can read PDFs without relying on a host checkout's worker file.
@@ -133,6 +134,6 @@ export const nodeSourceFiles: SourceFiles = {
 	},
 	readText: (path) => readFile(path, "utf8"),
 	readPdfText,
-	realpath: (path) => realpath(path),
+	realpath: (path) => nativeRealpath(path),
 	maxPdfBytes: MAX_PDF_BYTES,
 };
