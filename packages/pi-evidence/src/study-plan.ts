@@ -167,6 +167,11 @@ export function computeStudyPlanSha256(body: FrozenPlanBody | Omit<FrozenPlanBod
 	return digestJson(content);
 }
 
+/** Deterministic SHA-256 digest over a legacy v1 frozen bio study plan body (including `frozenAt`). */
+function computeLegacyV1StudyPlanSha256(body: FrozenPlanBody): string {
+	return digestJson(body);
+}
+
 /** Validate a bio study plan and attach its deterministic SHA-256 freeze digest. */
 export function freezeBioStudyPlan(raw: unknown, now = new Date().toISOString()): FrozenAnalysisPlan {
 	const body = normalizeStudyPlanBody(raw, now);
@@ -189,19 +194,26 @@ export function validateFrozenAnalysisPlan(raw: unknown, expectedPlanSha256?: st
 		throw new Error("Unsupported frozen analysis plan version");
 	if (!isSha256(input.planSha256)) throw new Error("planSha256 must be a valid SHA-256 digest");
 	const body = normalizeStudyPlanBody(input);
-	const recomputed = computeStudyPlanSha256(body);
-	if (input.planSha256.toLowerCase() !== recomputed) {
-		throw new Error(`Frozen analysis plan SHA-256 mismatch: expected ${recomputed}, got ${input.planSha256}`);
+	const canonical = computeStudyPlanSha256(body);
+	const declared = input.planSha256.toLowerCase();
+	const matchedDigest =
+		declared === canonical
+			? canonical
+			: declared === computeLegacyV1StudyPlanSha256(body)
+				? declared
+				: undefined;
+	if (!matchedDigest) {
+		throw new Error(`Frozen analysis plan SHA-256 mismatch: expected ${canonical}, got ${input.planSha256}`);
 	}
 	if (expectedPlanSha256 !== undefined) {
 		if (!isSha256(expectedPlanSha256)) throw new Error("expectedPlanSha256 must be a valid SHA-256 digest");
-		if (expectedPlanSha256.toLowerCase() !== recomputed) {
+		if (expectedPlanSha256.toLowerCase() !== matchedDigest) {
 			throw new Error(
-				`Frozen analysis plan does not match expectedPlanSha256: expected ${expectedPlanSha256}, actual ${recomputed}`,
+				`Frozen analysis plan does not match expectedPlanSha256: expected ${expectedPlanSha256}, actual ${matchedDigest}`,
 			);
 		}
 	}
-	return { ...body, planSha256: recomputed };
+	return { ...body, planSha256: matchedDigest };
 }
 
 /** Validate upstream literature citations (DOI/PMID + optional excerpt SHA-256) bound to a capsule. */

@@ -55,6 +55,35 @@ describe("scrub-secrets", () => {
 		expect(edge).not.toContain("single_dash_tok");
 		expect(edge).not.toContain("sess99");
 	});
+
+	it("redacts quoted prefixed credential keys in JSON and key=value forms without harming non-sensitive fields", () => {
+		const secretsPayload = [
+			'{"DB_PASSWORD":"fixture-password","CUSTOM_API_KEY":"secret123","MY_API_KEY":"sk-test-12345"}',
+			'{"SMTP_TOKEN":"tok_abc","AWS_ACCESS_KEY":"access999","APP_PRIVATE_KEY":"priv888","SVC_CREDENTIAL":"cred777"}',
+			`{'db_passwd':'single_pass',"AUTH_SECRET"="eq_secret_val","RAW_TOKEN"=raw_tok_val}`,
+		].join("\n");
+		const scrubbed = redactSecrets(secretsPayload, undefined, REDACTED, { highEntropy: false });
+		for (const leaked of [
+			"fixture-password",
+			"secret123",
+			"sk-test-12345",
+			"tok_abc",
+			"access999",
+			"priv888",
+			"cred777",
+			"single_pass",
+			"eq_secret_val",
+			"raw_tok_val",
+		]) {
+			expect(scrubbed).not.toContain(leaked);
+		}
+		expect(scrubbed).toContain('"DB_PASSWORD":[REDACTED]');
+		expect(scrubbed).toContain('"MY_API_KEY":[REDACTED]');
+
+		const benign =
+			'{"passwordPolicy":"strict","tokenCount":42,"maxTokens":4096,"secretCount":0,"hasPassword":true,"publicKey":"ssh-rsa-pub"}';
+		expect(redactSecrets(benign, undefined, REDACTED, { highEntropy: false })).toBe(benign);
+	});
 });
 
 describe("url-guard and https-download", () => {
