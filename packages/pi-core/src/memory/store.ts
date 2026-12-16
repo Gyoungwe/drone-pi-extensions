@@ -12,24 +12,30 @@ import {
 	readMemoryText,
 	serializeMemory,
 } from "./entries.js";
-import { chooseFile, restoreMemoryText } from "./files.js";
+import { chooseFile, ensureProjectMemoryGitignore, restoreMemoryText } from "./files.js";
 import { type MemoryLayer, type MemoryLocation, memoryDirs } from "./locations.js";
+import { withMemoryDirLock } from "./lock.js";
 import { migrateLegacyMemory } from "./migrate.js";
 import {
 	externallyModified,
 	isUserProtected,
 	type MemoryRevision,
+	purgeCredentialHistory,
 	readRevisions,
 	recordRevision,
 } from "./revisions.js";
 
 /** The user may change every entry; anyone else only entries with the same author that nobody edited by hand. */
 export const USER_AUTHOR = "user";
+/** Explicit non-empty pseudo-author for main-session writes (replaces ambiguous `null`). */
+export const MAIN_SESSION_AUTHOR = "session:main";
 export type MemoryActor = string | null;
 
 export function canModify(actor: MemoryActor, author: string | null, edited = false): boolean {
 	if (actor === USER_AUTHOR) return true;
-	return !edited && actor === author;
+	if (edited || actor === null) return false;
+	if (author === null) return actor === MAIN_SESSION_AUTHOR;
+	return actor === author;
 }
 
 /** One entry as tools and the library return it (`v: 1` contract, README). */
@@ -127,7 +133,12 @@ function buildMemoryChange(
  */
 export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
 	const { dir, legacy } = memoryDirs(location);
-	if (migrate) migrateLegacyMemory(legacy, dir);
+	const ensureGitignore = () => {
+		if (location.layer === "project" && location.projectPath) {
+			ensureProjectMemoryGitignore(location.projectPath);
+		}
+	};
+	if (migrate && migrateLegacyMemory(legacy, dir) === "migrated") ensureGitignore();
 	const { layer } = location;
 	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView =>
 		buildEntryView(dir, entry, rows);
@@ -160,18 +171,29 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 				)
 				.map((entry) => view(entry, rows));
 		},
-		save: (actor: MemoryActor, input: SaveInput): MemoryChange => save(dir, actor, input, guard, change),
-		forget: (actor: MemoryActor, file: string): MemoryChange | null => {
-			const existing = listMemoryDir(dir).find((item) => item.file === file);
-			if (!existing) return null;
-			guard(actor, existing);
-			restoreMemoryText(dir, file, null);
-			return change(
-				recordRevision(dir, { actor, action: "forget", file, before: existing.text, after: null }),
-				actor,
-			);
-		},
-		undo: (actor: MemoryActor, revisionId: number): MemoryChange => undo(dir, actor, revisionId, change),
+		save: (actor: MemoryActor, input: SaveInput): MemoryChange =>
+			withMemoryDirLock(dir, () => {
+				ensureGitignore();
+				return save(dir, actor, input, guard, change);
+			}),
+		forget: (actor: MemoryActor, file: string): MemoryChange | null =>
+			withMemoryDirLock(dir, () => {
+				const existing = listMemoryDir(dir).find((item) => item.file === file);
+				if (!existing) return null;
+				guard(actor, existing);
+				restoreMemoryText(dir, file, null);
+				const revision = recordRevision(dir, {
+					actor,
+					action: "forget",
+					file,
+					before: existing.text,
+					after: null,
+				});
+				purgeCredentialHistory(dir, file);
+				return change(revision, actor);
+			}),
+		undo: (actor: MemoryActor, revisionId: number): MemoryChange =>
+			withMemoryDirLock(dir, () => undo(dir, actor, revisionId, change)),
 		history: (file?: string): MemoryRevision[] =>
 			readRevisions(dir).filter((row) => !file || row.file === file),
 	};
@@ -195,6 +217,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		});
 	const before = readMemoryText(dir, file) ?? null;
 	const author = existing ? existing.author : actor === null ? undefined : actor;
+	const edited = actor === USER_AUTHOR || existing?.edited === "user" ? ("user" as const) : undefined;
 	const sources = normalizeMemorySources(input.sources);
 	const entry: MemoryEntry = {
 		type: input.type,
@@ -202,6 +225,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		description: input.description?.trim() || input.name,
 		body: input.body,
 		...(author ? { author } : {}),
+		...(edited ? { edited } : {}),
 		claim: input.claim ?? "judgment",
 		...(sources.length ? { sources } : {}),
 	};
@@ -215,7 +239,11 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 	const rows = readRevisions(dir);
 	const revision = rows.find((row) => row.id === revisionId);
 	if (!revision) throw new Error(`memory revision not found: ${revisionId}`);
-	if (actor !== USER_AUTHOR && revision.actor !== actor)
+	const canUndoRevision =
+		actor === USER_AUTHOR ||
+		(actor !== null &&
+			(revision.actor === actor || (actor === MAIN_SESSION_AUTHOR && revision.actor === null)));
+	if (!canUndoRevision)
 		throw new Error(
 			`revision ${revisionId} was made by ${revision.actor ?? "no identity"}; only it or the user can undo it.`,
 		);

@@ -33,8 +33,10 @@ export interface MemoryEntry {
 	description: string;
 	type: MemoryType;
 	body: string;
-	/** `bot:<id>` or `user`; absent = an entry written without an identity (plain Pi or older). */
+	/** `bot:<id>`, `session:main`, or `user`; absent = an entry written without an identity (older). */
 	author?: string;
+	/** Set to `"user"` when created or edited by the user; survives `.history.jsonl` rollover. */
+	edited?: "user";
 	/** Absent on older entries; they are shown as unverified judgments, never as facts. */
 	claim?: MemoryClaim;
 	/** Structured provenance links; omitted when empty so older entries stay byte-identical. */
@@ -71,7 +73,8 @@ export type MemoryFile = MemoryEntry & { file: string; text: string };
 
 export const isClaim = (value: unknown): value is MemoryClaim => value === "fact" || value === "judgment";
 export const contentHash = (text: string) => sha256Hex(text);
-export const isEntryFile = (file: string) => /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
+export const isEntryFile = (file: string) =>
+	!file.startsWith(".") && /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
 
 export function memorySlug(name: string): string {
 	const slug = name
@@ -90,6 +93,7 @@ export function serializeMemory(entry: MemoryEntry): string {
 	const sources = normalizeMemorySources(entry.sources);
 	const extra = [
 		...(entry.author ? [`author: ${oneLine(entry.author)}\n`] : []),
+		...(entry.edited === "user" ? ["edited: user\n"] : []),
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 	];
@@ -122,6 +126,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 		type,
 		body,
 		...(fields.author ? { author: fields.author } : {}),
+		...(fields.edited === "user" ? { edited: "user" as const } : {}),
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
 	};

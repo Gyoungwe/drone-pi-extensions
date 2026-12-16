@@ -7,7 +7,7 @@ import { announceChange, assertLayerAccess, type MemoryIdentity, requestMemoryId
 import { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./entries.js";
 import { assertSafeMemoryWrite, resolveMemoryClaim } from "./guard.js";
 import type { MemoryLayer } from "./locations.js";
-import { type MemoryChange, openMemoryLayer } from "./store.js";
+import { MAIN_SESSION_AUTHOR, type MemoryChange, openMemoryLayer } from "./store.js";
 
 export const MEMORY_SAVE_TOOL = "memory_save";
 
@@ -107,7 +107,7 @@ function saveDurable({ params: p, ctx, identity, layer, open }: Call) {
 		sources: p.sources,
 	});
 	const claimResult = resolveMemoryClaim(p.claim, p.sources, ctx.cwd);
-	const change = open().save(identity?.author ?? null, {
+	const change = open().save(identity?.author ?? MAIN_SESSION_AUTHOR, {
 		type: p.type,
 		name,
 		description: p.description,
@@ -157,7 +157,7 @@ async function run(pi: Pick<ExtensionAPI, "events" | "getSettings">, call: Call)
 	if (p.action === "by_source") return bySourceDurable(call);
 	if (p.action === "forget" || p.action === "undo") {
 		assertLayerAccess(identity, layer, "write");
-		const actor = identity?.author ?? null;
+		const actor = identity?.author ?? MAIN_SESSION_AUTHOR;
 		if (p.action === "forget" && !p.file) throw new Error('"forget" needs `file`');
 		if (p.action === "undo" && !p.revision) throw new Error('"undo" needs `revision`');
 		const change =

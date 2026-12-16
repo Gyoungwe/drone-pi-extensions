@@ -80,6 +80,10 @@ function detectInvisibleUnicode(text: string): string | null {
 	return null;
 }
 
+export function containsCredential(text: string): boolean {
+	return CREDENTIAL_RULES.some((rule) => rule.pattern.test(text));
+}
+
 function checkField(fieldName: string, text: string): MemoryWriteValidationResult {
 	for (const rule of CREDENTIAL_RULES) {
 		if (rule.pattern.test(text)) {

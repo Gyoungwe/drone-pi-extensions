@@ -18,10 +18,26 @@ export type { MemoryAccess, MemoryIdentity } from "./memory/context.js";
 export { MEMORY_CHANGED_TOPIC, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./memory/context.js";
 export type { MemoryClaim, MemorySource, MemorySourceKind, MemoryType } from "./memory/entries.js";
 export { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
+export { containsCredential } from "./memory/guard.js";
 export { importObservations, type ObservationRow } from "./memory/import.js";
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
+export { MEMORY_LOCK_FILE, type MemoryLockOptions, withMemoryDirLock } from "./memory/lock.js";
+export {
+	buildProposalResolutionKey,
+	inferSuggestedLayer,
+	inferSuggestedType,
+	RESOLVED_PROPOSALS_FILE,
+	type ResolvedProposalRecord,
+} from "./memory/proposal-meta.js";
 export type { MemoryRevision } from "./memory/revisions.js";
-export type { MemoryChange, MemoryEntryView, MemorySourceQuery } from "./memory/store.js";
+export {
+	canModify,
+	MAIN_SESSION_AUTHOR,
+	type MemoryChange,
+	type MemoryEntryView,
+	type MemorySourceQuery,
+	USER_AUTHOR,
+} from "./memory/store.js";
 export const TASK_STATUS_MESSAGE = "pi-core.task-status";
 export type {
 	AskAnswer,
@@ -114,6 +130,7 @@ export {
 	FASTBRAIN_DECIDE_TOPIC,
 	FASTBRAIN_OUTCOME_TOPIC,
 	listPendingMemoryProposals,
+	listResolvedIdempotencyKeys,
 	MEMORY_PROPOSAL_ENTRY,
 	MEMORY_RESOLUTION_ENTRY,
 	MEMORY_WRITE_GATE_QUESTION,

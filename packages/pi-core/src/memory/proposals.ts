@@ -1,4 +1,13 @@
+import type { MemoryType } from "./entries.js";
 import type { MemoryLayer } from "./locations.js";
+import { withMemoryDirLock } from "./lock.js";
+import {
+	buildProposalResolutionKey,
+	findResolvedProposalRecord,
+	isMemoryLayer,
+	isMemoryType,
+	recordResolvedProposal,
+} from "./proposal-meta.js";
 import { openMemoryLayer, USER_AUTHOR } from "./store.js";
 
 export const MEMORY_PROPOSAL_ENTRY = "pi-core.memory-proposal.v1" as const;
@@ -14,6 +23,9 @@ export interface PendingMemoryProposal {
 	readonly body: string;
 	readonly basis?: "user-stated";
 	readonly userQuote?: string;
+	readonly suggestedType?: MemoryType;
+	readonly suggestedLayer?: MemoryLayer;
+	readonly resolutionKey?: string;
 }
 
 export interface MemoryProposalResolutionEntry {
@@ -21,6 +33,7 @@ export interface MemoryProposalResolutionEntry {
 	readonly traceId: string;
 	readonly choice: MemoryLayer | "discard";
 	readonly gateTraceId?: string;
+	readonly resolutionKey?: string;
 }
 
 export interface ResolveMemoryProposalInput {
@@ -28,8 +41,10 @@ export interface ResolveMemoryProposalInput {
 	readonly choice: MemoryLayer | "discard";
 	readonly projectPath: string;
 	readonly globalDir?: string | null;
+	readonly type?: MemoryType;
 	readonly editedName?: string;
 	readonly editedBody?: string;
+	readonly resolvedIdempotencyKeys?: ReadonlySet<string> | readonly string[];
 	readonly events?: { emit(topic: string, payload: unknown): void };
 	readonly appendResolution?: (entry: MemoryProposalResolutionEntry) => void;
 }
@@ -38,6 +53,8 @@ export interface ResolveMemoryProposalResult {
 	readonly traceId: string;
 	readonly choice: MemoryLayer | "discard";
 	readonly gateTraceId?: string;
+	readonly resolutionKey: string;
+	readonly idempotent?: boolean;
 	readonly userAction: "accepted" | "edited" | "rejected";
 	readonly outcomeEmitted: boolean;
 	readonly saved?: {
@@ -57,9 +74,27 @@ function trimNonEmpty(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function toKeySet(keys: ReadonlySet<string> | readonly string[] | undefined): ReadonlySet<string> {
+	if (!keys) return new Set();
+	return keys instanceof Set ? keys : new Set(keys);
+}
+
+/** Return all resolution idempotency keys already recorded in the current session branch. */
+export function listResolvedIdempotencyKeys(branch: readonly BranchEntryLike[]): Set<string> {
+	const keys = new Set<string>();
+	for (const entry of branch) {
+		if (entry?.type !== "custom" || entry.customType !== MEMORY_RESOLUTION_ENTRY) continue;
+		if (!entry.data || typeof entry.data !== "object") continue;
+		const key = trimNonEmpty((entry.data as Record<string, unknown>).resolutionKey);
+		if (key) keys.add(key);
+	}
+	return keys;
+}
+
 /** Return all unresolved memory proposals in the current session branch (newest first). */
 export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): PendingMemoryProposal[] {
 	const done = new Set<string>();
+	const doneKeys = new Set<string>();
 	const seen = new Set<string>();
 	const items: PendingMemoryProposal[] = [];
 	for (let i = branch.length - 1; i >= 0; i -= 1) {
@@ -68,11 +103,14 @@ export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): 
 		const data = entry.data as Record<string, unknown>;
 		const traceId = trimNonEmpty(data.traceId);
 		if (!traceId) continue;
+		const resolutionKey = trimNonEmpty(data.resolutionKey);
 		if (entry.customType === MEMORY_RESOLUTION_ENTRY) {
 			done.add(traceId);
+			if (resolutionKey) doneKeys.add(resolutionKey);
 			continue;
 		}
 		if (entry.customType !== MEMORY_PROPOSAL_ENTRY || done.has(traceId) || seen.has(traceId)) continue;
+		if (resolutionKey && doneKeys.has(resolutionKey)) continue;
 		const name = trimNonEmpty(data.suggestedTitle);
 		const body = trimNonEmpty(data.suggestedContent);
 		if (!name || !body) continue;
@@ -80,6 +118,8 @@ export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): 
 		const gateTraceId = trimNonEmpty(data.gateTraceId);
 		const userQuote = trimNonEmpty(data.userQuote);
 		const basis = data.basis === "user-stated" ? "user-stated" : undefined;
+		const suggestedType = isMemoryType(data.suggestedType) ? data.suggestedType : undefined;
+		const suggestedLayer = isMemoryLayer(data.suggestedLayer) ? data.suggestedLayer : undefined;
 		items.push({
 			traceId,
 			...(gateTraceId ? { gateTraceId } : {}),
@@ -87,36 +127,48 @@ export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): 
 			body,
 			...(basis ? { basis } : {}),
 			...(userQuote ? { userQuote } : {}),
+			...(suggestedType ? { suggestedType } : {}),
+			...(suggestedLayer ? { suggestedLayer } : {}),
+			...(resolutionKey ? { resolutionKey } : {}),
 		});
 	}
 	return items;
 }
 
-/**
- * Single authoritative resolution path shared by `/memory-review` and host UIs (e.g. Drone NSH).
- * Saves to the chosen memory layer with read-back verification, appends the resolution entry,
- * and emits `pi-fastbrain:outcome/v1` only when a genuine `gateTraceId` is present.
- */
-export function resolveMemoryProposal(input: ResolveMemoryProposalInput): ResolveMemoryProposalResult {
-	const { proposal, choice } = input;
-	const gateTraceId = trimNonEmpty(proposal.gateTraceId);
-	let saved: ResolveMemoryProposalResult["saved"];
-	let userAction: ResolveMemoryProposalResult["userAction"] = "rejected";
+const normalizeName = (s: string) => s.replaceAll(/\s+/gu, " ").trim();
+const normalizeBody = (s: string) => s.replaceAll(/\r\n?/gu, "\n").trim();
 
-	if (choice === "project" || choice === "global") {
-		const normalizeName = (s: string) => s.replaceAll(/\s+/gu, " ").trim();
-		const normalizeBody = (s: string) => s.replaceAll(/\r\n?/gu, "\n").trim();
-		const rawName = (input.editedName !== undefined ? input.editedName : proposal.name).trim();
-		const rawBody = (input.editedBody !== undefined ? input.editedBody : proposal.body).trim();
-		const finalName = normalizeName(rawName);
-		const finalBody = normalizeBody(rawBody);
-		if (!finalName || !finalBody) throw new Error("name and body are required");
-		const store = openMemoryLayer({
-			layer: choice,
-			projectPath: input.projectPath,
-			globalDir: input.globalDir,
-		});
-		const change = store.save(USER_AUTHOR, { type: "project", name: rawName, body: rawBody });
+function saveProposalIdempotently(
+	input: ResolveMemoryProposalInput,
+	choice: MemoryLayer,
+	resolutionKey: string,
+	resolvedType: MemoryType,
+): {
+	readonly saved: NonNullable<ResolveMemoryProposalResult["saved"]>;
+	readonly userAction: "accepted" | "edited";
+	readonly idempotent: boolean;
+} {
+	const { proposal } = input;
+	const rawName = (input.editedName !== undefined ? input.editedName : proposal.name).trim();
+	const rawBody = (input.editedBody !== undefined ? input.editedBody : proposal.body).trim();
+	const finalName = normalizeName(rawName);
+	const finalBody = normalizeBody(rawBody);
+	if (!finalName || !finalBody) throw new Error("name and body are required");
+	const store = openMemoryLayer({
+		layer: choice,
+		projectPath: input.projectPath,
+		globalDir: input.globalDir,
+	});
+	return withMemoryDirLock(store.dir, () => {
+		const prior = findResolvedProposalRecord(store.dir, resolutionKey);
+		if (prior) {
+			return {
+				saved: { layer: prior.layer, file: prior.file, revisionId: prior.revisionId },
+				userAction: prior.userAction,
+				idempotent: true,
+			};
+		}
+		const change = store.save(USER_AUTHOR, { type: resolvedType, name: rawName, body: rawBody });
 		const verified = store.read(change.file);
 		if (verified?.body !== finalBody || verified.name !== finalName) {
 			try {
@@ -126,20 +178,93 @@ export function resolveMemoryProposal(input: ResolveMemoryProposalInput): Resolv
 			}
 			throw new Error("Memory read-back mismatch");
 		}
-		saved = { layer: choice, file: change.file, revisionId: change.revisionId };
 		const edited = finalName !== normalizeName(proposal.name) || finalBody !== normalizeBody(proposal.body);
-		userAction = edited ? "edited" : "accepted";
-	} else if (choice !== "discard") {
+		const userAction: "accepted" | "edited" = edited ? "edited" : "accepted";
+		recordResolvedProposal(store.dir, {
+			key: resolutionKey,
+			traceId: proposal.traceId,
+			layer: choice,
+			file: change.file,
+			revisionId: change.revisionId,
+			userAction,
+			resolvedAt: new Date().toISOString(),
+		});
+		return {
+			saved: { layer: choice, file: change.file, revisionId: change.revisionId },
+			userAction,
+			idempotent: false,
+		};
+	});
+}
+
+function buildIdempotentResult(
+	proposal: PendingMemoryProposal,
+	choice: MemoryLayer | "discard",
+	resolutionKey: string,
+	gateTraceId: string | undefined,
+	userAction: ResolveMemoryProposalResult["userAction"],
+	saved?: ResolveMemoryProposalResult["saved"],
+): ResolveMemoryProposalResult {
+	return {
+		traceId: proposal.traceId,
+		choice,
+		...(gateTraceId ? { gateTraceId } : {}),
+		resolutionKey,
+		idempotent: true,
+		userAction,
+		outcomeEmitted: false,
+		...(saved ? { saved } : {}),
+	};
+}
+
+/**
+ * Single authoritative resolution path shared by `/memory-review` and host UIs (e.g. Drone NSH).
+ * Saves at most once per `resolutionKey` under the layer directory lock, appends the resolution
+ * entry, and emits `pi-fastbrain:outcome/v1` only when a genuine `gateTraceId` is present.
+ */
+export function resolveMemoryProposal(input: ResolveMemoryProposalInput): ResolveMemoryProposalResult {
+	const { proposal, choice } = input;
+	if (choice !== "project" && choice !== "global" && choice !== "discard") {
 		throw new Error(`Unsupported memory proposal choice: ${String(choice)}`);
 	}
-
+	const gateTraceId = trimNonEmpty(proposal.gateTraceId);
+	const resolvedType: MemoryType =
+		input.type && isMemoryType(input.type) ? input.type : (proposal.suggestedType ?? "project");
+	const resolutionKey =
+		trimNonEmpty(proposal.resolutionKey) ??
+		buildProposalResolutionKey({
+			traceId: proposal.traceId,
+			name: proposal.name,
+			body: proposal.body,
+			type: resolvedType,
+			layer: choice,
+		});
+	if (toKeySet(input.resolvedIdempotencyKeys).has(resolutionKey)) {
+		return buildIdempotentResult(
+			proposal,
+			choice,
+			resolutionKey,
+			gateTraceId,
+			choice === "discard" ? "rejected" : "accepted",
+		);
+	}
+	let saved: ResolveMemoryProposalResult["saved"];
+	let userAction: ResolveMemoryProposalResult["userAction"] = "rejected";
+	if (choice === "project" || choice === "global") {
+		const res = saveProposalIdempotently(input, choice, resolutionKey, resolvedType);
+		if (res.idempotent) {
+			return buildIdempotentResult(proposal, choice, resolutionKey, gateTraceId, res.userAction, res.saved);
+		}
+		saved = res.saved;
+		userAction = res.userAction;
+	}
 	input.appendResolution?.({
 		v: 1,
 		traceId: proposal.traceId,
 		choice,
+		resolutionKey,
 		...(gateTraceId ? { gateTraceId } : {}),
 	});
-
 	let outcomeEmitted = false;
 	if (gateTraceId && input.events) {
 		input.events.emit(FASTBRAIN_OUTCOME_TOPIC, {
@@ -150,11 +275,11 @@ export function resolveMemoryProposal(input: ResolveMemoryProposalInput): Resolv
 		});
 		outcomeEmitted = true;
 	}
-
 	return {
 		traceId: proposal.traceId,
 		choice,
 		...(gateTraceId ? { gateTraceId } : {}),
+		resolutionKey,
 		userAction,
 		outcomeEmitted,
 		...(saved ? { saved } : {}),

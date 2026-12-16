@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { MemoryIdentity } from "./context.js";
+import { contentHash, listMemoryDir } from "./entries.js";
 import { type MemoryBulkPromptOptions, readableMemoryDir, renderMemoryBulkSnapshot } from "./prompt.js";
 import { latestUserRevisionId } from "./revisions.js";
 
@@ -15,6 +16,7 @@ export interface MemoryPromptFreezeInput {
 interface LayerWatermark {
 	readonly dir: string;
 	readonly userRevisionId: number;
+	readonly userEditedDigest: string;
 }
 
 interface FrozenSnapshot {
@@ -56,8 +58,19 @@ function buildCacheKey(input: MemoryPromptFreezeInput, dirs: readonly string[]):
 	]);
 }
 
+function userEditedFingerprint(dir: string): string {
+	return listMemoryDir(dir)
+		.filter((entry) => entry.edited === "user")
+		.map((entry) => `${entry.file}:${contentHash(entry.text)}`)
+		.join("\n");
+}
+
 function captureWatermarks(dirs: readonly string[]): LayerWatermark[] {
-	return dirs.map((dir) => ({ dir, userRevisionId: latestUserRevisionId(dir) }));
+	return dirs.map((dir) => ({
+		dir,
+		userRevisionId: latestUserRevisionId(dir),
+		userEditedDigest: userEditedFingerprint(dir),
+	}));
 }
 
 function isStale(cached: FrozenSnapshot, cacheKey: string): boolean {
@@ -65,8 +78,9 @@ function isStale(cached: FrozenSnapshot, cacheKey: string): boolean {
 	for (const file of cached.files) {
 		if (!existsSync(file)) return true;
 	}
-	for (const { dir, userRevisionId } of cached.watermarks) {
+	for (const { dir, userRevisionId, userEditedDigest } of cached.watermarks) {
 		if (latestUserRevisionId(dir) > userRevisionId) return true;
+		if (userEditedFingerprint(dir) !== userEditedDigest) return true;
 	}
 	return false;
 }

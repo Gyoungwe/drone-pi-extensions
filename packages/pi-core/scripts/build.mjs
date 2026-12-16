@@ -18,6 +18,7 @@ await buildPackageEntries({
 		// Only the memory store modules (T758) may import fs write APIs in the read-only entry.
 		allowWriters: new Set([
 			"src/memory/files.ts",
+			"src/memory/lock.ts",
 			"src/memory/migrate.ts",
 			"src/memory/revisions.ts",
 			"../node-runtime/src/fs-atomic.ts",

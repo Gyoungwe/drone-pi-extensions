@@ -32,7 +32,7 @@ describe("read-only entry: memory_save limited by the session identity", () => {
 		piCoreReadOnly(h.pi);
 		await h.start();
 		const saved = await h.call("memory_save", note("Plain Pi note"));
-		expect(saved.details).toMatchObject({ action: "save", layer: "project", actor: null });
+		expect(saved.details).toMatchObject({ action: "save", layer: "project", actor: "session:main" });
 	});
 
 	it("a writing identity saves into its defaultLayer, reads it back and forgets it", async () => {
