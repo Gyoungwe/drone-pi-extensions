@@ -1,24 +1,32 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { MemoryClaim, MemorySource, MemorySourceKind } from "./entries.js";
+import {
+	type MemoryClaim,
+	type MemorySource,
+	type MemorySourceKind,
+	normalizeMemorySources,
+} from "./entries.js";
 
 export const DURABLE_MEMORY_MARKER = "<!-- drone:durable-memory -->";
 
-const DURABLE_MARKER_TEST_RE = /<!--\s*drone:durable-memory\s*-->/iu;
-const SECTION_TAG_TEST_RE = /<\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?>/u;
-const DURABLE_MARKER_REPLACE_RE = /<!--\s*drone:durable-memory\s*-->/giu;
-const SECTION_TAG_REPLACE_RE = /<\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?>/gu;
+const DURABLE_MARKER_TEST_RE = /<!--[^>]*drone:durable-memory[^>]*-->/iu;
+const SECTION_TAG_TEST_RE = /<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>/u;
+const DURABLE_MARKER_REPLACE_RE = /<!--[^>]*drone:durable-memory[^>]*-->/giu;
+const SECTION_TAG_REPLACE_RE = /<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>/gu;
 
 const CREDENTIAL_RULES: ReadonlyArray<{ readonly label: string; readonly pattern: RegExp }> = [
 	{ label: "Bearer token", pattern: /\bBearer\s+\S+/iu },
-	{ label: "sk- API key", pattern: /\bsk-[A-Za-z0-9_-]{8,}\b/u },
-	{ label: "GitHub token", pattern: /\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,})\b/u },
-	{ label: "AWS access key", pattern: /\bAKIA[0-9A-Z]{16}\b/u },
-	{ label: "private key block", pattern: /-----BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE KEY-----/u },
+	{ label: "sk- API key", pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/u },
+	{
+		label: "GitHub token",
+		pattern: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,})/u,
+	},
+	{ label: "AWS access key", pattern: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/u },
+	{ label: "private key block", pattern: /-----BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE KEY-----/iu },
 	{
 		label: "explicit credential assignment",
 		pattern:
-			/\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)\s*[:=]\s*["']?[^\s"'`]+/iu,
+			/(?<![A-Za-z0-9])(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[:=]\s*["']?[^\s"'`]+/iu,
 	},
 ];
 
@@ -132,7 +140,7 @@ export function escapePromptTags(text: string): string {
 
 function isInsideRoot(root: string, target: string): boolean {
 	const rel = relative(root, target);
-	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+	return rel !== "" && rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel);
 }
 
 function isValidProjectArtifact(projectPath: string, ref: string): boolean {
@@ -140,7 +148,21 @@ function isValidProjectArtifact(projectPath: string, ref: string): boolean {
 	const target = resolve(root, ref);
 	if (!isInsideRoot(root, target) || !existsSync(target)) return false;
 	try {
-		return isInsideRoot(realpathSync(root), realpathSync(target));
+		const realRoot = realpathSync(root);
+		const realTarget = realpathSync(target);
+		return isInsideRoot(realRoot, realTarget) && statSync(realTarget).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function isValidUrlRef(ref: string): boolean {
+	try {
+		const parsed = new URL(ref);
+		return (
+			(parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "ftp:") &&
+			Boolean(parsed.hostname)
+		);
 	} catch {
 		return false;
 	}
@@ -151,6 +173,7 @@ function isValidFactSource(source: MemorySource, projectPath: string): boolean {
 	const ref = source.ref.trim();
 	if (!ref) return false;
 	if (source.kind === "artifact") return isValidProjectArtifact(projectPath, ref);
+	if (source.kind === "url") return isValidUrlRef(ref);
 	return true;
 }
 
@@ -161,12 +184,13 @@ export function resolveMemoryClaim(
 	projectPath: string,
 ): ClaimResolution {
 	if (claim !== "fact") return { claim: claim ?? "judgment", downgraded: false };
-	if ((sources ?? []).some((source) => isValidFactSource(source, projectPath)))
+	const persisted = normalizeMemorySources(sources);
+	if (persisted.some((source) => isValidFactSource(source, projectPath)))
 		return { claim: "fact", downgraded: false };
 	return {
 		claim: "judgment",
 		downgraded: true,
 		reason:
-			'claim "fact" downgraded to "judgment": requires at least one valid source (existing project-local artifact, doi, url, wiki, or zotero).',
+			'claim "fact" downgraded to "judgment": requires at least one valid source (existing project-local artifact file, doi, http(s)/ftp url, wiki, or zotero).',
 	};
 }

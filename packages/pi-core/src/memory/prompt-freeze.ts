@@ -42,11 +42,12 @@ function activeLayerDirs(input: MemoryPromptFreezeInput): string[] {
 	return dirs;
 }
 
-function buildCacheKey(input: MemoryPromptFreezeInput): string {
+function buildCacheKey(input: MemoryPromptFreezeInput, dirs: readonly string[]): string {
 	const access = input.identity?.access ?? {};
 	return JSON.stringify([
 		input.cwd,
 		input.globalDir ?? "",
+		dirs,
 		input.identity?.author ?? null,
 		access.project ?? "readwrite",
 		access.global ?? "readwrite",
@@ -86,12 +87,12 @@ export function createMemoryPromptCache(): MemoryPromptCache {
 				snapshots.delete(input.sessionId);
 				return "";
 			}
-			const cacheKey = buildCacheKey(input);
+			const dirs = activeLayerDirs(input);
+			const cacheKey = buildCacheKey(input, dirs);
 			const cached = snapshots.get(input.sessionId);
 			if (cached && !isStale(cached, cacheKey)) {
 				return cached.text;
 			}
-			const dirs = activeLayerDirs(input);
 			const watermarks = captureWatermarks(dirs);
 			const rendered = renderMemoryBulkSnapshot(input.cwd, input.globalDir, input.identity, input.options);
 			snapshots.set(input.sessionId, {

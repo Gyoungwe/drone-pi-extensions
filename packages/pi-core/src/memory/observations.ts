@@ -85,9 +85,12 @@ function hasSavedDurableMemory(messages: readonly TurnMessageLike[]): boolean {
 		const d = m.details as Record<string, unknown>;
 		if (d.target !== "durable" || d.action !== "save") return false;
 		if (d.rejected === true || d.saved === false) return false;
-		if ("revisionId" in d && (typeof d.revisionId !== "number" || d.revisionId <= 0)) return false;
-		if ("file" in d && (typeof d.file !== "string" || !d.file.trim())) return false;
-		return true;
+		return (
+			typeof d.revisionId === "number" &&
+			d.revisionId > 0 &&
+			typeof d.file === "string" &&
+			d.file.trim().length > 0
+		);
 	});
 }
 

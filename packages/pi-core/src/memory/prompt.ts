@@ -1,7 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryIdentity } from "./context.js";
-import { indexLine, listMemoryDir, MEMORY_INDEX, type MemoryFile, sortEntries } from "./entries.js";
+import {
+	contentHash,
+	indexLine,
+	listMemoryDir,
+	MEMORY_INDEX,
+	type MemoryFile,
+	sortEntries,
+} from "./entries.js";
 import { DURABLE_MEMORY_MARKER, escapePromptTags } from "./guard.js";
 import { type MemoryLocation, MIGRATION_MARKER, memoryDirs } from "./locations.js";
 import { readRevisions } from "./revisions.js";
@@ -38,7 +45,7 @@ function isOwnedGlobalEntry(identity: MemoryIdentity | null, author?: string): b
 }
 
 function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
-	const meta: string[] = [`type: ${entry.type}`, `file: ${entry.file}`];
+	const meta: string[] = [`type: ${entry.type}`, `file: ${escapePromptTags(entry.file)}`];
 	if (entry.author) meta.push(`author: ${escapePromptTags(entry.author)}`);
 	if (entry.claim) meta.push(`claim: ${entry.claim}`);
 	const badge = unverified ? " [unverified: written outside pi-core]" : "";
@@ -56,10 +63,10 @@ function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
 	return parts.join("\n");
 }
 
-function recordedFilesIn(dir: string): Set<string> {
-	const files = new Set<string>();
-	for (const row of readRevisions(dir)) files.add(row.file);
-	return files;
+function recordedHashesIn(dir: string): Map<string, string | null> {
+	const hashes = new Map<string, string | null>();
+	for (const row of readRevisions(dir)) hashes.set(row.file, row.afterHash);
+	return hashes;
 }
 
 interface BulkRenderState {
@@ -75,7 +82,7 @@ function appendSection(
 	state: BulkRenderState,
 	heading: string,
 	entries: readonly MemoryFile[],
-	recordedFiles: ReadonlySet<string>,
+	recordedHashes: ReadonlyMap<string, string | null>,
 ): void {
 	if (entries.length === 0) return;
 	if (state.stopped) {
@@ -86,7 +93,9 @@ function appendSection(
 	let sectionUsed = 2 + heading.length;
 	for (let i = 0; i < entries.length; i += 1) {
 		const entry = entries[i];
-		const formatted = formatBulkEntry(entry, !recordedFiles.has(entry.file));
+		const unverified =
+			!recordedHashes.has(entry.file) || recordedHashes.get(entry.file) !== contentHash(entry.text);
+		const formatted = formatBulkEntry(entry, unverified);
 		const addition = 2 + formatted.length;
 		if (state.used + sectionUsed + addition > state.maxChars) {
 			if (state.rendered === 0) {
@@ -158,8 +167,8 @@ export function renderMemoryBulkSnapshot(
 		stopped: false,
 		maxChars,
 	};
-	appendSection(state, "### Project memory", projectEntries, recordedFilesIn(projectDir));
-	appendSection(state, "### Global memory", globalEntries, recordedFilesIn(resolvedGlobalDir));
+	appendSection(state, "### Project memory", projectEntries, recordedHashesIn(projectDir));
+	appendSection(state, "### Global memory", globalEntries, recordedHashesIn(resolvedGlobalDir));
 	if (state.omitted > 0) {
 		state.blocks.push(
 			`… ${state.omitted} more memory ${state.omitted === 1 ? "entry" : "entries"} omitted (budget ${maxChars} chars).`,

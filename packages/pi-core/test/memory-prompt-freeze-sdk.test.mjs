@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	collapseSystemMessages,
@@ -15,8 +15,10 @@ import {
 import { describe, expect, it } from "vitest";
 import piCore from "../dist/index.mjs";
 import piCoreReadOnly from "../dist/index.readonly.mjs";
-import { listMemories, saveMemoryAsUser } from "../src/lib.ts";
+import { listMemories, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC, saveMemoryAsUser } from "../src/lib.ts";
+import { serializeMemory } from "../src/memory/entries.ts";
 import { DURABLE_MEMORY_MARKER } from "../src/memory/prompt.ts";
+import { createMemoryPromptCache } from "../src/memory/prompt-freeze.ts";
 import { openMemoryLayer } from "../src/memory/store.ts";
 import { tempDir } from "./memory-helpers.mjs";
 
@@ -73,7 +75,13 @@ function makeFakeStreamFn(recordedCalls) {
 	};
 }
 
-async function createSdkHarness({ supportsMidConvoSystemMessages, globalMemoryDir, trustRef }) {
+async function createSdkHarness({
+	supportsMidConvoSystemMessages,
+	globalMemoryDir,
+	trustRef,
+	readOnlyOnly = false,
+	extraExtensions = [],
+}) {
 	const project = await tempDir("pi-core-sdk-proj-");
 	const agentDir = await tempDir("pi-core-sdk-agent-");
 	const settings = SettingsManager.inMemory({ "pi-core": { globalMemoryDir } });
@@ -88,7 +96,7 @@ async function createSdkHarness({ supportsMidConvoSystemMessages, globalMemoryDi
 		noExtensions: true,
 		noSkills: true,
 		noPromptTemplates: true,
-		extensionFactories: [piCore, piCoreReadOnly],
+		extensionFactories: [...(readOnlyOnly ? [piCoreReadOnly] : [piCore, piCoreReadOnly]), ...extraExtensions],
 	});
 	await loader.reload();
 
@@ -206,6 +214,133 @@ async function runCompactAndTrustRevocationScenario() {
 	}
 }
 
+async function runEmptyTurnAndAccessRevocationScenario() {
+	const globalDir = await tempDir("pi-core-sdk-global-empty-");
+	const accessState = { project: "readwrite", global: "readwrite" };
+	const h = await createSdkHarness({
+		supportsMidConvoSystemMessages: false,
+		globalMemoryDir: globalDir,
+		trustRef: { trusted: true },
+		extraExtensions: [
+			(pi) => {
+				pi.events.on(MEMORY_CONTEXT_TOPIC, (req) => {
+					req.reply({
+						[MEMORY_CONTEXT_BRAND]: true,
+						v: 1,
+						author: "bot:analyst",
+						access: { ...accessState },
+					});
+				});
+			},
+		],
+	});
+	try {
+		await h.session.prompt("Turn 1 empty");
+		expect(h.recordedCalls[0].collapsedHead).not.toContain(DURABLE_MEMORY_MARKER);
+
+		openMemoryLayer({ layer: "global", globalDir }).save("bot:other", {
+			type: "project",
+			name: "Other note",
+			body: "Cross-session while empty",
+		});
+		await h.session.prompt("Turn 2 still empty");
+		expect(h.recordedCalls[1].systemMessages).toHaveLength(1);
+		expect(h.recordedCalls[1].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+
+		saveMemoryAsUser(
+			{ layer: "global", globalDir },
+			{ type: "user", name: "First user rule", body: "Always report FDR" },
+		);
+		await h.session.prompt("Turn 3 user ice-break");
+		expect(h.recordedCalls[2].systemMessages).toHaveLength(2);
+		expect(h.recordedCalls[2].collapsedHead).toContain("Always report FDR");
+
+		accessState.project = "off";
+		accessState.global = "off";
+		await h.session.prompt("Turn 4 access revoked");
+		expect(h.recordedCalls[3].collapsedHead).not.toContain("Always report FDR");
+		expect(h.recordedCalls[3].collapsedHead).not.toContain(DURABLE_MEMORY_MARKER);
+	} finally {
+		h.session.dispose();
+	}
+}
+
+async function runLegacyMigrationRefreshScenario() {
+	const globalDir = await tempDir("pi-core-sdk-global-legacy-");
+	const h = await createSdkHarness({
+		supportsMidConvoSystemMessages: false,
+		globalMemoryDir: globalDir,
+		trustRef: { trusted: true },
+		readOnlyOnly: true,
+	});
+	try {
+		const legacyDir = join(h.project, ".pi", "memory");
+		mkdirSync(legacyDir, { recursive: true });
+		writeFileSync(
+			join(legacyDir, "user_legacy.md"),
+			serializeMemory({ type: "user", name: "Legacy note", description: "Old", body: "From 0.x" }),
+			"utf8",
+		);
+
+		await h.session.prompt("Turn 1 legacy");
+		expect(h.recordedCalls[0].collapsedHead).toContain("From 0.x");
+
+		saveMemoryAsUser(
+			{ layer: "project", projectPath: h.project },
+			{ type: "project", name: "Post migration", body: "New migrated rule" },
+		);
+		await h.session.prompt("Turn 2 post-migration");
+		expect(h.recordedCalls[1].collapsedHead).toContain("New migrated rule");
+	} finally {
+		h.session.dispose();
+	}
+}
+
+async function runCrossSessionIsolationScenario() {
+	const isoProject = await tempDir("pi-core-iso-proj-");
+	const isoGlobal = await tempDir("pi-core-iso-global-");
+	saveMemoryAsUser({ layer: "global", globalDir: isoGlobal }, { type: "user", name: "Base", body: "V1" });
+	const cache = createMemoryPromptCache();
+	const firstA = cache.resolve({
+		sessionId: "sess-a",
+		cwd: isoProject,
+		globalDir: isoGlobal,
+		identity: null,
+		trusted: true,
+	});
+	const firstB = cache.resolve({
+		sessionId: "sess-b",
+		cwd: isoProject,
+		globalDir: isoGlobal,
+		identity: null,
+		trusted: true,
+	});
+	openMemoryLayer({ layer: "global", globalDir: isoGlobal }).save(null, {
+		type: "project",
+		name: "Cross",
+		body: "V2 non-user",
+	});
+	cache.clear("sess-a");
+	const afterA = cache.resolve({
+		sessionId: "sess-a",
+		cwd: isoProject,
+		globalDir: isoGlobal,
+		identity: null,
+		trusted: true,
+	});
+	const afterB = cache.resolve({
+		sessionId: "sess-b",
+		cwd: isoProject,
+		globalDir: isoGlobal,
+		identity: null,
+		trusted: true,
+	});
+	expect(afterA).toContain("V2 non-user");
+	expect(afterA).not.toBe(firstA);
+	expect(afterB).toBe(firstB);
+	expect(afterB).not.toContain("V2 non-user");
+}
+
 describe("P0-5: Pi 1.10 real AgentSession SDK memory prompt freeze", () => {
 	it.each([
 		["supportsMidConvoSystemMessages=true (Anthropic-style)", true],
@@ -233,5 +368,17 @@ describe("P0-5: Pi 1.10 real AgentSession SDK memory prompt freeze", () => {
 
 	it("Scenario C: clears snapshot on session_compact and trust revocation", async () => {
 		await runCompactAndTrustRevocationScenario();
+	});
+
+	it("Scenario D: breaks ice from empty Turn 1 when user adds memory, and revokes on access=off", async () => {
+		await runEmptyTurnAndAccessRevocationScenario();
+	});
+
+	it("Scenario E: refreshes when legacy .pi/memory migrates to .pi/pi-core/memory", async () => {
+		await runLegacyMigrationRefreshScenario();
+	});
+
+	it("Scenario F: isolates sibling sessions when clearing one session snapshot", async () => {
+		await runCrossSessionIsolationScenario();
 	});
 });

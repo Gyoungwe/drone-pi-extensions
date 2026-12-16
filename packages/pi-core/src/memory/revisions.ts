@@ -93,13 +93,16 @@ export function isUserProtected(
 	rows = readRevisions(dir),
 ): boolean {
 	if (text === null) return false;
+	const lowered = file.toLowerCase();
 	let hasAny = false;
 	let last: MemoryRevision | undefined;
 	for (const row of rows) {
-		if (row.file !== file) continue;
-		hasAny = true;
+		if (row.file.toLowerCase() !== lowered) continue;
 		if (row.actor === "user") return true;
-		last = row;
+		if (row.file === file) {
+			hasAny = true;
+			last = row;
+		}
 	}
 	if (!hasAny) return true;
 	return last !== undefined && last.afterHash !== hashOf(text);

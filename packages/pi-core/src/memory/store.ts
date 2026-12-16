@@ -220,6 +220,8 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 			`revision ${revisionId} was made by ${revision.actor ?? "no identity"}; only it or the user can undo it.`,
 		);
 	const current = readMemoryText(dir, revision.file) ?? null;
+	if (actor !== USER_AUTHOR && isUserProtected(dir, revision.file, current, rows))
+		throw notYours(revision.file, null, externallyModified(dir, revision.file, current, rows), true);
 	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
 		throw new Error(`${revision.file} changed after revision ${revisionId}; undo the later change first.`);
 	restoreMemoryText(dir, revision.file, revision.before);

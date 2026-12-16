@@ -100,7 +100,12 @@ function saveDurable({ params: p, ctx, identity, layer, open }: Call) {
 	const body = p.body?.trim();
 	if (!name || !body) throw new Error("`name` and `body` are required");
 	assertLayerAccess(identity, layer, "write");
-	assertSafeMemoryWrite({ name, description: p.description, body, sources: p.sources });
+	assertSafeMemoryWrite({
+		name: p.name ?? "",
+		description: p.description,
+		body: p.body ?? "",
+		sources: p.sources,
+	});
 	const claimResult = resolveMemoryClaim(p.claim, p.sources, ctx.cwd);
 	const change = open().save(identity?.author ?? null, {
 		type: p.type,
