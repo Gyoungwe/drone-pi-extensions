@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -18,6 +18,7 @@ import {
 } from "./child-extensions.js";
 import { validateResumePath } from "./child-session-path.js";
 import { buildNativeUsageRecord, type ChildUsageRecord, forwardChildUsageToParent } from "./child-usage.js";
+import { nativeModel } from "./dispatch-access.js";
 import { deleteChildRuntimeContext, getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 export { type ChildUsageRecord, forwardChildUsageToParent };
@@ -279,6 +280,8 @@ async function createNativeChildSession(options: {
 	if (runCtx.sessionId !== `child-${runCtx.runId}` && !resumeSessionFile) {
 		throw new Error(`No persisted session file is available for session ${runCtx.sessionId}.`);
 	}
+	const sessionDir = resolve(agentDir, "pi-bots", "child-sessions");
+	const validatedResume = resumeSessionFile ? validateResumePath(resumeSessionFile, sessionDir) : undefined;
 	const writable = needsWritableChildExtensions(runCtx.bot);
 	const parentSettings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
 	const childSettingsInit = buildChildSettingsInit(runCtx.bot, parentSettings);
@@ -298,11 +301,11 @@ async function createNativeChildSession(options: {
 		}),
 	});
 	await loader.reload();
-	const sessionDir = resolve(agentDir, "pi-bots", "child-sessions");
-	const sessionManager = resumeSessionFile
-		? SessionManager.open(validateResumePath(resumeSessionFile, sessionDir), sessionDir, runCtx.cwd)
+	const sessionManager = validatedResume
+		? SessionManager.open(validatedResume, sessionDir, runCtx.cwd)
 		: SessionManager.create(runCtx.cwd, sessionDir);
 	const { session } = await createAgentSession({
+		model: nativeModel(ctx, runCtx.bot.model),
 		cwd: runCtx.cwd,
 		agentDir,
 		tools: runCtx.bot.tools,
@@ -335,6 +338,20 @@ async function createNativeChildSession(options: {
 	};
 }
 
+function validateHostResumePath(path: string, agentDir: string): string {
+	const resolved = resolve(path);
+	const roots = [resolve(agentDir, "pi-bots", "child-sessions"), resolve(agentDir, "sessions-subagents")];
+	if (path && !path.includes("\0") && isAbsolute(path) && !path.split(/[\\/]/).includes("..")) {
+		for (const root of roots) {
+			const rel = relative(root, resolved);
+			if (rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
+				return validateResumePath(resolved, root);
+			}
+		}
+	}
+	throw new Error("resumeSessionFile must be inside the isolated bot child session directory.");
+}
+
 export async function spawnChildSession(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -345,10 +362,7 @@ export async function spawnChildSession(options: {
 	agentDir: string;
 }): Promise<ChildSessionHandle> {
 	const { pi, ctx, runCtx, promptSegments, continueRunId, resumeSessionFile, agentDir } = options;
-	const sessionDir = resolve(agentDir, "pi-bots", "child-sessions");
-	const validatedResumeSessionFile = resumeSessionFile
-		? validateResumePath(resumeSessionFile, sessionDir)
-		: undefined;
+	const validatedResume = resumeSessionFile ? validateHostResumePath(resumeSessionFile, agentDir) : undefined;
 	const hostSpawn = await requestSingle<ChildSessionSpawnResult<ChildSessionHandle>>(
 		pi.events,
 		BOT_EVENTS.sessionSpawn,
@@ -366,14 +380,14 @@ export async function spawnChildSession(options: {
 			permission: runCtx.effectivePermission,
 			...(continueRunId ? { continueRunId } : {}),
 			sessionId: runCtx.sessionId,
-			...(validatedResumeSessionFile ? { resumeSessionFile: validatedResumeSessionFile } : {}),
+			...(validatedResume ? { resumeSessionFile: validatedResume } : {}),
 		},
 	);
 	if (hostSpawn.claimed && hostSpawn.value?.session) {
 		return {
 			...hostSpawn.value.session,
 			sessionFile: hostSpawn.value.session.sessionFile ?? hostSpawn.value.sessionFile,
-			resumeSessionFile: validatedResumeSessionFile ?? hostSpawn.value.session.resumeSessionFile,
+			resumeSessionFile: validatedResume ?? hostSpawn.value.session.resumeSessionFile,
 		};
 	}
 	return createNativeChildSession({
@@ -381,6 +395,6 @@ export async function spawnChildSession(options: {
 		ctx,
 		runCtx,
 		agentDir,
-		resumeSessionFile: validatedResumeSessionFile,
+		resumeSessionFile,
 	});
 }

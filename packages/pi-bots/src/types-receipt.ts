@@ -28,6 +28,10 @@ export interface HandoffReceiptFields {
 	stepCount?: number;
 	sessionId?: string;
 	dispatchId?: string;
+	attemptId?: string;
+	generation?: number;
+	tainted?: boolean;
+	taintSources?: readonly string[];
 	lastOutput?: string;
 }
 

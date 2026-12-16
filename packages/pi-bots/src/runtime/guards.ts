@@ -1,7 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
-import { isWriteToolName } from "../definition.js";
+import { botCapabilities, isEgressToolName, isWriteToolName } from "../definition.js";
 import { getPiBotsPaths, projectAgentsDir } from "../paths.js";
 import type { BotDefinition, BotPermission, HandoffBrief, RunBudget } from "../types.js";
 import { DEFAULT_RUN_BUDGET } from "../types.js";
@@ -118,7 +118,8 @@ export function checkDispatchGuards(input: DispatchGuardInput): string | undefin
 	if (!input.targetBot.enabled) {
 		return `Bot "${input.targetBot.id}" is disabled.`;
 	}
-	if (input.callerBotId === "review") {
+	const caps = botCapabilities(input.callerBotId, input.callerBot);
+	if (!caps.exec || !caps.egress) {
 		return 'Review bot ("review") is not allowed to call other bots.';
 	}
 	if (input.callerBot && input.callerBot.calls !== "*") {
@@ -253,23 +254,28 @@ export function isAgentDirWriteBlocked(
 
 export interface ReviewToolDescriptor {
 	name: string;
-	annotations?: { readOnlyHint?: boolean };
+	annotations?: { readOnlyHint?: boolean; openWorldHint?: boolean };
 }
 
 export function isReviewWriteBlocked(
 	toolName: string,
 	registeredTools?: readonly ReviewToolDescriptor[],
+	caps = { exec: false, egress: false },
 ): string | undefined {
 	const lower = toolName.trim().toLowerCase();
+	if (caps.exec && caps.egress) return undefined;
 	if (REVIEW_ALLOWED_TOOLS.has(lower)) return undefined;
 	if (lower === "subagent") {
 		return 'Blocked: review bot cannot invoke "subagent".';
 	}
-	if (isWriteToolName(lower)) {
+	if (!caps.exec && isWriteToolName(lower)) {
 		return `Blocked: review bot cannot invoke write/exec tool "${toolName}".`;
 	}
 	const descriptor = registeredTools?.find((t) => t.name.toLowerCase() === lower);
-	if (descriptor && descriptor.annotations?.readOnlyHint !== true) {
+	if (!caps.egress && (isEgressToolName(lower) || descriptor?.annotations?.openWorldHint === true)) {
+		return `Blocked: read-only bot without egress cannot invoke network tool "${toolName}".`;
+	}
+	if (!caps.exec && descriptor && descriptor.annotations?.readOnlyHint !== true) {
 		return `Blocked: review bot cannot invoke non-read-only tool "${toolName}".`;
 	}
 	return undefined;

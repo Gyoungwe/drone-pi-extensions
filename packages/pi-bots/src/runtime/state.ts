@@ -1,4 +1,5 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { listRunRecords } from "../store/runs.js";
 import type { BotDefinition, RunContext } from "../types.js";
 
 export interface SessionIdentityState {
@@ -66,12 +67,17 @@ export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
 	const state = getRuntimeState();
 	const existing = state.rootCounters.get(rootRunId);
 	if (existing) return existing;
+	const runs = listRunRecords({ rootRunId });
 	const created: RootRunCounters = {
-		totalRuns: 0,
+		totalRuns: runs.length,
 		activeByParent: new Map(),
 		pairRounds: new Map(),
-		totalTokens: 0,
+		totalTokens: runs.reduce((sum, run) => sum + run.tokenUsage, 0),
 	};
+	for (const run of runs) {
+		const key = `${run.from}->${run.to}`;
+		created.pairRounds.set(key, Math.max(created.pairRounds.get(key) ?? 0, run.round));
+	}
 	state.rootCounters.set(rootRunId, created);
 	return created;
 }

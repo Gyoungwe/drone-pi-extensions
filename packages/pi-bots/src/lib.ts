@@ -1,5 +1,5 @@
 /**
- * Pure Node library export (`@gyoungwe/pi-bots`).
+ * Pure Node library and transactional store export (`@gyoungwe/pi-bots`).
  * Zero Pi SDK imports.
  */
 

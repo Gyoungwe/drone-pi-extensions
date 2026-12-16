@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS } from "../events.js";
+import { authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, type LiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { findBotMessageByRequestId, readBotMessage, saveBotMessage } from "../store/messages.js";
 import type { BotMessageEnvelope } from "../types.js";
-import { normalizeSingleLineSummary, sanitizeBotArtifacts, sanitizeBotText } from "../types-envelope.js";
+import {
+	mergeTaint,
+	normalizeSingleLineSummary,
+	sanitizeBotArtifacts,
+	sanitizeBotText,
+} from "../types-envelope.js";
 import { asRecord, parseArtifacts, requiredString } from "./bot-comm-parse.js";
 import { botReplyParameters, botSendParameters } from "./bot-comm-schema.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -20,17 +26,22 @@ export function resolveCallerBotId(sessionId: string): string {
 }
 
 export function assertNotForgedSender(params: Record<string, unknown>, from: string, toolName: string): void {
-	if (typeof params.from === "string" && params.from.trim() && params.from.trim() !== from) {
+	const forgedFrom =
+		"from" in params &&
+		params.from !== undefined &&
+		(typeof params.from !== "string" || (params.from.trim().length > 0 && params.from.trim() !== from));
+	const forgedSender =
+		"sender" in params &&
+		params.sender !== undefined &&
+		(typeof params.sender !== "string" || params.sender.trim() !== from);
+	if (forgedFrom || forgedSender) {
 		throw new Error(`Cannot forge sender identity in ${toolName}.`);
 	}
 }
 
-function isCallerReadOnly(sessionId: string): boolean {
-	const state = getRuntimeState();
-	return (
-		state.runContexts.get(sessionId)?.botId === "review" ||
-		state.sessionIdentities.get(sessionId)?.botId === "review"
-	);
+function isCallerReadOnly(sessionId: string) {
+	const caps = caller(sessionId);
+	return !caps.exec || !caps.egress;
 }
 
 export function emitBotMessageEvent(
@@ -40,6 +51,7 @@ export function emitBotMessageEvent(
 ): void {
 	pi.events.emit(BOT_EVENTS.botMessage, {
 		v: 2,
+		...mergeTaint(envelope),
 		id: envelope.id,
 		kind: envelope.kind,
 		from: envelope.from,
@@ -56,13 +68,17 @@ export function emitBotMessageEvent(
 	});
 }
 
+function trimmedString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function resolveChildTarget(
 	params: Record<string, unknown>,
 	to: string,
 ): { live?: LiveDispatch; explicitChild: boolean } {
-	const dispatchId = typeof params.dispatchId === "string" ? params.dispatchId.trim() : undefined;
-	const sessionId = typeof params.childSessionId === "string" ? params.childSessionId.trim() : undefined;
-	const runId = typeof params.runId === "string" ? params.runId.trim() : undefined;
+	const dispatchId = trimmedString(params.dispatchId);
+	const sessionId = trimmedString(params.childSessionId);
+	const runId = trimmedString(params.runId);
 	const explicitChild = Boolean(dispatchId || sessionId || runId);
 	const live = explicitChild
 		? findLiveDispatch({ dispatchId, sessionId, runId })
@@ -89,14 +105,18 @@ async function deliverToLiveChild(
 	if (isCallerReadOnly(sessionId)) {
 		throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
 	}
-	if (!live.record.parentSessionId || live.record.parentSessionId !== sessionId) {
-		throw new Error("Blocked: cannot send instructions to a child bot owned by another parent session.");
-	}
-	const delivered = await sendToDispatch(live, `[${input.kind}] ${input.subject}\n${input.body}`, "parent");
+
+	const delivered = await sendToDispatch(
+		live,
+		`[${input.kind}] ${input.subject}\n${input.body}`,
+		"parent",
+		caller(sessionId).run,
+	);
 	if (!delivered) {
 		throw new Error(`Run ${live.record.runId} is not accepting messages in state ${live.record.state}.`);
 	}
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: input.kind,
@@ -163,6 +183,15 @@ export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: Extens
 	}
 	const typedKind = kind as "handoff" | "question" | "status";
 	if (live) {
+		if (isCallerReadOnly(sessionId)) {
+			throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
+		}
+		authorize(ctx, live.record, {
+			runId: trimmedString(params.runId),
+			dispatchId: trimmedString(params.dispatchId),
+			sessionId: trimmedString(params.childSessionId),
+			attemptId: trimmedString(params.attemptId),
+		});
 		return deliverToLiveChild(pi, live, sessionId, {
 			kind: typedKind,
 			from,
@@ -175,6 +204,7 @@ export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: Extens
 	}
 
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: typedKind,
@@ -214,6 +244,7 @@ export async function executeBotReply(pi: ExtensionAPI, raw: unknown, ctx: Exten
 	const body = sanitizeBotText(requiredString(params, "body"));
 	const artifacts = sanitizeBotArtifacts(parseArtifacts(params.artifacts));
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run, target),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: "reply",

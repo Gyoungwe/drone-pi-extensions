@@ -1,5 +1,5 @@
 import type { PackageSource, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { isWriteToolName } from "../definition.js";
+import { botCapabilities, isWriteToolName } from "../definition.js";
 import type { BotDefinition } from "../types.js";
 
 type InMemorySettingsArg = NonNullable<Parameters<typeof SettingsManager.inMemory>[0]>;
@@ -10,8 +10,10 @@ const READONLY_ENTRY_WRITE_TOOLS = new Set(["memory_save"]);
 const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const EXTENSION_SETTINGS_KEY_RE = /^pi-[a-z0-9][a-z0-9-]*$/u;
 
-export function needsWritableChildExtensions(bot: Pick<BotDefinition, "id" | "tools">): boolean {
-	if (bot.id.trim().toLowerCase() === "review") return false;
+export function needsWritableChildExtensions(
+	bot: Pick<BotDefinition, "id" | "tools"> & Partial<Pick<BotDefinition, "capabilities">>,
+): boolean {
+	if (!botCapabilities(bot.id, bot).exec) return false;
 	return bot.tools.some((tool) => {
 		const lower = tool.trim().toLowerCase();
 		return lower === "*" || (isWriteToolName(lower) && !READONLY_ENTRY_WRITE_TOOLS.has(lower));
@@ -19,7 +21,7 @@ export function needsWritableChildExtensions(bot: Pick<BotDefinition, "id" | "to
 }
 
 export function buildChildPackageSpecs(
-	bot: Pick<BotDefinition, "id" | "tools" | "extensions">,
+	bot: Pick<BotDefinition, "id" | "tools" | "extensions"> & Partial<Pick<BotDefinition, "capabilities">>,
 ): PackageSource[] {
 	const writable = needsWritableChildExtensions(bot);
 	if (writable) {
@@ -76,7 +78,8 @@ export function pickChildExtensionSettings(parentSettings: unknown): Record<stri
 }
 
 export function buildChildSettingsInit(
-	bot: Pick<BotDefinition, "id" | "tools" | "extensions" | "mcpServers">,
+	bot: Pick<BotDefinition, "id" | "tools" | "extensions" | "mcpServers"> &
+		Partial<Pick<BotDefinition, "capabilities">>,
 	parentSettings: unknown,
 ): InMemorySettingsArg & Record<string, unknown> {
 	const packages = buildChildPackageSpecs(bot);

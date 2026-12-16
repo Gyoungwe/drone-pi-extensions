@@ -1,22 +1,28 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS } from "../events.js";
 import { compareAndSetRunRecord, listRunRecords, readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { ActiveToolCall, HandoffOutcome, HandoffVerdict, RunRecord, RunState } from "../types.js";
+import { mergeTaint, type Provenance } from "../types-envelope.js";
 import type { ChildSessionHandle } from "./child-session.js";
+import { getRuntimeState } from "./state.js";
 
 export interface LiveDispatch {
 	pi: ExtensionAPI;
 	record: RunRecord;
 	handle: ChildSessionHandle;
 	agentDir: string;
-	resume: (text: string) => Promise<void>;
+	resume: (text: string) => Promise<undefined | (() => void)>;
+	parkTimer?: ReturnType<typeof setTimeout>;
 	stop: () => Promise<void>;
 	stallAfterMs: number;
 	cancelRequested?: boolean;
+	budgetExhausted?: boolean;
 	stallTimer?: ReturnType<typeof setTimeout>;
 }
 
 export interface DispatchLookup {
+	attemptId?: string;
 	runId?: string;
 	dispatchId?: string;
 	sessionId?: string;
@@ -53,6 +59,10 @@ function emitState(live: LiveDispatch, settled = false): void {
 	const record = live.record;
 	const payload = {
 		v: 1,
+		...mergeTaint(record),
+		attemptId: record.attemptId,
+		generation: record.generation,
+		activitySeq: record.activitySeq,
 		runId: record.runId,
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
@@ -90,6 +100,7 @@ export function unregisterLiveDispatch(runId: string): void {
 	const live = byRun.get(runId);
 	if (!live) return;
 	clearTimeout(live.stallTimer);
+	clearTimeout(live.parkTimer);
 	byRun.delete(runId);
 	bySession.delete(live.record.sessionId);
 }
@@ -151,6 +162,7 @@ export async function settleDispatch(
 		live,
 		state,
 		{
+			pendingDelivery: undefined,
 			outcome: input.outcome,
 			...(input.verdict ? { verdict: input.verdict } : {}),
 			handoffId: input.handoffId,
@@ -169,6 +181,7 @@ export async function recordDispatchActivity(
 		const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
 		const next: RunRecord = {
 			...current,
+			activitySeq: (current.activitySeq ?? 0) + 1,
 			lastActivityAt: input.lastActivityAt,
 			...(input.activeToolCall ? { activeToolCall: input.activeToolCall } : { activeToolCall: undefined }),
 			...(input.stepCount !== undefined ? { stepCount: input.stepCount } : {}),
@@ -176,6 +189,7 @@ export async function recordDispatchActivity(
 		};
 		upsertRunRecord(next, live.agentDir);
 		live.record = next;
+		if (current.stalledSince) emitState(live);
 		scheduleStallCheck(live);
 	});
 }
@@ -196,7 +210,7 @@ async function markStalled(live: LiveDispatch, observedAt: string): Promise<void
 		if (current.state !== "running" || current.activeToolCall || current.lastActivityAt !== observedAt)
 			return;
 		const stalledSince = new Date().toISOString();
-		live.record = { ...current, stalledSince };
+		live.record = { ...current, stalledSince, activitySeq: (current.activitySeq ?? 0) + 1 };
 		upsertRunRecord(live.record, live.agentDir);
 		emitState(live);
 	});
@@ -206,40 +220,69 @@ export async function sendToDispatch(
 	live: LiveDispatch,
 	text: string,
 	sender: "parent" | "user",
+	source?: Provenance,
 ): Promise<RunRecord | undefined> {
-	return withRunLock(live.record.runId, async () => {
-		const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
-		if (!new Set<RunState>(["running", "needs_input", "paused"]).has(current.state)) return undefined;
-		const previousState = current.state;
-		const next: RunRecord = {
-			...current,
-			state: "running",
-			status: "running",
-			revision: current.revision + 1,
+	const observed = live.record;
+	if (observed.pendingDelivery || !["running", "needs_input", "paused"].includes(observed.state))
+		return undefined;
+	const message = `[${sender}] ${text}`;
+	const id = randomUUID();
+	const steering = observed.state === "running";
+	const pending = await transitionDispatch(
+		live,
+		observed.state,
+		{
+			pendingDelivery: { id, message },
+			...mergeTaint(observed, source),
+		},
+		{ expectedRevision: observed.revision },
+	);
+	if (!pending) return undefined;
+	const context = getRuntimeState().runContexts.get(pending.sessionId);
+	if (context) Object.assign(context, mergeTaint(pending));
+	let start: undefined | (() => void);
+	try {
+		if (steering) {
+			const deliver = live.handle.steer ?? live.handle.followUp;
+			if (!deliver) throw new Error("This child session does not support steering or follow-up messages.");
+			await deliver(message);
+			start = undefined;
+		} else start = await live.resume(message);
+	} catch (error) {
+		await transitionDispatch(
+			live,
+			pending.state,
+			{ pendingDelivery: undefined },
+			{ expectedRevision: pending.revision },
+		);
+		throw error;
+	}
+	const next = await transitionDispatch(
+		live,
+		"running",
+		{
+			pendingDelivery: undefined,
 			lastActivityAt: new Date().toISOString(),
-			...(previousState === "running"
+			stalledSince: undefined,
+			...(steering
 				? {}
 				: {
+						attemptId: id,
+						generation: (pending.generation ?? 1) + 1,
 						outcome: undefined,
 						verdict: undefined,
 						handoffId: undefined,
 						finishedAt: undefined,
 						nudgeCount: 0,
 					}),
-		};
-		if (!compareAndSetRunRecord(current.runId, current.revision, next, live.agentDir)) return undefined;
-		live.record = next;
-		clearTimeout(live.stallTimer);
-		emitState(live);
-		if (previousState === "running") {
-			const deliver = live.handle.steer ?? live.handle.followUp;
-			if (!deliver) throw new Error("This child session does not support steering or follow-up messages.");
-			await deliver(`[${sender}] ${text}`);
-		} else {
-			await live.resume(`[${sender}] ${text}`);
-		}
-		return next;
-	});
+		},
+		{ expectedRevision: pending.revision },
+	);
+	if (next) {
+		clearTimeout(live.parkTimer);
+		start?.();
+	}
+	return next;
 }
 
 export async function stopDispatch(live: LiveDispatch): Promise<void> {
@@ -253,7 +296,12 @@ export async function waitForDispatch(
 	const deadline = Date.now() + waitMs;
 	let current = resolveRun(lookup);
 	while (current && Date.now() < deadline) {
-		if (current.state === "finished" || current.state === "needs_input" || current.state === "cancelled")
+		if (
+			current.state === "parked" ||
+			current.state === "finished" ||
+			current.state === "needs_input" ||
+			current.state === "cancelled"
+		)
 			return current;
 		await new Promise<void>((resolve) =>
 			setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))),

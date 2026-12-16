@@ -1,6 +1,7 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { SubagentUpdateDetails } from "../types.js";
+import { mergeTaint } from "../types-envelope.js";
 import { type ChildActivitySnapshot, observeChildSessionActivity } from "./child-activity.js";
 import {
 	buildChildPrompt,
@@ -11,6 +12,7 @@ import {
 	spawnChildSession,
 } from "./child-session.js";
 import { saveSystemReceipt } from "./completion-gate.js";
+import { type DispatchInput as DispatchChildInput, prepareOwned } from "./dispatch-access.js";
 import {
 	type LiveDispatch,
 	rebindDispatchSession,
@@ -21,16 +23,14 @@ import {
 } from "./dispatch-coordinator.js";
 import {
 	acquireSlotOrRollback,
-	type DispatchChildInput,
 	type PreparedDispatch,
-	prepareDispatch,
 	rollbackDispatchReservation,
 } from "./dispatch-plan.js";
-import { rekeyChildRuntimeContext } from "./state.js";
+import { getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
 export type { DispatchChildOutcome } from "./dispatch-attempt.js";
-export type { DispatchChildInput } from "./dispatch-plan.js";
+export type { DispatchChildInput };
 
 import {
 	buildOutcome,
@@ -45,13 +45,61 @@ export interface ChildDispatchController {
 	settled: Promise<DispatchChildOutcome>;
 }
 
-function updateUsage(live: LiveDispatch, prepared: PreparedDispatch): void {
-	const tokenUsage = live.handle.getTokenUsage?.() ?? 0;
-	prepared.counters.totalTokens += tokenUsage;
-	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
+function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+	const tokenUsage = Math.max(current.tokenUsage, live.handle.getTokenUsage?.() ?? 0);
+	prepared.counters.totalTokens += tokenUsage - current.tokenUsage;
 	live.record = { ...current, tokenUsage };
 	upsertRunRecord(live.record, live.agentDir);
+	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
+}
+
+function safeArgsString(args: unknown): string {
+	try {
+		return JSON.stringify(args ?? {});
+	} catch {
+		return "";
+	}
+}
+
+function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
+	let exhausted = false;
+	return (raw: unknown) => {
+		if (!raw || typeof raw !== "object") return;
+		const event = raw as {
+			type?: string;
+			toolName?: string;
+			args?: unknown;
+			message?: { role?: string; usage?: { totalTokens?: number; input?: number; output?: number } };
+		};
+		if (event.type === "tool_execution_start" && event.toolName) {
+			const name = event.toolName;
+			const external =
+				/web|fetch|literature|pdf|mcp|download/i.test(name) ||
+				/\.pdf|downloads\//i.test(safeArgsString(event.args)) ||
+				live.pi.getAllTools().some((tool) => tool.name === name && tool.annotations?.openWorldHint === true);
+			if (!external) return;
+			const taint = mergeTaint(live.record, { tainted: true, taintSources: [name] });
+			Object.assign(prepared.runCtx, taint);
+			const child = getRuntimeState().runContexts.get(live.record.sessionId);
+			if (child) Object.assign(child, taint);
+			live.record = { ...live.record, ...taint };
+			upsertRunRecord(live.record, live.agentDir);
+			return;
+		}
+		if (event.type !== "message_end" || event.message?.role !== "assistant") return;
+		const usage = event.message.usage;
+		const tokens = usage?.totalTokens ?? (usage?.input ?? 0) + (usage?.output ?? 0);
+		if (!Number.isFinite(tokens) || tokens <= 0) return;
+		prepared.counters.totalTokens += tokens;
+		live.record = { ...live.record, tokenUsage: live.record.tokenUsage + tokens };
+		upsertRunRecord(live.record, live.agentDir);
+		if (!exhausted && prepared.counters.totalTokens >= prepared.runCtx.budget.maxTokens) {
+			exhausted = true;
+			live.budgetExhausted = true;
+			void live.handle.abort?.();
+		}
+	};
 }
 
 function createLiveDispatch(input: DispatchChildInput, prepared: PreparedDispatch) {
@@ -101,7 +149,17 @@ async function prepareChildSession(
 		lastActivityAt: new Date().toISOString(),
 	});
 	return observeChildSessionActivity({
-		session: handle,
+		session: {
+			subscribe: (listener) => {
+				const account = observeBudget(live, prepared);
+				return (
+					handle.subscribe?.((event) => {
+						account(event);
+						listener(event);
+					}) ?? (() => undefined)
+				);
+			},
+		},
 		baseDetails: outcomeDetails(live.record, baseDetails),
 		onUpdate: (details, text) => input.onUpdate?.({ ...details, revision: live.record.revision }, text),
 		onActivity,
@@ -185,7 +243,7 @@ async function cleanupLaunchFailure(
 }
 
 export async function launchChildBot(input: DispatchChildInput): Promise<ChildDispatchController> {
-	const prepared = prepareDispatch(input);
+	const prepared = prepareOwned(input);
 	const slot = await acquireSlotOrRollback(input, prepared);
 	const { live, placeholder } = createLiveDispatch(input, prepared);
 	let activity: ReturnType<typeof observeChildSessionActivity> | undefined;
@@ -208,7 +266,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 			throw new Error("Subagent dispatch aborted during child session spawn.");
 		}
 		const runAttempt = createAttemptRunner({ input, prepared, live, finish, resolveSettled });
-		live.resume = async (text) => void runAttempt(text);
+		live.resume = async (text) => () => void runAttempt(text);
 		live.stop = async () => {
 			live.cancelRequested = true;
 			try {

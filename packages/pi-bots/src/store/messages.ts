@@ -1,6 +1,6 @@
 import { getPiBotsPaths } from "../paths.js";
 import type { BotMessageEnvelope, BotMessageKind } from "../types-envelope.js";
-import { readJsonSafe, writeFileAtomic } from "./atomic.js";
+import { readJsonSafe, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 interface MessagesFileShape {
 	v: 2;
@@ -20,8 +20,9 @@ const MAX_STORED_MESSAGES = 500;
 function readAllMessages(agentDirOverride?: string): BotMessageEnvelope[] {
 	const { messagesFile } = getPiBotsPaths(agentDirOverride);
 	const raw = readJsonSafe<Partial<MessagesFileShape>>(messagesFile);
-	if (!raw || !Array.isArray(raw.messages)) return [];
-	return raw.messages.filter(
+	if (raw === undefined) return [];
+	if (raw?.v !== 2 || !Array.isArray(raw.messages)) throw new Error("Invalid messages index");
+	const valid = raw.messages.every(
 		(entry: unknown): entry is BotMessageEnvelope =>
 			Boolean(entry) &&
 			typeof entry === "object" &&
@@ -32,16 +33,20 @@ function readAllMessages(agentDirOverride?: string): BotMessageEnvelope[] {
 			typeof (entry as Partial<BotMessageEnvelope>).to === "string" &&
 			typeof (entry as Partial<BotMessageEnvelope>).summary === "string",
 	);
+	if (!valid) throw new Error("Invalid message record");
+	return raw.messages;
 }
 
 export function saveBotMessage(envelope: BotMessageEnvelope, agentDirOverride?: string): BotMessageEnvelope {
-	const { messagesFile } = getPiBotsPaths(agentDirOverride);
-	const existing = readAllMessages(agentDirOverride);
-	const next = [...existing.filter((entry) => entry.id !== envelope.id), envelope].slice(
-		-MAX_STORED_MESSAGES,
-	);
-	writeFileAtomic(messagesFile, `${JSON.stringify({ v: 2, messages: next }, null, 2)}\n`);
-	return envelope;
+	return withIndexLock(getPiBotsPaths(agentDirOverride).messagesFile, () => {
+		const { messagesFile } = getPiBotsPaths(agentDirOverride);
+		const existing = readAllMessages(agentDirOverride);
+		const next = [...existing.filter((entry) => entry.id !== envelope.id), envelope].slice(
+			-MAX_STORED_MESSAGES,
+		);
+		writeFileAtomic(messagesFile, `${JSON.stringify({ v: 2, messages: next }, null, 2)}\n`);
+		return envelope;
+	});
 }
 
 export function readBotMessage(id: string, agentDirOverride?: string): BotMessageEnvelope | undefined {

@@ -3,9 +3,15 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import { BOT_EVENTS } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
 import { saveChildReceipt } from "../runtime/completion-gate.js";
+import { caller } from "../runtime/dispatch-access.js";
 import { saveBotMessage } from "../store/messages.js";
 import type { BotMessageEnvelope, HandoffOutcome, HandoffRecord, HandoffVerdict } from "../types.js";
-import { normalizeSingleLineSummary, sanitizeBotArtifacts, sanitizeBotText } from "../types-envelope.js";
+import {
+	mergeTaint,
+	normalizeSingleLineSummary,
+	sanitizeBotArtifacts,
+	sanitizeBotText,
+} from "../types-envelope.js";
 import { assertNotForgedSender, resolveCallerBotId } from "./bot-comm.js";
 import {
 	asRecord,
@@ -30,6 +36,7 @@ export type UnifiedReportMode = "bot_report" | "bot_report_done" | "handoff_repo
 function emitBotReceiptEvent(pi: ExtensionAPI, handoff: HandoffRecord, envelope: BotMessageEnvelope): void {
 	pi.events.emit(BOT_EVENTS.botReceipt, {
 		v: 2,
+		...mergeTaint(envelope),
 		handoffId: handoff.id,
 		runId: handoff.runId,
 		from: envelope.from,
@@ -171,6 +178,7 @@ function buildReportEnvelope(
 		typeof params.to === "string" && params.to.trim() ? normalizeSingleLineSummary(params.to, 80) : "main";
 	const artifacts = sanitizeBotArtifacts(receipt.artifacts);
 	return saveBotMessage({
+		...mergeTaint(caller(sessionId).run, receipt),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: "done",

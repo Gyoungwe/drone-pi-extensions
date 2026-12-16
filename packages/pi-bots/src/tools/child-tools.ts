@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { recordSupervisorAskToItem } from "../store/items.js";
 import { saveBotMessage } from "../store/messages.js";
-import { normalizeSingleLineSummary, sanitizeBotText } from "../types-envelope.js";
+import { mergeTaint, normalizeSingleLineSummary, sanitizeBotText } from "../types-envelope.js";
 import { emitBotMessageEvent, executeUnifiedReport, resolveCallerBotId } from "./bot-comm.js";
 import { handoffReportParameters } from "./handoff-schema.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -27,6 +28,7 @@ async function executeContactSupervisor(
 	const from = resolveCallerBotId(sessionId);
 	const envelopeKind = params.kind === "progress_update" ? "status" : "question";
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: envelopeKind,

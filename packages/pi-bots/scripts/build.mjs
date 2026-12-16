@@ -16,6 +16,7 @@ await buildPackageEntries({
 			"src/store/atomic.ts",
 			"src/store/handoffs.ts",
 			"src/store/runs.ts",
+			"../node-runtime/src/file-lock.ts",
 			"../node-runtime/src/fs-atomic.ts",
 		]),
 		skipNodeModules: true,
