@@ -300,23 +300,27 @@ it("enforces maxParallelPerParent and maxPairRounds across root parallel/chain b
 	});
 
 	const subagent = must(host.tools.get("subagent"));
-	await expect(
-		subagent.execute(
-			"par-over",
-			{
-				mode: "parallel",
-				tasks: [
-					{ bot: "alpha", task: "1", brief: VALID_BRIEF },
-					{ bot: "alpha", task: "2", brief: VALID_BRIEF },
-					{ bot: "alpha", task: "3", brief: VALID_BRIEF },
-					{ bot: "alpha", task: "4", brief: VALID_BRIEF },
-				],
-			},
-			new AbortController().signal,
-			undefined,
-			host.ctx,
-		),
-	).rejects.toThrow(/Rework round limit|Parallel child limit/i);
+	const parRes = (await subagent.execute(
+		"par-over",
+		{
+			mode: "parallel",
+			tasks: [
+				{ bot: "alpha", task: "1", brief: VALID_BRIEF },
+				{ bot: "alpha", task: "2", brief: VALID_BRIEF },
+				{ bot: "alpha", task: "3", brief: VALID_BRIEF },
+				{ bot: "alpha", task: "4", brief: VALID_BRIEF },
+			],
+		},
+		new AbortController().signal,
+		undefined,
+		host.ctx,
+	)) as { details: { runs: Array<{ status: string; error?: string }> } };
+	expect(parRes.details.runs.filter((r) => r.status === "completed")).toHaveLength(2);
+	const parFailed = parRes.details.runs.filter((r) => r.status === "failed");
+	expect(parFailed).toHaveLength(2);
+	for (const item of parFailed) {
+		expect(item.error).toMatch(/Rework round limit|Parallel child limit/i);
+	}
 
 	await expect(
 		subagent.execute(
@@ -350,8 +354,9 @@ it("forwards child usage via pi.appendUsage and guards invalid or throwing sourc
 			cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
 		},
 	};
+	let usageSeq = 0;
 	const run = async (onAppend?: (entry: unknown) => void, getUsageRecord = () => rec) => {
-		const host = createFakeHost({ cwd: envState.projectDir });
+		const host = createFakeHost({ cwd: envState.projectDir, sessionId: `usage-sess-${++usageSeq}` });
 		if (onAppend) (host.pi as { appendUsage?: (entry: unknown) => void }).appendUsage = onAppend;
 		piBots(host.pi);
 		host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {

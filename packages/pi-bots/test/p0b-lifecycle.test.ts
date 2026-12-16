@@ -1,0 +1,214 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { parseBotMarkdown } from "../src/definition.js";
+import { BOT_EVENTS } from "../src/events.js";
+import { dispatchChildBot } from "../src/runtime/child-runner.js";
+import { saveChildReceipt } from "../src/runtime/completion-gate.js";
+import {
+	findLiveDispatch,
+	resetDispatchesForTests,
+	sendToDispatch,
+} from "../src/runtime/dispatch-coordinator.js";
+import { resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { readRunRecord } from "../src/store/runs.js";
+import { makeSubagentTool } from "../src/tools/subagent.js";
+import { makeSubagentControlTool } from "../src/tools/subagent-control.js";
+import { createFakeHost, must } from "./fake-host.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+	resetDispatchesForTests();
+	resetRuntimeStateForTests();
+	vi.unstubAllEnvs();
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function fixture() {
+	const cwd = mkdtempSync(join(tmpdir(), "bots523-"));
+	dirs.push(cwd);
+	vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
+	const host = createFakeHost({ cwd });
+	const targetBot = parseBotMarkdown("Scout", { sourcePath: "scout.md", sourceKind: "bundled" });
+	const input = {
+		pi: host.pi,
+		ctx: host.ctx,
+		targetBot,
+		task: "inspect",
+		playbook: "review",
+		parkAfterMs: 20,
+	};
+	return { host, input, cwd };
+}
+
+function blocked() {
+	const data = fixture();
+	data.host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
+		const request = raw as { runContext: { sessionId: string }; reply: (value: unknown) => void };
+		const { sessionId } = request.runContext;
+		request.reply({
+			session: {
+				sessionId,
+				sessionFile: `${sessionId}.jsonl`,
+				prompt: async () => {
+					await saveChildReceipt(data.host.pi, sessionId, {
+						outcome: "blocked",
+						summary: "waiting",
+						verdict: "blocked",
+					});
+				},
+			},
+		});
+	});
+	return data;
+}
+
+it("parks five waiters and releases capacity through the seventh launch", async () => {
+	const { input } = blocked();
+	for (let index = 0; index < 7; index++) {
+		const result = await dispatchChildBot({
+			...input,
+			targetBot: { ...input.targetBot, id: `bot${index}` },
+		});
+		expect(result.state).toBe("needs_input");
+		await vi.waitFor(() =>
+			expect(readRunRecord(result.runId)).toMatchObject({
+				state: "parked",
+				sessionFile: `${result.sessionId}.jsonl`,
+			}),
+		);
+		expect(findLiveDispatch(result)).toBeUndefined();
+	}
+});
+
+it("denies foreign control, forged sender, and child cwd outside workspace", async () => {
+	const { input, host, cwd } = blocked();
+	const { runId } = await dispatchChildBot({ ...input, parkAfterMs: 60000 });
+	const other = createFakeHost({ cwd, sessionId: "other" });
+	for (const action of ["status", "wait", "stop"]) {
+		await expect(
+			makeSubagentControlTool(host.pi).execute(
+				"x",
+				{ action, runId, waitMs: 0 },
+				undefined,
+				undefined,
+				other.ctx,
+			),
+		).rejects.toThrow(/parent/);
+	}
+	await expect(
+		makeSubagentTool(host.pi).execute(
+			"x",
+			{ runId, sender: "user", task: "go" },
+			undefined,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/sender/);
+	await expect(dispatchChildBot({ ...input, cwd: "/" })).rejects.toThrow(/outside parent workspace/i);
+});
+
+it("binds three blocked receipts to distinct attempts and never reuses H1", async () => {
+	const { input } = blocked();
+	const result = await dispatchChildBot({ ...input, parkAfterMs: 60000 });
+	const live = must(findLiveDispatch(result), "live");
+	const firstAttemptId = live.record.attemptId;
+	const firstHandoffId = result.handoffId;
+	const ids = new Set([firstHandoffId]);
+	const attempts = new Set([firstAttemptId]);
+	for (const generation of [2, 3]) {
+		await sendToDispatch(live, "go", "parent");
+		await vi.waitFor(() => expect(live.record.state).toBe("needs_input"));
+		expect(live.record.generation).toBe(generation);
+		expect(live.record.attemptId).toBeTruthy();
+		expect(live.record.handoffId).not.toBe(firstHandoffId);
+		ids.add(live.record.handoffId);
+		attempts.add(live.record.attemptId);
+	}
+	expect(ids.size).toBe(3);
+	expect(attempts.size).toBe(3);
+});
+
+it("aborts during message_end and persists root usage", async () => {
+	const { host, input } = fixture();
+	const abort = vi.fn();
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
+		const request = raw as { runContext: { sessionId: string }; reply: (value: unknown) => void };
+		const listeners = new Set<(event: unknown) => void>();
+		request.reply({
+			session: {
+				sessionId: request.runContext.sessionId,
+				abort,
+				subscribe: (listener: (event: unknown) => void) => {
+					listeners.add(listener);
+					return () => listeners.delete(listener);
+				},
+				prompt: async () => {
+					for (const listener of listeners) {
+						listener({
+							type: "message_end",
+							message: { role: "assistant", usage: { totalTokens: 600000 } },
+						});
+					}
+				},
+			},
+		});
+	});
+	await dispatchChildBot(input);
+	expect(abort).toHaveBeenCalledTimes(1);
+	resetRuntimeStateForTests();
+	await expect(dispatchChildBot(input)).rejects.toThrow(/token/i);
+});
+
+it("preserves completed branches in parallel mode when a sibling branch fails", async () => {
+	const { host, cwd } = fixture();
+	const agentsDir = join(cwd, "bundled-agents");
+	mkdirSync(agentsDir, { recursive: true });
+	writeFileSync(join(agentsDir, "good.md"), "---\nid: good\nname: Good\ntools: read\n---\nGood bot");
+	writeFileSync(join(agentsDir, "bad.md"), "---\nid: bad\nname: Bad\ntools: read\n---\nBad bot");
+	host.pi.events.on(BOT_EVENTS.agentsDirs, (raw) => {
+		(raw as { reply: (v: unknown) => void }).reply({ dirs: [agentsDir] });
+	});
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
+		const req = raw as {
+			runContext: { botId: string; sessionId: string };
+			reply: (v: unknown) => void;
+		};
+		if (req.runContext.botId === "bad") {
+			req.reply({ error: "Simulated branch failure" });
+			return;
+		}
+		req.reply({
+			session: {
+				sessionId: req.runContext.sessionId,
+				prompt: async () => {
+					await saveChildReceipt(host.pi, req.runContext.sessionId, {
+						outcome: "succeeded",
+						summary: "Good branch completed",
+						verdict: "pass",
+					});
+				},
+				getLastAssistantText: () => "good-result",
+			},
+		});
+	});
+	const res = (await makeSubagentTool(host.pi).execute(
+		"par-1",
+		{
+			mode: "parallel",
+			tasks: [
+				{ bot: "good", task: "run good", playbook: "review" },
+				{ bot: "missing-bot", task: "run bad", playbook: "review" },
+			],
+		},
+		undefined,
+		undefined,
+		host.ctx,
+	)) as { isError?: boolean; details: { runs: Array<{ to?: string; status: string; error?: string }> } };
+	expect(res.isError).toBeFalsy();
+	expect(res.details.runs).toHaveLength(2);
+	expect(res.details.runs[0]).toMatchObject({ to: "good", status: "completed" });
+	expect(res.details.runs[1]).toMatchObject({ to: "missing-bot", status: "failed" });
+	expect(res.details.runs[1]?.error).toMatch(/not found|Unknown bot/i);
+});

@@ -294,7 +294,7 @@ it("keeps a blocked child session and resumes it in place via subagent sessionId
 	const subagentTool = makeSubagentTool(host.pi);
 	await subagentTool.execute(
 		"send",
-		{ sessionId: childSessionId, task: "Use the mirror", sender: "parent" },
+		{ sessionId: childSessionId, task: "Use the mirror" },
 		new AbortController().signal,
 		undefined,
 		host.ctx,

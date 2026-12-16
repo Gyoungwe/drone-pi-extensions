@@ -18,6 +18,7 @@ import {
 } from "./child-extensions.js";
 import { validateResumePath } from "./child-session-path.js";
 import { buildNativeUsageRecord, type ChildUsageRecord, forwardChildUsageToParent } from "./child-usage.js";
+import { nativeModel } from "./dispatch-access.js";
 import { deleteChildRuntimeContext, getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 export { type ChildUsageRecord, forwardChildUsageToParent };
@@ -303,6 +304,7 @@ async function createNativeChildSession(options: {
 		? SessionManager.open(validateResumePath(resumeSessionFile, sessionDir), sessionDir, runCtx.cwd)
 		: SessionManager.create(runCtx.cwd, sessionDir);
 	const { session } = await createAgentSession({
+		model: nativeModel(ctx, runCtx.bot.model),
 		cwd: runCtx.cwd,
 		agentDir,
 		tools: runCtx.bot.tools,

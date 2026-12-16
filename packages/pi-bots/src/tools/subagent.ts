@@ -1,10 +1,13 @@
-import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
 import { ensureBotApproved } from "../runtime/approval.js";
 import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-runner.js";
+import { attachCapabilities, authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
+import { readHandoff } from "../store/handoffs.js";
 import type { HandoffBrief, SubagentUpdateDetails } from "../types.js";
+import { mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 import { statusDetails } from "./subagent-control.js";
 
@@ -22,7 +25,7 @@ export interface SubagentTaskItem {
 	sessionId?: string;
 	runId?: string;
 	dispatchId?: string;
-	sender?: "parent" | "user";
+	attemptId?: string;
 	resumeSessionFile?: string;
 	cwd?: string;
 	required_tools?: string[];
@@ -65,7 +68,7 @@ const SUBAGENT_PARAMETERS = {
 		sessionId: { type: "string", description: "Live or persisted child sessionId to continue." },
 		runId: { type: "string" },
 		dispatchId: { type: "string" },
-		sender: { type: "string", enum: ["parent", "user"] },
+		attemptId: { type: "string" },
 		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
 		required_tools: { type: "array", items: { type: "string" } },
@@ -109,6 +112,7 @@ async function runSingleTask(options: {
 	ctx: ExtensionContext;
 	item: SubagentTaskItem;
 	displayTask?: string;
+	provenance?: Provenance;
 	rootRunId?: string;
 	signal?: AbortSignal;
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
@@ -122,6 +126,7 @@ async function runSingleTask(options: {
 	}
 	const targetBot = await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery });
 	return dispatchChildBot({
+		...mergeTaint(options.provenance),
 		pi: options.pi,
 		ctx: options.ctx,
 		targetBot,
@@ -147,19 +152,17 @@ async function runParallelTasks(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	tasks: SubagentTaskItem[];
-	batchRootRunId: string;
 	signal?: AbortSignal;
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
 }) {
-	const outcomes = await Promise.all(
+	const results = await Promise.allSettled(
 		options.tasks.map((item) =>
 			runSingleTask({
 				pi: options.pi,
 				ctx: options.ctx,
 				item,
-				rootRunId: options.batchRootRunId,
 				signal: options.signal,
 				onUpdate: options.emitProgress,
 				waitMode: options.waitMode,
@@ -167,12 +170,30 @@ async function runParallelTasks(options: {
 			}),
 		),
 	);
+	const outcomes = results.map((result, index) =>
+		result.status === "fulfilled"
+			? result.value
+			: {
+					status: "failed" as const,
+					text: errorMessage(result.reason),
+					details: {
+						to: options.tasks[index].bot ?? options.tasks[index].agent,
+						status: "failed",
+						error: errorMessage(result.reason),
+					},
+				},
+	);
 	const allFailed = outcomes.length > 0 && outcomes.every((o) => o.status === "failed");
 	return {
 		content: [
 			{
 				type: "text" as const,
-				text: outcomes.map((outcome) => `[${outcome.details.to}] ${formatOutcome(outcome)}`).join("\n\n"),
+				text: outcomes
+					.map(
+						(outcome) =>
+							`[${outcome.details.to}] ${"runId" in outcome ? formatOutcome(outcome) : outcome.text}`,
+					)
+					.join("\n\n"),
 			},
 		],
 		details: { v: 1, mode: "parallel", runs: outcomes.map((o) => o.details) },
@@ -184,7 +205,6 @@ async function runChainTasks(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	tasks: SubagentTaskItem[];
-	batchRootRunId: string;
 	signal?: AbortSignal;
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
@@ -192,17 +212,18 @@ async function runChainTasks(options: {
 }) {
 	const chainOutcomes: DispatchChildOutcome[] = [];
 	let previousOutput = "";
+	let provenance: Provenance = {};
 	let chainFailed = false;
 	for (const item of options.tasks) {
 		const taskWithPrev = previousOutput
-			? `${item.task}\n\nPrevious step output:\n${previousOutput}`
+			? `${item.task}\n\nPrevious handoff references (read artifacts on demand):\n${previousOutput}`
 			: item.task;
 		const outcome = await runSingleTask({
 			pi: options.pi,
 			ctx: options.ctx,
 			item: { ...item, task: taskWithPrev },
 			displayTask: item.task,
-			rootRunId: options.batchRootRunId,
+			provenance,
 			signal: options.signal,
 			onUpdate: options.emitProgress,
 			waitMode: options.waitMode,
@@ -216,7 +237,14 @@ async function runChainTasks(options: {
 		if (outcome.status !== "completed") {
 			break;
 		}
-		previousOutput = outcome.text;
+		provenance = mergeTaint(provenance, outcome.details);
+		const receipt = outcome.handoffId ? readHandoff(outcome.handoffId) : undefined;
+		previousOutput = JSON.stringify({
+			handoffId: outcome.handoffId,
+			paths: receipt?.artifacts?.map((item) => item.path),
+			reportPath: receipt?.reportPath,
+			...provenance,
+		});
 	}
 	const last = chainOutcomes.at(-1);
 	const fallbackText = chainFailed
@@ -246,7 +274,7 @@ function formatOutcome(outcome: DispatchChildOutcome): string {
 	return outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
 }
 
-async function followUpLiveDispatch(params: SubagentParams) {
+async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContext) {
 	if (!params.sessionId && !params.runId && !params.dispatchId) return undefined;
 	const target = findLiveDispatch({
 		sessionId: params.sessionId,
@@ -262,8 +290,8 @@ async function followUpLiveDispatch(params: SubagentParams) {
 	}
 	const text = (params.task ?? params.message ?? "").trim();
 	if (!text) throw new Error('subagent follow-up requires a non-empty "task".');
-	const sender = params.sender === "user" ? "user" : "parent";
-	const record = await sendToDispatch(target, text, sender);
+	authorize(ctx, target.record, params);
+	const record = await sendToDispatch(target, text, "parent", caller(ctx.sessionManager.getSessionId()).run);
 	if (!record) {
 		throw new Error(`Run ${target.record.runId} is not accepting messages in state ${target.record.state}.`);
 	}
@@ -284,12 +312,16 @@ async function executeSubagent(options: {
 	const conflict = detectSubagentConflict(options.pi);
 	if (conflict) throw new Error(conflict);
 	const params = (options.rawParams ?? {}) as SubagentParams;
+	if ("sender" in params || params.tasks?.some((item) => "sender" in item))
+		throw new Error("Cannot forge sender identity.");
+	const caps = caller(options.ctx.sessionManager.getSessionId());
+	if (!caps.exec || !caps.egress) throw new Error("Read-only bot cannot dispatch.");
 	const mode = params.mode ?? "single";
 	const emitProgress = (details: SubagentUpdateDetails, text: string) => {
 		options.onUpdate?.({ content: [{ type: "text", text }], details });
 	};
 	if (mode === "single") {
-		const followUp = await followUpLiveDispatch(params);
+		const followUp = await followUpLiveDispatch(params, options.ctx);
 		if (followUp) return followUp;
 		const outcome = await runSingleTask({
 			pi: options.pi,
@@ -308,13 +340,11 @@ async function executeSubagent(options: {
 	}
 	const tasks = Array.isArray(params.tasks) ? params.tasks : [];
 	if (tasks.length === 0) throw new Error(`subagent mode "${mode}" requires a non-empty "tasks" array.`);
-	const batchRootRunId = `root-${randomUUID().slice(0, 8)}`;
 	if (mode === "parallel") {
 		return runParallelTasks({
 			pi: options.pi,
 			ctx: options.ctx,
 			tasks,
-			batchRootRunId,
 			signal: options.signal,
 			emitProgress,
 			waitMode: params.waitMode,
@@ -325,7 +355,6 @@ async function executeSubagent(options: {
 		pi: options.pi,
 		ctx: options.ctx,
 		tasks,
-		batchRootRunId,
 		signal: options.signal,
 		emitProgress,
 		waitMode: params.waitMode,
@@ -334,6 +363,7 @@ async function executeSubagent(options: {
 }
 
 export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
+	attachCapabilities(pi);
 	return {
 		name: SUBAGENT_TOOL_NAME,
 		label: "Bots · subagent",

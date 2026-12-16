@@ -5,7 +5,17 @@ import type { HandoffArtifact, HandoffOutcome, HandoffVerdict } from "./types-re
 
 export type BotMessageKind = "handoff" | "question" | "reply" | "status" | "done";
 
-export interface BotMessageEnvelope {
+export interface Provenance {
+	tainted?: boolean;
+	taintSources?: readonly string[];
+}
+
+export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
+	const taintSources = [...new Set(inputs.flatMap((input) => input?.taintSources ?? []))];
+	return taintSources.length || inputs.some((input) => input?.tainted) ? { tainted: true, taintSources } : {};
+}
+
+export interface BotMessageEnvelope extends Provenance {
 	id: string;
 	version: 2;
 	kind: BotMessageKind;

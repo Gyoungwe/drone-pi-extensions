@@ -8,6 +8,7 @@ import type {
 	RunStatus,
 	SubagentUpdateDetails,
 } from "../types.js";
+import { mergeTaint, type Provenance } from "../types-envelope.js";
 import type { ChildSessionHandle } from "./child-session.js";
 import { runCompletionGate } from "./completion-gate.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
@@ -16,7 +17,7 @@ import type { DispatchChildInput, PreparedDispatch } from "./dispatch-plan.js";
 
 const MAX_OUTCOME_TEXT_LENGTH = 4000;
 
-export interface DispatchChildOutcome {
+export interface DispatchChildOutcome extends Provenance {
 	runId: string;
 	dispatchId: string;
 	rootRunId: string;
@@ -34,7 +35,7 @@ export interface DispatchChildOutcome {
 }
 
 export interface AttemptOptions {
-	input: DispatchChildInput;
+	input: DispatchChildInput & { parkAfterMs?: number };
 	prepared: PreparedDispatch;
 	live: LiveDispatch;
 	finish: () => Promise<void>;
@@ -54,6 +55,10 @@ export function legacyStatus(record: RunRecord): RunStatus {
 export function outcomeDetails(record: RunRecord, base: SubagentUpdateDetails): SubagentUpdateDetails {
 	return {
 		...base,
+		...mergeTaint(record),
+		attemptId: record.attemptId,
+		generation: record.generation,
+		activitySeq: record.activitySeq,
 		runId: record.runId,
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
@@ -137,6 +142,7 @@ export function buildOutcome(
 ): DispatchChildOutcome {
 	const text = resolveOutcomeText(record, handle, agentDir);
 	return {
+		...mergeTaint(record),
 		runId: record.runId,
 		dispatchId: record.dispatchId ?? record.runId,
 		rootRunId: record.rootRunId,
@@ -158,11 +164,32 @@ function reportProgress(options: AttemptOptions, text: string): void {
 	options.input.onUpdate?.(outcomeDetails(options.live.record, options.prepared.baseDetails), text);
 }
 
+function schedulePark(options: AttemptOptions) {
+	const { live, finish } = options;
+	const attempt = live.record.attemptId;
+	clearTimeout(live.parkTimer);
+	live.parkTimer = setTimeout(async () => {
+		const current = live.record;
+		if (current.state !== "needs_input" || current.attemptId !== attempt) return;
+		if (current.pendingDelivery) return schedulePark(options);
+		const parked = await transitionDispatch(
+			live,
+			"parked",
+			{ sessionFile: live.handle.sessionFile ?? current.sessionFile },
+			{ expectedRevision: current.revision, settled: true },
+		);
+		if (parked) await finish();
+		else if (live.record.state === "needs_input") schedulePark(options);
+	}, options.input.parkAfterMs ?? 300000);
+	live.parkTimer.unref?.();
+}
+
 async function finishAttempt(options: AttemptOptions): Promise<void> {
 	const { prepared, live, finish, resolveSettled } = options;
 	const current = readRunRecord(prepared.runCtx.runId, prepared.agentDir) ?? live.record;
 	live.record = current;
 	if (current.state === "needs_input") {
+		schedulePark(options);
 		reportProgress(options, current.summary ?? "Blocked; awaiting input.");
 		resolveSettled(buildOutcome(current, prepared.baseDetails, live.handle, prepared.agentDir));
 		return;

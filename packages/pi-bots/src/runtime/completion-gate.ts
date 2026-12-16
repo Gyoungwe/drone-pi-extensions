@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS, requestSingle } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
-import { deleteHandoff, listHandoffs, saveHandoff } from "../store/handoffs.js";
+import { deleteHandoff, readHandoff, saveHandoff } from "../store/handoffs.js";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type {
 	EvidencePointer,
@@ -15,6 +15,7 @@ import type {
 	HandoffVerdict,
 	ReviewedFileDigest,
 } from "../types.js";
+import { mergeTaint } from "../types-envelope.js";
 import { handoffSignaturePayload, normalizeHandoffRecord } from "../types-receipt.js";
 import { sanitizeActivityText } from "./child-activity.js";
 import { findLiveDispatch, type LiveDispatch, settleDispatch } from "./dispatch-coordinator.js";
@@ -76,6 +77,8 @@ function baseRecord(options: {
 		: undefined;
 	return {
 		v: 2,
+		...mergeTaint(run),
+		...{ attemptId: run?.attemptId, generation: run?.generation },
 		id: `ho-${randomUUID().slice(0, 10)}`,
 		runId: run?.runId ?? identity.runContext?.runId ?? options.sessionId,
 		rootRunId: run?.rootRunId ?? identity.runContext?.rootRunId ?? options.sessionId,
@@ -147,6 +150,7 @@ function emitReceipt(pi: ExtensionAPI, sessionId: string, record: HandoffRecord)
 		v: 1,
 		topic: "handoff.completed",
 		payload: {
+			...mergeTaint(getRunIdentity(sessionId).run),
 			handoffId: record.id,
 			runId: record.runId,
 			toBotId: record.botId,
@@ -243,13 +247,23 @@ export async function saveSystemReceipt(
 	return record;
 }
 
-async function findNewReceipt(
-	live: LiveDispatch,
-	priorHandoffId?: string,
-): Promise<HandoffRecord | undefined> {
-	return listHandoffs({ runId: live.record.runId }, live.agentDir).find(
-		(entry) => entry.id !== priorHandoffId,
-	);
+function findNewReceipt(live: LiveDispatch, attempt: LiveDispatch["record"]) {
+	const current = live.record;
+	if (
+		!current.handoffId ||
+		current.attemptId !== attempt.attemptId ||
+		current.generation !== attempt.generation
+	)
+		return undefined;
+	const receipt = readHandoff(current.handoffId, live.agentDir);
+	return receipt?.runId === current.runId &&
+		receipt.id === current.handoffId &&
+		receipt.sessionId === current.sessionId &&
+		receipt.dispatchId === current.dispatchId &&
+		("attemptId" in receipt ? receipt.attemptId : undefined) === attempt.attemptId &&
+		("generation" in receipt ? receipt.generation : undefined) === attempt.generation
+		? receipt
+		: undefined;
 }
 
 async function setNudgeCount(live: LiveDispatch, count: number): Promise<void> {
@@ -262,11 +276,13 @@ export async function runCompletionGate(
 	live: LiveDispatch,
 	prompt: string,
 ): Promise<HandoffRecord | undefined> {
-	const { sessionId, dispatchId, runId } = live.record;
+	const { sessionId, dispatchId, runId, attemptId, generation } = live.record;
 	const writer: Writer = async (pi, input) => {
 		if (
 			getRunIdentity(sessionId).live !== live ||
 			live.record.dispatchId !== dispatchId ||
+			live.record.attemptId !== attemptId ||
+			live.record.generation !== generation ||
 			live.record.runId !== runId ||
 			live.record.sessionId !== sessionId
 		)
@@ -282,8 +298,7 @@ export async function runCompletionGate(
 }
 
 async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<HandoffRecord | undefined> {
-	const priorHandoffId =
-		listHandoffs({ runId: live.record.runId }, live.agentDir)[0]?.id ?? live.record.handoffId;
+	const attempt = live.record;
 	try {
 		await live.handle.prompt(prompt);
 	} catch (error) {
@@ -298,7 +313,7 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 		});
 	}
 	if (isDispatchCancelled(live)) return undefined;
-	const receipt = await findNewReceipt(live, priorHandoffId);
+	const receipt = findNewReceipt(live, attempt);
 	if (receipt) return receipt;
 	if (live.record.state === "finished" || live.record.state === "needs_input") return undefined;
 	const stopReason = live.handle.getLastStopReason?.();
@@ -330,7 +345,7 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 			});
 		}
 		if (isDispatchCancelled(live)) return undefined;
-		const nudgedReceipt = await findNewReceipt(live, priorHandoffId);
+		const nudgedReceipt = findNewReceipt(live, attempt);
 		if (nudgedReceipt) return nudgedReceipt;
 	}
 	return saveSystemReceipt(live, {
