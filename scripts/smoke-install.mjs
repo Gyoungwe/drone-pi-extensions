@@ -134,6 +134,7 @@ try {
 		"bot_send",
 		"bot_reply",
 		"bot_report",
+		"research_plan",
 		"bot_roster",
 		"item_list",
 		"item_show",
