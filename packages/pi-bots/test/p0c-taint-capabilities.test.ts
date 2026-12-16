@@ -174,6 +174,31 @@ it("limits a custom non-review read-only bot via capabilities across guards and 
 	).rejects.toThrow(/Read-only bot cannot dispatch/i);
 });
 
+it("fails closed on falsy malformed frontmatter capabilities while preserving omitted defaults", () => {
+	for (const rawCaps of [
+		"capabilities: false",
+		"capabilities: null",
+		"capabilities: 0",
+		'capabilities: ""',
+		"capabilities:\nexec: false\negress: false",
+	]) {
+		const bot = parseBotMarkdown(
+			`---\nid: auditor-falsy\ntools: read, bash, web_fetch\n${rawCaps}\n---\nAudit`,
+			{ sourcePath: "auditor-falsy.md", sourceKind: "user" },
+		);
+		expect(bot.capabilities).toEqual({ exec: false, egress: false });
+		expect(bot.tools).toEqual(["read"]);
+		expect(bot.calls).toEqual([]);
+	}
+	const omitted = parseBotMarkdown("---\nid: worker\ntools: read, bash, web_fetch\n---\nWork", {
+		sourcePath: "worker.md",
+		sourceKind: "user",
+	});
+	expect(omitted.capabilities).toBeUndefined();
+	expect(omitted.tools).toEqual(["read", "bash", "web_fetch"]);
+	expect(omitted.calls).toBe("*");
+});
+
 it("enforces capabilities in readonly child entry and clamps memory access for custom read-only bots", async () => {
 	const bot = parseBotMarkdown(
 		"---\nid: auditor\ntools: read, discovery_status, bash, web_fetch, bot_send\ncapabilities:\n  exec: false\n  egress: false\n---\nAudit",

@@ -314,7 +314,10 @@ async function executeSubagent(options: {
 	const params = (options.rawParams ?? {}) as SubagentParams;
 	const hasForgedIdentity = (value: unknown) =>
 		Boolean(value && typeof value === "object" && ("sender" in value || "from" in value));
-	if (hasForgedIdentity(params) || params.tasks?.some((item) => hasForgedIdentity(item)))
+	if (
+		hasForgedIdentity(params) ||
+		(Array.isArray(params.tasks) && params.tasks.some((item) => hasForgedIdentity(item)))
+	)
 		throw new Error("Cannot forge sender identity.");
 	const caps = caller(options.ctx.sessionManager.getSessionId());
 	if (!caps.exec || !caps.egress) throw new Error("Read-only bot cannot dispatch.");

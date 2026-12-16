@@ -189,8 +189,9 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 			: undefined;
 	const capabilities = botCapabilities(id, {
 		capabilities: {
-			exec: !flags || (capMap !== undefined && (!("exec" in capMap) || capMap.exec === true)),
-			egress: !flags || (capMap !== undefined && (!("egress" in capMap) || capMap.egress === true)),
+			exec: flags === undefined || (capMap !== undefined && (!("exec" in capMap) || capMap.exec === true)),
+			egress:
+				flags === undefined || (capMap !== undefined && (!("egress" in capMap) || capMap.egress === true)),
 		},
 	});
 	const isReview = !capabilities.exec || !capabilities.egress;
@@ -217,7 +218,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 	const bundled = source.bundled ?? source.sourceKind === "bundled";
 	return {
 		id,
-		...(isReview || flags ? { capabilities } : {}),
+		...(isReview || flags !== undefined ? { capabilities } : {}),
 		idDerived: explicitId === undefined,
 		name,
 		description,

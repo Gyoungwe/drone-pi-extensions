@@ -77,7 +77,7 @@ function baseRecord(options: {
 		: undefined;
 	return {
 		v: 2,
-		...mergeTaint(run),
+		...mergeTaint(run, identity.runContext),
 		...{ attemptId: run?.attemptId, generation: run?.generation },
 		id: `ho-${randomUUID().slice(0, 10)}`,
 		runId: run?.runId ?? identity.runContext?.runId ?? options.sessionId,

@@ -27,7 +27,9 @@ export function resolveCallerBotId(sessionId: string): string {
 
 export function assertNotForgedSender(params: Record<string, unknown>, from: string, toolName: string): void {
 	const forgedFrom =
-		typeof params.from === "string" && params.from.trim().length > 0 && params.from.trim() !== from;
+		"from" in params &&
+		params.from !== undefined &&
+		(typeof params.from !== "string" || (params.from.trim().length > 0 && params.from.trim() !== from));
 	const forgedSender =
 		"sender" in params &&
 		params.sender !== undefined &&
