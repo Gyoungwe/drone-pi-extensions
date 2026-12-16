@@ -27,6 +27,35 @@ export interface MemoryRevision {
 }
 
 const hashOf = (text: string | null) => (text === null ? null : contentHash(text));
+const PURGED_CREDENTIAL_PREFIX = "[purged: credential redacted sha256:";
+
+export function isPurgedCredentialText(text: string | null): boolean {
+	return Boolean(text?.startsWith(PURGED_CREDENTIAL_PREFIX) && text.endsWith("]"));
+}
+
+function redactIfCredential(text: string | null): { text: string | null; changed: boolean } {
+	if (text === null || !containsCredential(text)) return { text, changed: false };
+	const digest = contentHash(text).slice(0, 12);
+	return { text: `${PURGED_CREDENTIAL_PREFIX}${digest}]`, changed: true };
+}
+
+function redactFileRows(
+	rows: readonly MemoryRevision[],
+	file: string,
+): { rows: MemoryRevision[]; purgedFields: number } {
+	const lowered = file.toLowerCase();
+	let purgedFields = 0;
+	const updated = rows.map((row) => {
+		if (row.file.toLowerCase() !== lowered) return row;
+		const before = redactIfCredential(row.before);
+		const after = redactIfCredential(row.after);
+		if (!before.changed && !after.changed) return row;
+		if (before.changed) purgedFields += 1;
+		if (after.changed) purgedFields += 1;
+		return { ...row, before: before.text, after: after.text };
+	});
+	return { rows: updated, purgedFields };
+}
 
 function isRevision(value: unknown): value is MemoryRevision {
 	const row = value as Partial<MemoryRevision> | null;
@@ -46,6 +75,7 @@ export function readRevisions(dir: string): MemoryRevision[] {
 export function recordRevision(
 	dir: string,
 	change: Pick<MemoryRevision, "actor" | "action" | "file" | "before" | "after" | "undoOf">,
+	options: { readonly purgeCredentials?: boolean } = {},
 ): MemoryRevision {
 	return withMemoryDirLock(dir, () => {
 		mkdirSync(dir, { recursive: true });
@@ -57,22 +87,17 @@ export function recordRevision(
 			actor: change.actor,
 			action: change.action,
 			file: change.file,
-			before: change.before,
-			after: change.after,
+			before: options.purgeCredentials ? redactIfCredential(change.before).text : change.before,
+			after: options.purgeCredentials ? redactIfCredential(change.after).text : change.after,
 			beforeHash: hashOf(change.before),
 			afterHash: hashOf(change.after),
 			...(change.undoOf ? { undoOf: change.undoOf } : {}),
 		};
-		const kept = [...rows, revision].slice(-MAX_REVISIONS);
+		const priorRows = options.purgeCredentials ? redactFileRows(rows, change.file).rows : rows;
+		const kept = [...priorRows, revision].slice(-MAX_REVISIONS);
 		atomicWrite(join(dir, HISTORY_FILE), `${kept.map((row) => JSON.stringify(row)).join("\n")}\n`);
 		return revision;
 	});
-}
-
-function redactIfCredential(text: string | null): { text: string | null; changed: boolean } {
-	if (text === null || !containsCredential(text)) return { text, changed: false };
-	const digest = contentHash(text).slice(0, 12);
-	return { text: `[purged: credential redacted sha256:${digest}]`, changed: true };
 }
 
 /**
@@ -83,17 +108,7 @@ export function purgeCredentialHistory(dir: string, file: string): number {
 	return withMemoryDirLock(dir, () => {
 		const rows = readRevisions(dir);
 		if (rows.length === 0) return 0;
-		const lowered = file.toLowerCase();
-		let purgedFields = 0;
-		const updated = rows.map((row) => {
-			if (row.file.toLowerCase() !== lowered) return row;
-			const before = redactIfCredential(row.before);
-			const after = redactIfCredential(row.after);
-			if (!before.changed && !after.changed) return row;
-			if (before.changed) purgedFields += 1;
-			if (after.changed) purgedFields += 1;
-			return { ...row, before: before.text, after: after.text };
-		});
+		const { rows: updated, purgedFields } = redactFileRows(rows, file);
 		if (purgedFields > 0) {
 			atomicWrite(join(dir, HISTORY_FILE), `${updated.map((row) => JSON.stringify(row)).join("\n")}\n`);
 		}

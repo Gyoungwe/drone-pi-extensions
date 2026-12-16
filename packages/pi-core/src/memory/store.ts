@@ -18,9 +18,9 @@ import { withMemoryDirLock } from "./lock.js";
 import { migrateLegacyMemory } from "./migrate.js";
 import {
 	externallyModified,
+	isPurgedCredentialText,
 	isUserProtected,
 	type MemoryRevision,
-	purgeCredentialHistory,
 	readRevisions,
 	recordRevision,
 } from "./revisions.js";
@@ -111,19 +111,20 @@ function buildMemoryChange(
 	layer: MemoryLocation["layer"],
 	revision: MemoryRevision,
 	actor: MemoryActor,
-	extra: { renamed?: boolean } = {},
+	extra: { renamed?: boolean; claim?: MemoryClaim | null } = {},
 ): MemoryChange {
 	const after = revision.after ?? revision.before;
+	const { claim, ...rest } = extra;
 	return {
 		v: 1,
 		action: revision.action,
 		layer,
 		file: revision.file,
 		actor,
-		claim: (after && parseMemory(after)?.claim) || null,
+		claim: claim !== undefined ? claim : (after && parseMemory(after)?.claim) || null,
 		revisionId: revision.id,
 		hash: revision.afterHash,
-		...extra,
+		...rest,
 	};
 }
 
@@ -171,26 +172,28 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 				)
 				.map((entry) => view(entry, rows));
 		},
-		save: (actor: MemoryActor, input: SaveInput): MemoryChange =>
-			withMemoryDirLock(dir, () => {
-				ensureGitignore();
-				return save(dir, actor, input, guard, change);
-			}),
+		save: (actor: MemoryActor, input: SaveInput): MemoryChange => {
+			ensureGitignore();
+			return withMemoryDirLock(dir, () => save(dir, actor, input, guard, change));
+		},
 		forget: (actor: MemoryActor, file: string): MemoryChange | null =>
 			withMemoryDirLock(dir, () => {
 				const existing = listMemoryDir(dir).find((item) => item.file === file);
 				if (!existing) return null;
 				guard(actor, existing);
 				restoreMemoryText(dir, file, null);
-				const revision = recordRevision(dir, {
-					actor,
-					action: "forget",
-					file,
-					before: existing.text,
-					after: null,
-				});
-				purgeCredentialHistory(dir, file);
-				return change(revision, actor);
+				const revision = recordRevision(
+					dir,
+					{
+						actor,
+						action: "forget",
+						file,
+						before: existing.text,
+						after: null,
+					},
+					{ purgeCredentials: true },
+				);
+				return change(revision, actor, { claim: existing.claim ?? null });
 			}),
 		undo: (actor: MemoryActor, revisionId: number): MemoryChange =>
 			withMemoryDirLock(dir, () => undo(dir, actor, revisionId, change)),
@@ -200,7 +203,11 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 }
 
 type Guard = (actor: MemoryActor, existing: MemoryFile) => void;
-type Change = (revision: MemoryRevision, actor: MemoryActor, extra?: { renamed?: boolean }) => MemoryChange;
+type Change = (
+	revision: MemoryRevision,
+	actor: MemoryActor,
+	extra?: { renamed?: boolean; claim?: MemoryClaim | null },
+) => MemoryChange;
 
 function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, change: Change): MemoryChange {
 	const existing = input.file ? listMemoryDir(dir).find((item) => item.file === input.file) : undefined;
@@ -252,6 +259,14 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 		throw notYours(revision.file, null, externallyModified(dir, revision.file, current, rows), true);
 	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
 		throw new Error(`${revision.file} changed after revision ${revisionId}; undo the later change first.`);
+	if (
+		revision.before !== null &&
+		(isPurgedCredentialText(revision.before) || contentHash(revision.before) !== revision.beforeHash)
+	) {
+		throw new Error(
+			`cannot undo revision ${revisionId} of ${revision.file}: historical content was purged because it contained a credential.`,
+		);
+	}
 	restoreMemoryText(dir, revision.file, revision.before);
 	return change(
 		recordRevision(dir, {

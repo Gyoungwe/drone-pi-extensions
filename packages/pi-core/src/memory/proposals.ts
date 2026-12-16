@@ -154,6 +154,7 @@ function saveProposalIdempotently(
 	const finalName = normalizeName(rawName);
 	const finalBody = normalizeBody(rawBody);
 	if (!finalName || !finalBody) throw new Error("name and body are required");
+	const edited = finalName !== normalizeName(proposal.name) || finalBody !== normalizeBody(proposal.body);
 	const store = openMemoryLayer({
 		layer: choice,
 		projectPath: input.projectPath,
@@ -162,11 +163,14 @@ function saveProposalIdempotently(
 	return withMemoryDirLock(store.dir, () => {
 		const prior = findResolvedProposalRecord(store.dir, resolutionKey);
 		if (prior) {
-			return {
-				saved: { layer: prior.layer, file: prior.file, revisionId: prior.revisionId },
-				userAction: prior.userAction,
-				idempotent: true,
-			};
+			const sameTrace = prior.traceId === proposal.traceId;
+			if (sameTrace || (!edited && store.read(prior.file) !== null)) {
+				return {
+					saved: { layer: prior.layer, file: prior.file, revisionId: prior.revisionId },
+					userAction: prior.userAction,
+					idempotent: true,
+				};
+			}
 		}
 		const change = store.save(USER_AUTHOR, { type: resolvedType, name: rawName, body: rawBody });
 		const verified = store.read(change.file);
@@ -178,7 +182,6 @@ function saveProposalIdempotently(
 			}
 			throw new Error("Memory read-back mismatch");
 		}
-		const edited = finalName !== normalizeName(proposal.name) || finalBody !== normalizeBody(proposal.body);
 		const userAction: "accepted" | "edited" = edited ? "edited" : "accepted";
 		recordResolvedProposal(store.dir, {
 			key: resolutionKey,
