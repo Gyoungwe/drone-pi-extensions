@@ -358,7 +358,7 @@ export function makeResearchPlanTool(
 		name: RESEARCH_PLAN_TOOL_NAME,
 		label: "Bots · research plan",
 		description:
-			"Deterministic bounded-DAG research ledger (create, status, claim, submit_param_card, confirm_freeze, submit_artifact, ask_question, submit_review, resolve_blocker, recover).（确定性科研工单账本单入口工具）",
+			"Deterministic bounded-DAG research ledger (create, status, claim, submit_param_card, confirm_freeze, submit_artifact, ask_question, submit_review, resolve_blocker, recover, shift_handover).（确定性科研工单账本单入口工具）",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "deferred",
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

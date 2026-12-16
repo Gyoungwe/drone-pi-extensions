@@ -154,8 +154,13 @@ export function isEndpointApiKind(value: unknown): value is EndpointApiKind {
 	return typeof value === "string" && (ENDPOINT_APIS as readonly string[]).includes(value);
 }
 
+function requireEndpointProfile(api: EndpointApiKind): EndpointProfile {
+	if (!isEndpointApiKind(api)) throw new Error(`Unsupported endpoint API: ${String(api)}`);
+	return ENDPOINT_PROFILES[api];
+}
+
 export function normalizeToolCallIdForTarget(toolCallId: string, targetApi: EndpointApiKind): string {
-	const profile = ENDPOINT_PROFILES[targetApi];
+	const profile = requireEndpointProfile(targetApi);
 	const sanitized = profile.toolCallIdSanitizePattern
 		? toolCallId.replace(profile.toolCallIdSanitizePattern, "_")
 		: toolCallId;
@@ -170,7 +175,7 @@ export function detectToolCallIdTruncationCollisions(
 	toolCallIds: readonly string[],
 	targetApi: EndpointApiKind,
 ): ToolCallIdCollisionReport {
-	const profile = ENDPOINT_PROFILES[targetApi];
+	const profile = requireEndpointProfile(targetApi);
 	const maxLen = profile.maxToolCallIdLength;
 	if (maxLen === null || toolCallIds.length === 0) {
 		return {
@@ -226,8 +231,8 @@ export function evaluateModelSwitchMatrix(
 	toModel: ModelCapabilityDescriptor,
 	toolCallIds: readonly string[] = [],
 ): ModelSwitchMatrixDecision {
-	const fromProfile = ENDPOINT_PROFILES[fromModel.api];
-	const toProfile = ENDPOINT_PROFILES[toModel.api];
+	const fromProfile = requireEndpointProfile(fromModel.api);
+	const toProfile = requireEndpointProfile(toModel.api);
 	const sameProvider =
 		fromModel.provider.trim().toLowerCase() === toModel.provider.trim().toLowerCase() &&
 		fromModel.api === toModel.api;

@@ -1,5 +1,6 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import type { OperationRecord, PlanDb } from "./plan-db.js";
+import { computeMonotonicTaint } from "./scheduler-ops.js";
 import {
 	evaluateModelSwitchMatrix,
 	type ModelCapabilityDescriptor,
@@ -84,9 +85,13 @@ export interface SafeInPlaceSetModelResult {
 
 const IMAGE_ARTIFACT_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i;
 const VISUAL_PLOT_HINT_RE =
-	/(?:^|[/\\_\s-])(?:umap|qc[_-]?plot|qc[_-]?fig|heatmap|violin|dotplot)(?:$|[/\\._\s-])/i;
-const THINKING_TAG_RE = /<thinking>[\s\S]*?<\/thinking>/gi;
-const THOUGHT_SIG_RE = /"?thoughtSignature"?\s*:\s*"[^"]*"/gi;
+	/(?:umap|(?:^|[/\\_\s-])(?:qc[\s_-]?(?:plot|fig|chart|image|图)|heatmap|violin|dotplot)(?:$|[/\\._\s-]|图)|qc\s*图)/i;
+const THINKING_TAG_RE =
+	/<(?:thinking|redacted_thinking|antThinking|thought)\b[^>]*>[\s\S]*?(?:<\/(?:thinking|redacted_thinking|antThinking|thought)>|$)/gi;
+const THINKING_JSON_RE =
+	/["'](?:thinking|redacted_thinking)["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/gi;
+const THOUGHT_SIG_RE =
+	/["']?(?:thoughtSignature|thought_signature)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}\]]+)/gi;
 
 const isoNow = (now?: () => number): string => new Date(now ? now() : Date.now()).toISOString();
 
@@ -105,9 +110,10 @@ export function ticketRequiresVision(
 	if (ticket.requiresVision === true) return true;
 	if (ticket.kind !== "blind_review") return false;
 	if (VISUAL_PLOT_HINT_RE.test(ticket.title)) return true;
-	return [...ticket.artifactDigests, ...depArtifacts].some(
-		(a) => IMAGE_ARTIFACT_EXT_RE.test(a.path) || VISUAL_PLOT_HINT_RE.test(a.path),
-	);
+	return [...ticket.artifactDigests, ...depArtifacts].some((a) => {
+		const p = a.path.trim();
+		return IMAGE_ARTIFACT_EXT_RE.test(p) || VISUAL_PLOT_HINT_RE.test(p);
+	});
 }
 
 export function assertVisionCapabilityForTicket(
@@ -126,12 +132,18 @@ export function assertVisionCapabilityForTicket(
 }
 
 export function assertQuiescentSession(state: QuiescenceState): void {
-	if (state.isStreaming)
-		throw new ShiftHandoverError("SESSION_NOT_QUIESCENT", "Refusing switch while streaming.");
+	if (state?.isStreaming !== false)
+		throw new ShiftHandoverError(
+			"SESSION_NOT_QUIESCENT",
+			"Refusing switch while streaming or state unknown.",
+		);
 	if (!Number.isInteger(state.pendingToolCalls) || state.pendingToolCalls !== 0) {
 		throw new ShiftHandoverError("SESSION_NOT_QUIESCENT", `Pending tool calls: ${state.pendingToolCalls}.`);
 	}
-	if ((state.inFlightOperationIds?.length ?? 0) > 0) {
+	if (
+		state.inFlightOperationIds !== undefined &&
+		(!Array.isArray(state.inFlightOperationIds) || state.inFlightOperationIds.length > 0)
+	) {
 		throw new ShiftHandoverError("SESSION_NOT_QUIESCENT", "In-flight operations block model switch.");
 	}
 }
@@ -181,6 +193,7 @@ export function completeOperationId(
 	return db.transaction((tx) => {
 		const existing = tx.getOperation(planId, operationId);
 		if (!existing) throw new Error(`Operation not found: ${planId}/${operationId}`);
+		if (existing.status === "completed") return existing;
 		const completed: OperationRecord = {
 			...existing,
 			status: "completed",
@@ -193,8 +206,9 @@ export function completeOperationId(
 }
 
 const sanitizeAuditedSummary = (raw: string): string =>
-	raw
+	(typeof raw === "string" ? raw : "")
 		.replaceAll(THINKING_TAG_RE, "")
+		.replaceAll(THINKING_JSON_RE, "")
 		.replaceAll(THOUGHT_SIG_RE, "")
 		.replaceAll(/\s+/g, " ")
 		.trim()
@@ -202,12 +216,15 @@ const sanitizeAuditedSummary = (raw: string): string =>
 
 function inheritMonotonicTaint(
 	ticket: ResearchTicket,
+	depTickets: readonly ResearchTicket[],
 	sessionTaint?: ShiftTaintInput,
 ): { readonly tainted: boolean; readonly taintSources: string[] } {
-	const extra = sessionTaint?.taintSources?.filter((s) => typeof s === "string" && s.trim().length > 0) ?? [];
-	const tainted = Boolean(
-		ticket.tainted || ticket.taintSources.length > 0 || sessionTaint?.tainted || extra.length > 0,
-	);
+	const base = computeMonotonicTaint(ticket, depTickets);
+	const extra =
+		sessionTaint?.taintSources
+			?.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+			.map((s) => s.trim()) ?? [];
+	const tainted = Boolean(base.tainted || sessionTaint?.tainted || extra.length > 0);
 	if (tainted && sessionTaint?.requestedTainted === false) {
 		throw new ShiftHandoverError(
 			"TAINT_WASHING_FORBIDDEN",
@@ -215,26 +232,23 @@ function inheritMonotonicTaint(
 		);
 	}
 	return tainted
-		? { tainted: true, taintSources: [...new Set([...ticket.taintSources, ...extra])].slice(0, 128) }
+		? { tainted: true, taintSources: [...new Set([...base.taintSources, ...extra])].slice(0, 128) }
 		: { tainted: false, taintSources: [] };
 }
 
 const isIsolatedSibling = (c: ResearchTicket, targetId: string): boolean =>
-	c.ticketId !== targetId &&
-	c.kind === "blind_review" &&
-	c.blindVisibility === "isolated" &&
-	c.status !== "done";
+	c.ticketId !== targetId && c.blindVisibility === "isolated" && c.status !== "done";
 
-function collectVisibleDepArtifacts(
+function collectVisibleDepTickets(
 	ticket: ResearchTicket,
 	allTickets: readonly ResearchTicket[],
-): ArtifactDigest[] {
+): ResearchTicket[] {
 	const byId = new Map(allTickets.map((t) => [t.ticketId, t]));
 	const depIds = new Set<string>([...ticket.deps, ...(ticket.parentTicketId ? [ticket.parentTicketId] : [])]);
-	const out: ArtifactDigest[] = [];
+	const out: ResearchTicket[] = [];
 	for (const id of depIds) {
 		const dep = byId.get(id);
-		if (dep && !isIsolatedSibling(dep, ticket.ticketId)) out.push(...dep.artifactDigests);
+		if (dep && !isIsolatedSibling(dep, ticket.ticketId)) out.push(dep);
 	}
 	return out;
 }
@@ -263,16 +277,17 @@ export function executeShiftHandover(req: ShiftHandoverRequest): ShiftHandoverRe
 			);
 		}
 		const allTickets = tx.listTickets(req.planId);
-		const depArtifacts = collectVisibleDepArtifacts(ticket, allTickets);
+		const visibleDeps = collectVisibleDepTickets(ticket, allTickets);
+		const depArtifacts = visibleDeps.flatMap((d) => d.artifactDigests);
 		assertVisionCapabilityForTicket(ticket, req.toModel, depArtifacts);
-		const taint = inheritMonotonicTaint(ticket, req.sessionTaint);
+		const taint = inheritMonotonicTaint(ticket, visibleDeps, req.sessionTaint);
 		const shiftGeneration = (ticket.shiftGeneration ?? 0) + 1;
 		const doNotRedo = new Set<string>(operations.map((op) => op.operationId));
 		for (const t of allTickets) if (t.status === "done" && t.operationId) doNotRedo.add(t.operationId);
 		const manifest = new Map<string, ArtifactDigest>();
 		for (const d of [...depArtifacts, ...ticket.artifactDigests])
 			manifest.set(`${d.path}\u0000${d.sha256}`, d);
-		const briefId = `shift-${req.ticketId}-g${shiftGeneration}-${sha256Hex(`${req.planId}:${req.ticketId}:${shiftGeneration}:${nowIso}`).slice(0, 12)}`;
+		const briefId = `shift-${req.ticketId.slice(0, 80)}-g${shiftGeneration}-${sha256Hex(`${req.planId}:${req.ticketId}:${shiftGeneration}:${nowIso}`).slice(0, 12)}`;
 		const brief: ShiftHandoverBrief = {
 			briefId,
 			planId: req.planId,
@@ -317,14 +332,28 @@ export async function safeInPlaceSetModel(
 			{ collisions: matrixDecision.collisionReport.collisions },
 		);
 	}
-	if (!matrixDecision.inPlaceSetModelCertified && input.allowInPlaceDowngrade !== true) {
+	if (
+		!matrixDecision.inPlaceSetModelCertified ||
+		(input.allowInPlaceDowngrade === false && fromModel.id !== toModel.id)
+	) {
 		throw new ShiftHandoverError(
 			"IN_PLACE_SET_MODEL_NOT_CERTIFIED",
 			`In-place setModel ${fromModel.api} -> ${toModel.api} is not certified; use Shift Handover.`,
 			{ risks: matrixDecision.risks },
 		);
 	}
-	if ((await input.setModel(toModel, { persist: false })) !== true) {
+	let switched: boolean;
+	try {
+		switched = await input.setModel(toModel, { persist: false });
+	} catch (error) {
+		if (error instanceof ShiftHandoverError) throw error;
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new ShiftHandoverError("SET_MODEL_REJECTED", `Host setModel threw for "${toModel.id}": ${reason}`, {
+			targetModelId: toModel.id,
+			error: reason,
+		});
+	}
+	if (switched !== true) {
 		throw new ShiftHandoverError("SET_MODEL_REJECTED", `Host setModel returned false for "${toModel.id}".`);
 	}
 	return { switched: true, persist: false, fromModel, toModel, matrixDecision };
