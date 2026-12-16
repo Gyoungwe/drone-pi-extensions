@@ -1,4 +1,15 @@
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	writeSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { withFileLockSync } from "@gyoungwe/node-runtime/file-lock";
 import { writeJsonAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
@@ -169,13 +180,28 @@ export interface LedgerAuditEntry {
 }
 
 const SAFE_SWARM_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
-function assertSafeDirSegment(dirPath: string, trustedRoot: string, label: string): void {
+function isSafeSwarmId(swarmId: string): boolean {
+	if (!SAFE_SWARM_ID_RE.test(swarmId)) return false;
+	if (swarmId === "." || swarmId === ".." || swarmId.endsWith(".")) return false;
+	return !WINDOWS_RESERVED_NAME_RE.test(swarmId);
+}
+
+function assertSafeDirSegment(
+	dirPath: string,
+	trustedRoot: string,
+	label: string,
+	strictChild = false,
+): void {
 	try {
 		const info = lstatSync(dirPath);
 		if (info.isSymbolicLink()) throw new Error(`Refusing symlink in ${label}: ${dirPath}`);
 		if (!info.isDirectory()) throw new Error(`${label} must be a directory: ${dirPath}`);
-		if (!isPathWithin(realpathSync(dirPath), trustedRoot)) throw new Error(`${label} escapes project root`);
+		const real = realpathSync(dirPath);
+		if (!isPathWithin(real, trustedRoot) || (strictChild && real === trustedRoot)) {
+			throw new Error(`${label} escapes project root`);
+		}
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
@@ -184,26 +210,47 @@ function assertSafeDirSegment(dirPath: string, trustedRoot: string, label: strin
 
 /** Read-only audit export to `<projectDir>/.drone-runs/<swarmId>/ledger.jsonl` (never used as scheduling truth). */
 export function exportPlanLedgerJsonl(projectDir: string, swarmId: string, entry: LedgerAuditEntry): string {
-	if (!SAFE_SWARM_ID_RE.test(swarmId)) throw new Error(`Invalid swarmId for audit ledger export: ${swarmId}`);
+	if (!isSafeSwarmId(swarmId)) throw new Error(`Invalid swarmId for audit ledger export: ${swarmId}`);
 	const trustedRoot = realpathSync(resolve(projectDir));
 	const runsRoot = join(trustedRoot, ".drone-runs");
-	assertSafeDirSegment(runsRoot, trustedRoot, ".drone-runs");
+	assertSafeDirSegment(runsRoot, trustedRoot, ".drone-runs", true);
 	mkdirSync(runsRoot, { recursive: true });
-	assertSafeDirSegment(runsRoot, trustedRoot, ".drone-runs");
-	const swarmDir = join(runsRoot, swarmId);
-	assertSafeDirSegment(swarmDir, trustedRoot, "swarm audit directory");
+	assertSafeDirSegment(runsRoot, trustedRoot, ".drone-runs", true);
+	const realRunsRoot = realpathSync(runsRoot);
+	const swarmDir = join(realRunsRoot, swarmId);
+	assertSafeDirSegment(swarmDir, realRunsRoot, "swarm audit directory", true);
 	mkdirSync(swarmDir, { recursive: true });
-	assertSafeDirSegment(swarmDir, trustedRoot, "swarm audit directory");
-	const ledgerPath = join(swarmDir, "ledger.jsonl");
+	assertSafeDirSegment(swarmDir, realRunsRoot, "swarm audit directory", true);
+	const realSwarmDir = realpathSync(swarmDir);
+	const ledgerPath = join(realSwarmDir, "ledger.jsonl");
 	try {
 		const info = lstatSync(ledgerPath);
-		if (info.isSymbolicLink() || !info.isFile()) throw new Error("Refusing unsafe audit ledger path");
-		if (!isPathWithin(realpathSync(ledgerPath), trustedRoot))
+		if (info.isSymbolicLink() || !info.isFile() || info.nlink > 1) {
+			throw new Error("Refusing unsafe audit ledger path");
+		}
+		if (!isPathWithin(realpathSync(ledgerPath), realSwarmDir)) {
 			throw new Error("Audit ledger escapes project root");
+		}
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
-	const record = { ...entry, exportedAt: entry.exportedAt ?? new Date().toISOString() };
-	appendFileSync(ledgerPath, `${JSON.stringify(record)}\n`, "utf8");
+	const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0);
+	let fd: number;
+	try {
+		fd = openSync(ledgerPath, flags, 0o600);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+			throw new Error("Refusing unsafe audit ledger path", { cause: error });
+		}
+		throw error;
+	}
+	try {
+		const opened = fstatSync(fd);
+		if (!opened.isFile() || opened.nlink > 1) throw new Error("Refusing unsafe audit ledger path");
+		const record = { ...entry, exportedAt: entry.exportedAt ?? new Date().toISOString() };
+		writeSync(fd, `${JSON.stringify(record)}\n`, undefined, "utf8");
+	} finally {
+		closeSync(fd);
+	}
 	return ledgerPath;
 }

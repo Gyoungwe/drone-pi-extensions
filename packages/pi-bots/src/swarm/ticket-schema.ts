@@ -4,12 +4,26 @@ import { Check, type Static, Type } from "@gyoungwe/node-runtime/schema";
 export const DEFAULT_MAX_REWORK_ROUNDS = 2;
 
 const SHA256_RE = "^[a-fA-F0-9]{64}$";
+const SAFE_SLUG_RE = "^[A-Za-z0-9._-]{1,128}$";
 const IDENT_TOKEN_RE = "^[A-Za-z0-9_.:/-]{1,64}$";
 const GENE_SYMBOL_RE = "^[A-Za-z0-9_.-]{1,64}$";
 const SINGLE_LINE_RATIONALE_RE = "^[^\\r\\n]{1,240}$";
+const RESERVED_PARAM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const idStr = Type.String({ minLength: 1, maxLength: 128 });
 const shaStr = Type.String({ pattern: SHA256_RE });
 const tsStr = Type.String({ minLength: 1, maxLength: 64 });
+
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
+
+function isSafeSlugId(value: string): boolean {
+	return value !== "." && value !== ".." && !value.endsWith(".");
+}
 
 export const TicketKindSchema = Type.Union([
 	Type.Literal("task"),
@@ -98,8 +112,8 @@ export type ParameterEntry = Static<typeof ParameterEntrySchema>;
 
 export const ParameterCardSchema = Type.Object(
 	{
-		cardId: Type.String({ minLength: 1, maxLength: 128 }),
-		studyId: Type.String({ minLength: 1, maxLength: 128 }),
+		cardId: Type.String({ pattern: SAFE_SLUG_RE }),
+		studyId: Type.String({ pattern: SAFE_SLUG_RE }),
 		domain: Type.Union([
 			Type.Literal("scrna"),
 			Type.Literal("bulk_rna"),
@@ -161,6 +175,7 @@ export const ResearchTicketSchema = Type.Object(
 		attemptId: Type.Optional(idStr),
 		parentTicketId: Type.Optional(idStr),
 		summary: Type.Optional(Type.String({ maxLength: 512 })),
+		pendingParamCard: Type.Optional(ParameterCardSchema),
 		frozenPlanRef: Type.Optional(FrozenParameterCarrierSchema),
 		createdAt: tsStr,
 		updatedAt: tsStr,
@@ -266,16 +281,49 @@ export function validateTicketDag(
 	return { ok: true, order };
 }
 
+function isFiniteParamValue(value: ParameterValue): boolean {
+	return typeof value !== "number" || Number.isFinite(value);
+}
+
 export function validateParameterCard(
 	input: unknown,
 ): { readonly ok: true; readonly card: ParameterCard } | { readonly ok: false; readonly error: string } {
 	if (!Check(ParameterCardSchema, input)) {
 		return { ok: false, error: "ParameterCard failed strict TypeBox validation" };
 	}
+	if (!isSafeSlugId(input.cardId) || !isSafeSlugId(input.studyId)) {
+		return { ok: false, error: "ParameterCard cardId/studyId must not be relative path segments" };
+	}
+	if (input.approvedBy && hasControlChars(input.approvedBy)) {
+		return { ok: false, error: "ParameterCard approvedBy contains control characters" };
+	}
 	const names = new Set<string>();
 	for (const entry of input.parameters) {
+		if (RESERVED_PARAM_KEYS.has(entry.name)) {
+			return { ok: false, error: `Reserved parameter name rejected: ${entry.name}` };
+		}
 		if (names.has(entry.name)) return { ok: false, error: `Duplicate parameter: ${entry.name}` };
 		names.add(entry.name);
+		if (
+			!isFiniteParamValue(entry.paperValue) ||
+			!isFiniteParamValue(entry.selectedValue) ||
+			(entry.localConventionValue !== undefined && !isFiniteParamValue(entry.localConventionValue))
+		) {
+			return { ok: false, error: `Non-finite numeric parameter value: ${entry.name}` };
+		}
+		if (entry.diffRationale && hasControlChars(entry.diffRationale)) {
+			return { ok: false, error: `Parameter diffRationale contains control characters: ${entry.name}` };
+		}
+		if (hasControlChars(entry.excerpt.sourcePath)) {
+			return { ok: false, error: `Parameter excerpt sourcePath contains control characters: ${entry.name}` };
+		}
+		if (
+			entry.excerpt.lineStart !== undefined &&
+			entry.excerpt.lineEnd !== undefined &&
+			entry.excerpt.lineEnd < entry.excerpt.lineStart
+		) {
+			return { ok: false, error: `Invalid excerpt line range for parameter: ${entry.name}` };
+		}
 	}
 	return { ok: true, card: input };
 }
@@ -287,14 +335,17 @@ export function buildUntaintedFrozenCarrier(
 	const validated = validateParameterCard(cardInput);
 	if (!validated.ok) throw new Error(validated.error);
 	const planId = (freezeResult.planId ?? freezeResult.plan?.studyId ?? "").trim();
-	if (!planId || !freezeResult.planPath.trim()) throw new Error("planId and planPath are required");
+	const planPath = freezeResult.planPath.trim();
+	if (!planId || !planPath || hasControlChars(planId) || hasControlChars(planPath)) {
+		throw new Error("Valid single-line planId and planPath are required");
+	}
 	if (!isSha256(freezeResult.planSha256)) throw new Error("planSha256 must be a valid sha256 digest");
 	const typedParameters = Object.fromEntries(
 		validated.card.parameters.map((entry) => [entry.name, entry.selectedValue]),
 	);
 	const carrier: FrozenParameterCarrier = {
 		planId,
-		planPath: freezeResult.planPath,
+		planPath,
 		planSha256: freezeResult.planSha256,
 		cardId: validated.card.cardId,
 		cardSha256: digestJson(validated.card),

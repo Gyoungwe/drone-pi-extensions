@@ -94,10 +94,11 @@ export function buildDeltaFollowUpPayload(
 	options: BuildDeltaOptions = {},
 ): FollowUpDeliveryPayload {
 	if (!planId.trim()) throw new Error("planId is required to build a delta followUp payload");
-	const limit = Math.max(
-		TRUNCATION_HINT.length + 32,
-		Math.min(options.maxChars ?? MAX_DELTA_DELIVERY_CHARS, MAX_DELTA_DELIVERY_CHARS),
-	);
+	const requestedMax =
+		typeof options.maxChars === "number" && Number.isFinite(options.maxChars)
+			? options.maxChars
+			: MAX_DELTA_DELIVERY_CHARS;
+	const limit = Math.max(TRUNCATION_HINT.length + 32, Math.min(requestedMax, MAX_DELTA_DELIVERY_CHARS));
 	const header = `[swarm-delta plan=${planId} count=${deltas.length}]`;
 	const lines = [header, ...deltas.map(formatDeltaLine)];
 	const fullText = lines.join("\n");

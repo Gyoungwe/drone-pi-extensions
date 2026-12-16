@@ -27,6 +27,7 @@ const WRITE_TOOL_NAMES = new Set([
 	"bot_wait",
 	"subagent_control",
 	"handoff_candidates",
+	"research_plan",
 	"memory_save",
 	"todo",
 	"ssh",

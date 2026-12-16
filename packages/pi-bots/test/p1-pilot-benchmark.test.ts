@@ -112,8 +112,14 @@ it("exposes single research_plan tool with event freeze bridge, store queries, a
 		const tool = makeResearchPlanTool(makeFakePiWithFreezeBridge(expectedSha) as never, { db });
 		expect(tool.name).toBe(RESEARCH_PLAN_TOOL_NAME);
 		expect(tool.exposure).toBe("deferred");
+		const confirmUi = vi.fn(async () => true);
+		const mainCtx = {
+			hasUI: true,
+			ui: { confirm: confirmUi },
+			sessionManager: { getSessionId: () => "main-session" },
+		};
 		const call = (id: string, params: Record<string, unknown>) =>
-			tool.execute(id, params, undefined, undefined, undefined as never);
+			tool.execute(id, params, undefined, undefined, mainCtx as never);
 		await call("c1", {
 			action: "create",
 			planId: "plan-tool",
@@ -138,6 +144,7 @@ it("exposes single research_plan tool with event freeze bridge, store queries, a
 			ticketId: "T1",
 			approvedBy: "dr-lin",
 		});
+		expect(confirmUi).toHaveBeenCalledTimes(1);
 		expect((frozen.details as { carrier: { planSha256: string } }).carrier.planSha256).toBe(expectedSha);
 		expect(listResearchPlans({ dataDir }).map((p) => p.planId)).toEqual(["plan-tool"]);
 		expect(readResearchPlan("plan-tool", { dataDir })?.tickets).toHaveLength(2);

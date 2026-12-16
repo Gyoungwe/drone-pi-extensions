@@ -8,6 +8,7 @@ import {
 	buildTicket,
 	type CreateResearchPlanInput,
 	completeTicketTx,
+	computeMonotonicTaint,
 	defaultFreeze,
 	mustTicket,
 	type PlanSnapshot,
@@ -27,7 +28,6 @@ export type * from "./scheduler-ops.js";
 
 export class ResearchPlanScheduler {
 	readonly #o: SchedulerOptions;
-	readonly #pending = new Map<string, ParameterCard>();
 	constructor(opts: SchedulerOptions) {
 		this.#o = opts;
 	}
@@ -87,21 +87,28 @@ export class ResearchPlanScheduler {
 	}
 
 	claimTicket(planId: string, ticketId: string, claimerId: string, attemptId: string, reserve = 0) {
-		if (reserve > 0 && !claims.reserveBudget(this.#o.db, planId, reserve).ok)
-			throw new Error("Budget exceeded");
-		const res = claims.claimReadyTicket(this.#o.db, planId, ticketId, claimerId, attemptId);
-		if (!res.ok) {
-			if (reserve > 0) claims.settleBudget(this.#o.db, planId, reserve, 0);
-			throw new Error(`Unable to claim ${ticketId}: ${res.reason}`);
-		}
-		this.#audit(this.#o.db.getPlan(planId), "ticket.claimed", ticketId, res.ticket.status);
-		return res.ticket;
+		if (!claimerId.trim() || !attemptId.trim()) throw new Error("claimerId and attemptId are required");
+		const { ticket, plan } = this.#o.db.transaction((tx) => {
+			const now = this.#iso();
+			if (reserve > 0) {
+				const budget = claims.reserveBudgetTx(tx, planId, reserve, now);
+				if (!budget.ok) {
+					throw new Error(
+						budget.reason === "plan_not_found" ? `Plan not found: ${planId}` : "Budget exceeded",
+					);
+				}
+			}
+			const res = claims.claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, now);
+			if (!res.ok) throw new Error(`Unable to claim ${ticketId}: ${res.reason}`);
+			return { ticket: res.ticket, plan: tx.getPlan(planId) };
+		});
+		this.#audit(plan, "ticket.claimed", ticketId, ticket.status);
+		return ticket;
 	}
 
 	submitParamCard(planId: string, ticketId: string, cardInput: unknown): ResearchTicket {
 		const v = s.validateParameterCard(cardInput);
 		if (!v.ok) throw new Error(v.error);
-		this.#pending.set(`${planId}\0${ticketId}`, v.card);
 		return this.#o.db.transaction((tx) => {
 			const t = mustTicket(tx, planId, ticketId);
 			if (t.kind !== "param_card") throw new Error(`${ticketId} is not a param_card`);
@@ -109,7 +116,7 @@ export class ResearchPlanScheduler {
 			return putTicket(
 				tx,
 				t,
-				{ status: "parked", summary: `Awaiting freeze: ${v.card.cardId}` },
+				{ status: "parked", pendingParamCard: v.card, summary: `Awaiting freeze: ${v.card.cardId}` },
 				this.#iso(),
 			);
 		});
@@ -118,8 +125,13 @@ export class ResearchPlanScheduler {
 	async confirmFreezePlan(planId: string, ticketId: string, approvedBy: string, cardOverride?: unknown) {
 		const approver = approvedBy.trim();
 		if (!approver) throw new Error("approvedBy is required");
-		const key = `${planId}\0${ticketId}`;
-		const v = s.validateParameterCard(cardOverride ?? this.#pending.get(key));
+		const existing = this.#o.db.getTicket(planId, ticketId);
+		if (!existing) throw new Error(`Ticket not found: ${planId}/${ticketId}`);
+		if (existing.kind !== "param_card") throw new Error(`${ticketId} is not a param_card`);
+		if (existing.status !== "parked") {
+			throw new Error(`Parameter card ${ticketId} must be parked before freeze (status=${existing.status})`);
+		}
+		const v = s.validateParameterCard(cardOverride ?? existing.pendingParamCard);
 		if (!v.ok) throw new Error(v.error);
 		const approved: ParameterCard = { ...v.card, approvedBy: approver, approvedAt: this.#iso() };
 		const freeze = await (this.#o.freezePlan ?? defaultFreeze)(approved, {
@@ -130,6 +142,12 @@ export class ResearchPlanScheduler {
 		const carrier = s.buildUntaintedFrozenCarrier(approved, freeze);
 		const { ticket, updatedDownstreamIds } = this.#o.db.transaction((tx) => {
 			const now = this.#iso();
+			const cur = mustTicket(tx, planId, ticketId);
+			if (cur.kind !== "param_card" || cur.status !== "parked") {
+				throw new Error(`Parameter card ${ticketId} is no longer parked for freeze`);
+			}
+			const { pendingParamCard: _p, ...curWithoutPending } = cur;
+			tx.putTicket(curWithoutPending);
 			const done = completeTicketTx(
 				tx,
 				planId,
@@ -143,15 +161,20 @@ export class ResearchPlanScheduler {
 				},
 				now,
 			);
-			const ids = tx
-				.listTickets(planId)
+			const all = tx.listTickets(planId);
+			const byId = new Map(all.map((item) => [item.ticketId, item]));
+			const ids = all
 				.filter((c) => c.deps.includes(ticketId))
-				.map(
-					(c) => putTicket(tx, c, { frozenPlanRef: carrier, tainted: false, taintSources: [] }, now).ticketId,
-				);
+				.map((c) => {
+					const otherDeps = c.deps
+						.filter((depId) => depId !== ticketId)
+						.map((depId) => byId.get(depId))
+						.filter((dep): dep is ResearchTicket => dep !== undefined);
+					const taint = computeMonotonicTaint(c, otherDeps);
+					return putTicket(tx, c, { frozenPlanRef: carrier, ...taint }, now).ticketId;
+				});
 			return { ticket: done, updatedDownstreamIds: ids };
 		});
-		this.#pending.delete(key);
 		return {
 			ticket,
 			carrier,
@@ -167,16 +190,13 @@ export class ResearchPlanScheduler {
 		opts: SubmitArtifactOptions = {},
 	) {
 		if (!validArtifacts(artifacts)) throw new Error(`Valid artifact manifest required for ${ticketId}`);
-		if (opts.budgetActual !== undefined)
-			claims.settleBudget(this.#o.db, planId, opts.budgetReserved ?? 0, opts.budgetActual);
-		const existing = this.#o.db.getTicket(planId, ticketId);
-		if (!existing) throw new Error(`Ticket not found: ${planId}/${ticketId}`);
-		const invalidation =
-			existing.status === "done"
-				? claims.invalidateDownstreamOnDigestChange(this.#o.db, planId, ticketId, artifacts)
-				: undefined;
-		const { ticket, blindReviewTicket } = this.#o.db.transaction((tx) => {
+		const { ticket, invalidation, blindReviewTicket } = this.#o.db.transaction((tx) => {
 			const now = this.#iso();
+			const existing = mustTicket(tx, planId, ticketId);
+			const inv =
+				existing.status === "done"
+					? claims.invalidateDownstreamOnDigestChangeTx(tx, planId, ticketId, artifacts, now)
+					: undefined;
 			const done = completeTicketTx(
 				tx,
 				planId,
@@ -184,6 +204,9 @@ export class ResearchPlanScheduler {
 				{ artifactDigests: [...artifacts], ...(opts.summary ? { summary: opts.summary.slice(0, 512) } : {}) },
 				now,
 			);
+			if (opts.budgetActual !== undefined) {
+				claims.settleBudgetTx(tx, planId, opts.budgetReserved ?? 0, opts.budgetActual, now);
+			}
 			const rid = `${ticketId}:blind_review`;
 			const review =
 				done.kind === "task" && opts.autoCreateBlindReview && !tx.getTicket(planId, rid)
@@ -198,12 +221,14 @@ export class ResearchPlanScheduler {
 								deps: [ticketId],
 								blindVisibility: "isolated",
 								maxReworkRounds: done.maxReworkRounds,
+								tainted: done.tainted,
+								taintSources: [...done.taintSources],
 							},
 							{ parentTicketId: ticketId },
 						)
 					: undefined;
 			if (review) tx.putTicket(review);
-			return { ticket: done, blindReviewTicket: review };
+			return { ticket: done, invalidation: inv, blindReviewTicket: review };
 		});
 		return {
 			ticket,
@@ -238,6 +263,11 @@ export class ResearchPlanScheduler {
 		const review = this.#o.db.getTicket(planId, reviewTicketId);
 		if (review?.kind !== "blind_review")
 			throw new Error(`Blind review not found: ${planId}/${reviewTicketId}`);
+		if (review.status !== "claimed" && review.status !== "running") {
+			throw new Error(
+				`Blind review ${reviewTicketId} must be claimed before submission (status=${review.status})`,
+			);
+		}
 		if (verdict === "approve") {
 			const digests = artifacts.length
 				? artifacts
@@ -256,18 +286,22 @@ export class ResearchPlanScheduler {
 		const targetId = review.parentTicketId ?? review.deps[0];
 		if (!targetId) throw new Error(`Blind review ${reviewTicketId} has no target`);
 		const rework = await this.askQuestion(planId, targetId, reviewerId, summary);
-		const reviewTicket = this.#o.db.transaction((tx) =>
-			putTicket(
+		const reviewTicket = this.#o.db.transaction((tx) => {
+			const cur = mustTicket(tx, planId, reviewTicketId);
+			const nextStatus = rework.escalatedToBlocker ? "blocked" : "invalidated";
+			s.assertTicketTransition(cur.status, nextStatus, reviewTicketId);
+			const { claimedBy: _c, attemptId: _a, ...rest } = cur;
+			return putTicket(
 				tx,
-				mustTicket(tx, planId, reviewTicketId),
+				rest,
 				{
-					status: rework.escalatedToBlocker ? "blocked" : "invalidated",
+					status: nextStatus,
 					blindVisibility: "revealed",
 					summary: summary.slice(0, 512),
 				},
 				this.#iso(),
-			),
-		);
+			);
+		});
 		return { reviewTicket, rework, dispatch: rework.dispatch };
 	}
 

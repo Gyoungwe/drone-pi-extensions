@@ -1,6 +1,6 @@
 import { digestJson } from "@gyoungwe/node-runtime/digest";
 import { Check } from "@gyoungwe/node-runtime/schema";
-import type { DeliveryRecord, PlanDb } from "./plan-db.js";
+import type { DeliveryRecord, PlanDb, PlanDbTx } from "./plan-db.js";
 import {
 	type ArtifactDigest,
 	ArtifactDigestSchema,
@@ -55,6 +55,32 @@ const hashArtifactDigests = (digests: readonly ArtifactDigest[]): string =>
 			.sort((a, b) => a.path.localeCompare(b.path) || a.sha256.localeCompare(b.sha256)),
 	);
 
+export function claimReadyTicketTx(
+	tx: PlanDbTx,
+	planId: string,
+	ticketId: string,
+	claimerId: string,
+	attemptId: string,
+	now: string,
+): ClaimTicketResult {
+	if (!tx.getPlan(planId)) return { ok: false, reason: "plan_not_found" };
+	const ticket = tx.getTicket(planId, ticketId);
+	if (!ticket) return { ok: false, reason: "not_found" };
+	if (ticket.status !== "ready") return { ok: false, reason: "not_ready" };
+	const missingDeps = ticket.deps.filter((depId) => tx.getTicket(planId, depId)?.status !== "done");
+	if (missingDeps.length > 0) return { ok: false, reason: "deps_incomplete", missingDeps };
+	assertTicketTransition(ticket.status, "claimed", ticket.ticketId);
+	const updated: ResearchTicket = {
+		...ticket,
+		status: "claimed",
+		claimedBy: claimerId,
+		attemptId,
+		updatedAt: now,
+	};
+	tx.putTicket(updated);
+	return { ok: true, ticket: updated };
+}
+
 export function claimReadyTicket(
 	db: PlanDb,
 	planId: string,
@@ -63,47 +89,56 @@ export function claimReadyTicket(
 	attemptId: string,
 ): ClaimTicketResult {
 	if (!claimerId.trim() || !attemptId.trim()) throw new Error("claimerId and attemptId are required");
-	return db.transaction((tx) => {
-		if (!tx.getPlan(planId)) return { ok: false, reason: "plan_not_found" };
-		const ticket = tx.getTicket(planId, ticketId);
-		if (!ticket) return { ok: false, reason: "not_found" };
-		if (ticket.status !== "ready") return { ok: false, reason: "not_ready" };
-		const missingDeps = ticket.deps.filter((depId) => tx.getTicket(planId, depId)?.status !== "done");
-		if (missingDeps.length > 0) return { ok: false, reason: "deps_incomplete", missingDeps };
-		assertTicketTransition(ticket.status, "claimed", ticket.ticketId);
-		const updated: ResearchTicket = {
-			...ticket,
-			status: "claimed",
-			claimedBy: claimerId,
-			attemptId,
-			updatedAt: nowIso(),
-		};
-		tx.putTicket(updated);
-		return { ok: true, ticket: updated };
-	});
+	return db.transaction((tx) => claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, nowIso()));
+}
+
+export function reserveBudgetTx(
+	tx: PlanDbTx,
+	planId: string,
+	amount: number,
+	now: string,
+): BudgetReserveResult {
+	assertFiniteNonNegative(amount, "amount");
+	const plan = tx.getPlan(planId);
+	if (!plan) return { ok: false, reason: "plan_not_found", remaining: 0, requested: amount };
+	const remaining = Math.max(0, plan.rootBudgetLimit - plan.rootBudgetUsed);
+	if (plan.rootBudgetUsed + amount > plan.rootBudgetLimit) {
+		return { ok: false, reason: "budget_exceeded", remaining, requested: amount };
+	}
+	const updated: ResearchPlan = { ...plan, rootBudgetUsed: plan.rootBudgetUsed + amount, updatedAt: now };
+	tx.putPlan(updated);
+	return {
+		ok: true,
+		plan: updated,
+		remaining: Math.max(0, updated.rootBudgetLimit - updated.rootBudgetUsed),
+	};
 }
 
 export function reserveBudget(db: PlanDb, planId: string, amount: number): BudgetReserveResult {
 	assertFiniteNonNegative(amount, "amount");
-	return db.transaction((tx) => {
-		const plan = tx.getPlan(planId);
-		if (!plan) return { ok: false, reason: "plan_not_found", remaining: 0, requested: amount };
-		const remaining = Math.max(0, plan.rootBudgetLimit - plan.rootBudgetUsed);
-		if (plan.rootBudgetUsed + amount > plan.rootBudgetLimit) {
-			return { ok: false, reason: "budget_exceeded", remaining, requested: amount };
-		}
-		const updated: ResearchPlan = {
-			...plan,
-			rootBudgetUsed: plan.rootBudgetUsed + amount,
-			updatedAt: nowIso(),
-		};
-		tx.putPlan(updated);
-		return {
-			ok: true,
-			plan: updated,
-			remaining: Math.max(0, updated.rootBudgetLimit - updated.rootBudgetUsed),
-		};
-	});
+	return db.transaction((tx) => reserveBudgetTx(tx, planId, amount, nowIso()));
+}
+
+export function settleBudgetTx(
+	tx: PlanDbTx,
+	planId: string,
+	reservedAmount: number,
+	actualAmount: number,
+	now: string,
+): BudgetSettleResult {
+	assertFiniteNonNegative(reservedAmount, "reservedAmount");
+	assertFiniteNonNegative(actualAmount, "actualAmount");
+	const plan = tx.getPlan(planId);
+	if (!plan) throw new Error(`Plan not found: ${planId}`);
+	const nextUsed = Math.max(0, plan.rootBudgetUsed - reservedAmount + actualAmount);
+	const updated: ResearchPlan = { ...plan, rootBudgetUsed: nextUsed, updatedAt: now };
+	tx.putPlan(updated);
+	return {
+		ok: nextUsed <= updated.rootBudgetLimit,
+		exceeded: nextUsed > updated.rootBudgetLimit,
+		plan: updated,
+		remaining: Math.max(0, updated.rootBudgetLimit - nextUsed),
+	};
 }
 
 export function settleBudget(
@@ -114,19 +149,7 @@ export function settleBudget(
 ): BudgetSettleResult {
 	assertFiniteNonNegative(reservedAmount, "reservedAmount");
 	assertFiniteNonNegative(actualAmount, "actualAmount");
-	return db.transaction((tx) => {
-		const plan = tx.getPlan(planId);
-		if (!plan) throw new Error(`Plan not found: ${planId}`);
-		const nextUsed = Math.max(0, plan.rootBudgetUsed - reservedAmount + actualAmount);
-		const updated: ResearchPlan = { ...plan, rootBudgetUsed: nextUsed, updatedAt: nowIso() };
-		tx.putPlan(updated);
-		return {
-			ok: nextUsed <= updated.rootBudgetLimit,
-			exceeded: nextUsed > updated.rootBudgetLimit,
-			plan: updated,
-			remaining: Math.max(0, updated.rootBudgetLimit - nextUsed),
-		};
-	});
+	return db.transaction((tx) => settleBudgetTx(tx, planId, reservedAmount, actualAmount, nowIso()));
 }
 
 export function recordDeliveryIntent(
@@ -190,39 +213,57 @@ function collectDownstream(allTickets: readonly ResearchTicket[], sourceTicketId
 	return affected;
 }
 
+export function invalidateDownstreamOnDigestChangeTx(
+	tx: PlanDbTx,
+	planId: string,
+	sourceTicketId: string,
+	newArtifactDigests: readonly ArtifactDigest[],
+	now: string,
+): InvalidationResult {
+	for (const entry of newArtifactDigests) {
+		if (!Check(ArtifactDigestSchema, entry)) throw new Error(`Invalid ArtifactDigest for ${sourceTicketId}`);
+	}
+	const source = tx.getTicket(planId, sourceTicketId);
+	if (!source) throw new Error(`Ticket not found: ${planId}/${sourceTicketId}`);
+	const allTickets = tx.listTickets(planId);
+	const unchanged = hashArtifactDigests(source.artifactDigests) === hashArtifactDigests(newArtifactDigests);
+	tx.putTicket({ ...source, artifactDigests: [...newArtifactDigests], updatedAt: now });
+	const affected = unchanged ? new Set<string>() : collectDownstream(allTickets, sourceTicketId);
+	const byId = new Map(allTickets.map((t) => [t.ticketId, t]));
+	const invalidatedTicketIds: string[] = [];
+	for (const id of affected) {
+		const target = byId.get(id);
+		if (!target) continue;
+		if (target.status !== "invalidated")
+			assertTicketTransition(target.status, "invalidated", target.ticketId);
+		const { claimedBy: _c, attemptId: _a, frozenPlanRef: _f, pendingParamCard: _p, ...rest } = target;
+		tx.putTicket({
+			...rest,
+			status: "invalidated",
+			...(target.kind === "blind_review" ? { blindVisibility: "isolated" as const } : {}),
+			updatedAt: now,
+		});
+		invalidatedTicketIds.push(id);
+	}
+	if (invalidatedTicketIds.length > 0) {
+		const plan = tx.getPlan(planId);
+		if (plan?.status === "completed") tx.putPlan({ ...plan, status: "active", updatedAt: now });
+	}
+	const preservedDoneTicketIds = allTickets
+		.filter((t) => t.ticketId !== sourceTicketId && !affected.has(t.ticketId) && t.status === "done")
+		.map((t) => t.ticketId);
+	return { changed: !unchanged, invalidatedTicketIds, preservedDoneTicketIds };
+}
+
 export function invalidateDownstreamOnDigestChange(
 	db: PlanDb,
 	planId: string,
 	sourceTicketId: string,
 	newArtifactDigests: readonly ArtifactDigest[],
 ): InvalidationResult {
-	for (const entry of newArtifactDigests) {
-		if (!Check(ArtifactDigestSchema, entry)) throw new Error(`Invalid ArtifactDigest for ${sourceTicketId}`);
-	}
-	return db.transaction((tx) => {
-		const source = tx.getTicket(planId, sourceTicketId);
-		if (!source) throw new Error(`Ticket not found: ${planId}/${sourceTicketId}`);
-		const allTickets = tx.listTickets(planId);
-		const unchanged = hashArtifactDigests(source.artifactDigests) === hashArtifactDigests(newArtifactDigests);
-		const now = nowIso();
-		tx.putTicket({ ...source, artifactDigests: [...newArtifactDigests], updatedAt: now });
-		const affected = unchanged ? new Set<string>() : collectDownstream(allTickets, sourceTicketId);
-		const byId = new Map(allTickets.map((t) => [t.ticketId, t]));
-		const invalidatedTicketIds: string[] = [];
-		for (const id of affected) {
-			const target = byId.get(id);
-			if (!target) continue;
-			if (target.status !== "invalidated")
-				assertTicketTransition(target.status, "invalidated", target.ticketId);
-			const { claimedBy: _c, attemptId: _a, ...rest } = target;
-			tx.putTicket({ ...rest, status: "invalidated", updatedAt: now });
-			invalidatedTicketIds.push(id);
-		}
-		const preservedDoneTicketIds = allTickets
-			.filter((t) => t.ticketId !== sourceTicketId && !affected.has(t.ticketId) && t.status === "done")
-			.map((t) => t.ticketId);
-		return { changed: !unchanged, invalidatedTicketIds, preservedDoneTicketIds };
-	});
+	return db.transaction((tx) =>
+		invalidateDownstreamOnDigestChangeTx(tx, planId, sourceTicketId, newArtifactDigests, nowIso()),
+	);
 }
 
 export function recordReviewQuestionOrRework(

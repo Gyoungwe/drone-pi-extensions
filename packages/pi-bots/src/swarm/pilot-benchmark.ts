@@ -266,6 +266,7 @@ async function runPhase1Route4Trial(s: BioinfoPilotScenario, seed: number): Prom
 			{ budgetReserved: c4, budgetActual: c4 },
 		);
 		const { blindOk, upgradeOk } = await runReviewAndUpgrade(sch, s, planId, unitCost);
+		if (!telemetry.summary().prefixStable) violations += 1;
 		return {
 			blindReviewCorrect: blindOk,
 			exceptionEncountered: s.crashMidRun || s.paramUpgrade || s.reviewerDisagreement,

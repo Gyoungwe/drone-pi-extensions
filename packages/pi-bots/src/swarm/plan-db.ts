@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import { Check } from "@gyoungwe/node-runtime/schema";
 import { getPiBotsPaths } from "../paths.js";
 import {
@@ -46,14 +47,22 @@ const SYNCED_PATH_PATTERNS = [
 	/(?:^|[/\\])cloudstorage(?:[/\\]|$)/i,
 	/(?:^|[/\\])box\s*sync(?:[/\\]|$)/i,
 	/(?:^|[/\\])(?:nextcloud|owncloud|pcloud)(?:[/\\]|$)/i,
-	/^\\\\[^\\]+\\[^\\]+/,
+	/^(?:\\\\|\/\/)[^/\\]+[/\\][^/\\]+/,
 ];
 
 export function isSyncedOrNetworkPath(dirPath: string): boolean {
 	const raw = dirPath.trim();
 	if (!raw) return false;
 	const resolved = resolve(raw);
-	return SYNCED_PATH_PATTERNS.some((pattern) => pattern.test(raw) || pattern.test(resolved));
+	let canonical = resolved;
+	try {
+		canonical = canonicalizePathSync(resolved);
+	} catch {
+		// Fall back to lexical resolution if path cannot be canonicalized.
+	}
+	return SYNCED_PATH_PATTERNS.some(
+		(pattern) => pattern.test(raw) || pattern.test(resolved) || pattern.test(canonical),
+	);
 }
 
 export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
@@ -70,7 +79,13 @@ export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
 	} finally {
 		db?.close();
-		for (const suffix of ["", "-wal", "-shm"]) rmSync(`${probePath}${suffix}`, { force: true });
+		for (const suffix of ["", "-wal", "-shm"]) {
+			try {
+				rmSync(`${probePath}${suffix}`, { force: true, maxRetries: 3, retryDelay: 20 });
+			} catch {
+				// Best-effort cleanup of probe file on Windows/locked filesystems.
+			}
+		}
 	}
 }
 

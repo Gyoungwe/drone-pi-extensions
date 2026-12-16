@@ -135,6 +135,28 @@ export function buildTicket(
 	};
 }
 
+export function computeMonotonicTaint(
+	ticket: Pick<ResearchTicket, "tainted" | "taintSources">,
+	depTickets: readonly ResearchTicket[],
+): { readonly tainted: boolean; readonly taintSources: string[] } {
+	let tainted = ticket.tainted || ticket.taintSources.length > 0;
+	const sources = new Set<string>(ticket.taintSources);
+	for (const dep of depTickets) {
+		if (dep.kind === "param_card" && dep.status === "done" && dep.frozenPlanRef && !dep.tainted) {
+			continue;
+		}
+		if (dep.tainted || dep.taintSources.length > 0) {
+			tainted = true;
+			if (dep.taintSources.length > 0) {
+				for (const src of dep.taintSources) sources.add(src);
+			} else {
+				sources.add(`ticket:${dep.ticketId}`);
+			}
+		}
+	}
+	return { tainted, taintSources: tainted ? [...sources].slice(0, 128) : [] };
+}
+
 export function completeTicketTx(
 	tx: PlanDbTx,
 	planId: string,
@@ -143,9 +165,12 @@ export function completeTicketTx(
 	now: string,
 ): ResearchTicket {
 	const cur = mustTicket(tx, planId, id);
-	if (cur.status === "claimed" || cur.status === "parked")
+	if (cur.status === "claimed" || cur.status === "parked") {
 		s.assertTicketTransition(cur.status, "running", id);
-	if (cur.status !== "done") s.assertTicketTransition("running", "done", id);
+		s.assertTicketTransition("running", "done", id);
+	} else if (cur.status !== "done") {
+		s.assertTicketTransition(cur.status, "done", id);
+	}
 	return putTicket(tx, cur, { ...patch, status: "done" }, now);
 }
 
@@ -158,11 +183,9 @@ export function buildPlanSnapshot(
 	const tickets = rawTickets.map((t) => {
 		if (!viewerId || t.blindVisibility !== "isolated") return t;
 		const hide =
-			t.kind === "blind_review"
-				? !s.isBlindReviewVisibleTo(t, viewerId)
-				: t.status !== "done" && t.claimedBy !== viewerId;
+			t.kind === "blind_review" ? !s.isBlindReviewVisibleTo(t, viewerId) : t.claimedBy !== viewerId;
 		if (!hide) return t;
-		const { summary: _s, ...rest } = t;
+		const { summary: _s, pendingParamCard: _p, frozenPlanRef: _f, ...rest } = t;
 		return { ...rest, artifactDigests: [] };
 	});
 	const ids = (st: ResearchTicket["status"]) => tickets.filter((t) => t.status === st).map((t) => t.ticketId);
@@ -181,6 +204,19 @@ export function advanceFrontierTx(tx: PlanDbTx, planId: string, now: string) {
 	if (!cur) throw new Error(`Plan not found: ${planId}`);
 	const list = tx.listTickets(planId);
 	const byId = new Map(list.map((t) => [t.ticketId, t]));
+	const hasDependents = new Set<string>();
+	for (const t of list) for (const depId of t.deps) hasDependents.add(depId);
+	for (const t of list) {
+		if (
+			t.kind === "task" &&
+			t.status === "done" &&
+			t.blindVisibility === "isolated" &&
+			!hasDependents.has(t.ticketId)
+		) {
+			const revealed = putTicket(tx, t, { blindVisibility: "revealed" }, now);
+			byId.set(revealed.ticketId, revealed);
+		}
+	}
 	const depsDone = (t: ResearchTicket) =>
 		t.deps.every((id) => {
 			const d = byId.get(id);
@@ -193,8 +229,18 @@ export function advanceFrontierTx(tx: PlanDbTx, planId: string, now: string) {
 	const advanced = list
 		.filter((t) => (t.status === "pending" || t.status === "invalidated") && depsDone(t))
 		.map((t) => {
+			const depTickets: ResearchTicket[] = [];
+			for (const depId of t.deps) {
+				const dep = byId.get(depId);
+				if (!dep) continue;
+				const currentDep =
+					dep.blindVisibility === "isolated" ? putTicket(tx, dep, { blindVisibility: "revealed" }, now) : dep;
+				byId.set(currentDep.ticketId, currentDep);
+				depTickets.push(currentDep);
+			}
 			s.assertTicketTransition(t.status, "ready", t.ticketId);
-			const next = putTicket(tx, t, { status: "ready" }, now);
+			const taint = computeMonotonicTaint(t, depTickets);
+			const next = putTicket(tx, t, { status: "ready", ...taint }, now);
 			byId.set(next.ticketId, next);
 			return next;
 		});
@@ -214,6 +260,9 @@ export function resolveBlockerTx(
 	now: string,
 ): ResearchTicket {
 	const b = mustTicket(tx, planId, blockerTicketId);
+	if (b.kind !== "blocker") throw new Error(`Ticket ${blockerTicketId} is not a blocker`);
+	if (b.status !== "blocked")
+		throw new Error(`Blocker ${blockerTicketId} is not blocked (status=${b.status})`);
 	const to = decision === "resume" ? "ready" : "failed";
 	s.assertTicketTransition(b.status, to, blockerTicketId);
 	const next = putTicket(tx, b, { status: to, summary: summary.slice(0, 512) }, now);
@@ -221,6 +270,19 @@ export function resolveBlockerTx(
 	if (p?.status === "blocked") {
 		s.assertTicketTransition("blocked", to, p.ticketId);
 		putTicket(tx, p, { status: to }, now);
+		if (decision === "resume") {
+			for (const t of tx.listTickets(planId)) {
+				if (
+					t.kind === "blind_review" &&
+					t.status === "blocked" &&
+					(t.parentTicketId === p.ticketId || t.deps.includes(p.ticketId))
+				) {
+					s.assertTicketTransition("blocked", "invalidated", t.ticketId);
+					const { claimedBy: _c, attemptId: _a, ...rest } = t;
+					putTicket(tx, rest, { status: "invalidated", blindVisibility: "isolated" }, now);
+				}
+			}
+		}
 	}
 	return next;
 }
