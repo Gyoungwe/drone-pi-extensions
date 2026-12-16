@@ -1,0 +1,299 @@
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { requestSingle } from "../events.js";
+import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
+import type { DeliveryTelemetry } from "./delivery.js";
+import { openPlanDb, type PlanDb } from "./plan-db.js";
+import {
+	type CreatePlanTicketInput,
+	type DeliverySink,
+	type FreezePlanBridge,
+	ResearchPlanScheduler,
+} from "./scheduler.js";
+import type { ArtifactDigest, FreezePlanLinkInput, ParameterCard } from "./ticket-schema.js";
+
+export const RESEARCH_PLAN_TOOL_NAME = "research_plan";
+export const PLAN_FREEZE_EVENT_TOPIC = "pi-bots:plan.freeze/v1";
+
+const RESEARCH_PLAN_ACTIONS = [
+	"create",
+	"status",
+	"claim",
+	"submit_param_card",
+	"confirm_freeze",
+	"submit_artifact",
+	"ask_question",
+	"submit_review",
+	"resolve_blocker",
+	"recover",
+] as const;
+
+type ResearchPlanAction = (typeof RESEARCH_PLAN_ACTIONS)[number];
+
+export interface ResearchPlanToolOptions {
+	readonly db?: PlanDb;
+	readonly agentDir?: string;
+	readonly projectDir?: string;
+	readonly freezePlan?: FreezePlanBridge;
+	readonly deliver?: DeliverySink;
+	readonly telemetry?: DeliveryTelemetry;
+	readonly now?: () => number;
+}
+
+const requireString = (params: Record<string, unknown>, key: string): string => {
+	const value = params[key];
+	if (typeof value !== "string" || !value.trim())
+		throw new Error(`research_plan requires non-empty "${key}".`);
+	return value.trim();
+};
+
+const optionalString = (params: Record<string, unknown>, key: string): string | undefined =>
+	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
+
+const optionalNumber = (params: Record<string, unknown>, key: string): number | undefined =>
+	typeof params[key] === "number" && Number.isFinite(params[key]) ? params[key] : undefined;
+
+function buildEventFreezeBridge(pi: ExtensionAPI): FreezePlanBridge {
+	return async (card, context) => {
+		const reply = await requestSingle<FreezePlanLinkInput>(pi.events, PLAN_FREEZE_EVENT_TOPIC, {
+			planId: context.planId,
+			ticketId: context.ticketId,
+			approvedBy: context.approvedBy,
+			card,
+		});
+		if (reply.claimed && reply.value) return reply.value;
+		const { digestJson } = await import("@gyoungwe/node-runtime/digest");
+		return {
+			planId: context.planId,
+			planPath: `.pi/plans/${card.studyId}/${card.cardId}.frozen.json`,
+			planSha256: digestJson({ ...context, card }),
+			plan: { studyId: card.studyId },
+		};
+	};
+}
+
+async function runLifecycleAction(
+	scheduler: ResearchPlanScheduler,
+	action: "create" | "status" | "claim" | "submit_param_card" | "confirm_freeze",
+	planId: string,
+	params: Record<string, unknown>,
+	pendingCards: Map<string, ParameterCard>,
+): Promise<{ text: string; details: Record<string, unknown> }> {
+	if (action === "create") {
+		const tickets = Array.isArray(params.tickets) ? (params.tickets as CreatePlanTicketInput[]) : [];
+		const snapshot = scheduler.createPlan({
+			planId,
+			swarmId: optionalString(params, "swarmId") ?? planId,
+			title: requireString(params, "title"),
+			rootBudgetLimit: optionalNumber(params, "rootBudgetLimit") ?? 100000,
+			tickets,
+		});
+		return {
+			text: `Created research plan ${planId} (${snapshot.tickets.length} tickets, ready=${snapshot.readyTicketIds.length}).`,
+			details: { v: 1, action, snapshot },
+		};
+	}
+	if (action === "status") {
+		const snapshot = scheduler.getPlanStatus(planId, optionalString(params, "viewerId"));
+		return {
+			text: `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.`,
+			details: { v: 1, action, snapshot },
+		};
+	}
+	if (action === "claim") {
+		const ticket = scheduler.claimTicket(
+			planId,
+			requireString(params, "ticketId"),
+			requireString(params, "claimerId"),
+			requireString(params, "attemptId"),
+			optionalNumber(params, "reserveBudget") ?? 0,
+		);
+		return {
+			text: `Claimed ticket ${ticket.ticketId} by ${ticket.claimedBy}.`,
+			details: { v: 1, action, ticket },
+		};
+	}
+	const ticketId = requireString(params, "ticketId");
+	if (action === "submit_param_card") {
+		const ticket = scheduler.submitParamCard(planId, ticketId, params.card);
+		pendingCards.set(`${planId}\u0000${ticketId}`, params.card as ParameterCard);
+		return {
+			text: `Submitted parameter card on ${ticketId}; awaiting human freeze confirmation.`,
+			details: { v: 1, action, ticket },
+		};
+	}
+	const key = `${planId}\u0000${ticketId}`;
+	const result = await scheduler.confirmFreezePlan(
+		planId,
+		ticketId,
+		requireString(params, "approvedBy"),
+		params.card ?? pendingCards.get(key),
+	);
+	pendingCards.delete(key);
+	return {
+		text: `Frozen plan ${result.carrier.planId} (${result.carrier.planSha256.slice(0, 12)}) propagated to ${result.updatedDownstreamIds.length} downstream ticket(s).`,
+		details: { v: 1, action, ...result },
+	};
+}
+
+async function runExecutionAction(
+	scheduler: ResearchPlanScheduler,
+	action: "submit_artifact" | "ask_question" | "submit_review" | "resolve_blocker" | "recover",
+	planId: string,
+	params: Record<string, unknown>,
+): Promise<{ text: string; details: Record<string, unknown> }> {
+	if (action === "submit_artifact") {
+		const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
+		const result = await scheduler.submitArtifact(planId, requireString(params, "ticketId"), artifacts, {
+			summary: optionalString(params, "summary"),
+			budgetReserved: optionalNumber(params, "budgetReserved"),
+			budgetActual: optionalNumber(params, "budgetActual"),
+			autoCreateBlindReview: params.autoCreateBlindReview === true,
+			reviewerBotId: optionalString(params, "reviewerBotId"),
+		});
+		return {
+			text: `Submitted ${artifacts.length} artifact(s) for ${result.ticket.ticketId}; advanced=${result.dispatch.advancedTicketIds.length}.`,
+			details: { v: 1, action, ...result },
+		};
+	}
+	if (action === "ask_question") {
+		const result = await scheduler.askQuestion(
+			planId,
+			requireString(params, "ticketId"),
+			requireString(params, "reviewerId"),
+			requireString(params, "summary"),
+		);
+		return {
+			text: result.escalatedToBlocker
+				? `Rework limit reached on ${result.targetTicket.ticketId}; escalated to blocker ${result.createdTicket.ticketId}.`
+				: `Opened review question ${result.createdTicket.ticketId} (round ${result.reworkRound}).`,
+			details: { v: 1, action, ...result },
+		};
+	}
+	if (action === "submit_review") {
+		const verdict =
+			params.verdict === "approve" || params.verdict === "request_changes" ? params.verdict : undefined;
+		if (!verdict) throw new Error('submit_review requires verdict ("approve" | "request_changes").');
+		const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
+		const result = await scheduler.submitReview(
+			planId,
+			requireString(params, "ticketId"),
+			requireString(params, "reviewerId"),
+			verdict,
+			requireString(params, "summary"),
+			artifacts,
+		);
+		return {
+			text: `Submitted ${verdict} review on ${result.reviewTicket.ticketId}.`,
+			details: { v: 1, action, ...result },
+		};
+	}
+	if (action === "resolve_blocker") {
+		const decision =
+			params.decision === "resume" || params.decision === "cancel" ? params.decision : undefined;
+		if (!decision) throw new Error('resolve_blocker requires decision ("resume" | "cancel").');
+		const result = await scheduler.resolveBlocker(
+			planId,
+			requireString(params, "ticketId"),
+			decision,
+			requireString(params, "summary"),
+		);
+		return {
+			text: `Resolved blocker ${result.ticket.ticketId} with decision=${decision}.`,
+			details: { v: 1, action, ...result },
+		};
+	}
+	const result = await scheduler.recover(planId);
+	return {
+		text: `Recovered plan ${planId}: reset ${result.recoveredTicketIds.length} in-flight ticket(s) to ready.`,
+		details: { v: 1, action, ...result },
+	};
+}
+
+function runAction(
+	scheduler: ResearchPlanScheduler,
+	action: ResearchPlanAction,
+	params: Record<string, unknown>,
+	pendingCards: Map<string, ParameterCard>,
+): Promise<{ text: string; details: Record<string, unknown> }> {
+	const planId = requireString(params, "planId");
+	if (
+		action === "create" ||
+		action === "status" ||
+		action === "claim" ||
+		action === "submit_param_card" ||
+		action === "confirm_freeze"
+	) {
+		return runLifecycleAction(scheduler, action, planId, params, pendingCards);
+	}
+	return runExecutionAction(scheduler, action, planId, params);
+}
+
+export function makeResearchPlanTool(
+	pi: ExtensionAPI,
+	options: ResearchPlanToolOptions = {},
+): ToolDefinition {
+	const pendingCards = new Map<string, ParameterCard>();
+	const freezeBridge = options.freezePlan ?? buildEventFreezeBridge(pi);
+	return {
+		name: RESEARCH_PLAN_TOOL_NAME,
+		label: "Bots · research plan",
+		description:
+			"Deterministic bounded-DAG research ledger (create, status, claim, submit_param_card, confirm_freeze, submit_artifact, ask_question, submit_review, resolve_blocker, recover).（确定性科研工单账本单入口工具）",
+		namespace: PI_BOTS_NAMESPACE,
+		exposure: "deferred",
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+		parameters: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: [...RESEARCH_PLAN_ACTIONS] },
+				planId: { type: "string" },
+				swarmId: { type: "string" },
+				title: { type: "string" },
+				rootBudgetLimit: { type: "number", minimum: 0 },
+				tickets: { type: "array", items: { type: "object" } },
+				ticketId: { type: "string" },
+				viewerId: { type: "string" },
+				claimerId: { type: "string" },
+				attemptId: { type: "string" },
+				reserveBudget: { type: "number", minimum: 0 },
+				budgetReserved: { type: "number", minimum: 0 },
+				budgetActual: { type: "number", minimum: 0 },
+				card: { type: "object" },
+				approvedBy: { type: "string" },
+				artifacts: { type: "array", items: { type: "object" } },
+				summary: { type: "string" },
+				autoCreateBlindReview: { type: "boolean" },
+				reviewerBotId: { type: "string" },
+				reviewerId: { type: "string" },
+				verdict: { type: "string", enum: ["approve", "request_changes"] },
+				decision: { type: "string", enum: ["resume", "cancel"] },
+			},
+			required: ["action", "planId"],
+			additionalProperties: false,
+		},
+		execute: async (_id, rawParams, _signal, _onUpdate, ctx) => {
+			const params = (rawParams ?? {}) as Record<string, unknown>;
+			const action = params.action as ResearchPlanAction;
+			if (!RESEARCH_PLAN_ACTIONS.includes(action)) {
+				throw new Error(`Unsupported research_plan action: ${String(params.action)}`);
+			}
+			const ownedDb = options.db ? undefined : openPlanDb({ agentDir: options.agentDir });
+			const db = options.db ?? ownedDb;
+			if (!db) throw new Error("Failed to open research plan ledger database.");
+			try {
+				const scheduler = new ResearchPlanScheduler({
+					db,
+					projectDir: options.projectDir ?? ctx?.cwd,
+					freezePlan: freezeBridge,
+					deliver: options.deliver,
+					telemetry: options.telemetry,
+					now: options.now,
+				});
+				const outcome = await runAction(scheduler, action, params, pendingCards);
+				return { content: [{ type: "text", text: outcome.text }], details: outcome.details };
+			} finally {
+				ownedDb?.close();
+			}
+		},
+	};
+}
