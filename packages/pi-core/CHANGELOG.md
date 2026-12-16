@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 (2026-12-16)
+
+- **Hysteresis tiered injection**: `user`/`feedback` stay inline; `project`/`reference` switch to a tag-escaped index built from parsed active entries above 6,000 chars and back at ≤ 4,500 (tier kept per session in the Pi 1.10 prompt cache, so no flapping); `memoryIndexPrompt` no longer reads `MEMORY.md` from disk.
+- **`memory_save(action:"list")` + `listMemorySummaries`**: paged, body-free active summaries filtered by `type`/`host`; bots see only their own, the user's and author-less global entries.
+- **`reference` `host` dimension**: optional SSH-alias frontmatter (strict identifier check, refused on other types, dropped when tampered); `project` guidance now asks for the organism/tissue/condition it applies to.
+- **Deterministic proposals**: `basis: "ask-user-confirmed"`, `sourceSessionId`, `sourceProjectCwd`, `host` on proposals; `buildMemoryProposalData` runs the write guard; `resolveMemoryProposal` refuses project accepts into another project (`SOURCE_PROJECT_MISMATCH`); observation proposals carry their source session/project.
+- **Track 3 offline job booking**: `session_start` books finished pi-lab-tools jobs into `<agentDir>/pi-core/journal/<projectId>/jobs.jsonl` (idempotent, symlink/escape-checked, secrets redacted, never in the project tree) and emits `pi-core:journal.reconciled`.
+- **Track 4 `/memory-groom`**: closed-set `merge`/`supersede`/`compress` preview with per-file baselines and diffs, never writes; `groomApply` re-derives the suggestion by `id` under the directory lock, refuses drift (`BASELINE_HASH_MISMATCH`) and user-protected entries (`USER_PROTECTED`); idle nudge once per session.
+
 ## 1.4.3 (2026-12-16)
 
 - **Directory-level short file lock**: Added `memory/lock.ts` (`withMemoryDirLock`, atomic `open("wx")` + PID/timestamp stale-lock reclamation + `try/finally` release) and serialized `save`, `forget`, `undo`, `migrateLegacyMemory`, `copyProjectMemories`, and `.history.jsonl` writes across processes.

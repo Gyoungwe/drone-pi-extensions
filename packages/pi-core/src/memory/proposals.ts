@@ -1,4 +1,6 @@
-import type { MemoryType } from "./entries.js";
+import { win32 } from "node:path";
+import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
+import { isValidMemoryHost, type MemoryType } from "./entries.js";
 import { assertSafeProjectMemoryPaths } from "./files.js";
 import type { MemoryLayer } from "./locations.js";
 import { withMemoryDirLock } from "./lock.js";
@@ -22,12 +24,22 @@ export interface PendingMemoryProposal {
 	readonly gateTraceId?: string;
 	readonly name: string;
 	readonly body: string;
-	readonly basis?: "user-stated";
+	/** `ask-user-confirmed` = the user picked this in a structured `ask_user` question (deterministic). */
+	readonly basis?: MemoryProposalBasis;
 	readonly userQuote?: string;
 	readonly suggestedType?: MemoryType;
 	readonly suggestedLayer?: MemoryLayer;
 	readonly resolutionKey?: string;
+	/** The session the proposal came from. */
+	readonly sourceSessionId?: string;
+	/** Absolute project path the proposal came from; a project-layer accept must target exactly it. */
+	readonly sourceProjectCwd?: string;
+	/** `reference` only: SSH host alias the pointer applies to. */
+	readonly host?: string;
 }
+
+export type MemoryProposalBasis = "user-stated" | "ask-user-confirmed";
+export const MAX_USER_QUOTE_CHARS = 500;
 
 export interface MemoryProposalResolutionEntry {
 	readonly v: 1;
@@ -117,8 +129,12 @@ export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): 
 		if (!name || !body) continue;
 		seen.add(traceId);
 		const gateTraceId = trimNonEmpty(data.gateTraceId);
-		const userQuote = trimNonEmpty(data.userQuote);
-		const basis = data.basis === "user-stated" ? "user-stated" : undefined;
+		const userQuote = trimNonEmpty(data.userQuote)?.slice(0, MAX_USER_QUOTE_CHARS);
+		const basis = isBasis(data.basis) ? data.basis : undefined;
+		const sourceSessionId = trimNonEmpty(data.sourceSessionId);
+		const sourceProjectCwd = absolutePath(data.sourceProjectCwd);
+		const host =
+			suggestedTypeOf(data) === "reference" && isValidMemoryHost(data.host) ? data.host : undefined;
 		const suggestedType = isMemoryType(data.suggestedType) ? data.suggestedType : undefined;
 		const suggestedLayer = isMemoryLayer(data.suggestedLayer) ? data.suggestedLayer : undefined;
 		items.push({
@@ -131,9 +147,71 @@ export function listPendingMemoryProposals(branch: readonly BranchEntryLike[]): 
 			...(suggestedType ? { suggestedType } : {}),
 			...(suggestedLayer ? { suggestedLayer } : {}),
 			...(resolutionKey ? { resolutionKey } : {}),
+			...(sourceSessionId ? { sourceSessionId } : {}),
+			...(sourceProjectCwd ? { sourceProjectCwd } : {}),
+			...(host ? { host } : {}),
 		});
 	}
 	return items;
+}
+
+const isBasis = (value: unknown): value is MemoryProposalBasis =>
+	value === "user-stated" || value === "ask-user-confirmed";
+
+const suggestedTypeOf = (data: Record<string, unknown>) =>
+	isMemoryType(data.suggestedType) ? data.suggestedType : undefined;
+
+function isWindowsPath(path: string): boolean {
+	return /^[A-Za-z]:[\\/]/u.test(path) || path.startsWith("\\\\");
+}
+
+function absolutePath(value: unknown): string | undefined {
+	const path = trimNonEmpty(value);
+	if (!path || path.includes("\0") || !(path.startsWith("/") || isWindowsPath(path))) return undefined;
+	return path;
+}
+
+function normalizeProjectPath(raw: string): string | null {
+	const path = trimNonEmpty(raw);
+	if (!path || path.includes("\0")) return null;
+	if (isWindowsPath(path)) {
+		if (process.platform === "win32") {
+			try {
+				return win32.resolve(canonicalizePathSync(path)).toLowerCase();
+			} catch {
+				return win32.resolve(path).toLowerCase();
+			}
+		}
+		return win32.resolve(path).toLowerCase();
+	}
+	if (!path.startsWith("/")) return null;
+	try {
+		return canonicalWorkspaceId(canonicalizePathSync(path));
+	} catch {
+		return null;
+	}
+}
+
+/** Error carrying a stable `code` that hosts map onto their own error envelopes. */
+export class MemoryProposalError extends Error {
+	constructor(
+		readonly code: "SOURCE_PROJECT_MISMATCH" | "PROPOSAL_REJECTED",
+		message: string,
+	) {
+		super(message);
+		this.name = "MemoryProposalError";
+	}
+}
+
+function assertSourceProject(proposal: PendingMemoryProposal, projectPath: string): void {
+	if (proposal.sourceProjectCwd === undefined) return;
+	const source = normalizeProjectPath(proposal.sourceProjectCwd);
+	const target = normalizeProjectPath(projectPath);
+	if (source && target && source === target) return;
+	throw new MemoryProposalError(
+		"SOURCE_PROJECT_MISMATCH",
+		`memory proposal ${proposal.traceId} came from ${proposal.sourceProjectCwd}; refusing to save it into ${projectPath}`,
+	);
 }
 
 const normalizeName = (s: string) => s.replaceAll(/\s+/gu, " ").trim();
@@ -174,7 +252,13 @@ function saveProposalIdempotently(
 				};
 			}
 		}
-		const change = store.save(USER_AUTHOR, { type: resolvedType, name: rawName, body: rawBody });
+		const host = resolvedType === "reference" && isValidMemoryHost(proposal.host) ? proposal.host : undefined;
+		const change = store.save(USER_AUTHOR, {
+			type: resolvedType,
+			name: rawName,
+			body: rawBody,
+			...(host ? { host } : {}),
+		});
 		const verified = store.read(change.file);
 		if (verified?.body !== finalBody || verified.name !== finalName) {
 			try {
@@ -232,6 +316,7 @@ export function resolveMemoryProposal(input: ResolveMemoryProposalInput): Resolv
 	if (choice !== "project" && choice !== "global" && choice !== "discard") {
 		throw new Error(`Unsupported memory proposal choice: ${String(choice)}`);
 	}
+	if (choice === "project") assertSourceProject(proposal, input.projectPath);
 	const gateTraceId = trimNonEmpty(proposal.gateTraceId);
 	const resolvedType: MemoryType =
 		input.type && isMemoryType(input.type) ? input.type : (proposal.suggestedType ?? "project");

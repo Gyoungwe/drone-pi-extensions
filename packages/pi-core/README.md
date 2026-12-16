@@ -88,7 +88,26 @@ Each entry is a Markdown file with frontmatter `name`, `description`, `type`
 are unverified judgments), and optional `sources` (single-line JSON array of up to 16 `{kind, ref, label?}`
 links with `kind` in `doi|zotero|wiki|handoff|artifact|url|note`; omitted when empty so older entries
 stay byte-identical). `MEMORY.md` is the generated index; `.history.jsonl` keeps the last 200
-revisions (full before/after text) for undo.
+revisions (full before/after text) for undo. `reference` entries may carry `host: <ssh-alias>`
+(`/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`, the pi-lab-tools alias) so laptop, HPC and cloud paths never
+mix; any other value is dropped on read and refused on write.
+
+Prompt injection is tiered per session: `user`/`feedback` bodies are always inline; `project`/`reference`
+switch to a tag-escaped index generated from the parsed active entries (never the on-disk `MEMORY.md`)
+once their rendered size exceeds 6,000 chars, and switch back only at ≤ 4,500 chars (hysteresis, kept
+per session so the frozen Pi 1.10 prompt never flaps). `memory_save` action `"list"` pages body-free
+summaries (`type`, `host`, `cursor`, `limit` ≤ 50) for on-demand recall.
+
+`/memory-groom` previews closed-set suggestions (`merge` / `supersede` / `compress`) computed
+deterministically from the entries; it never writes. `/memory-groom apply <layer> <id> <baselineHash>`
+(or the library `groomApply`) applies one item as the user after re-checking every file hash under the
+directory lock; user-protected entries (`edited: user`, hand edits, unknown origin) are never touched.
+After two idle minutes following a turn, pi-core suggests running it once per session.
+
+On `session_start` the full entry books pi-lab-tools background jobs that finished while no session
+was open (local jobs under the project, remote jobs started by a session of this project) into
+`<agentDir>/pi-core/journal/<projectId>/jobs.jsonl` — idempotent, read-only on pi-lab-tools,
+symlink/escape-checked, never inside the project tree.
 
 Authors never come from tool parameters. The author is the session identity from
 `pi-core:memory.context`; without one (plain Pi) entries have no author. Rules: the user may change
@@ -106,6 +125,8 @@ else project.
 |---|---|---|---|
 | `pi-core:ask/v1` | request, pi-core → host | `{v:1, sessionId, toolCallId, title?, kind?, questions, signal?, claim(), reply(response)}`; first synchronous `claim()` wins and resolves asynchronously via `reply({kind:"answer", mode?, answers})` or `reply({kind:"cancel"})` (optional brand `Symbol.for("@gyoungwe/pi-core/ask-response@1")`). | Immediately falls back to TUI `ctx.ui.custom` or sequential `ctx.ui.select`/`input`. |
 | `pi-core:memory.context` | request, pi-core → harness | `{v:1, sessionId, cwd, reply}`; answer `{[Symbol.for("@gyoungwe/pi-core/memory-context@1")]: true, v:1, author:"bot:<id>", defaultLayer?, access?:{project?,global?: "off"\|"read"\|"readwrite"}}` (may be a Promise). More than one answer, a missing brand, or an author other than `bot:<id>` means no identity. | No identity. |
+| `pi-core:journal.reconciled` | pi-core → subscribers | `{v:1, projectPath, projectId, added: JournalJobRow[]}` after `session_start` booked finished jobs. | — |
+| `pi-core:memory.groom.preview` / `.suggested` | pi-core → subscribers | `{v:1, projectPath, previews}` from `/memory-groom`; `{v:1, projectPath, applicable}` from the idle nudge. | — |
 | `pi-core:memory.changed` | pi-core → subscribers | `{v:1, action:"save"\|"forget"\|"undo", layer, file, actor, claim, revisionId, hash, renamed?, sessionId, projectPath?}` — never the entry text. | — |
 
 ### Trust on the bus
@@ -147,7 +168,7 @@ pi-knowledge 0.x over `drone:runtime/v1`, `drone:task-runtime/v1`, `drone:accept
 ### Tool results (`details`)
 
 `todo`: `{v:1, todos}`. `memory_save`: `{v:1, target, action, layer, file, actor, claim, revisionId, hash, renamed?}`,
-read `{v:1, action:"read", target, layer, file, entry}`, by_source `{v:1, action:"by_source", target, layer, sourceRef, sourceKind?, matches}`, workbench `{v:1, action:"save", target:"workbench", memory}`.
+read `{v:1, action:"read", target, layer, file, entry}`, list `{v:1, action:"list", target, layer, total, cursor, nextCursor, entries: MemorySummary[]}`, by_source `{v:1, action:"by_source", target, layer, sourceRef, sourceKind?, matches}`, workbench `{v:1, action:"save", target:"workbench", memory}`.
 `ask_user`: `{v:1, title?, cancelled, reason?, mode?, questions?, answers:{[id]:{values, labels, indices, customText?, note?, optionNotes?, recommendation?}}}`.
 `set_status`: `{v:1, status, phase, uiOnly:true, kind?, detail?, next?}`. `workbench_status`: the Workbench record.
 `task_*`: `{v:1, operational:true}` with the report as JSON text.
@@ -166,11 +187,17 @@ required for `project`), runs synchronously in the host's process and acts as th
 | `undoMemoryRevision(location, revisionId)` | `MemoryChange` |
 | `memoryHistory(location, file?)` | `{v:1, layer, revisions: MemoryRevision[]}` (newest last) |
 | `findMemoriesBySource(location, {ref, kind?})` | `{v:1, layer, matches: MemoryEntryView[]}` |
+| `listMemorySummaries(location, {type?, host?, cursor?, limit?})` | `{v:1, layer, total, cursor, nextCursor, entries: MemorySummary[]}` (active entries, no bodies) |
+| `groomPreview(location, {limit?})` | `{v:1, layer, suggestions: GroomSuggestion[]}`; read-only |
+| `groomApply(location, {id, baselineHash})` | `{v:1, applied, id, action, affectedFiles, revisionIds, changes}`; throws `MemoryGroomError` with `code` `BASELINE_HASH_MISMATCH` / `USER_PROTECTED` / `GROOM_INVALID` |
+| `buildMemoryProposalData({title, content, basis, userQuote?, sourceSessionId?, sourceProjectCwd?, suggestedType?, suggestedLayer?, host?})` | `pi-core.memory-proposal.v1` entry data; throws `PROPOSAL_REJECTED` on secrets/tags/bad host |
+| `resolveMemoryProposal({proposal, choice, projectPath, …})` | throws `SOURCE_PROJECT_MISMATCH` when a project accept targets another project than `proposal.sourceProjectCwd` |
+| `reconcileOfflineJobs({projectPath, agentDir?, sessionId?})` / `readJobJournal(projectPath, agentDir?)` | Track 3 job booking and its rows |
 | `usageStatsPath(agentDir?)` | `<agentDir>/drone/usage-stats.json` (defaults to `~/.pi/agent/drone/usage-stats.json`) |
 | `readUsageStats(filePath?, maxEntries?)` | `{version:1, skills, tools, ui}` aggregate usage counters (rejects symlinks) |
 | `recordUsageStat(category, name, options?)` | Atomically increments `skills` / `tools` / `ui` counter (`0o600`, lockfile, bounded cap, zero prompts/paths) |
 
-`MemoryEntryView` is `{file, name, description, type, body, author, claim, sources, externallyModified, hash}`;
+`MemoryEntryView` is `{file, name, description, type, body, author, claim, sources, host, externallyModified, editedByUser, hash}`;
 `MemoryChange` is the `pi-core:memory.changed` payload without `sessionId`/`projectPath`. Entries the
 library writes are read by `memory_save` and the other way round.
 

@@ -250,6 +250,8 @@ async function runProposalPipeline(
 		resolutionKey: draft.resolutionKey,
 		basis: "user-stated",
 		userQuote: draft.userQuote,
+		sourceSessionId: snapshot.sessionId,
+		sourceProjectCwd: snapshot.cwd,
 	});
 }
 

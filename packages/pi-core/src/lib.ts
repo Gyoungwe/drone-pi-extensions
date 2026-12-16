@@ -4,6 +4,7 @@
  * made as the user, who may change every entry. Contract: README "Contract with Drone".
  */
 import type { MemoryClaim, MemorySource, MemoryType } from "./memory/entries.js";
+import { listMemorySummaryPage, type MemorySummaryPage, type MemorySummaryQuery } from "./memory/list.js";
 import type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 import type { MemoryRevision } from "./memory/revisions.js";
 import {
@@ -17,11 +18,40 @@ import {
 export type { MemoryAccess, MemoryIdentity } from "./memory/context.js";
 export { MEMORY_CHANGED_TOPIC, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./memory/context.js";
 export type { MemoryClaim, MemorySource, MemorySourceKind, MemoryType } from "./memory/entries.js";
-export { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
+export { isValidMemoryHost, MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
+export {
+	GROOM_ACTIONS,
+	type GroomAction,
+	type GroomApplyResult,
+	type GroomErrorCode,
+	type GroomPreview,
+	type GroomResult,
+	type GroomSuggestion,
+	groomApply,
+	groomPreview,
+	MemoryGroomError,
+} from "./memory/groom.js";
 export { containsCredential } from "./memory/guard.js";
 export { importObservations, type ObservationRow } from "./memory/import.js";
+export {
+	JOURNAL_RECONCILED_TOPIC,
+	type JournalJobRow,
+	journalProjectId,
+	type ReconcileInput,
+	type ReconcileResult,
+	readJobJournal,
+	reconcileOfflineJobs,
+} from "./memory/journal.js";
+export {
+	DEFAULT_LIST_LIMIT,
+	MAX_LIST_LIMIT,
+	type MemorySummary,
+	type MemorySummaryPage,
+} from "./memory/list.js";
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export { MEMORY_LOCK_FILE, type MemoryLockOptions, withMemoryDirLock } from "./memory/lock.js";
+export { GROOM_PREVIEW_TOPIC, GROOM_SUGGESTED_TOPIC } from "./memory/maintenance.js";
+export { buildMemoryProposalData, type MemoryProposalDraftInput } from "./memory/proposal-build.js";
 export {
 	buildProposalResolutionKey,
 	inferSuggestedLayer,
@@ -82,6 +112,8 @@ export interface UserMemoryInput {
 	sources?: readonly MemorySource[];
 	/** Edit this entry; without it a new entry is created and never replaces another one. */
 	file?: string;
+	/** `reference` only: SSH host alias; `""` clears it, omitted keeps an edited entry's host. */
+	host?: string;
 }
 
 export function listMemories(location: MemoryLocation): MemoryList {
@@ -101,6 +133,15 @@ export function saveMemoryAsUser(location: MemoryLocation, input: UserMemoryInpu
 	const body = input.body.trim();
 	if (!name || !body) throw new Error("name and body are required");
 	return openMemoryLayer(location).save(USER_AUTHOR, { ...input, name, body });
+}
+
+/** Paged, body-free summaries of the active entries of one layer (same order as the prompt). */
+export function listMemorySummaries(
+	location: MemoryLocation,
+	query: Omit<MemorySummaryQuery, "visible"> = {},
+): { v: 1; layer: MemoryLayer } & MemorySummaryPage {
+	const layer = openMemoryLayer(location);
+	return { v: 1, layer: location.layer, ...listMemorySummaryPage(layer.dir, query) };
 }
 
 /** null when there is no such entry. */
@@ -131,9 +172,12 @@ export {
 	FASTBRAIN_OUTCOME_TOPIC,
 	listPendingMemoryProposals,
 	listResolvedIdempotencyKeys,
+	MAX_USER_QUOTE_CHARS,
 	MEMORY_PROPOSAL_ENTRY,
 	MEMORY_RESOLUTION_ENTRY,
 	MEMORY_WRITE_GATE_QUESTION,
+	type MemoryProposalBasis,
+	MemoryProposalError,
 	type MemoryProposalResolutionEntry,
 	type PendingMemoryProposal,
 	type ResolveMemoryProposalInput,
