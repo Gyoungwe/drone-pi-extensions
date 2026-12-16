@@ -92,7 +92,6 @@ export function isUserProtected(
 	text: string | null,
 	rows = readRevisions(dir),
 ): boolean {
-	if (text === null) return false;
 	const lowered = file.toLowerCase();
 	let hasAny = false;
 	let last: MemoryRevision | undefined;
@@ -104,6 +103,7 @@ export function isUserProtected(
 			last = row;
 		}
 	}
+	if (text === null) return false;
 	if (!hasAny) return true;
 	return last !== undefined && last.afterHash !== hashOf(text);
 }

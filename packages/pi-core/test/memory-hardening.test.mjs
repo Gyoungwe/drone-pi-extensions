@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { forgetMemoryAsUser, listMemories, readMemory, saveMemoryAsUser } from "../src/lib.ts";
 import { serializeMemory } from "../src/memory/entries.ts";
+import { validateMemoryWrite } from "../src/memory/guard.ts";
 import { registerObservations } from "../src/memory/observations.ts";
 import { DURABLE_MEMORY_MARKER, hasDurableMemorySection, memoryBulkPrompt } from "../src/memory/prompt.ts";
 import { FASTBRAIN_DECIDE_TOPIC, listPendingMemoryProposals } from "../src/memory/proposals.ts";
@@ -59,6 +60,24 @@ describe("P0-1: security write gate", () => {
 		).rejects.toThrow(/memory write rejected/i);
 
 		expect(snapshotDir(memDir)).toEqual(before);
+	});
+
+	it("avoids ReDoS on pathological BEGIN whitespace input while rejecting PRIVATE KEY headers", () => {
+		const adversarial = `-----BEGIN${" ".repeat(1985)}X`;
+		const start = performance.now();
+		const safe = validateMemoryWrite({ name: "Safe note", body: adversarial });
+		expect(performance.now() - start).toBeLessThan(100);
+		expect(safe).toEqual({ ok: true });
+
+		for (const header of [
+			"-----BEGIN PRIVATE KEY-----",
+			"-----BEGIN RSA PRIVATE KEY-----",
+			"-----BEGIN ENCRYPTED PRIVATE KEY-----",
+			"-----begin rsa private key-----",
+		]) {
+			const res = validateMemoryWrite({ name: "Key", body: header });
+			expect(res).toMatchObject({ ok: false, category: "credential" });
+		}
 	});
 });
 
@@ -213,6 +232,36 @@ describe("P0-3: UI hand-edit protection against bot and main-session overwrite/f
 		});
 		expect(readMemory(project(h), file).entry.body).toBe("User updated again");
 		expect(forgetMemoryAsUser(project(h), file)).toMatchObject({ action: "forget", actor: "user" });
+	});
+});
+
+describe("P0-3: undo protection after user deletion", () => {
+	it("blocks bot undo from resurrecting a file deleted by the user while allowing user re-creation", async () => {
+		const h = await toolHost();
+		h.answer(branded("bot:x"));
+		const saved = await h.call("memory_save", { type: "project", name: "User deleted", body: "Bot v1" });
+		const file = saved.details.file;
+		const botForget = await h.call("memory_save", { action: "forget", file });
+		const userSaved = saveMemoryAsUser(project(h), {
+			type: "project",
+			name: "User deleted",
+			body: "User v2",
+		});
+		expect(userSaved.file).toBe(file);
+		forgetMemoryAsUser(project(h), file);
+
+		await expect(
+			h.call("memory_save", { action: "undo", revision: botForget.details.revisionId }),
+		).rejects.toThrow(/edited by the user/i);
+		expect(existsSync(join(listMemories(project(h)).dir, file))).toBe(false);
+
+		const recreated = saveMemoryAsUser(project(h), {
+			type: "project",
+			name: "User deleted",
+			body: "User v3",
+		});
+		expect(recreated.file).toBe(file);
+		expect(readMemory(project(h), file).entry.body).toBe("User v3");
 	});
 });
 

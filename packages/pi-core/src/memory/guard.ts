@@ -22,7 +22,7 @@ const CREDENTIAL_RULES: ReadonlyArray<{ readonly label: string; readonly pattern
 		pattern: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,})/u,
 	},
 	{ label: "AWS access key", pattern: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/u },
-	{ label: "private key block", pattern: /-----BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE KEY-----/iu },
+	{ label: "private key block", pattern: /-----BEGIN\s+(?:[A-Z0-9]{1,32}\s+){0,4}PRIVATE KEY-----/iu },
 	{
 		label: "explicit credential assignment",
 		pattern:
