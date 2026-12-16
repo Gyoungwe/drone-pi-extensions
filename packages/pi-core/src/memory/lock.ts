@@ -154,9 +154,25 @@ function createLockFile(lockPath: string): LockIdentity {
 	}
 }
 
+function isWindowsTransientLockError(error: unknown): boolean {
+	if (process.platform !== "win32") return false;
+	const code = (error as NodeJS.ErrnoException).code;
+	return code === "EPERM" || code === "EACCES" || code === "EBUSY";
+}
+
+function inspectLockOrTransient(lockPath: string): InspectedLock | "missing" | "transient" {
+	try {
+		return inspectLock(lockPath);
+	} catch (error) {
+		if (isWindowsTransientLockError(error)) return "transient";
+		throw error;
+	}
+}
+
 function tryReclaimStaleLock(lockPath: string, reclaimPath: string, staleMs: number): boolean {
-	const observed = inspectLock(lockPath);
+	const observed = inspectLockOrTransient(lockPath);
 	if (observed === "missing") return true;
+	if (observed === "transient") return false;
 	if (!isStaleLock(observed.st, observed.meta, staleMs)) return false;
 
 	let reclaimIdentity: LockIdentity;
@@ -166,8 +182,8 @@ function tryReclaimStaleLock(lockPath: string, reclaimPath: string, staleMs: num
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code !== "EEXIST") return false;
 		try {
-			const guard = inspectLock(reclaimPath);
-			if (guard !== "missing" && isStaleLock(guard.st, guard.meta, staleMs)) {
+			const guard = inspectLockOrTransient(reclaimPath);
+			if (guard !== "missing" && guard !== "transient" && isStaleLock(guard.st, guard.meta, staleMs)) {
 				const token = typeof guard.meta?.token === "string" ? guard.meta.token : undefined;
 				releaseLockIfOwned(reclaimPath, { dev: guard.st.dev, ino: guard.st.ino, token });
 			}
@@ -178,8 +194,9 @@ function tryReclaimStaleLock(lockPath: string, reclaimPath: string, staleMs: num
 	}
 
 	try {
-		const current = inspectLock(lockPath);
+		const current = inspectLockOrTransient(lockPath);
 		if (current === "missing") return true;
+		if (current === "transient") return false;
 		if (!isStaleLock(current.st, current.meta, staleMs)) return false;
 		const token = typeof current.meta?.token === "string" ? current.meta.token : undefined;
 		return releaseLockIfOwned(lockPath, { dev: current.st.dev, ino: current.st.ino, token });
@@ -198,9 +215,27 @@ function canonicalDirKey(dir: string): string {
 }
 
 function isRetryableAcquireError(error: unknown): boolean {
-	const code = (error as NodeJS.ErrnoException).code;
-	if (code === "EEXIST") return true;
-	return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+	return (error as NodeJS.ErrnoException).code === "EEXIST" || isWindowsTransientLockError(error);
+}
+
+function acquireMemoryLock(
+	lockPath: string,
+	reclaimPath: string,
+	staleMs: number,
+	maxAttempts: number,
+	retryDelayMs: number,
+): LockIdentity {
+	for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+		try {
+			return createLockFile(lockPath);
+		} catch (error) {
+			if (!isRetryableAcquireError(error)) throw error;
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "EEXIST" && tryReclaimStaleLock(lockPath, reclaimPath, staleMs)) continue;
+			Atomics.wait(WAIT_BUFFER, 0, 0, retryDelayMs);
+		}
+	}
+	throw new Error(`Timed out acquiring memory directory lock: ${lockPath}`);
 }
 
 /**
@@ -212,26 +247,18 @@ export function withMemoryDirLock<T>(dir: string, fn: () => T, options: MemoryLo
 	if (HELD_LOCKS.has(key)) return fn();
 	const lockPath = join(key, MEMORY_LOCK_FILE);
 	const reclaimPath = join(key, RECLAIM_LOCK_FILE);
-	const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
-	const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-	const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
-
-	for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-		try {
-			const identity = createLockFile(lockPath);
-			HELD_LOCKS.add(key);
-			try {
-				return fn();
-			} finally {
-				HELD_LOCKS.delete(key);
-				releaseLockIfOwned(lockPath, identity);
-			}
-		} catch (error) {
-			if (!isRetryableAcquireError(error)) throw error;
-			const code = (error as NodeJS.ErrnoException).code;
-			if (code === "EEXIST" && tryReclaimStaleLock(lockPath, reclaimPath, staleMs)) continue;
-			Atomics.wait(WAIT_BUFFER, 0, 0, retryDelayMs);
-		}
+	const identity = acquireMemoryLock(
+		lockPath,
+		reclaimPath,
+		options.staleMs ?? DEFAULT_STALE_MS,
+		options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+		options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
+	);
+	HELD_LOCKS.add(key);
+	try {
+		return fn();
+	} finally {
+		HELD_LOCKS.delete(key);
+		releaseLockIfOwned(lockPath, identity);
 	}
-	throw new Error(`Timed out acquiring memory directory lock: ${lockPath}`);
 }

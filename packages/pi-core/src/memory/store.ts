@@ -12,7 +12,12 @@ import {
 	readMemoryText,
 	serializeMemory,
 } from "./entries.js";
-import { chooseFile, ensureProjectMemoryGitignore, restoreMemoryText } from "./files.js";
+import {
+	assertSafeProjectMemoryPaths,
+	chooseFile,
+	ensureProjectMemoryGitignore,
+	restoreMemoryText,
+} from "./files.js";
 import { type MemoryLayer, type MemoryLocation, memoryDirs } from "./locations.js";
 import { withMemoryDirLock } from "./lock.js";
 import { migrateLegacyMemory } from "./migrate.js";
@@ -134,12 +139,20 @@ function buildMemoryChange(
  */
 export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
 	const { dir, legacy } = memoryDirs(location);
+	const assertProjectSafe = () => {
+		if (location.layer === "project" && location.projectPath) {
+			assertSafeProjectMemoryPaths(location.projectPath);
+		}
+	};
 	const ensureGitignore = () => {
 		if (location.layer === "project" && location.projectPath) {
 			ensureProjectMemoryGitignore(location.projectPath);
 		}
 	};
-	if (migrate && migrateLegacyMemory(legacy, dir) === "migrated") ensureGitignore();
+	if (migrate) {
+		assertProjectSafe();
+		if (migrateLegacyMemory(legacy, dir) === "migrated") ensureGitignore();
+	}
 	const { layer } = location;
 	const view = (entry: MemoryFile, rows = readRevisions(dir)): MemoryEntryView =>
 		buildEntryView(dir, entry, rows);
@@ -176,27 +189,14 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 			ensureGitignore();
 			return withMemoryDirLock(dir, () => save(dir, actor, input, guard, change));
 		},
-		forget: (actor: MemoryActor, file: string): MemoryChange | null =>
-			withMemoryDirLock(dir, () => {
-				const existing = listMemoryDir(dir).find((item) => item.file === file);
-				if (!existing) return null;
-				guard(actor, existing);
-				restoreMemoryText(dir, file, null);
-				const revision = recordRevision(
-					dir,
-					{
-						actor,
-						action: "forget",
-						file,
-						before: existing.text,
-						after: null,
-					},
-					{ purgeCredentials: true },
-				);
-				return change(revision, actor, { claim: existing.claim ?? null });
-			}),
-		undo: (actor: MemoryActor, revisionId: number): MemoryChange =>
-			withMemoryDirLock(dir, () => undo(dir, actor, revisionId, change)),
+		forget: (actor: MemoryActor, file: string): MemoryChange | null => {
+			assertProjectSafe();
+			return withMemoryDirLock(dir, () => forget(dir, actor, file, guard, change));
+		},
+		undo: (actor: MemoryActor, revisionId: number): MemoryChange => {
+			assertProjectSafe();
+			return withMemoryDirLock(dir, () => undo(dir, actor, revisionId, change));
+		},
 		history: (file?: string): MemoryRevision[] =>
 			readRevisions(dir).filter((row) => !file || row.file === file),
 	};
@@ -208,6 +208,25 @@ type Change = (
 	actor: MemoryActor,
 	extra?: { renamed?: boolean; claim?: MemoryClaim | null },
 ) => MemoryChange;
+
+function forget(
+	dir: string,
+	actor: MemoryActor,
+	file: string,
+	guard: Guard,
+	change: Change,
+): MemoryChange | null {
+	const existing = listMemoryDir(dir).find((item) => item.file === file);
+	if (!existing) return null;
+	guard(actor, existing);
+	restoreMemoryText(dir, file, null);
+	const revision = recordRevision(
+		dir,
+		{ actor, action: "forget", file, before: existing.text, after: null },
+		{ purgeCredentials: true },
+	);
+	return change(revision, actor, { claim: existing.claim ?? null });
+}
 
 function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, change: Change): MemoryChange {
 	const existing = input.file ? listMemoryDir(dir).find((item) => item.file === input.file) : undefined;

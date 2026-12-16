@@ -1,4 +1,5 @@
 import type { MemoryType } from "./entries.js";
+import { assertSafeProjectMemoryPaths } from "./files.js";
 import type { MemoryLayer } from "./locations.js";
 import { withMemoryDirLock } from "./lock.js";
 import {
@@ -160,6 +161,7 @@ function saveProposalIdempotently(
 		projectPath: input.projectPath,
 		globalDir: input.globalDir,
 	});
+	if (choice === "project") assertSafeProjectMemoryPaths(input.projectPath);
 	return withMemoryDirLock(store.dir, () => {
 		const prior = findResolvedProposalRecord(store.dir, resolutionKey);
 		if (prior) {

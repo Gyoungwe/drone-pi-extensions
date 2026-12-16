@@ -32,11 +32,43 @@ const DEFAULT_PROJECT_GITIGNORE = [
 	"",
 ].join("\n");
 
-function assertSafeProjectDir(path: string): void {
+function assertSafeProjectDir(path: string): boolean {
 	const st = lstatSync(path, { throwIfNoEntry: false });
-	if (!st) return;
+	if (!st) return false;
 	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked project memory path: ${path}`);
 	if (!st.isDirectory()) throw new Error(`Expected directory for project memory path: ${path}`);
+	return true;
+}
+
+function assertContainedPath(realProject: string, target: string, expectedRelative: string): void {
+	const realTarget = realpathSync(target);
+	if (relative(realProject, realTarget) !== expectedRelative) {
+		throw new Error(`Project memory path escapes project root: ${target}`);
+	}
+}
+
+/**
+ * Verify that `.pi`, `.pi/pi-core`, `.pi/pi-core/memory`, and `.pi/pi-core/.gitignore` are
+ * never symlinks and stay strictly contained inside `projectPath` (without creating anything).
+ */
+export function assertSafeProjectMemoryPaths(projectPath: string): void {
+	const projectRoot = resolve(projectPath);
+	const piDir = join(projectRoot, ".pi");
+	const root = join(piDir, "pi-core");
+	const memoryDir = join(root, "memory");
+	const gitignorePath = join(root, ".gitignore");
+	const hasPi = assertSafeProjectDir(piDir);
+	const hasRoot = assertSafeProjectDir(root);
+	const hasMemory = assertSafeProjectDir(memoryDir);
+	const gitignoreStat = lstatSync(gitignorePath, { throwIfNoEntry: false });
+	if (gitignoreStat?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked project memory gitignore: ${gitignorePath}`);
+	}
+	if (!existsSync(projectRoot)) return;
+	const realProject = realpathSync(projectRoot);
+	if (hasPi) assertContainedPath(realProject, piDir, ".pi");
+	if (hasRoot) assertContainedPath(realProject, root, join(".pi", "pi-core"));
+	if (hasMemory) assertContainedPath(realProject, memoryDir, join(".pi", "pi-core", "memory"));
 }
 
 /**
@@ -44,18 +76,12 @@ function assertSafeProjectDir(path: string): void {
  * an existing file so user customizations stay byte-identical, and refuses symlinks or escapes.
  */
 export function ensureProjectMemoryGitignore(projectPath: string): void {
+	assertSafeProjectMemoryPaths(projectPath);
 	const projectRoot = resolve(projectPath);
-	const piDir = join(projectRoot, ".pi");
-	const root = join(piDir, "pi-core");
-	assertSafeProjectDir(piDir);
-	assertSafeProjectDir(root);
+	const root = join(projectRoot, ".pi", "pi-core");
 	mkdirSync(root, { recursive: true });
-	const realProject = realpathSync(projectRoot);
-	const realRoot = realpathSync(root);
-	if (relative(realProject, realRoot) !== join(".pi", "pi-core")) {
-		throw new Error(`Project memory path escapes project root: ${root}`);
-	}
-	const gitignorePath = join(realRoot, ".gitignore");
+	assertSafeProjectMemoryPaths(projectPath);
+	const gitignorePath = join(realpathSync(root), ".gitignore");
 	const existing = lstatSync(gitignorePath, { throwIfNoEntry: false });
 	if (existing) {
 		if (existing.isSymbolicLink()) {
