@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseBotMarkdown } from "../src/definition.js";
 import { BOT_EVENTS } from "../src/events.js";
 import { dispatchChildBot } from "../src/runtime/child-runner.js";
+import { spawnChildSession } from "../src/runtime/child-session.js";
 import { saveChildReceipt } from "../src/runtime/completion-gate.js";
 import {
 	findLiveDispatch,
@@ -263,4 +264,84 @@ it("preserves completed branches in parallel mode when a sibling branch fails", 
 	expect(res.details.runs[0]).toMatchObject({ to: "good", status: "completed" });
 	expect(res.details.runs[1]).toMatchObject({ to: "missing-bot", status: "failed" });
 	expect(res.details.runs[1]?.error).toMatch(/not found|Unknown bot/i);
+});
+
+function spawnOptions(host: ReturnType<typeof createFakeHost>, cwd: string, resumeSessionFile: string) {
+	const bot = parseBotMarkdown("Scout", { sourcePath: "scout.md", sourceKind: "bundled" });
+	return {
+		pi: host.pi,
+		ctx: host.ctx,
+		agentDir: cwd,
+		promptSegments: [],
+		resumeSessionFile,
+		runCtx: {
+			runId: "run-resume-1",
+			dispatchId: "disp-resume-1",
+			rootRunId: "run-resume-1",
+			sessionId: "child-run-resume-1",
+			parentSessionId: "parent-1",
+			botId: bot.id,
+			bot,
+			callChain: [bot.id],
+			depth: 1,
+			round: 1,
+			effectivePermission: "read-only" as const,
+			parentHasUser: true,
+			cwd,
+			budget: { maxDepth: 2, maxParallelPerParent: 4, maxPairRounds: 4, maxTokens: 100000 },
+		},
+	};
+}
+
+it("forwards host sessions-subagents resumeSessionFile to session.spawn/v1", async () => {
+	const { host, cwd } = fixture();
+	const subagentDir = join(cwd, "sessions-subagents");
+	mkdirSync(subagentDir, { recursive: true });
+	const hostResumeFile = join(subagentDir, "child.jsonl");
+	writeFileSync(hostResumeFile, "{}\n");
+	const expectedRealFile = realpathSync(hostResumeFile);
+	let seenResumeFile: string | undefined;
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
+		const req = raw as {
+			resumeSessionFile?: string;
+			runContext: { sessionId: string };
+			reply: (v: unknown) => void;
+		};
+		seenResumeFile = req.resumeSessionFile;
+		req.reply({
+			session: {
+				sessionId: req.runContext.sessionId,
+				sessionFile: hostResumeFile,
+				prompt: async () => undefined,
+			},
+		});
+	});
+	const handle = await spawnChildSession(spawnOptions(host, cwd, hostResumeFile));
+	expect(seenResumeFile).toBe(expectedRealFile);
+	expect(handle.resumeSessionFile).toBe(expectedRealFile);
+});
+
+it("rejects escaping resumeSessionFile paths in both host spawn and native fallback", async () => {
+	const { host, cwd } = fixture();
+	const hostSpy = vi.fn();
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, hostSpy);
+	for (const badPath of [
+		"/etc/passwd",
+		"../outside.jsonl",
+		join(cwd, "sessions-subagents", "..", "outside.jsonl"),
+	]) {
+		await expect(spawnChildSession(spawnOptions(host, cwd, badPath))).rejects.toThrow(/resumeSessionFile/i);
+	}
+	expect(hostSpy).not.toHaveBeenCalled();
+
+	const nativeHost = createFakeHost({ cwd });
+	const subagentDir = join(cwd, "sessions-subagents");
+	mkdirSync(subagentDir, { recursive: true });
+	const hostOnlyFile = join(subagentDir, "child.jsonl");
+	writeFileSync(hostOnlyFile, "{}\n");
+	for (const badPath of ["/etc/passwd", "../outside.jsonl", hostOnlyFile]) {
+		await expect(spawnChildSession(spawnOptions(nativeHost, cwd, badPath))).rejects.toThrow(
+			/resumeSessionFile/i,
+		);
+	}
 });
