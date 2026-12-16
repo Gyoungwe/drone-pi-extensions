@@ -3,6 +3,23 @@
  * Zero Pi SDK imports.
  */
 
+export {
+	type ParsedSwarmCommand,
+	parseSwarmCommandArgs,
+	registerSwarmCommand,
+	SWARM_COMMAND_DESCRIPTION,
+	SWARM_COMMAND_NAME,
+	type SwarmCommandOptions,
+} from "./commands/swarm.js";
+export {
+	type BuildSwarmCoordinatorPromptInput,
+	buildSwarmCoordinatorPrompt,
+	buildSwarmHandoffPrompt,
+	buildSwarmRecoverPrompt,
+	formatSwarmHelpText,
+	formatSwarmStatusReport,
+	sanitizeSwarmText,
+} from "./commands/swarm-prompt.js";
 export type { ChildSessionSpawnResult } from "./events.js";
 export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
 export {

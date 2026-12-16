@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BOT_IDENTITY_ENTRY_TYPE, registerBotCommand } from "./commands/bot.js";
 import { registerItemsCommands } from "./commands/items.js";
+import { registerSwarmCommand } from "./commands/swarm.js";
 import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
 import { attachCapabilities } from "./runtime/dispatch-access.js";
@@ -65,6 +66,7 @@ export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeResearchPlanTool(pi));
 	registerBotCommand(pi);
 	registerItemsCommands(pi);
+	registerSwarmCommand(pi);
 	registerWaitsCommands(pi);
 
 	pi.on("session_start", async (_event, ctx) => {
