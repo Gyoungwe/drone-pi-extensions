@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS } from "../events.js";
+import { authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, type LiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { findBotMessageByRequestId, readBotMessage, saveBotMessage } from "../store/messages.js";
 import type { BotMessageEnvelope } from "../types.js";
-import { normalizeSingleLineSummary, sanitizeBotArtifacts, sanitizeBotText } from "../types-envelope.js";
+import {
+	mergeTaint,
+	normalizeSingleLineSummary,
+	sanitizeBotArtifacts,
+	sanitizeBotText,
+} from "../types-envelope.js";
 import { asRecord, parseArtifacts, requiredString } from "./bot-comm-parse.js";
 import { botReplyParameters, botSendParameters } from "./bot-comm-schema.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -25,12 +31,9 @@ export function assertNotForgedSender(params: Record<string, unknown>, from: str
 	}
 }
 
-function isCallerReadOnly(sessionId: string): boolean {
-	const state = getRuntimeState();
-	return (
-		state.runContexts.get(sessionId)?.botId === "review" ||
-		state.sessionIdentities.get(sessionId)?.botId === "review"
-	);
+function isCallerReadOnly(sessionId: string) {
+	const caps = caller(sessionId);
+	return !caps.exec || !caps.egress;
 }
 
 export function emitBotMessageEvent(
@@ -89,14 +92,18 @@ async function deliverToLiveChild(
 	if (isCallerReadOnly(sessionId)) {
 		throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
 	}
-	if (!live.record.parentSessionId || live.record.parentSessionId !== sessionId) {
-		throw new Error("Blocked: cannot send instructions to a child bot owned by another parent session.");
-	}
-	const delivered = await sendToDispatch(live, `[${input.kind}] ${input.subject}\n${input.body}`, "parent");
+
+	const delivered = await sendToDispatch(
+		live,
+		`[${input.kind}] ${input.subject}\n${input.body}`,
+		"parent",
+		caller(sessionId).run,
+	);
 	if (!delivered) {
 		throw new Error(`Run ${live.record.runId} is not accepting messages in state ${live.record.state}.`);
 	}
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: input.kind,
@@ -163,6 +170,15 @@ export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: Extens
 	}
 	const typedKind = kind as "handoff" | "question" | "status";
 	if (live) {
+		if (isCallerReadOnly(sessionId)) {
+			throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
+		}
+		authorize(ctx, live.record, {
+			runId: typeof params.runId === "string" ? params.runId : undefined,
+			dispatchId: typeof params.dispatchId === "string" ? params.dispatchId : undefined,
+			sessionId: typeof params.childSessionId === "string" ? params.childSessionId : undefined,
+			attemptId: typeof params.attemptId === "string" ? params.attemptId : undefined,
+		});
 		return deliverToLiveChild(pi, live, sessionId, {
 			kind: typedKind,
 			from,
@@ -175,6 +191,7 @@ export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: Extens
 	}
 
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: typedKind,
@@ -214,6 +231,7 @@ export async function executeBotReply(pi: ExtensionAPI, raw: unknown, ctx: Exten
 	const body = sanitizeBotText(requiredString(params, "body"));
 	const artifacts = sanitizeBotArtifacts(parseArtifacts(params.artifacts));
 	const envelope = saveBotMessage({
+		...mergeTaint(caller(sessionId).run, target),
 		id: `msg-${randomUUID().slice(0, 10)}`,
 		version: 2,
 		kind: "reply",

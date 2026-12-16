@@ -1,3 +1,4 @@
+import type { Provenance } from "./types-envelope.js";
 export type BotPermission = "ask" | "full";
 export type MemoryLayer = "project" | "global";
 export type MemoryAccess = "off" | "read" | "readwrite";
@@ -12,6 +13,7 @@ export interface BotScheduleEntry {
 }
 
 export interface BotDefinition {
+	capabilities?: { exec?: boolean; egress?: boolean };
 	id: string;
 	idDerived: boolean;
 	name: string;
@@ -67,7 +69,7 @@ export type {
 
 import type { HandoffOutcome, HandoffRecord, HandoffVerdict } from "./types-receipt.js";
 
-export type RunState = "queued" | "running" | "needs_input" | "paused" | "finished" | "cancelled";
+export type RunState = "queued" | "running" | "needs_input" | "paused" | "parked" | "finished" | "cancelled";
 
 export interface HandoffQueryResult {
 	found: boolean;
@@ -87,7 +89,12 @@ export interface ActiveToolCall {
 	startedAt: string;
 }
 
-export interface RunRecord {
+export interface RunRecord extends Provenance {
+	pendingDelivery?: { id: string; message: string };
+	workspace?: string;
+	attemptId?: string;
+	generation?: number;
+	activitySeq?: number;
 	v: 1;
 	runId: string;
 	rootRunId: string;
@@ -129,7 +136,11 @@ export interface RunBudget {
 	maxTokens: number;
 }
 
-export interface RunContext {
+export interface RunContext extends Provenance {
+	workspace?: string;
+	attemptId?: string;
+	generation?: number;
+	activitySeq?: number;
 	runId: string;
 	dispatchId: string;
 	rootRunId: string;
@@ -159,7 +170,11 @@ export interface SubagentActivityEvent {
 	durationMs?: number;
 }
 
-export interface SubagentUpdateDetails {
+export interface SubagentUpdateDetails extends Provenance {
+	workspace?: string;
+	attemptId?: string;
+	generation?: number;
+	activitySeq?: number;
 	v: 1;
 	runId: string;
 	dispatchId?: string;

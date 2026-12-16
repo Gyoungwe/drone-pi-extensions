@@ -1,4 +1,5 @@
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { authorize, owns } from "../runtime/dispatch-access.js";
 import {
 	findLiveDispatch,
 	listLiveDispatches,
@@ -10,11 +11,12 @@ import { listRunRecords, readRunRecord } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 
-type Query = { runId?: string; dispatchId?: string; sessionId?: string };
+type Query = { attemptId?: string; runId?: string; dispatchId?: string; sessionId?: string };
 
 function parseQuery(value: unknown): Query {
 	const params = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 	return {
+		...(typeof params.attemptId === "string" ? { attemptId: params.attemptId } : {}),
 		...(typeof params.runId === "string" ? { runId: params.runId } : {}),
 		...(typeof params.dispatchId === "string" ? { dispatchId: params.dispatchId } : {}),
 		...(typeof params.sessionId === "string" ? { sessionId: params.sessionId } : {}),
@@ -48,6 +50,11 @@ function latestReceipt(runId: string) {
 
 export function statusDetails(record: RunRecord) {
 	return {
+		attemptId: record.attemptId,
+		generation: record.generation,
+		activitySeq: record.activitySeq,
+		tainted: record.tainted,
+		taintSources: record.taintSources,
 		runId: record.runId,
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
@@ -80,17 +87,21 @@ function requiredQuery(query: Query): Query {
 	return query;
 }
 
-async function executeStatus(raw: unknown) {
+async function executeStatus(raw: unknown, ctx: ExtensionContext) {
 	const query = parseQuery(raw);
 	if (!query.runId && !query.dispatchId && !query.sessionId) {
-		return toolResult(listLiveDispatches().map((live) => statusDetails(live.record)));
+		return toolResult(
+			listLiveDispatches()
+				.filter((live) => owns(ctx, live.record))
+				.map((live) => statusDetails(live.record)),
+		);
 	}
 	const record = resolveRecord(query);
 	if (!record) throw new Error("No subagent run matched that query.");
-	return toolResult(statusDetails(record));
+	return toolResult(statusDetails(authorize(ctx, record, query)));
 }
 
-async function executeWait(raw: unknown) {
+async function executeWait(raw: unknown, ctx: ExtensionContext) {
 	const params = (raw ?? {}) as Record<string, unknown>;
 	const ids = Array.isArray(params.runIds)
 		? params.runIds.filter((value): value is string => typeof value === "string")
@@ -100,24 +111,32 @@ async function executeWait(raw: unknown) {
 	if (ids.length === 0) throw new Error("Provide runId or a non-empty runIds array.");
 	const requested = typeof params.waitMs === "number" ? params.waitMs : 90_000;
 	const waitMs = Math.min(90_000, Math.max(0, requested));
-	const records = await Promise.all(ids.map((runId) => waitForDispatch({ runId }, waitMs)));
+	const query = parseQuery(raw);
+	const records = await Promise.all(
+		ids.map(async (runId) => {
+			const lookup = { ...query, runId };
+			authorize(ctx, resolveRecord(lookup), lookup);
+			return authorize(ctx, await waitForDispatch(lookup, waitMs), lookup);
+		}),
+	);
 	return toolResult(records.filter((record) => record !== undefined).map(statusDetails));
 }
 
-async function executeStop(raw: unknown) {
+async function executeStop(raw: unknown, ctx: ExtensionContext) {
 	const query = requiredQuery(parseQuery(raw));
 	const live = findLiveDispatch(query);
 	if (!live) throw new Error("No live child session matched that run.");
+	authorize(ctx, live.record, query);
 	await stopDispatch(live);
 	return toolResult(statusDetails(live.record));
 }
 
-async function executeControl(raw: unknown) {
+async function executeControl(raw: unknown, ctx: ExtensionContext) {
 	const params = (raw ?? {}) as Record<string, unknown>;
 	const action = params.action;
-	if (action === "status") return executeStatus(params);
-	if (action === "wait") return executeWait(params);
-	if (action === "stop") return executeStop(params);
+	if (action === "status") return executeStatus(params, ctx);
+	if (action === "wait") return executeWait(params, ctx);
+	if (action === "stop") return executeStop(params, ctx);
 	throw new Error(`Unsupported subagent_control action: ${String(action)}`);
 }
 
@@ -132,6 +151,7 @@ export function makeSubagentControlTool(_pi: ExtensionAPI): ToolDefinition {
 		parameters: {
 			type: "object",
 			properties: {
+				attemptId: { type: "string" },
 				action: { type: "string", enum: ["status", "wait", "stop"] },
 				runId: { type: "string" },
 				runIds: { type: "array", items: { type: "string" } },
@@ -142,7 +162,7 @@ export function makeSubagentControlTool(_pi: ExtensionAPI): ToolDefinition {
 			required: ["action"],
 			additionalProperties: false,
 		},
-		execute: async (_id, raw) => executeControl(raw),
+		execute: async (_id, raw, _signal, _update, ctx) => executeControl(raw, ctx),
 	};
 }
 

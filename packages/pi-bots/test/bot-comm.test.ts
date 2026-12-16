@@ -57,6 +57,7 @@ function makeChildDispatch(
 		runId: options.runId,
 		rootRunId: options.runId,
 		dispatchId: options.dispatchId,
+		attemptId: `att-${options.runId}`,
 		sessionId: options.sessionId,
 		parentSessionId: options.parentSessionId,
 		from: "main",

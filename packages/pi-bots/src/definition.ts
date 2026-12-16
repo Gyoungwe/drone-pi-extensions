@@ -161,19 +161,45 @@ export interface ParseBotSource {
 	bundled?: boolean;
 }
 
+export function isEgressToolName(toolName: string): boolean {
+	const lower = toolName.trim().toLowerCase();
+	if (lower === "web_fetch" || lower === "web_search" || lower === "omics_fetch") return true;
+	if (lower === "ssh" || lower === "ssh_probe" || lower === "curl" || lower === "wget") return true;
+	if (lower === "knowledge_cloud_sync" || lower.startsWith("research_zotero_")) return true;
+	return /^(?:web|http|fetch|download)[_-]/u.test(lower);
+}
+
+export function botCapabilities(id: string, bot?: Pick<BotDefinition, "capabilities">) {
+	const enabled = id !== "review";
+	return {
+		exec: enabled && bot?.capabilities?.exec !== false,
+		egress: enabled && bot?.capabilities?.egress !== false,
+	};
+}
+
 export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefinition {
 	const { meta, body } = splitFrontmatter(raw);
 	const stem = basename(source.sourcePath, ".md");
 	const explicitId = typeof meta.id === "string" && meta.id.trim().length > 0 ? meta.id.trim() : undefined;
 	const id = sanitizeId(explicitId ?? stem);
-	const isReview = id === "review";
+	const flags = meta.capabilities;
+	const capabilities = botCapabilities(id, {
+		capabilities: {
+			exec: !flags || (typeof flags === "object" && (!("exec" in flags) || flags.exec === true)),
+			egress: !flags || (typeof flags === "object" && (!("egress" in flags) || flags.egress === true)),
+		},
+	});
+	const isReview = !capabilities.exec || !capabilities.egress;
 	const name = typeof meta.name === "string" && meta.name.trim().length > 0 ? meta.name.trim() : id;
 	const description = typeof meta.description === "string" ? meta.description.trim() : "";
 	const rawTools = parseStringList(meta.tools, DEFAULT_READONLY_TOOLS);
 	const tools = isReview
 		? rawTools.filter((tool) => {
 				const lower = tool.toLowerCase();
-				return lower !== "*" && lower !== "subagent" && !isWriteToolName(lower);
+				if (lower === "*" || lower === "subagent") return false;
+				if (!capabilities.exec && isWriteToolName(lower)) return false;
+				if (!capabilities.egress && isEgressToolName(lower)) return false;
+				return true;
 			})
 		: rawTools;
 	const effectiveTools = isReview && tools.length === 0 ? [...DEFAULT_READONLY_TOOLS] : tools;
@@ -187,6 +213,7 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 	const bundled = source.bundled ?? source.sourceKind === "bundled";
 	return {
 		id,
+		...(isReview || flags ? { capabilities } : {}),
 		idDerived: explicitId === undefined,
 		name,
 		description,
