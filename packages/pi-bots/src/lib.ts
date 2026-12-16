@@ -18,6 +18,7 @@ export {
 	buildSwarmRecoverPrompt,
 	formatSwarmHelpText,
 	formatSwarmStatusReport,
+	isValidSwarmPlanId,
 	sanitizeSwarmText,
 } from "./commands/swarm-prompt.js";
 export type { ChildSessionSpawnResult } from "./events.js";

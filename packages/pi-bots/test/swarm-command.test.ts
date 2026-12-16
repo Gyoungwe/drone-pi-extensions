@@ -132,7 +132,8 @@ it("dispatches structured Swarm Coordinator user message with discovered bots an
 
 	expect(host.userMessages).toHaveLength(1);
 	const sent = host.userMessages[0];
-	expect(sent.options).toEqual({ expandPromptTemplates: false });
+	expect(sent.options).toEqual({ deliverAs: "followUp", expandPromptTemplates: false });
+	expect(sent.text).toContain("<workspace_path>");
 	expect(sent.text).toContain("<swarm_goal>\n复现单细胞差异表达并做独立盲审\n</swarm_goal>");
 	expect(sent.text).toContain("analysis (BioAnalyst) [writable]");
 	expect(sent.text).toContain("review (BlindReviewer) [read-only]");
@@ -287,6 +288,7 @@ it("fail-closes child and tainted sessions on write subcommands", async () => {
 	await must(taintedHost.commands.get("swarm")).handler("launch experiment", taintedHost.ctx);
 	expect(taintedHost.userMessages).toHaveLength(0);
 	expect(taintedHost.notifications[0]?.level).toBe("error");
+	expect(taintedHost.notifications[0]?.text).toContain("受污染会话");
 });
 
 it("fail-closes read-only bots, readOnly option, and omits /swarm in readonly entry", async () => {

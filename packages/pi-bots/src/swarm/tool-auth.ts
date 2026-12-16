@@ -72,11 +72,13 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	const runCtx = sessionId ? state.runContexts.get(sessionId) : undefined;
 	const identity = sessionId ? state.sessionIdentities.get(sessionId) : undefined;
 	const callerIdentity = runCtx ?? identity;
-	const callerId = callerIdentity?.botId ?? "main";
+	const isChild = Boolean(runCtx || identity?.isChild);
+	const rawCallerId = callerIdentity?.botId?.trim();
+	const callerId = rawCallerId || (isChild ? "__child_unknown__" : "main");
 	const caps: CallerCaps = sessionId
 		? { id: callerId, run: runCtx, ...botCapabilities(callerId, callerIdentity?.bot) }
 		: { id: "main", run: undefined, exec: true, egress: true };
-	const callerBotId = runCtx?.botId ?? caps.id;
+	const callerBotId = runCtx?.botId?.trim() || caps.id;
 	const rawSources =
 		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
 	const isTainted = Boolean(runCtx?.tainted || rawSources.length > 0);
@@ -89,7 +91,7 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 		runCtx,
 		caps,
 		isReadOnly: !caps.exec || !caps.egress,
-		isChild: Boolean(runCtx || identity?.isChild),
+		isChild,
 		isTainted,
 		callerBotId,
 		taintSources,

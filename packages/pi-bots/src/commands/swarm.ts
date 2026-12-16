@@ -12,6 +12,8 @@ import {
 	buildSwarmRecoverPrompt,
 	formatSwarmHelpText,
 	formatSwarmStatusReport,
+	isValidSwarmPlanId,
+	sanitizeSwarmText,
 } from "./swarm-prompt.js";
 
 export const SWARM_COMMAND_NAME = "swarm";
@@ -36,12 +38,13 @@ export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 	const trimmed = args.trim();
 	if (!trimmed) return { kind: "help" };
 	const tokens = trimmed.split(/\s+/u).filter(Boolean);
-	const head = (tokens[0] ?? "").toLowerCase();
-	const second = tokens[1]?.trim() || undefined;
+	const rawHead = tokens[0] ?? "";
+	const head = rawHead.toLowerCase();
+	const tail = trimmed.slice(rawHead.length).trim() || undefined;
 	if (head === "help" || head === "-h" || head === "--help") return { kind: "help" };
-	if (head === "status" || head === "list") return { kind: "status", planId: second };
-	if (head === "recover" || head === "resume") return { kind: "recover", planId: second };
-	if (head === "handoff") return { kind: "handoff", planId: second };
+	if (head === "status" || head === "list") return { kind: "status", planId: tail };
+	if (head === "recover" || head === "resume") return { kind: "recover", planId: tail };
+	if (head === "handoff") return { kind: "handoff", planId: tail };
 	return { kind: "start", goal: trimmed };
 }
 
@@ -53,25 +56,54 @@ function notify(
 	if (ctx.hasUI) ctx.ui.notify(text, level);
 }
 
+function validateOptionalPlanId(ctx: ExtensionCommandContext, planId?: string): boolean {
+	if (planId === undefined) return true;
+	if (isValidSwarmPlanId(planId)) return true;
+	notify(
+		ctx,
+		`无效的 planId "${sanitizeSwarmText(planId, 128, true)}"：仅允许字母、数字、点、下划线、冒号与连字符（1-128 字符，不含 ".." 或空白）。`,
+		"error",
+	);
+	return false;
+}
+
+function resolveStatusViewerId(ctx: ExtensionCommandContext): string {
+	const sessionId = ctx.sessionManager?.getSessionId?.()?.trim();
+	if (!sessionId) return "__anonymous__";
+	const access = resolveResearchPlanCallerAccess(ctx);
+	return access.callerBotId.trim() || "__anonymous__";
+}
+
 function checkSwarmWriteAccess(
 	ctx: ExtensionCommandContext,
 	action: "start" | "recover" | "handoff",
 	readOnly?: boolean,
 ): string | undefined {
-	const access = resolveResearchPlanCallerAccess(ctx);
 	if (readOnly) {
 		return `已拒绝（Blocked）：当前只读模式禁止执行 /swarm ${action}。`;
 	}
-	if (access.isChild) {
-		return `已拒绝（Blocked）：子会话（child/subagent session "${access.callerBotId}"）不能执行 /swarm ${action}，请在主会话中发起。`;
+	const sessionId = ctx.sessionManager?.getSessionId?.()?.trim();
+	if (!sessionId) {
+		return `已拒绝（Blocked）：缺少有效会话身份，禁止执行 /swarm ${action}。`;
 	}
+	const access = resolveResearchPlanCallerAccess(ctx);
 	if (access.isTainted) {
 		return `已拒绝（Blocked）：受污染会话（tainted session "${access.callerBotId}"）不能执行 /swarm ${action}。`;
+	}
+	if (access.isChild) {
+		return `已拒绝（Blocked）：子会话（child/subagent session "${access.callerBotId}"）不能执行 /swarm ${action}，请在主会话中发起。`;
 	}
 	if (access.isReadOnly) {
 		return `已拒绝（Blocked）：只读 Bot（read-only bot "${access.callerBotId}"）不能执行 /swarm ${action}。`;
 	}
 	return undefined;
+}
+
+function dispatchSwarmUserMessage(pi: ExtensionAPI, ctx: ExtensionCommandContext, prompt: string): void {
+	if (typeof ctx.isIdle === "function" && !ctx.isIdle()) {
+		notify(ctx, "当前会话正在生成中，已将 /swarm 指令排队为 followUp，待本轮结束后自动执行。", "info");
+	}
+	pi.sendUserMessage(prompt, { deliverAs: "followUp", expandPromptTemplates: false });
 }
 
 function hasExistingPlanLedger(agentDir?: string): boolean {
@@ -81,18 +113,31 @@ function hasExistingPlanLedger(agentDir?: string): boolean {
 
 function readPlanSnapshots(options: SwarmCommandOptions, viewerId: string, planId?: string): PlanSnapshot[] {
 	if (!options.db && !hasExistingPlanLedger(options.agentDir)) return [];
+	const effectiveViewerId = viewerId.trim() || "__anonymous__";
 	const owned = !options.db;
 	const db = options.db ?? openPlanDb({ agentDir: options.agentDir });
 	try {
 		if (planId) {
 			const plan = db.getPlan(planId);
 			if (!plan) return [];
-			return [buildPlanSnapshot(plan, db.listTickets(plan.planId), db.listDeliveries(plan.planId), viewerId)];
+			return [
+				buildPlanSnapshot(
+					plan,
+					db.listTickets(plan.planId),
+					db.listDeliveries(plan.planId),
+					effectiveViewerId,
+				),
+			];
 		}
 		return db
 			.listPlans()
 			.map((plan) =>
-				buildPlanSnapshot(plan, db.listTickets(plan.planId), db.listDeliveries(plan.planId), viewerId),
+				buildPlanSnapshot(
+					plan,
+					db.listTickets(plan.planId),
+					db.listDeliveries(plan.planId),
+					effectiveViewerId,
+				),
 			);
 	} finally {
 		if (owned) db.close();
@@ -110,6 +155,10 @@ async function handleSwarmStart(
 		notify(ctx, blocked, "error");
 		return;
 	}
+	if (!sanitizeSwarmText(goal)) {
+		notify(ctx, "请提供有效的研究目标：/swarm <研究目标>", "warning");
+		return;
+	}
 	const bots = await discoverBots({
 		cwd: ctx.cwd,
 		projectTrusted: ctx.isProjectTrusted(),
@@ -117,7 +166,7 @@ async function handleSwarmStart(
 		events: pi.events,
 	});
 	const prompt = buildSwarmCoordinatorPrompt({ goal, bots, cwd: ctx.cwd });
-	pi.sendUserMessage(prompt, { expandPromptTemplates: false });
+	dispatchSwarmUserMessage(pi, ctx, prompt);
 }
 
 function handleSwarmStatus(
@@ -125,8 +174,8 @@ function handleSwarmStatus(
 	options: SwarmCommandOptions,
 	planId?: string,
 ): void {
-	const access = resolveResearchPlanCallerAccess(ctx);
-	const snapshots = readPlanSnapshots(options, access.callerBotId, planId);
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	const snapshots = readPlanSnapshots(options, resolveStatusViewerId(ctx), planId);
 	const report = formatSwarmStatusReport(snapshots, planId);
 	notify(ctx, report, "info");
 }
@@ -142,7 +191,8 @@ function handleSwarmRecover(
 		notify(ctx, blocked, "error");
 		return;
 	}
-	pi.sendUserMessage(buildSwarmRecoverPrompt(planId), { expandPromptTemplates: false });
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	dispatchSwarmUserMessage(pi, ctx, buildSwarmRecoverPrompt(planId));
 }
 
 function handleSwarmHandoff(
@@ -156,12 +206,12 @@ function handleSwarmHandoff(
 		notify(ctx, blocked, "error");
 		return;
 	}
-	pi.sendUserMessage(buildSwarmHandoffPrompt(planId), { expandPromptTemplates: false });
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	dispatchSwarmUserMessage(pi, ctx, buildSwarmHandoffPrompt(planId));
 }
 
 function handleSwarmHelp(ctx: ExtensionCommandContext, options: SwarmCommandOptions): void {
-	const access = resolveResearchPlanCallerAccess(ctx);
-	const activeCount = readPlanSnapshots(options, access.callerBotId).filter(
+	const activeCount = readPlanSnapshots(options, resolveStatusViewerId(ctx)).filter(
 		(snapshot) => snapshot.plan.status === "active",
 	).length;
 	notify(ctx, formatSwarmHelpText(activeCount), "info");
