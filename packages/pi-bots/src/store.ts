@@ -1,5 +1,5 @@
 /**
- * Read-only store subpath (`@gyoungwe/pi-bots/store`).
+ * Transactional store subpath (`@gyoungwe/pi-bots/store`).
  * Zero Pi SDK imports: safe for Drone host main process or plain Node tools.
  */
 
@@ -14,9 +14,18 @@ export {
 	verifyHandoffFiles,
 } from "./store/handoffs.js";
 export {
+	type AskDraft,
+	answerItemAsk,
+	closeItem,
+	closeOrDeleteItem,
 	type ItemFilter,
+	noteItem,
+	type OpenItemInput,
+	openItem,
 	readItem,
 	readItems,
+	type UpdateItemInput,
+	updateItem,
 	VersionConflictError,
 } from "./store/items.js";
 export {
@@ -25,9 +34,21 @@ export {
 	listBotMessages,
 	readBotMessage,
 } from "./store/messages.js";
-export { listRunRecords, type RunFilter, readRunRecord } from "./store/runs.js";
 export {
+	compareAndSetRunRecord,
+	listRunRecords,
+	type RunFilter,
+	readRunRecord,
+	writeRunRecord as upsertRunRecord,
+} from "./store/runs.js";
+export {
+	type CreateWaitInput,
+	cancelArmedWaitsForItem,
+	cancelWait,
+	createWait,
+	fireWaitNow,
 	listArmedWaits,
+	markWaitFired,
 	matchWaitFilter,
 	readWait,
 	readWaits,

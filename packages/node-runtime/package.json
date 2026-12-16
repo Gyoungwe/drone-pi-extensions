@@ -15,6 +15,7 @@
 		"./binary-state-write": "./src/binary-state-write.ts",
 		"./reservations": "./src/reservations.ts",
 		"./execution": "./src/execution.ts",
+		"./file-lock": "./src/file-lock.ts",
 		"./fs-atomic": "./src/fs-atomic.ts",
 		"./path-safety": "./src/path-safety.ts",
 		"./json-guard": "./src/json-guard.ts",

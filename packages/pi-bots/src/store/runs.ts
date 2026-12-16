@@ -1,6 +1,6 @@
 import { getPiBotsPaths } from "../paths.js";
 import type { RunRecord, RunState } from "../types.js";
-import { readJsonSafe, writeFileAtomic } from "./atomic.js";
+import { readJsonSafe, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 interface RunsIndexFile {
 	v: 1;
@@ -16,9 +16,15 @@ export interface RunFilter {
 
 function readRunsIndex(agentDir?: string): RunsIndexFile {
 	const parsed = readJsonSafe<RunsIndexFile>(getPiBotsPaths(agentDir).runsFile);
-	if (parsed?.v !== 1 || !parsed.runs || typeof parsed.runs !== "object") {
-		return { v: 1, runs: {} };
-	}
+	if (parsed === undefined) return { v: 1, runs: {} };
+	if (
+		parsed?.v !== 1 ||
+		!parsed.runs ||
+		typeof parsed.runs !== "object" ||
+		Array.isArray(parsed.runs) ||
+		Object.entries(parsed.runs).some(([key, value]) => !key || value?.runId !== key)
+	)
+		throw new Error("Invalid runs index");
 	return {
 		v: 1,
 		runs: Object.fromEntries(Object.entries(parsed.runs).map(([id, run]) => [id, normalizeRunRecord(run)])),
@@ -26,6 +32,12 @@ function readRunsIndex(agentDir?: string): RunsIndexFile {
 }
 
 function normalizeRunRecord(value: RunRecord): RunRecord {
+	if (
+		typeof value.runId !== "string" ||
+		!value.runId ||
+		(value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 0))
+	)
+		throw new Error("Invalid run identity or revision");
 	const state: RunState =
 		value.state ??
 		(value.status === "aborted"
@@ -36,12 +48,53 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 	return { ...value, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
 }
 
+function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | undefined {
+	const { lastActivityAt, activeToolCall, stepCount, stalledSince, tokenUsage } = next;
+	if (tokenUsage > current.tokenUsage) return { ...current, tokenUsage };
+	if (current.state !== "running" || next.state !== current.state) return;
+	if (
+		lastActivityAt &&
+		lastActivityAt >= (current.lastActivityAt ?? current.startedAt) &&
+		Object.hasOwn(next, "activeToolCall") &&
+		!stalledSince
+	) {
+		return {
+			...current,
+			lastActivityAt,
+			activeToolCall,
+			stepCount: Math.max(stepCount ?? 0, current.stepCount ?? 0),
+			stalledSince: undefined,
+		};
+	}
+	if (
+		stalledSince &&
+		!current.stalledSince &&
+		!current.activeToolCall &&
+		lastActivityAt === current.lastActivityAt
+	)
+		return { ...current, stalledSince };
+	return;
+}
+
 export function upsertRunRecord(record: RunRecord, agentDir?: string): void {
-	const index = readRunsIndex(agentDir);
-	const current = index.runs[record.runId];
-	if (current && record.revision < current.revision) return;
-	index.runs[record.runId] = normalizeRunRecord(record);
-	writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
+	writeRun(record, agentDir, mergeObservation);
+}
+
+export function writeRunRecord(record: RunRecord, agentDir?: string): void {
+	writeRun(record, agentDir);
+}
+
+function writeRun(record: RunRecord, agentDir?: string, observe?: typeof mergeObservation): void {
+	withIndexLock(getPiBotsPaths(agentDir).runsFile, () => {
+		const index = readRunsIndex(agentDir);
+		const current = Object.hasOwn(index.runs, record.runId) ? index.runs[record.runId] : undefined;
+		const next = normalizeRunRecord(record);
+		if (current && next.revision < current.revision) return;
+		const accepted = current && next.revision === current.revision ? observe?.(current, next) : next;
+		if (!accepted) return;
+		index.runs = { ...index.runs, [record.runId]: accepted };
+		writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
+	});
 }
 
 /** Atomically applies a record only when the caller still owns the observed revision. */
@@ -51,15 +104,17 @@ export function compareAndSetRunRecord(
 	record: RunRecord,
 	agentDir?: string,
 ): boolean {
-	const index = readRunsIndex(agentDir);
-	const current = index.runs[runId];
-	if ((current?.revision ?? 0) !== expectedRevision || record.runId !== runId) return false;
-	if (record.revision !== expectedRevision + 1) {
-		throw new Error(`Run revision must advance from ${expectedRevision} to ${expectedRevision + 1}.`);
-	}
-	index.runs[runId] = normalizeRunRecord(record);
-	writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
-	return true;
+	return withIndexLock(getPiBotsPaths(agentDir).runsFile, () => {
+		const index = readRunsIndex(agentDir);
+		const current = Object.hasOwn(index.runs, runId) ? index.runs[runId] : undefined;
+		if ((current?.revision ?? 0) !== expectedRevision || record.runId !== runId) return false;
+		if (record.revision !== expectedRevision + 1) {
+			throw new Error(`Run revision must advance from ${expectedRevision} to ${expectedRevision + 1}.`);
+		}
+		index.runs = { ...index.runs, [runId]: normalizeRunRecord(record) };
+		writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
+		return true;
+	});
 }
 
 export function readRunRecord(runId: string, agentDir?: string): RunRecord | undefined {

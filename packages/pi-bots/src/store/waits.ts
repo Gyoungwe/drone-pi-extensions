@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getPiBotsPaths } from "../paths.js";
 import type { WaitEventTopic, WaitRecord, WaitStatus } from "../types.js";
-import { readJsonSafe, writeFileAtomic } from "./atomic.js";
+import { readJsonSafe, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 export const VALID_WAIT_TOPICS: ReadonlySet<WaitEventTopic> = new Set<WaitEventTopic>([
 	"compute.job_finished",
@@ -37,9 +37,15 @@ export interface CreateWaitInput {
 
 function readWaitsIndex(agentDir?: string): WaitsIndexFile {
 	const parsed = readJsonSafe<WaitsIndexFile>(getPiBotsPaths(agentDir).waitsFile);
-	if (parsed?.v !== 1 || !parsed.waits || typeof parsed.waits !== "object") {
-		return { v: 1, waits: {} };
-	}
+	if (parsed === undefined) return { v: 1, waits: {} };
+	if (
+		parsed?.v !== 1 ||
+		!parsed.waits ||
+		typeof parsed.waits !== "object" ||
+		Array.isArray(parsed.waits) ||
+		Object.entries(parsed.waits).some(([key, value]) => !key || value?.id !== key)
+	)
+		throw new Error("Invalid waits index");
 	return parsed;
 }
 
@@ -97,51 +103,56 @@ export function listArmedWaits(agentDir?: string): WaitRecord[] {
 }
 
 export function createWait(input: CreateWaitInput, agentDir?: string): WaitRecord {
-	const botId = input.botId.trim();
-	const prompt = input.prompt.trim();
-	if (!botId) throw new Error("bot_wait create requires a non-empty botId.");
-	if (!prompt) throw new Error("bot_wait create requires a non-empty prompt.");
-	if (!input.eventTopic && !input.deadlineAt) {
-		throw new Error("bot_wait create requires at least one of eventTopic or deadlineAt.");
-	}
-	if (input.eventTopic !== undefined && !isWaitEventTopic(input.eventTopic)) {
-		throw new Error(`Invalid wait eventTopic: ${String(input.eventTopic)}`);
-	}
-	if (input.deadlineAt !== undefined && Number.isNaN(Date.parse(input.deadlineAt))) {
-		throw new Error(`Invalid wait deadlineAt timestamp: ${input.deadlineAt}`);
-	}
-	const matchFilter = normalizeMatchFilter(input.matchFilter);
-	const record: WaitRecord = {
-		id: `wait-${randomUUID().slice(0, 8)}`,
-		...(input.itemId?.trim() ? { itemId: input.itemId.trim() } : {}),
-		botId,
-		...(input.projectId?.trim() ? { projectId: input.projectId.trim() } : {}),
-		...(input.projectDir?.trim() ? { projectDir: input.projectDir.trim() } : {}),
-		...(input.eventTopic ? { eventTopic: input.eventTopic } : {}),
-		...(matchFilter ? { matchFilter } : {}),
-		...(input.deadlineAt?.trim() ? { deadlineAt: input.deadlineAt.trim() } : {}),
-		prompt,
-		once: true,
-		status: "armed",
-		createdAt: new Date().toISOString(),
-	};
-	const index = readWaitsIndex(agentDir);
-	index.waits[record.id] = record;
-	writeWaitsIndex(index, agentDir);
-	return record;
+	return withIndexLock(getPiBotsPaths(agentDir).waitsFile, () => {
+		const botId = input.botId.trim();
+		const prompt = input.prompt.trim();
+		if (!botId) throw new Error("bot_wait create requires a non-empty botId.");
+		if (!prompt) throw new Error("bot_wait create requires a non-empty prompt.");
+		if (!input.eventTopic && !input.deadlineAt) {
+			throw new Error("bot_wait create requires at least one of eventTopic or deadlineAt.");
+		}
+		if (input.eventTopic !== undefined && !isWaitEventTopic(input.eventTopic)) {
+			throw new Error(`Invalid wait eventTopic: ${String(input.eventTopic)}`);
+		}
+		if (input.deadlineAt !== undefined && Number.isNaN(Date.parse(input.deadlineAt))) {
+			throw new Error(`Invalid wait deadlineAt timestamp: ${input.deadlineAt}`);
+		}
+		const matchFilter = normalizeMatchFilter(input.matchFilter);
+		const record: WaitRecord = {
+			id: `wait-${randomUUID().slice(0, 8)}`,
+			...(input.itemId?.trim() ? { itemId: input.itemId.trim() } : {}),
+			botId,
+			...(input.projectId?.trim() ? { projectId: input.projectId.trim() } : {}),
+			...(input.projectDir?.trim() ? { projectDir: input.projectDir.trim() } : {}),
+			...(input.eventTopic ? { eventTopic: input.eventTopic } : {}),
+			...(matchFilter ? { matchFilter } : {}),
+			...(input.deadlineAt?.trim() ? { deadlineAt: input.deadlineAt.trim() } : {}),
+			prompt,
+			once: true,
+			status: "armed",
+			createdAt: new Date().toISOString(),
+		};
+		const index = readWaitsIndex(agentDir);
+		if (Object.hasOwn(index.waits, record.id)) throw new Error("Duplicate ID");
+		index.waits[record.id] = record;
+		writeWaitsIndex(index, agentDir);
+		return record;
+	});
 }
 
 export function cancelWait(id: string, agentDir?: string): WaitRecord {
-	const index = readWaitsIndex(agentDir);
-	const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
-	if (!current) throw new Error(`Wait not found: ${id}`);
-	if (current.status !== "armed") {
-		throw new Error(`Wait "${id}" cannot be cancelled (status is "${current.status}").`);
-	}
-	const updated: WaitRecord = { ...current, status: "cancelled" };
-	index.waits[id] = updated;
-	writeWaitsIndex(index, agentDir);
-	return updated;
+	return withIndexLock(getPiBotsPaths(agentDir).waitsFile, () => {
+		const index = readWaitsIndex(agentDir);
+		const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
+		if (!current) throw new Error(`Wait not found: ${id}`);
+		if (current.status !== "armed") {
+			throw new Error(`Wait "${id}" cannot be cancelled (status is "${current.status}").`);
+		}
+		const updated: WaitRecord = { ...current, status: "cancelled" };
+		index.waits[id] = updated;
+		writeWaitsIndex(index, agentDir);
+		return updated;
+	});
 }
 
 /**
@@ -154,18 +165,41 @@ export function markWaitFired(
 	reason: string,
 	agentDir?: string,
 ): { fired: boolean; wait?: WaitRecord } {
-	const index = readWaitsIndex(agentDir);
-	const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
-	if (current?.status !== "armed") {
-		return { fired: false, wait: current };
-	}
-	const updated: WaitRecord = {
-		...current,
-		status: "fired",
-		firedAt: new Date().toISOString(),
-		firedReason: reason,
-	};
-	index.waits[id] = updated;
-	writeWaitsIndex(index, agentDir);
-	return { fired: true, wait: updated };
+	return withIndexLock(getPiBotsPaths(agentDir).waitsFile, () => {
+		const index = readWaitsIndex(agentDir);
+		const current = Object.hasOwn(index.waits, id) ? index.waits[id] : undefined;
+		if (current?.status !== "armed") {
+			return { fired: false, wait: current };
+		}
+		const updated: WaitRecord = {
+			...current,
+			status: "fired",
+			firedAt: new Date().toISOString(),
+			firedReason: reason,
+		};
+		index.waits[id] = updated;
+		writeWaitsIndex(index, agentDir);
+		return { fired: true, wait: updated };
+	});
+}
+export function cancelArmedWaitsForItem(itemId: string, agentDir?: string): string[] {
+	return withIndexLock(getPiBotsPaths(agentDir).waitsFile, () => {
+		const index = readWaitsIndex(agentDir);
+		const ids: string[] = [];
+		for (const wait of Object.values(index.waits)) {
+			if (wait.itemId === itemId && wait.status === "armed") {
+				wait.status = "cancelled";
+				ids.push(wait.id);
+			}
+		}
+		if (ids.length) writeWaitsIndex(index, agentDir);
+		return ids;
+	});
+}
+
+export function fireWaitNow(waitId: string, reason?: string, agentDir?: string): WaitRecord | null {
+	const result = markWaitFired(waitId, reason ?? "manual-trigger", agentDir);
+	if (!result.wait) return null;
+	if (!result.fired) throw new Error(`wait-not-armed: ${waitId} is ${result.wait.status}`);
+	return result.wait;
 }

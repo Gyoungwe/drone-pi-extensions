@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getPiBotsPaths } from "../paths.js";
 import type { ItemAsk, ItemComment, ItemRecord, ItemStatus } from "../types.js";
-import { readJsonSafe, writeFileAtomic } from "./atomic.js";
+import { readJsonSafe, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 const VALID_ITEM_STATUSES = new Set<ItemStatus>(["in_progress", "waiting", "needs_you", "done", "cancelled"]);
 
@@ -62,9 +62,15 @@ export class VersionConflictError extends Error {
 
 function readItemsIndex(agentDir?: string): ItemsIndexFile {
 	const parsed = readJsonSafe<ItemsIndexFile>(getPiBotsPaths(agentDir).itemsFile);
-	if (parsed?.v !== 1 || !parsed.items || typeof parsed.items !== "object") {
-		return { v: 1, items: {} };
-	}
+	if (parsed === undefined) return { v: 1, items: {} };
+	if (
+		parsed?.v !== 1 ||
+		!parsed.items ||
+		typeof parsed.items !== "object" ||
+		Array.isArray(parsed.items) ||
+		Object.entries(parsed.items).some(([key, value]) => !key || value?.id !== key)
+	)
+		throw new Error("Invalid items index");
 	return parsed;
 }
 
@@ -124,6 +130,9 @@ export function readItems(filter?: ItemFilter, agentDir?: string): ItemRecord[] 
 }
 
 export function openItem(input: OpenItemInput, agentDir?: string): ItemRecord {
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => openItemLocked(input, agentDir));
+}
+function openItemLocked(input: OpenItemInput, agentDir?: string): ItemRecord {
 	const title = input.title.trim();
 	const doneMeans = input.doneMeans.trim();
 	if (!title) throw new Error("item_open requires a non-empty title.");
@@ -147,6 +156,7 @@ export function openItem(input: OpenItemInput, agentDir?: string): ItemRecord {
 		updatedAt: now,
 	};
 	const index = readItemsIndex(agentDir);
+	if (Object.hasOwn(index.items, record.id)) throw new Error("Duplicate ID");
 	index.items[record.id] = record;
 	writeItemsIndex(index, agentDir);
 	return record;
@@ -157,6 +167,9 @@ function makeComment(text: string, author: string | undefined, createdAt: string
 }
 
 export function updateItem(input: UpdateItemInput, agentDir?: string): ItemRecord {
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => updateItemLocked(input, agentDir));
+}
+function updateItemLocked(input: UpdateItemInput, agentDir?: string): ItemRecord {
 	const index = readItemsIndex(agentDir);
 	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
 	if (!current) throw new Error(`Item not found: ${input.id}`);
@@ -201,21 +214,23 @@ export function noteItem(
 	input: { id: string; text: string; author?: string },
 	agentDir?: string,
 ): ItemRecord {
-	const text = input.text.trim();
-	if (!text) throw new Error("item_note requires non-empty text.");
-	const index = readItemsIndex(agentDir);
-	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
-	if (!current) throw new Error(`Item not found: ${input.id}`);
-	const now = new Date().toISOString();
-	const updated: ItemRecord = {
-		...current,
-		comments: [...current.comments, makeComment(text, input.author, now)],
-		version: current.version + 1,
-		updatedAt: now,
-	};
-	index.items[updated.id] = updated;
-	writeItemsIndex(index, agentDir);
-	return updated;
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => {
+		const text = input.text.trim();
+		if (!text) throw new Error("item_note requires non-empty text.");
+		const index = readItemsIndex(agentDir);
+		const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
+		if (!current) throw new Error(`Item not found: ${input.id}`);
+		const now = new Date().toISOString();
+		const updated: ItemRecord = {
+			...current,
+			comments: [...current.comments, makeComment(text, input.author, now)],
+			version: current.version + 1,
+			updatedAt: now,
+		};
+		index.items[updated.id] = updated;
+		writeItemsIndex(index, agentDir);
+		return updated;
+	});
 }
 
 export function closeItem(
@@ -240,39 +255,41 @@ export function answerItemAsk(
 	input: { id: string; answerInput: string; askId?: string; author?: string },
 	agentDir?: string,
 ): { item: ItemRecord; ask: ItemAsk } {
-	const rawAnswer = input.answerInput.trim();
-	if (!rawAnswer) throw new Error("Answer text or option index is required.");
-	const index = readItemsIndex(agentDir);
-	const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
-	if (!current) throw new Error(`Item not found: ${input.id}`);
-	const targetAsk = input.askId
-		? current.asks.find((a) => a.id === input.askId)
-		: current.asks.find((a) => !a.answer);
-	if (!targetAsk) throw new Error(`Item "${input.id}" has no unanswered asks.`);
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => {
+		const rawAnswer = input.answerInput.trim();
+		if (!rawAnswer) throw new Error("Answer text or option index is required.");
+		const index = readItemsIndex(agentDir);
+		const current = Object.hasOwn(index.items, input.id) ? index.items[input.id] : undefined;
+		if (!current) throw new Error(`Item not found: ${input.id}`);
+		const targetAsk = input.askId
+			? current.asks.find((a) => a.id === input.askId)
+			: current.asks.find((a) => !a.answer);
+		if (!targetAsk) throw new Error(`Item "${input.id}" has no unanswered asks.`);
 
-	let resolvedAnswer = rawAnswer;
-	if (/^\d+$/u.test(rawAnswer) && targetAsk.options && targetAsk.options.length > 0) {
-		const idx = Number.parseInt(rawAnswer, 10);
-		if (idx >= 1 && idx <= targetAsk.options.length) resolvedAnswer = targetAsk.options[idx - 1];
-	}
-	const now = new Date().toISOString();
-	const updatedAsk: ItemAsk = { ...targetAsk, answer: resolvedAnswer, answeredAt: now };
-	const nextAsks = current.asks.map((a) => (a.id === targetAsk.id ? updatedAsk : a));
-	const hasOpenAsks = nextAsks.some((a) => !a.answer);
-	const updated: ItemRecord = {
-		...current,
-		status: current.status === "needs_you" && !hasOpenAsks ? "in_progress" : current.status,
-		asks: nextAsks,
-		comments: [
-			...current.comments,
-			makeComment(`Answered [${targetAsk.id}]: ${resolvedAnswer}`, input.author ?? "user", now),
-		],
-		version: current.version + 1,
-		updatedAt: now,
-	};
-	index.items[updated.id] = updated;
-	writeItemsIndex(index, agentDir);
-	return { item: updated, ask: updatedAsk };
+		let resolvedAnswer = rawAnswer;
+		if (/^\d+$/u.test(rawAnswer) && targetAsk.options && targetAsk.options.length > 0) {
+			const idx = Number.parseInt(rawAnswer, 10);
+			if (idx >= 1 && idx <= targetAsk.options.length) resolvedAnswer = targetAsk.options[idx - 1];
+		}
+		const now = new Date().toISOString();
+		const updatedAsk: ItemAsk = { ...targetAsk, answer: resolvedAnswer, answeredAt: now };
+		const nextAsks = current.asks.map((a) => (a.id === targetAsk.id ? updatedAsk : a));
+		const hasOpenAsks = nextAsks.some((a) => !a.answer);
+		const updated: ItemRecord = {
+			...current,
+			status: current.status === "needs_you" && !hasOpenAsks ? "in_progress" : current.status,
+			asks: nextAsks,
+			comments: [
+				...current.comments,
+				makeComment(`Answered [${targetAsk.id}]: ${resolvedAnswer}`, input.author ?? "user", now),
+			],
+			version: current.version + 1,
+			updatedAt: now,
+		};
+		index.items[updated.id] = updated;
+		writeItemsIndex(index, agentDir);
+		return { item: updated, ask: updatedAsk };
+	});
 }
 
 export function recordSupervisorAskToItem(
@@ -287,43 +304,64 @@ export function recordSupervisorAskToItem(
 	},
 	agentDir?: string,
 ): ItemRecord {
-	const existing = input.itemId
-		? readItem(input.itemId, agentDir)
-		: readItems({ includeClosed: false }, agentDir).find(
-				(item) =>
-					(input.runId && item.linkedRuns.includes(input.runId)) ||
-					(input.sessionId && item.linkedSessions.includes(input.sessionId)),
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => {
+		const existing = input.itemId
+			? readItem(input.itemId, agentDir)
+			: readItems({ includeClosed: false }, agentDir).find(
+					(item) =>
+						(input.runId && item.linkedRuns.includes(input.runId)) ||
+						(input.sessionId && item.linkedSessions.includes(input.sessionId)),
+				);
+		if (existing) {
+			return updateItemLocked(
+				{
+					id: existing.id,
+					expectedVersion: existing.version,
+					status: "needs_you",
+					asks: [{ question: input.question, ...(input.options?.length ? { options: input.options } : {}) }],
+					...(input.sessionId ? { linkSession: input.sessionId } : {}),
+					...(input.runId ? { linkRun: input.runId } : {}),
+				},
+				agentDir,
 			);
-	if (existing) {
-		return updateItem(
+		}
+		const created = openItemLocked(
 			{
-				id: existing.id,
-				expectedVersion: existing.version,
-				status: "needs_you",
-				asks: [{ question: input.question, ...(input.options?.length ? { options: input.options } : {}) }],
-				...(input.sessionId ? { linkSession: input.sessionId } : {}),
-				...(input.runId ? { linkRun: input.runId } : {}),
+				title: `[${input.botId ?? "bot"}] Decision needed`,
+				doneMeans: "Resolve supervisor question and resume bot work.",
+				...(input.projectId ? { projectId: input.projectId } : {}),
+				...(input.sessionId ? { linkedSessions: [input.sessionId] } : {}),
+				...(input.runId ? { linkedRuns: [input.runId] } : {}),
 			},
 			agentDir,
 		);
-	}
-	const created = openItem(
-		{
-			title: `[${input.botId ?? "bot"}] Decision needed`,
-			doneMeans: "Resolve supervisor question and resume bot work.",
-			...(input.projectId ? { projectId: input.projectId } : {}),
-			...(input.sessionId ? { linkedSessions: [input.sessionId] } : {}),
-			...(input.runId ? { linkedRuns: [input.runId] } : {}),
-		},
-		agentDir,
-	);
-	return updateItem(
-		{
-			id: created.id,
-			expectedVersion: created.version,
-			status: "needs_you",
-			asks: [{ question: input.question, ...(input.options?.length ? { options: input.options } : {}) }],
-		},
-		agentDir,
-	);
+		return updateItemLocked(
+			{
+				id: created.id,
+				expectedVersion: created.version,
+				status: "needs_you",
+				asks: [{ question: input.question, ...(input.options?.length ? { options: input.options } : {}) }],
+			},
+			agentDir,
+		);
+	});
+}
+export function closeOrDeleteItem(
+	itemId: string,
+	agentDir?: string,
+): { found: boolean; item: ItemRecord | null } {
+	return withIndexLock(getPiBotsPaths(agentDir).itemsFile, () => {
+		const index = readItemsIndex(agentDir);
+		if (!Object.hasOwn(index.items, itemId)) return { found: false, item: null };
+		const item = index.items[itemId];
+		if (item.status === "done" || item.status === "cancelled") {
+			delete index.items[itemId];
+			writeItemsIndex(index, agentDir);
+			return { found: true, item: null };
+		}
+		return {
+			found: true,
+			item: updateItemLocked({ id: itemId, expectedVersion: item.version, status: "cancelled" }, agentDir),
+		};
+	});
 }

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { getPiBotsPaths } from "../paths.js";
 import type { CandidateStatus, HandoffRecord, HandoffRecordInput } from "../types.js";
 import { normalizeHandoffRecord, serializeHandoffRecord } from "../types-receipt.js";
-import { readJsonSafe, sha256File, writeFileAtomic } from "./atomic.js";
+import { readJsonSafe, sha256File, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 export interface HandoffFilter {
 	runId?: string;
@@ -19,6 +19,11 @@ function handoffPath(id: string, agentDir?: string): string {
 }
 
 export function saveHandoff(record: HandoffRecordInput, agentDir?: string): string {
+	return withIndexLock(handoffPath(record.id, agentDir), () => {
+		return writeHandoff(record, agentDir);
+	});
+}
+function writeHandoff(record: HandoffRecordInput, agentDir?: string): string {
 	const source = record.v === 2 && record.signatureVersion === 1 ? serializeHandoffRecord(record) : record;
 	const normalized = normalizeHandoffRecord(source);
 	if (!normalized) throw new Error(`Invalid handoff record: ${record.id}`);
@@ -28,12 +33,14 @@ export function saveHandoff(record: HandoffRecordInput, agentDir?: string): stri
 }
 
 export function deleteHandoff(id: string, agentDir?: string): void {
-	try {
-		unlinkSync(handoffPath(id, agentDir));
-	} catch (error) {
-		if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return;
-		throw error;
-	}
+	withIndexLock(handoffPath(id, agentDir), () => {
+		try {
+			unlinkSync(handoffPath(id, agentDir));
+		} catch (error) {
+			if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return;
+			throw error;
+		}
+	});
 }
 
 export function readHandoff(id: string, agentDir?: string): HandoffRecord | undefined {
@@ -103,16 +110,18 @@ export function recordCandidateDecision(
 	decisionNote: string | undefined,
 	agentDir?: string,
 ): HandoffRecord {
-	const record = readHandoff(handoffId, agentDir);
-	if (!record) throw new Error(`Handoff not found: ${handoffId}`);
-	const updated: HandoffRecord = {
-		...record,
-		candidates: record.candidates.map((candidate) =>
-			candidate.id === candidateId
-				? { ...candidate, status, ...(decisionNote ? { decisionNote } : {}) }
-				: candidate,
-		),
-	};
-	saveHandoff(updated, agentDir);
-	return updated;
+	return withIndexLock(handoffPath(handoffId, agentDir), () => {
+		const record = readHandoff(handoffId, agentDir);
+		if (!record) throw new Error(`Handoff not found: ${handoffId}`);
+		const updated: HandoffRecord = {
+			...record,
+			candidates: record.candidates.map((candidate) =>
+				candidate.id === candidateId
+					? { ...candidate, status, ...(decisionNote ? { decisionNote } : {}) }
+					: candidate,
+			),
+		};
+		writeHandoff(updated, agentDir);
+		return updated;
+	});
 }
