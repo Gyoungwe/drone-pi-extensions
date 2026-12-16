@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { registerCoreCommands } from "./commands.js";
 import { memoryDirs } from "./memory/locations.js";
+import { registerMemoryMaintenance } from "./memory/maintenance.js";
 import { migrateLegacyMemory } from "./memory/migrate.js";
 import { registerObservations } from "./memory/observations.js";
 import { makeMemorySaveTool } from "./memory/tool.js";
@@ -40,5 +41,6 @@ export default function piCore(pi: ExtensionAPI) {
 				"warning",
 			);
 	});
+	registerMemoryMaintenance(pi);
 	registerProjectSpace(pi);
 }

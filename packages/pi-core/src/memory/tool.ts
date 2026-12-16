@@ -5,8 +5,10 @@ import { toolMeta, versioned } from "../tools/shared.js";
 import { addWorkbenchMemory, readWorkbench, WORKBENCH_ENTRY } from "../workbench.js";
 import { announceChange, assertLayerAccess, type MemoryIdentity, requestMemoryIdentity } from "./context.js";
 import { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./entries.js";
-import { assertSafeMemoryWrite, resolveMemoryClaim } from "./guard.js";
+import { assertSafeMemoryWrite, escapePromptTags, resolveMemoryClaim } from "./guard.js";
+import { listMemorySummaryPage } from "./list.js";
 import type { MemoryLayer } from "./locations.js";
+import { isOwnedGlobalEntry } from "./prompt.js";
 import { MAIN_SESSION_AUTHOR, type MemoryChange, openMemoryLayer } from "./store.js";
 
 export const MEMORY_SAVE_TOOL = "memory_save";
@@ -22,10 +24,11 @@ const params = Type.Object({
 				Type.Literal("by_source"),
 				Type.Literal("forget"),
 				Type.Literal("undo"),
+				Type.Literal("list"),
 			],
 			{
 				description:
-					'Default "save". "read"/"forget" take `file`; "by_source" takes `sourceRef` (and optional `sourceKind`); "undo" takes `revision`.',
+					'Default "save". "read"/"forget" take `file`; "by_source" takes `sourceRef` (and optional `sourceKind`); "undo" takes `revision`; "list" pages active entry summaries (optional `type`, `host`, `cursor`, `limit`) so you can recall entries the prompt shows only as an index.',
 			},
 		),
 	),
@@ -40,7 +43,7 @@ const params = Type.Object({
 			MEMORY_TYPES.map((type) => Type.Literal(type)),
 			{
 				description:
-					'"user" = stable facts about the user; "feedback" = how the user wants work done; "project" = durable project constraints/decisions; "reference" = stable external/environment pointers.',
+					'"user" = stable facts about the user; "feedback" = how the user wants work done; "project" = durable project constraints/decisions — state the organism/tissue/sample set or experimental condition it applies to so parameters are never generalized to other conditions; "reference" = stable external/environment pointers (set `host` when a path or env only exists on one machine).',
 			},
 		),
 	),
@@ -73,6 +76,19 @@ const params = Type.Object({
 	),
 	sourceRef: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 	sourceKind: Type.Optional(sourceKindSchema),
+	host: Type.Optional(
+		Type.String({
+			maxLength: 64,
+			description:
+				'type "reference" only: the SSH host alias (as in ssh_hosts, e.g. "hpc") a path/Conda env/module applies to, so laptop, HPC and cloud paths never mix. Also filters "list".',
+		}),
+	),
+	cursor: Type.Optional(
+		Type.Integer({ minimum: 0, description: '"list": offset from a previous nextCursor.' }),
+	),
+	limit: Type.Optional(
+		Type.Integer({ minimum: 1, maximum: 50, description: '"list": page size (default 20).' }),
+	),
 });
 type Params = Static<typeof params>;
 
@@ -114,6 +130,7 @@ function saveDurable({ params: p, ctx, identity, layer, open }: Call) {
 		body,
 		claim: claimResult.claim,
 		sources: p.sources,
+		...(p.host !== undefined ? { host: p.host } : {}),
 	});
 	const notes = [
 		change.renamed
@@ -151,9 +168,33 @@ function bySourceDurable({ params: p, identity, layer, open }: Call) {
 	});
 }
 
+function listDurable({ params: p, identity, layer, open }: Call) {
+	assertLayerAccess(identity, layer, "read");
+	const dir = open().dir;
+	const page = listMemorySummaryPage(dir, {
+		...(p.type ? { type: p.type } : {}),
+		...(p.host ? { host: p.host } : {}),
+		cursor: p.cursor,
+		limit: p.limit,
+		...(layer === "global" ? { visible: (entry) => isOwnedGlobalEntry(identity, entry.author) } : {}),
+	});
+	const lines = page.entries.map((e) => {
+		const tags = [
+			e.type,
+			e.host ? `host: ${escapePromptTags(e.host)}` : "",
+			e.editedByUser ? "edited: user" : "",
+		];
+		return `- ${escapePromptTags(e.name)} (file: ${escapePromptTags(e.file)}; ${tags.filter(Boolean).join("; ")}) — ${escapePromptTags(e.description)}`;
+	});
+	const more = page.nextCursor === null ? "" : `\n… more: call "list" with cursor ${page.nextCursor}`;
+	const text = `${page.total} active ${layer} memories${lines.length ? `:\n${lines.join("\n")}` : "."}${more}`;
+	return versioned({ action: "list", target: "durable", layer, ...page }, text);
+}
+
 async function run(pi: Pick<ExtensionAPI, "events" | "getSettings">, call: Call) {
 	const { params: p, identity, layer, open } = call;
 	if (p.action === "read") return readDurable(call);
+	if (p.action === "list") return listDurable(call);
 	if (p.action === "by_source") return bySourceDurable(call);
 	if (p.action === "forget" || p.action === "undo") {
 		assertLayerAccess(identity, layer, "write");
@@ -193,7 +234,11 @@ function saveWorkbench(pi: Pick<ExtensionAPI, "appendEntry">, p: Params, ctx: Ex
  * note — is refused and only "read" stays open. With an answer, `access` decides per layer.
  */
 function assertIdentityForWrite(identity: MemoryIdentity | null, p: Params) {
-	if (identity || ((p.action === "read" || p.action === "by_source") && p.target !== "workbench")) return;
+	if (
+		identity ||
+		((p.action === "read" || p.action === "by_source" || p.action === "list") && p.target !== "workbench")
+	)
+		return;
 	throw new Error(
 		"memory_save from the read-only pi-core entry writes only for a session with a harness identity (pi-core:memory.context); without one it can only read.",
 	);

@@ -1,14 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryIdentity } from "./context.js";
-import {
-	contentHash,
-	indexLine,
-	listMemoryDir,
-	MEMORY_INDEX,
-	type MemoryFile,
-	sortEntries,
-} from "./entries.js";
+import { contentHash, isActiveEntry, listMemoryDir, type MemoryFile, sortEntries } from "./entries.js";
 import { DURABLE_MEMORY_MARKER, escapePromptTags } from "./guard.js";
 import { type MemoryLocation, MIGRATION_MARKER, memoryDirs } from "./locations.js";
 import { readRevisions } from "./revisions.js";
@@ -17,15 +10,32 @@ export { DURABLE_MEMORY_MARKER };
 export const MAX_PROJECT_INDEX_LINES = 150;
 export const MAX_GLOBAL_INDEX_LINES = 50;
 export const DEFAULT_BULK_MEMORY_MAX_CHARS = Number.MAX_SAFE_INTEGER;
+/** Hysteresis for `project`/`reference` bodies: switch to an index above HIGH, back to full below LOW. */
+export const TIER_HIGH_WATER_CHARS = 6000;
+export const TIER_LOW_WATER_CHARS = 4500;
+
+/** `full` = every body inline; `index` = `project`/`reference` shown as safe one-line index rows. */
+export type MemoryTierMode = "full" | "index";
+
+export interface MemoryTierOptions {
+	highWater?: number;
+	lowWater?: number;
+	/** The mode of the previous snapshot of the same session: decides the band between LOW and HIGH. */
+	previous?: MemoryTierMode;
+}
 
 export interface MemoryBulkPromptOptions {
 	maxChars?: number;
+	tier?: MemoryTierOptions;
 }
 
 export interface MemoryBulkSnapshot {
 	readonly text: string;
 	readonly files: readonly string[];
+	readonly tier: MemoryTierMode;
 }
+
+const HEAVY_TYPES = new Set(["project", "reference"]);
 
 /** Read-only: before the first full-entry session copies the 0.x directory, show the old one. */
 export function readableMemoryDir(location: MemoryLocation): string {
@@ -40,16 +50,23 @@ function clip(title: string, lines: string[], max: number): string[] {
 	return [`${title}\n${shown.join("\n")}${more}`];
 }
 
-function isOwnedGlobalEntry(identity: MemoryIdentity | null, author?: string): boolean {
+/** With a bot identity the global layer shows that bot's, the user's and author-less entries. */
+export function isOwnedGlobalEntry(identity: MemoryIdentity | null, author?: string): boolean {
 	return !identity || !author || author === identity.author || author === "user";
 }
 
-function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
+function metaOf(entry: MemoryFile): string {
 	const meta: string[] = [`type: ${entry.type}`, `file: ${escapePromptTags(entry.file)}`];
+	if (entry.host) meta.push(`host: ${escapePromptTags(entry.host)}`);
 	if (entry.author) meta.push(`author: ${escapePromptTags(entry.author)}`);
 	if (entry.claim) meta.push(`claim: ${entry.claim}`);
-	const badge = unverified ? " [unverified: written outside pi-core]" : "";
-	const parts = [`#### ${escapePromptTags(entry.name)} (${meta.join(", ")})${badge}`];
+	return meta.join(", ");
+}
+
+const badgeOf = (unverified: boolean) => (unverified ? " [unverified: written outside pi-core]" : "");
+
+function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
+	const parts = [`#### ${escapePromptTags(entry.name)} (${metaOf(entry)})${badgeOf(unverified)}`];
 	if (entry.description) parts.push(`_${escapePromptTags(entry.description)}_`);
 	if (entry.sources && entry.sources.length > 0) {
 		const refs = entry.sources.map((s) =>
@@ -63,10 +80,39 @@ function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
 	return parts.join("\n");
 }
 
+/** One escaped index row generated from the parsed entry, never from the on-disk `MEMORY.md`. */
+function safeIndexLine(entry: MemoryFile, unverified = false): string {
+	const description = entry.description ? ` — ${escapePromptTags(entry.description)}` : "";
+	return `- ${escapePromptTags(entry.name)} (${metaOf(entry)})${description}${badgeOf(unverified)}`;
+}
+
 function recordedHashesIn(dir: string): Map<string, string | null> {
 	const hashes = new Map<string, string | null>();
 	for (const row of readRevisions(dir)) hashes.set(row.file, row.afterHash);
 	return hashes;
+}
+
+interface Rendered {
+	readonly entry: MemoryFile;
+	readonly full: string;
+	readonly index: string;
+}
+
+function renderLayer(entries: readonly MemoryFile[], dir: string): Rendered[] {
+	const recorded = recordedHashesIn(dir);
+	return entries.map((entry) => {
+		const unverified = !recorded.has(entry.file) || recorded.get(entry.file) !== contentHash(entry.text);
+		return { entry, full: formatBulkEntry(entry, unverified), index: safeIndexLine(entry, unverified) };
+	});
+}
+
+/** Pure hysteresis: above HIGH → index, below-or-at LOW → full, in between keep the previous mode. */
+export function decideTierMode(heavyChars: number, tier: MemoryTierOptions = {}): MemoryTierMode {
+	const high = Math.max(1, Math.floor(tier.highWater ?? TIER_HIGH_WATER_CHARS));
+	const low = Math.min(high, Math.max(0, Math.floor(tier.lowWater ?? TIER_LOW_WATER_CHARS)));
+	if (heavyChars > high) return "index";
+	if (heavyChars <= low) return "full";
+	return tier.previous ?? "full";
 }
 
 interface BulkRenderState {
@@ -78,33 +124,25 @@ interface BulkRenderState {
 	maxChars: number;
 }
 
-function appendSection(
-	state: BulkRenderState,
-	heading: string,
-	entries: readonly MemoryFile[],
-	recordedHashes: ReadonlyMap<string, string | null>,
-): void {
-	if (entries.length === 0) return;
+function appendSection(state: BulkRenderState, heading: string, items: readonly string[]): void {
+	if (items.length === 0) return;
 	if (state.stopped) {
-		state.omitted += entries.length;
+		state.omitted += items.length;
 		return;
 	}
 	const parts: string[] = [heading];
 	let sectionUsed = 2 + heading.length;
-	for (let i = 0; i < entries.length; i += 1) {
-		const entry = entries[i];
-		const unverified =
-			!recordedHashes.has(entry.file) || recordedHashes.get(entry.file) !== contentHash(entry.text);
-		const formatted = formatBulkEntry(entry, unverified);
+	for (let i = 0; i < items.length; i += 1) {
+		const formatted = items[i];
 		const addition = 2 + formatted.length;
 		if (state.used + sectionUsed + addition > state.maxChars) {
 			if (state.rendered === 0) {
 				const budgetLeft = Math.max(64, state.maxChars - state.used - sectionUsed - 80);
 				parts.push(`${formatted.slice(0, budgetLeft)}…`);
 				state.rendered += 1;
-				state.omitted += entries.length - i - 1;
+				state.omitted += items.length - i - 1;
 			} else {
-				state.omitted += entries.length - i;
+				state.omitted += items.length - i;
 			}
 			state.stopped = true;
 			break;
@@ -124,8 +162,34 @@ export function hasDurableMemorySection(systemPrompt: string): boolean {
 	return systemPrompt.includes(DURABLE_MEMORY_MARKER);
 }
 
+function layerEntries(identity: MemoryIdentity | null, projectDir: string, globalDir: string) {
+	const access = identity?.access ?? {};
+	const project =
+		access.project === "off" ? [] : sortEntries(listMemoryDir(projectDir).filter(isActiveEntry));
+	const global =
+		access.global === "off"
+			? []
+			: sortEntries(
+					listMemoryDir(globalDir).filter(
+						(entry) => isActiveEntry(entry) && isOwnedGlobalEntry(identity, entry.author),
+					),
+				);
+	return { project, global };
+}
+
+function itemsFor(rendered: readonly Rendered[], mode: MemoryTierMode): string[] {
+	const full = rendered.filter((r) => mode === "full" || !HEAVY_TYPES.has(r.entry.type)).map((r) => r.full);
+	const indexed = rendered
+		.filter((r) => mode === "index" && HEAVY_TYPES.has(r.entry.type))
+		.map((r) => r.index);
+	if (!indexed.length) return full;
+	return [...full, `Index (bodies: memory_save action "read" with file, or "list"):\n${indexed.join("\n")}`];
+}
+
 /**
- * Bulk durable memory snapshot for the system prompt along with the exact entry file paths included.
+ * Tiered durable memory snapshot for the system prompt: `user`/`feedback` always in full;
+ * `project`/`reference` in full until their size crosses the hysteresis band, then as a safe
+ * index generated from the parsed entries (active only, every field tag-escaped).
  */
 export function renderMemoryBulkSnapshot(
 	projectPath: string,
@@ -133,23 +197,20 @@ export function renderMemoryBulkSnapshot(
 	identity: MemoryIdentity | null,
 	options?: MemoryBulkPromptOptions,
 ): MemoryBulkSnapshot {
-	const access = identity?.access ?? {};
-	const active = (entry: MemoryFile) =>
-		!entry.sources?.some((s) => s.kind === "note" && s.ref.startsWith("sqlite:") && s.label === "promoted");
 	const projectDir = readableMemoryDir({ layer: "project", projectPath });
 	const resolvedGlobalDir = readableMemoryDir({ layer: "global", globalDir });
-	const projectEntries =
-		access.project === "off" ? [] : sortEntries(listMemoryDir(projectDir).filter(active));
-	const globalEntries =
-		access.global === "off"
-			? []
-			: sortEntries(
-					listMemoryDir(resolvedGlobalDir).filter(
-						(entry) => active(entry) && isOwnedGlobalEntry(identity, entry.author),
-					),
-				);
-	const total = projectEntries.length + globalEntries.length;
-	if (total === 0) return { text: "", files: [] };
+	const { project, global } = layerEntries(identity, projectDir, resolvedGlobalDir);
+	const total = project.length + global.length;
+	if (total === 0) return { text: "", files: [], tier: options?.tier?.previous ?? "full" };
+
+	const projectRendered = renderLayer(project, projectDir);
+	const globalRendered = renderLayer(global, resolvedGlobalDir);
+	const heavyChars = [...projectRendered, ...globalRendered]
+		.filter((r) => HEAVY_TYPES.has(r.entry.type))
+		.reduce((sum, r) => sum + r.full.length + 2, 0);
+	// Tiering is opt-in per caller: the session prompt cache always passes `tier`; plain library
+	// callers (`memoryBulkPrompt` without options) keep the full, budget-free block.
+	const tier = options?.tier ? decideTierMode(heavyChars, options.tier) : "full";
 
 	const requestedMax = options?.maxChars;
 	const maxChars = Math.max(
@@ -167,24 +228,21 @@ export function renderMemoryBulkSnapshot(
 		stopped: false,
 		maxChars,
 	};
-	appendSection(state, "### Project memory", projectEntries, recordedHashesIn(projectDir));
-	appendSection(state, "### Global memory", globalEntries, recordedHashesIn(resolvedGlobalDir));
+	appendSection(state, "### Project memory", itemsFor(projectRendered, tier));
+	appendSection(state, "### Global memory", itemsFor(globalRendered, tier));
 	if (state.omitted > 0) {
 		state.blocks.push(
 			`… ${state.omitted} more memory ${state.omitted === 1 ? "entry" : "entries"} omitted (budget ${maxChars} chars).`,
 		);
 	}
 	const files = [
-		...projectEntries.map((entry) => join(projectDir, entry.file)),
-		...globalEntries.map((entry) => join(resolvedGlobalDir, entry.file)),
+		...project.map((entry) => join(projectDir, entry.file)),
+		...global.map((entry) => join(resolvedGlobalDir, entry.file)),
 	];
-	return { text: state.blocks.join("\n\n"), files };
+	return { text: state.blocks.join("\n\n"), files, tier };
 }
 
-/**
- * Bulk durable memory block for the system prompt: reads all permitted project and global entries
- * with titles, metadata and full bodies in one block, optionally bounded by the caller.
- */
+/** The bulk durable memory block for the system prompt (see `renderMemoryBulkSnapshot`). */
 export function memoryBulkPrompt(
 	projectPath: string,
 	globalDir: string | null,
@@ -196,38 +254,27 @@ export function memoryBulkPrompt(
 
 /**
  * The memory index for the system prompt (titles only; bodies via memory_save action "read").
- * With a bot identity the global layer shows that bot's, the user's and author-less entries.
+ * Generated from the parsed active entries, never from `MEMORY.md`, with every field escaped.
  */
 export function memoryIndexPrompt(
 	projectPath: string,
 	globalDir: string | null,
 	identity: MemoryIdentity | null,
 ): string {
-	const access = identity?.access ?? {};
-	const project = readableMemoryDir({ layer: "project", projectPath });
-	const projectLines =
-		access.project === "off" || !existsSync(join(project, MEMORY_INDEX))
-			? []
-			: readFileSync(join(project, MEMORY_INDEX), "utf8")
-					.split(/\r?\n/)
-					.filter((line) => line.startsWith("- "));
-	const globalLines =
-		access.global === "off"
-			? []
-			: sortEntries(
-					listMemoryDir(readableMemoryDir({ layer: "global", globalDir })).filter((entry) =>
-						isOwnedGlobalEntry(identity, entry.author),
-					),
-				).map(indexLine);
+	const { project, global } = layerEntries(
+		identity,
+		readableMemoryDir({ layer: "project", projectPath }),
+		readableMemoryDir({ layer: "global", globalDir }),
+	);
 	return [
 		...clip(
 			'Project memory (memory_save action "read", layer "project"):',
-			projectLines,
+			project.map((entry) => safeIndexLine(entry)),
 			MAX_PROJECT_INDEX_LINES,
 		),
 		...clip(
 			'Global memory (memory_save action "read", layer "global"):',
-			globalLines,
+			global.map((entry) => safeIndexLine(entry)),
 			MAX_GLOBAL_INDEX_LINES,
 		),
 	].join("\n\n");

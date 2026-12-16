@@ -41,6 +41,20 @@ export interface MemoryEntry {
 	claim?: MemoryClaim;
 	/** Structured provenance links; omitted when empty so older entries stay byte-identical. */
 	sources?: MemorySource[];
+	/** `reference` only: the compute host (pi-lab-tools SSH alias) the pointer applies to. */
+	host?: string;
+}
+
+/** SSH-alias shaped host label: no spaces, slashes, quotes, control chars or option-like leading `-`. */
+const MEMORY_HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const isValidMemoryHost = (value: unknown): value is string =>
+	typeof value === "string" && MEMORY_HOST_RE.test(value) && !value.includes("..");
+
+/** Entries promoted into the SQLite observation store are archived and never injected or listed. */
+export function isActiveEntry(entry: MemoryEntry): boolean {
+	return !entry.sources?.some(
+		(s) => s.kind === "note" && s.ref.startsWith("sqlite:") && s.label === "promoted",
+	);
 }
 
 export function normalizeMemorySources(raw: unknown): MemorySource[] {
@@ -95,6 +109,7 @@ export function serializeMemory(entry: MemoryEntry): string {
 		...(entry.author ? [`author: ${oneLine(entry.author)}\n`] : []),
 		...(entry.edited === "user" ? ["edited: user\n"] : []),
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
+		...(entry.type === "reference" && isValidMemoryHost(entry.host) ? [`host: ${entry.host}\n`] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 	];
 	return `---\nname: ${oneLine(entry.name)}\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
@@ -129,11 +144,12 @@ export function parseMemory(text: string): MemoryEntry | null {
 		...(fields.edited === "user" ? { edited: "user" as const } : {}),
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
+		...(type === "reference" && isValidMemoryHost(fields.host) ? { host: fields.host } : {}),
 	};
 }
 
 export function indexLine(entry: MemoryEntry & { file: string }): string {
-	const tags = [entry.author, entry.claim].filter(Boolean);
+	const tags = [entry.author, entry.claim, entry.host ? `@${entry.host}` : undefined].filter(Boolean);
 	return `- [${entry.name}](${entry.file}) — ${entry.type}: ${entry.description}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
 }
 

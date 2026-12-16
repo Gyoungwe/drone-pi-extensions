@@ -1,7 +1,12 @@
 import { existsSync } from "node:fs";
 import type { MemoryIdentity } from "./context.js";
 import { contentHash, listMemoryDir } from "./entries.js";
-import { type MemoryBulkPromptOptions, readableMemoryDir, renderMemoryBulkSnapshot } from "./prompt.js";
+import {
+	type MemoryBulkPromptOptions,
+	type MemoryTierMode,
+	readableMemoryDir,
+	renderMemoryBulkSnapshot,
+} from "./prompt.js";
 import { latestUserRevisionId } from "./revisions.js";
 
 export interface MemoryPromptFreezeInput {
@@ -24,6 +29,7 @@ interface FrozenSnapshot {
 	readonly text: string;
 	readonly files: readonly string[];
 	readonly watermarks: readonly LayerWatermark[];
+	readonly tier: MemoryTierMode;
 }
 
 export interface MemoryPromptCache {
@@ -55,6 +61,8 @@ function buildCacheKey(input: MemoryPromptFreezeInput, dirs: readonly string[]):
 		access.global ?? "readwrite",
 		input.trusted,
 		input.options?.maxChars ?? null,
+		input.options?.tier?.highWater ?? null,
+		input.options?.tier?.lowWater ?? null,
 	]);
 }
 
@@ -95,6 +103,8 @@ function isStale(cached: FrozenSnapshot, cacheKey: string): boolean {
  */
 export function createMemoryPromptCache(): MemoryPromptCache {
 	const snapshots = new Map<string, FrozenSnapshot>();
+	// The last tier per session outlives `clear` (compaction) so a refresh never flaps index↔full.
+	const tiers = new Map<string, MemoryTierMode>();
 	return {
 		resolve(input) {
 			if (!input.trusted) {
@@ -108,12 +118,18 @@ export function createMemoryPromptCache(): MemoryPromptCache {
 				return cached.text;
 			}
 			const watermarks = captureWatermarks(dirs);
-			const rendered = renderMemoryBulkSnapshot(input.cwd, input.globalDir, input.identity, input.options);
+			const previous = cached?.tier ?? tiers.get(input.sessionId);
+			const rendered = renderMemoryBulkSnapshot(input.cwd, input.globalDir, input.identity, {
+				...input.options,
+				tier: { ...input.options?.tier, ...(previous ? { previous } : {}) },
+			});
+			tiers.set(input.sessionId, rendered.tier);
 			snapshots.set(input.sessionId, {
 				cacheKey,
 				text: rendered.text,
 				files: rendered.files,
 				watermarks,
+				tier: rendered.tier,
 			});
 			return rendered.text;
 		},
@@ -122,6 +138,7 @@ export function createMemoryPromptCache(): MemoryPromptCache {
 		},
 		clearAll() {
 			snapshots.clear();
+			tiers.clear();
 		},
 	};
 }

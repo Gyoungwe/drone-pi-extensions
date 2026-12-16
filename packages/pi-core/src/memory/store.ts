@@ -1,5 +1,6 @@
 import {
 	contentHash,
+	isValidMemoryHost,
 	listMemoryDir,
 	type MemoryClaim,
 	type MemoryEntry,
@@ -53,7 +54,11 @@ export interface MemoryEntryView {
 	author: string | null;
 	claim: MemoryClaim | null;
 	sources: MemorySource[];
+	/** `reference` entries only: the compute host (SSH alias) the pointer applies to. */
+	host: string | null;
 	externallyModified: boolean;
+	/** `edited: user`, a user revision, an external edit or an unknown origin: never overwritten by bots or groom. */
+	editedByUser: boolean;
 	hash: string;
 }
 
@@ -84,6 +89,8 @@ export interface SaveInput {
 	sources?: readonly MemorySource[];
 	/** Update this exact file (the library's "edit"); without it the entry gets its own name. */
 	file?: string;
+	/** `reference` only: SSH alias; `""` clears it, `undefined` keeps an edited entry's host. */
+	host?: string;
 }
 
 function notYours(file: string, author: string | null, edited: boolean, userProtected = false): Error {
@@ -107,7 +114,9 @@ function buildEntryView(dir: string, entry: MemoryFile, rows = readRevisions(dir
 		author: entry.author ?? null,
 		claim: entry.claim ?? null,
 		sources: entry.sources ?? [],
+		host: entry.host ?? null,
 		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
+		editedByUser: isUserProtected(dir, entry.file, entry.text, rows),
 		hash: contentHash(entry.text),
 	};
 }
@@ -232,6 +241,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 	const existing = input.file ? listMemoryDir(dir).find((item) => item.file === input.file) : undefined;
 	if (input.file && !existing) throw new Error(`memory entry not found: ${input.file}`);
 	if (existing) guard(actor, existing);
+	const host = resolveHost(input, existing);
 	const rows = readRevisions(dir);
 	const base = `${input.type}_${memorySlug(input.name)}`;
 	// A same-named entry is updated only when this actor may change it; otherwise the new one gets its own name.
@@ -254,11 +264,24 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		...(edited ? { edited } : {}),
 		claim: input.claim ?? "judgment",
 		...(sources.length ? { sources } : {}),
+		...(host ? { host } : {}),
 	};
 	const after = serializeMemory(entry);
 	restoreMemoryText(dir, file, after);
 	const revision = recordRevision(dir, { actor, action: "save", file, before, after });
 	return change(revision, actor, { renamed: !existing && file !== `${base}.md` });
+}
+
+function resolveHost(input: SaveInput, existing: MemoryFile | undefined): string | undefined {
+	const raw = input.host === undefined ? existing?.host : input.host.trim();
+	if (!raw) return undefined;
+	if (input.type !== "reference") {
+		if (input.host === undefined) return undefined;
+		throw new Error('`host` applies only to type "reference" memories');
+	}
+	if (!isValidMemoryHost(raw))
+		throw new Error(`invalid host alias: ${JSON.stringify(String(raw).slice(0, 80))}`);
+	return raw;
 }
 
 function undo(dir: string, actor: MemoryActor, revisionId: number, change: Change): MemoryChange {
