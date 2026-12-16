@@ -154,6 +154,20 @@ function build(
 	}));
 	const removes = members.filter((m) => m.file !== keep?.file).map((m) => m.file);
 	const primary = keep ?? members[0];
+	const diff = members.map((m) => ({
+		file: m.file,
+		before: m.text,
+		after: m.file !== keep?.file ? null : result ? renderAfter(m, result, members) : m.text,
+	}));
+	const baselineHash = sha256Hex(
+		JSON.stringify({
+			action,
+			keep: keep?.file ?? null,
+			removes,
+			baselines,
+			diff: diff.map((d) => ({ file: d.file, after: d.after === null ? null : contentHash(d.after) })),
+		}),
+	);
 	return {
 		id: `groom_${sha256Hex(`${action}\n${affectedFiles.join("\n")}`).slice(0, 16)}`,
 		action,
@@ -163,17 +177,13 @@ function build(
 		host: primary.host ?? null,
 		affectedFiles,
 		baselines,
-		baselineHash: sha256Hex(baselines.map((b) => `${b.file}:${b.hash}`).join("\n")),
+		baselineHash,
 		userProtected: affectedFiles.some((f) => ctx.protectedFiles.has(f)),
 		result,
 		removes,
 		before: members.map((m) => `# ${m.file}\n${m.body.trim()}`).join("\n\n"),
 		after: result ? result.body : (keep?.body.trim() ?? ""),
-		diff: members.map((m) => ({
-			file: m.file,
-			before: m.text,
-			after: m.file !== keep?.file ? null : result ? renderAfter(m, result, members) : m.text,
-		})),
+		diff,
 	};
 }
 
@@ -312,13 +322,14 @@ export function groomApply(
 			throw new MemoryGroomError("GROOM_INVALID", "unknown action");
 		const changes: MemoryChange[] = [];
 		if (s.result) {
+			const meta = mergedMeta(listMemoryDir(store.dir).filter((e) => s.affectedFiles.includes(e.file)));
 			const check = validateMemoryWrite({
 				name: s.result.name,
 				description: s.result.description,
 				body: s.result.body,
+				sources: meta.sources,
 			});
 			if (!check.ok) throw new MemoryGroomError("GROOM_INVALID", check.reason);
-			const meta = mergedMeta(listMemoryDir(store.dir).filter((e) => s.affectedFiles.includes(e.file)));
 			changes.push(
 				store.save(USER_AUTHOR, {
 					file: s.result.file,

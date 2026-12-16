@@ -87,7 +87,7 @@ async function runGroomCommand(pi: ExtensionAPI, args: string, ctx: ExtensionCom
 			const result = groomApply(location(pi, ctx, layer), { id, baselineHash });
 			output(
 				ctx,
-				`Applied ${result.action} ${id} (revisions ${result.revisionIds.join(", ")}; undo with memory_save "undo").`,
+				`Applied ${result.action} ${id} (revisions ${result.revisionIds.join(", ")}; undo via memory history).`,
 				result,
 			);
 		} catch (error) {

@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { win32 } from "node:path";
+import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { isValidMemoryHost, type MemoryType } from "./entries.js";
 import { assertSafeProjectMemoryPaths } from "./files.js";
 import type { MemoryLayer } from "./locations.js";
@@ -160,11 +161,35 @@ const isBasis = (value: unknown): value is MemoryProposalBasis =>
 const suggestedTypeOf = (data: Record<string, unknown>) =>
 	isMemoryType(data.suggestedType) ? data.suggestedType : undefined;
 
+function isWindowsPath(path: string): boolean {
+	return /^[A-Za-z]:[\\/]/u.test(path) || path.startsWith("\\\\");
+}
+
 function absolutePath(value: unknown): string | undefined {
 	const path = trimNonEmpty(value);
-	if (!path || path.includes("\0") || !(path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)))
-		return undefined;
+	if (!path || path.includes("\0") || !(path.startsWith("/") || isWindowsPath(path))) return undefined;
 	return path;
+}
+
+function normalizeProjectPath(raw: string): string | null {
+	const path = trimNonEmpty(raw);
+	if (!path || path.includes("\0")) return null;
+	if (isWindowsPath(path)) {
+		if (process.platform === "win32") {
+			try {
+				return win32.resolve(canonicalizePathSync(path)).toLowerCase();
+			} catch {
+				return win32.resolve(path).toLowerCase();
+			}
+		}
+		return win32.resolve(path).toLowerCase();
+	}
+	if (!path.startsWith("/")) return null;
+	try {
+		return canonicalWorkspaceId(canonicalizePathSync(path));
+	} catch {
+		return null;
+	}
 }
 
 /** Error carrying a stable `code` that hosts map onto their own error envelopes. */
@@ -179,8 +204,10 @@ export class MemoryProposalError extends Error {
 }
 
 function assertSourceProject(proposal: PendingMemoryProposal, projectPath: string): void {
-	if (!proposal.sourceProjectCwd) return;
-	if (resolve(proposal.sourceProjectCwd) === resolve(projectPath)) return;
+	if (proposal.sourceProjectCwd === undefined) return;
+	const source = normalizeProjectPath(proposal.sourceProjectCwd);
+	const target = normalizeProjectPath(projectPath);
+	if (source && target && source === target) return;
 	throw new MemoryProposalError(
 		"SOURCE_PROJECT_MISMATCH",
 		`memory proposal ${proposal.traceId} came from ${proposal.sourceProjectCwd}; refusing to save it into ${projectPath}`,

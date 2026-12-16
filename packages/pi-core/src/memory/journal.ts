@@ -1,16 +1,8 @@
-import {
-	appendFileSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-} from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { writeFileAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
-import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { canonicalizePathSync, canonicalWorkspaceId, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { defaultAgentDirectory } from "../settings.js";
 import { isValidMemoryHost } from "./entries.js";
@@ -30,6 +22,7 @@ const MAX_META_BYTES = 64 * 1024;
 const MAX_JOB_ROWS = 2000;
 const MAX_SESSIONS = 500;
 const TASK_ID_RE = /^[A-Za-z0-9._-]{3,80}$/u;
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
 
 export interface JournalJobRow {
 	v: 1;
@@ -77,6 +70,49 @@ function assertRealDir(path: string, realRoot: string): void {
 		throw new Error(`Journal path escapes the agent dir: ${path}`);
 }
 
+function findGitRoot(dir: string): string | undefined {
+	let current = dir;
+	for (;;) {
+		if (existsSync(join(current, ".git"))) return current;
+		const parent = dirname(current);
+		if (parent === current) return undefined;
+		current = parent;
+	}
+}
+
+function resolveRealSubdir(realRoot: string, segments: readonly string[]): string | undefined {
+	let current = realRoot;
+	for (const seg of segments) {
+		current = join(current, seg);
+		const st = lstatSync(current, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) return undefined;
+		const real = realpathSync(current);
+		if (!isPathWithin(real, realRoot)) return undefined;
+		current = real;
+	}
+	return current;
+}
+
+function isLocalProjectCwd(cwd: string, canonicalProject: string): boolean {
+	if (!isAbsolute(cwd) || cwd.includes("\0")) return false;
+	try {
+		const realCwd = canonicalWorkspaceId(canonicalizePathSync(cwd));
+		return isPathWithin(realCwd, canonicalProject);
+	} catch {
+		return false;
+	}
+}
+
+function sanitizeSessionId(value: string | undefined): string | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed || trimmed.length > 256) return undefined;
+	for (let i = 0; i < trimmed.length; i += 1) {
+		const code = trimmed.charCodeAt(i);
+		if (code < 32 || code === 127) return undefined;
+	}
+	return trimmed;
+}
+
 /** Create `<agentDir>/pi-core/journal/<projectId>` component by component, refusing symlinks and escapes. */
 export function ensureJournalDir(agentDir: string, projectPath: string): string {
 	const root = resolve(agentDir);
@@ -86,7 +122,15 @@ export function ensureJournalDir(agentDir: string, projectPath: string): string 
 	// An agent dir inside a Git checkout (e.g. Pi opened in a repo-tracked home) would put the
 	// journal under version control: refuse rather than pollute a research repository.
 	const project = resolve(projectPath);
-	if ((isPathWithin(dir, project) || isPathWithin(realRoot, project)) && existsSync(join(project, ".git")))
+	const realProject = canonicalizePathSync(project);
+	const gitRoot = findGitRoot(realProject);
+	if (
+		gitRoot &&
+		(isPathWithin(dir, project) ||
+			isPathWithin(realRoot, project) ||
+			isPathWithin(realRoot, realProject) ||
+			isPathWithin(realRoot, gitRoot))
+	)
 		throw new Error("Refusing a journal inside the project's Git tree");
 	for (const part of [join(root, "pi-core"), join(root, "pi-core", "journal"), dir])
 		assertRealDir(part, realRoot);
@@ -135,7 +179,12 @@ function readTaskMeta(tasksRoot: string, taskId: string): TaskMeta | undefined {
 		!TERMINAL.has(data.status)
 	)
 		return undefined;
-	if (typeof data.finishedAt !== "string" || !Number.isFinite(Date.parse(data.finishedAt))) return undefined;
+	if (
+		typeof data.finishedAt !== "string" ||
+		!ISO_TIMESTAMP_RE.test(data.finishedAt) ||
+		!Number.isFinite(Date.parse(data.finishedAt))
+	)
+		return undefined;
 	if (typeof data.cwd !== "string" || typeof data.host !== "string") return undefined;
 	const host = data.host === "local" || isValidMemoryHost(data.host) ? data.host : "unknown";
 	return {
@@ -175,31 +224,35 @@ function readSessions(dir: string): string[] {
 }
 
 function assertWritableFile(path: string): void {
-	if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
-		throw new Error(`Refusing symlinked journal file: ${path}`);
+	const st = lstatSync(path, { throwIfNoEntry: false });
+	if (st && (st.isSymbolicLink() || !st.isFile()))
+		throw new Error(`Refusing non-regular or symlinked journal file: ${path}`);
 }
 
 /** All finished pi-lab-tools tasks of this project not yet in its journal (read-only on pi-lab-tools). */
 export function reconcileOfflineJobs(input: ReconcileInput): ReconcileResult {
 	const agentDir = resolve(input.agentDir ?? defaultAgentDirectory());
 	const projectPath = resolve(input.projectPath);
+	const canonicalProject = canonicalWorkspaceId(canonicalizePathSync(projectPath));
 	const dir = ensureJournalDir(agentDir, projectPath);
+	const realAgentDir = realpathSync(agentDir);
 	const projectId = journalProjectId(projectPath);
+	const sessionId = sanitizeSessionId(input.sessionId);
 	return withMemoryDirLock(dir, () => {
 		const sessionsPath = join(dir, SESSIONS_FILE);
 		const sessions = readSessions(dir);
-		if (input.sessionId && !sessions.includes(input.sessionId)) {
+		if (sessionId && !sessions.includes(sessionId)) {
 			assertWritableFile(sessionsPath);
-			sessions.push(input.sessionId);
+			sessions.push(sessionId);
 			writeFileAtomicSync(sessionsPath, `${JSON.stringify(sessions.slice(-MAX_SESSIONS))}\n`, {
+				mode: 0o600,
+				exactMode: true,
 				verify: false,
 			});
 		}
 		const known = new Set(sessions);
-		const tasksRoot = join(agentDir, "pi-lab-tools", "tasks");
-		const tasksStat = lstatSync(tasksRoot, { throwIfNoEntry: false });
-		if (!tasksStat?.isDirectory() || tasksStat.isSymbolicLink())
-			return { v: 1, projectId, journalDir: dir, added: [] };
+		const tasksRoot = resolveRealSubdir(realAgentDir, ["pi-lab-tools", "tasks"]);
+		if (!tasksRoot) return { v: 1, projectId, journalDir: dir, added: [] };
 		const rows = readJobRows(dir);
 		const seen = new Set(rows.map((r) => r.key));
 		const recordedAt = (input.now?.() ?? new Date()).toISOString();
@@ -216,7 +269,7 @@ export function reconcileOfflineJobs(input: ReconcileInput): ReconcileResult {
 				continue;
 			const meta = readTaskMeta(tasksRoot, entry.name);
 			if (!meta) continue;
-			const local = meta.host === "local" && isPathWithin(meta.cwd, projectPath);
+			const local = meta.host === "local" && isLocalProjectCwd(meta.cwd, canonicalProject);
 			if (!local && !(meta.sessionId && known.has(meta.sessionId))) continue;
 			const key = `${meta.taskId}@${meta.finishedAt}`;
 			if (seen.has(key)) continue;
@@ -227,24 +280,20 @@ export function reconcileOfflineJobs(input: ReconcileInput): ReconcileResult {
 		if (added.length === 0) return { v: 1, projectId, journalDir: dir, added };
 		const jobsPath = join(dir, JOBS_FILE);
 		assertWritableFile(jobsPath);
-		const all = [...rows, ...added];
-		if (all.length > MAX_JOB_ROWS) {
-			const kept = all.slice(-MAX_JOB_ROWS).map((r) => JSON.stringify(r));
-			writeFileAtomicSync(jobsPath, `${kept.join("\n")}\n`, { verify: false });
-		} else {
-			appendFileSync(jobsPath, `${added.map((r) => JSON.stringify(r)).join("\n")}\n`, { mode: 0o600 });
-		}
+		const kept = [...rows, ...added].slice(-MAX_JOB_ROWS).map((r) => JSON.stringify(r));
+		writeFileAtomicSync(jobsPath, `${kept.join("\n")}\n`, {
+			mode: 0o600,
+			exactMode: true,
+			verify: false,
+		});
 		return { v: 1, projectId, journalDir: dir, added };
 	});
 }
 
 /** The booked job rows of a project, oldest first (empty when nothing was reconciled yet). */
 export function readJobJournal(projectPath: string, agentDir?: string): JournalJobRow[] {
-	const dir = join(
-		resolve(agentDir ?? defaultAgentDirectory()),
-		"pi-core",
-		"journal",
-		journalProjectId(projectPath),
-	);
-	return existsSync(dir) ? readJobRows(dir) : [];
+	const root = resolve(agentDir ?? defaultAgentDirectory());
+	if (!existsSync(root)) return [];
+	const dir = resolveRealSubdir(realpathSync(root), ["pi-core", "journal", journalProjectId(projectPath)]);
+	return dir ? readJobRows(dir) : [];
 }

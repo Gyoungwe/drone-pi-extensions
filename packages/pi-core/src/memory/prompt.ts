@@ -201,7 +201,8 @@ export function renderMemoryBulkSnapshot(
 	const resolvedGlobalDir = readableMemoryDir({ layer: "global", globalDir });
 	const { project, global } = layerEntries(identity, projectDir, resolvedGlobalDir);
 	const total = project.length + global.length;
-	if (total === 0) return { text: "", files: [], tier: options?.tier?.previous ?? "full" };
+	if (total === 0)
+		return { text: "", files: [], tier: options?.tier ? decideTierMode(0, options.tier) : "full" };
 
 	const projectRendered = renderLayer(project, projectDir);
 	const globalRendered = renderLayer(global, resolvedGlobalDir);
