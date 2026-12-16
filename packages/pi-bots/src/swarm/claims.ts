@@ -1,0 +1,278 @@
+import { digestJson } from "@gyoungwe/node-runtime/digest";
+import { Check } from "@gyoungwe/node-runtime/schema";
+import type { DeliveryRecord, PlanDb } from "./plan-db.js";
+import {
+	type ArtifactDigest,
+	ArtifactDigestSchema,
+	assertTicketTransition,
+	type ResearchPlan,
+	type ResearchTicket,
+} from "./ticket-schema.js";
+
+export type ClaimFailureReason = "plan_not_found" | "not_found" | "not_ready" | "deps_incomplete";
+export type ClaimTicketResult =
+	| { readonly ok: true; readonly ticket: ResearchTicket }
+	| { readonly ok: false; readonly reason: ClaimFailureReason; readonly missingDeps?: string[] };
+export type BudgetReserveResult =
+	| { readonly ok: true; readonly plan: ResearchPlan; readonly remaining: number }
+	| {
+			readonly ok: false;
+			readonly reason: "plan_not_found" | "budget_exceeded";
+			readonly remaining: number;
+			readonly requested: number;
+	  };
+export interface BudgetSettleResult {
+	readonly ok: boolean;
+	readonly exceeded: boolean;
+	readonly plan: ResearchPlan;
+	readonly remaining: number;
+}
+export interface DeliveryIntentResult {
+	readonly acquired: boolean;
+	readonly duplicate: boolean;
+	readonly record: DeliveryRecord;
+}
+export interface InvalidationResult {
+	readonly changed: boolean;
+	readonly invalidatedTicketIds: string[];
+	readonly preservedDoneTicketIds: string[];
+}
+export interface ReworkOutcome {
+	readonly escalatedToBlocker: boolean;
+	readonly reworkRound: number;
+	readonly targetTicket: ResearchTicket;
+	readonly createdTicket: ResearchTicket;
+}
+
+const nowIso = (): string => new Date().toISOString();
+const assertFiniteNonNegative = (value: number, label: string): void => {
+	if (!Number.isFinite(value) || value < 0) throw new Error(`${label} must be a finite non-negative number`);
+};
+const hashArtifactDigests = (digests: readonly ArtifactDigest[]): string =>
+	digestJson(
+		[...digests]
+			.map((d) => ({ path: d.path, sha256: d.sha256.toLowerCase() }))
+			.sort((a, b) => a.path.localeCompare(b.path) || a.sha256.localeCompare(b.sha256)),
+	);
+
+export function claimReadyTicket(
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	claimerId: string,
+	attemptId: string,
+): ClaimTicketResult {
+	if (!claimerId.trim() || !attemptId.trim()) throw new Error("claimerId and attemptId are required");
+	return db.transaction((tx) => {
+		if (!tx.getPlan(planId)) return { ok: false, reason: "plan_not_found" };
+		const ticket = tx.getTicket(planId, ticketId);
+		if (!ticket) return { ok: false, reason: "not_found" };
+		if (ticket.status !== "ready") return { ok: false, reason: "not_ready" };
+		const missingDeps = ticket.deps.filter((depId) => tx.getTicket(planId, depId)?.status !== "done");
+		if (missingDeps.length > 0) return { ok: false, reason: "deps_incomplete", missingDeps };
+		assertTicketTransition(ticket.status, "claimed", ticket.ticketId);
+		const updated: ResearchTicket = {
+			...ticket,
+			status: "claimed",
+			claimedBy: claimerId,
+			attemptId,
+			updatedAt: nowIso(),
+		};
+		tx.putTicket(updated);
+		return { ok: true, ticket: updated };
+	});
+}
+
+export function reserveBudget(db: PlanDb, planId: string, amount: number): BudgetReserveResult {
+	assertFiniteNonNegative(amount, "amount");
+	return db.transaction((tx) => {
+		const plan = tx.getPlan(planId);
+		if (!plan) return { ok: false, reason: "plan_not_found", remaining: 0, requested: amount };
+		const remaining = Math.max(0, plan.rootBudgetLimit - plan.rootBudgetUsed);
+		if (plan.rootBudgetUsed + amount > plan.rootBudgetLimit) {
+			return { ok: false, reason: "budget_exceeded", remaining, requested: amount };
+		}
+		const updated: ResearchPlan = {
+			...plan,
+			rootBudgetUsed: plan.rootBudgetUsed + amount,
+			updatedAt: nowIso(),
+		};
+		tx.putPlan(updated);
+		return {
+			ok: true,
+			plan: updated,
+			remaining: Math.max(0, updated.rootBudgetLimit - updated.rootBudgetUsed),
+		};
+	});
+}
+
+export function settleBudget(
+	db: PlanDb,
+	planId: string,
+	reservedAmount: number,
+	actualAmount: number,
+): BudgetSettleResult {
+	assertFiniteNonNegative(reservedAmount, "reservedAmount");
+	assertFiniteNonNegative(actualAmount, "actualAmount");
+	return db.transaction((tx) => {
+		const plan = tx.getPlan(planId);
+		if (!plan) throw new Error(`Plan not found: ${planId}`);
+		const nextUsed = Math.max(0, plan.rootBudgetUsed - reservedAmount + actualAmount);
+		const updated: ResearchPlan = { ...plan, rootBudgetUsed: nextUsed, updatedAt: nowIso() };
+		tx.putPlan(updated);
+		return {
+			ok: nextUsed <= updated.rootBudgetLimit,
+			exceeded: nextUsed > updated.rootBudgetLimit,
+			plan: updated,
+			remaining: Math.max(0, updated.rootBudgetLimit - nextUsed),
+		};
+	});
+}
+
+export function recordDeliveryIntent(
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	deliveryKey: string,
+	payloadDigest: string,
+): DeliveryIntentResult {
+	if (!deliveryKey.trim() || !payloadDigest.trim()) throw new Error("deliveryKey and payloadDigest required");
+	return db.transaction((tx) => {
+		if (!tx.getPlan(planId)) throw new Error(`Plan not found: ${planId}`);
+		const existing = tx.getDelivery(planId, ticketId, deliveryKey);
+		if (existing) return { acquired: false, duplicate: true, record: existing };
+		const record: DeliveryRecord = {
+			planId,
+			ticketId,
+			deliveryKey,
+			status: "pending",
+			attemptCount: 1,
+			payloadDigest,
+			createdAt: nowIso(),
+		};
+		tx.putDelivery(record);
+		return { acquired: true, duplicate: false, record };
+	});
+}
+
+export function markDelivered(
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	deliveryKey: string,
+): DeliveryRecord {
+	return db.transaction((tx) => {
+		const existing = tx.getDelivery(planId, ticketId, deliveryKey);
+		if (!existing) throw new Error(`Delivery intent not found: ${planId}/${ticketId}/${deliveryKey}`);
+		if (existing.status === "delivered") return existing;
+		const updated: DeliveryRecord = { ...existing, status: "delivered", deliveredAt: nowIso() };
+		tx.putDelivery(updated);
+		return updated;
+	});
+}
+
+function collectDownstream(allTickets: readonly ResearchTicket[], sourceTicketId: string): Set<string> {
+	const dependents = new Map<string, string[]>();
+	for (const t of allTickets) {
+		for (const dep of t.deps) {
+			const list = dependents.get(dep) ?? [];
+			list.push(t.ticketId);
+			dependents.set(dep, list);
+		}
+	}
+	const affected = new Set<string>();
+	const queue = [...(dependents.get(sourceTicketId) ?? [])];
+	for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+		if (affected.has(id)) continue;
+		affected.add(id);
+		for (const child of dependents.get(id) ?? []) if (!affected.has(child)) queue.push(child);
+	}
+	return affected;
+}
+
+export function invalidateDownstreamOnDigestChange(
+	db: PlanDb,
+	planId: string,
+	sourceTicketId: string,
+	newArtifactDigests: readonly ArtifactDigest[],
+): InvalidationResult {
+	for (const entry of newArtifactDigests) {
+		if (!Check(ArtifactDigestSchema, entry)) throw new Error(`Invalid ArtifactDigest for ${sourceTicketId}`);
+	}
+	return db.transaction((tx) => {
+		const source = tx.getTicket(planId, sourceTicketId);
+		if (!source) throw new Error(`Ticket not found: ${planId}/${sourceTicketId}`);
+		const allTickets = tx.listTickets(planId);
+		const unchanged = hashArtifactDigests(source.artifactDigests) === hashArtifactDigests(newArtifactDigests);
+		const now = nowIso();
+		tx.putTicket({ ...source, artifactDigests: [...newArtifactDigests], updatedAt: now });
+		const affected = unchanged ? new Set<string>() : collectDownstream(allTickets, sourceTicketId);
+		const byId = new Map(allTickets.map((t) => [t.ticketId, t]));
+		const invalidatedTicketIds: string[] = [];
+		for (const id of affected) {
+			const target = byId.get(id);
+			if (!target) continue;
+			if (target.status !== "invalidated")
+				assertTicketTransition(target.status, "invalidated", target.ticketId);
+			const { claimedBy: _c, attemptId: _a, ...rest } = target;
+			tx.putTicket({ ...rest, status: "invalidated", updatedAt: now });
+			invalidatedTicketIds.push(id);
+		}
+		const preservedDoneTicketIds = allTickets
+			.filter((t) => t.ticketId !== sourceTicketId && !affected.has(t.ticketId) && t.status === "done")
+			.map((t) => t.ticketId);
+		return { changed: !unchanged, invalidatedTicketIds, preservedDoneTicketIds };
+	});
+}
+
+export function recordReviewQuestionOrRework(
+	db: PlanDb,
+	planId: string,
+	targetTicketId: string,
+	reviewerId: string,
+	questionSummary: string,
+): ReworkOutcome {
+	const summary = questionSummary.trim().slice(0, 512);
+	if (!reviewerId.trim() || !summary) throw new Error("reviewerId and questionSummary are required");
+	return db.transaction((tx) => {
+		const target = tx.getTicket(planId, targetTicketId);
+		if (!target) throw new Error(`Ticket not found: ${planId}/${targetTicketId}`);
+		const now = nowIso();
+		const nextRound = target.reworkRound + 1;
+		const exceeded = nextRound > target.maxReworkRounds;
+		const updatedTarget: ResearchTicket = {
+			...target,
+			reworkRound: nextRound,
+			status: exceeded ? "blocked" : target.status,
+			updatedAt: now,
+		};
+		tx.putTicket(updatedTarget);
+		const createdTicket: ResearchTicket = {
+			ticketId: exceeded ? `${targetTicketId}:blocker-r${nextRound}` : `${targetTicketId}:q${nextRound}`,
+			planId,
+			kind: exceeded ? "blocker" : "question",
+			status: exceeded ? "blocked" : "ready",
+			title: exceeded
+				? `Rework limit exceeded (${nextRound}/${target.maxReworkRounds}) for ${targetTicketId}`
+				: `Review question #${nextRound} for ${targetTicketId} (by ${reviewerId})`,
+			deps: [],
+			artifactDigests: [],
+			reworkRound: nextRound,
+			maxReworkRounds: target.maxReworkRounds,
+			blindVisibility: "revealed",
+			tainted: target.tainted,
+			taintSources: [...target.taintSources],
+			parentTicketId: targetTicketId,
+			summary,
+			createdAt: now,
+			updatedAt: now,
+		};
+		tx.putTicket(createdTicket);
+		return {
+			escalatedToBlocker: exceeded,
+			reworkRound: nextRound,
+			targetTicket: updatedTarget,
+			createdTicket,
+		};
+	});
+}
