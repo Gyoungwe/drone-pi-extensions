@@ -159,8 +159,8 @@ test("before_agent_start injects bulk memory in full & readonly entries without 
 	expect(await runBeforeAgentStart(h, hostMarked)).toBe(hostMarked);
 
 	const hostHeading = "System base\n\n## Durable Memory (1 entry)\nHost memory";
-	expect(hasDurableMemorySection(hostHeading)).toBe(true);
-	expect(await runBeforeAgentStart(h, hostHeading)).toBe(hostHeading);
+	expect(hasDurableMemorySection(hostHeading)).toBe(false);
+	expect(await runBeforeAgentStart(h, hostHeading)).toContain(DURABLE_MEMORY_MARKER);
 
 	const childHost = await memoryHost();
 	piCoreReadOnly(childHost.pi);
@@ -175,10 +175,10 @@ test("before_agent_start injects bulk memory in full & readonly entries without 
 
 	const hostChineseHeading =
 		"System base\n\n# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）\n## 本项目记忆\n- **QC**";
-	expect(hasDurableMemorySection(hostChineseHeading)).toBe(true);
-	expect(hasDurableMemorySection("# 长期记忆（已完整加载）\n- item")).toBe(true);
+	expect(hasDurableMemorySection(hostChineseHeading)).toBe(false);
+	expect(hasDurableMemorySection("# 长期记忆（已完整加载）\n- item")).toBe(false);
 	expect(hasDurableMemorySection("Inline mention of # 长期记忆 inside prose")).toBe(false);
-	expect(await runBeforeAgentStart(h, hostChineseHeading)).toBe(hostChineseHeading);
+	expect(await runBeforeAgentStart(h, hostChineseHeading)).toContain(DURABLE_MEMORY_MARKER);
 });
 
 test("memoryBulkPrompt enforces project/global off access and isolates cross-bot global memories", async () => {

@@ -26,7 +26,13 @@ describe("memory_save: layers, claims and the library", () => {
 	it("writes the project and global layers with a claim, and the library reads what the tool wrote", async () => {
 		const h = await host();
 		h.answer(branded("bot:main"));
-		const saved = await h.call("memory_save", note("Cite GB/T 7714", { claim: "fact" }));
+		const saved = await h.call(
+			"memory_save",
+			note("Cite GB/T 7714", {
+				claim: "fact",
+				sources: [{ kind: "doi", ref: "10.1000/gb-t-7714" }],
+			}),
+		);
 		expect(saved.details).toMatchObject({
 			v: 1,
 			action: "save",

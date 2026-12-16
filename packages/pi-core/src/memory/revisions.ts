@@ -81,3 +81,38 @@ export function externallyModified(
 	}
 	return !!last && last.afterHash !== hashOf(text);
 }
+
+/**
+ * Protected from non-user overwrite/forget: any `actor === "user"` revision in `.history.jsonl`,
+ * external hand edits, or an existing file with no revision history (unknown origin / rolled out).
+ */
+export function isUserProtected(
+	dir: string,
+	file: string,
+	text: string | null,
+	rows = readRevisions(dir),
+): boolean {
+	const lowered = file.toLowerCase();
+	let hasAny = false;
+	let last: MemoryRevision | undefined;
+	for (const row of rows) {
+		if (row.file.toLowerCase() !== lowered) continue;
+		if (row.actor === "user") return true;
+		if (row.file === file) {
+			hasAny = true;
+			last = row;
+		}
+	}
+	if (text === null) return false;
+	if (!hasAny) return true;
+	return last !== undefined && last.afterHash !== hashOf(text);
+}
+
+/** Highest revision id written by `actor === "user"` in `dir`, or 0 when none is recorded. */
+export function latestUserRevisionId(dir: string, rows = readRevisions(dir)): number {
+	let maxId = 0;
+	for (const row of rows) {
+		if (row.actor === "user" && row.id > maxId) maxId = row.id;
+	}
+	return maxId;
+}

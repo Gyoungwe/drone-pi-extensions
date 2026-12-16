@@ -66,6 +66,34 @@ function normalizeForMatch(text: string): string {
 	return text.replaceAll(/\s+/gu, " ").trim().toLowerCase();
 }
 
+function normalizeProposalText(text: string): string {
+	return text.replaceAll(/\s+/gu, " ").trim();
+}
+
+interface TurnMessageLike {
+	readonly role?: string;
+	readonly content?: unknown;
+	readonly toolName?: string;
+	readonly isError?: unknown;
+	readonly details?: unknown;
+}
+
+function hasSavedDurableMemory(messages: readonly TurnMessageLike[]): boolean {
+	return messages.some((m) => {
+		if (m.role !== "toolResult" || m.toolName !== "memory_save" || m.isError === true) return false;
+		if (!m.details || typeof m.details !== "object") return false;
+		const d = m.details as Record<string, unknown>;
+		if (d.target !== "durable" || d.action !== "save") return false;
+		if (d.rejected === true || d.saved === false) return false;
+		return (
+			typeof d.revisionId === "number" &&
+			d.revisionId > 0 &&
+			typeof d.file === "string" &&
+			d.file.trim().length > 0
+		);
+	});
+}
+
 function getBranchLeafId(ctx: ExtensionContext): string | null {
 	const branch = ctx.sessionManager.getBranch();
 	const leaf = branch.at(-1) as { id?: unknown } | undefined;
@@ -187,15 +215,16 @@ async function summarize(
 }
 
 function captureSnapshot(
-	messages: readonly { role?: string; content?: unknown; toolName?: string }[],
+	messages: readonly TurnMessageLike[],
 	ctx: ExtensionContext,
 ): TurnSnapshot | undefined {
 	const last = messages.map((m) => m.role).lastIndexOf("user");
 	const user = messages[last];
 	if (user?.role !== "user") return;
+	const turnTail = messages.slice(last + 1);
+	if (hasSavedDurableMemory(turnTail)) return;
 	const prompt = textOf(user.content).slice(0, 1200);
-	const answer = messages
-		.slice(last + 1)
+	const answer = turnTail
 		.filter((m) => m.role === "assistant")
 		.map((m) => textOf(m.content))
 		.join("\n")
@@ -203,9 +232,9 @@ function captureSnapshot(
 	if (!prompt || !answer) return;
 	const toolNames = [
 		...new Set(
-			messages
-				.slice(last + 1)
-				.flatMap((m) => (m.role === "toolResult" && typeof m.toolName === "string" ? [m.toolName] : [])),
+			turnTail.flatMap((m) =>
+				m.role === "toolResult" && typeof m.toolName === "string" ? [m.toolName] : [],
+			),
 		),
 	];
 	return {
@@ -245,7 +274,13 @@ async function runProposalPipeline(
 	if (!(await writable(pi, ctx)).length) return;
 	if (signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
 	const existing = listPendingMemoryProposals(ctx.sessionManager.getBranch());
-	if (existing.some((item) => item.name === draft.suggestedTitle && item.body === draft.suggestedContent)) {
+	const titleKey = normalizeProposalText(draft.suggestedTitle);
+	const bodyKey = normalizeProposalText(draft.suggestedContent);
+	if (
+		existing.some(
+			(item) => normalizeProposalText(item.name) === titleKey && normalizeProposalText(item.body) === bodyKey,
+		)
+	) {
 		return;
 	}
 	pi.appendEntry(MEMORY_PROPOSAL_ENTRY, {

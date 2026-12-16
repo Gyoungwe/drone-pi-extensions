@@ -15,7 +15,13 @@ import {
 import { chooseFile, restoreMemoryText } from "./files.js";
 import { type MemoryLayer, type MemoryLocation, memoryDirs } from "./locations.js";
 import { migrateLegacyMemory } from "./migrate.js";
-import { externallyModified, type MemoryRevision, readRevisions, recordRevision } from "./revisions.js";
+import {
+	externallyModified,
+	isUserProtected,
+	type MemoryRevision,
+	readRevisions,
+	recordRevision,
+} from "./revisions.js";
 
 /** The user may change every entry; anyone else only entries with the same author that nobody edited by hand. */
 export const USER_AUTHOR = "user";
@@ -69,10 +75,12 @@ export interface SaveInput {
 	file?: string;
 }
 
-function notYours(file: string, author: string | null, edited: boolean): Error {
+function notYours(file: string, author: string | null, edited: boolean, userProtected = false): Error {
 	const owner = edited
 		? "was changed by hand outside pi-core"
-		: `belongs to ${author ?? "an entry without author"}`;
+		: userProtected
+			? "was edited by the user or has an unverified history"
+			: `belongs to ${author ?? "an entry without author"}`;
 	return new Error(
 		`${file} ${owner}; only its author or the user can change it. Write a new entry that refers to it instead.`,
 	);
@@ -125,9 +133,11 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 		buildEntryView(dir, entry, rows);
 	const change: Change = (revision, actor, extra) => buildMemoryChange(layer, revision, actor, extra);
 	const guard = (actor: MemoryActor, existing: MemoryFile) => {
-		const edited = externallyModified(dir, existing.file, existing.text);
-		if (!canModify(actor, existing.author ?? null, edited))
-			throw notYours(existing.file, existing.author ?? null, edited);
+		const rows = readRevisions(dir);
+		const edited = externallyModified(dir, existing.file, existing.text, rows);
+		const protectedByUser = isUserProtected(dir, existing.file, existing.text, rows);
+		if (!canModify(actor, existing.author ?? null, edited || protectedByUser))
+			throw notYours(existing.file, existing.author ?? null, edited, protectedByUser);
 	};
 	return {
 		layer,
@@ -174,13 +184,14 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 	const existing = input.file ? listMemoryDir(dir).find((item) => item.file === input.file) : undefined;
 	if (input.file && !existing) throw new Error(`memory entry not found: ${input.file}`);
 	if (existing) guard(actor, existing);
+	const rows = readRevisions(dir);
 	const base = `${input.type}_${memorySlug(input.name)}`;
 	// A same-named entry is updated only when this actor may change it; otherwise the new one gets its own name.
 	const file =
 		existing?.file ??
 		chooseFile(dir, base, (current) => {
 			if (actor === USER_AUTHOR) return false;
-			return canModify(actor, current.author ?? null, externallyModified(dir, current.file, current.text));
+			return canModify(actor, current.author ?? null, isUserProtected(dir, current.file, current.text, rows));
 		});
 	const before = readMemoryText(dir, file) ?? null;
 	const author = existing ? existing.author : actor === null ? undefined : actor;
@@ -209,6 +220,8 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 			`revision ${revisionId} was made by ${revision.actor ?? "no identity"}; only it or the user can undo it.`,
 		);
 	const current = readMemoryText(dir, revision.file) ?? null;
+	if (actor !== USER_AUTHOR && isUserProtected(dir, revision.file, current, rows))
+		throw notYours(revision.file, null, externallyModified(dir, revision.file, current, rows), true);
 	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
 		throw new Error(`${revision.file} changed after revision ${revisionId}; undo the later change first.`);
 	restoreMemoryText(dir, revision.file, revision.before);
