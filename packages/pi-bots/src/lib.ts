@@ -53,6 +53,31 @@ export {
 	type SubmitArtifactOptions,
 } from "./swarm/scheduler.js";
 export {
+	assertOperationNotDuplicate,
+	assertQuiescentSession,
+	assertVisionCapabilityForTicket,
+	completeOperationId,
+	executeShiftHandover,
+	MAX_SHIFT_BRIEF_SUMMARY_CHARS,
+	type RegisterOperationInput,
+	registerOperationId,
+	type SafeInPlaceSetModelInput,
+	type SafeInPlaceSetModelResult,
+	ShiftHandoverError,
+	type ShiftHandoverRequest,
+	safeInPlaceSetModel,
+	ticketRequiresVision,
+} from "./swarm/shift-handover.js";
+export {
+	detectToolCallIdTruncationCollisions,
+	ENDPOINT_APIS,
+	ENDPOINT_PROFILES,
+	evaluateModelSwitchMatrix,
+	getFullEndpointMatrix,
+	isEndpointApiKind,
+	normalizeToolCallIdForTarget,
+} from "./swarm/shift-handover-matrix.js";
+export {
 	buildUntaintedFrozenCarrier,
 	computeOperationId,
 	computePlanHash,

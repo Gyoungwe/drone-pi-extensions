@@ -3,8 +3,16 @@ import { requestSingle } from "../events.js";
 import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
 import type { PlanDb } from "./plan-db.js";
-import type { SessionTaintInput } from "./scheduler-ops.js";
-import type { ParameterCard } from "./ticket-schema.js";
+import type { FreezePlanBridge, SessionTaintInput } from "./scheduler-ops.js";
+import type { QuiescenceState, ShiftHandoverRequest } from "./shift-handover.js";
+import {
+	isEndpointApiKind,
+	type ModelCapabilityDescriptor,
+	ShiftHandoverError,
+} from "./shift-handover-matrix.js";
+import type { FreezePlanLinkInput, ParameterCard } from "./ticket-schema.js";
+
+export const PLAN_FREEZE_EVENT_TOPIC = "pi-bots:plan.freeze/v1";
 
 export const PLAN_HUMAN_CONFIRM_EVENT_TOPIC = "pi-bots:plan.human-confirm/v1";
 
@@ -85,7 +93,7 @@ export function assertActionAllowedForCaller(access: ResearchPlanCallerAccess, a
 	if (access.isReadOnly && !READ_ONLY_ALLOWED_ACTIONS.has(action)) {
 		throw new Error(`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`);
 	}
-	if (action === "create" || action === "recover") {
+	if (action === "create" || action === "recover" || action === "shift_handover") {
 		if (access.isTainted) {
 			throw new Error(`Blocked: tainted session cannot execute "${action}".`);
 		}
@@ -259,4 +267,96 @@ export async function authorizeHumanAction(
 	const confirmed = await ctx.ui.confirm(prompt.title, prompt.details);
 	if (!confirmed) throw new Error(`Blocked: human declined "${req.action}" on ${req.ticketId}.`);
 	return req.requestedApprovedBy;
+}
+
+function parseModelDescriptor(raw: unknown, label: string): ModelCapabilityDescriptor {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new Error(`shift_handover requires object "${label}".`);
+	}
+	const r = raw as Record<string, unknown>;
+	const provider = typeof r.provider === "string" && r.provider.trim() ? r.provider.trim() : "";
+	const id = typeof r.id === "string" && r.id.trim() ? r.id.trim() : "";
+	if (!provider || !id || !isEndpointApiKind(r.api)) {
+		throw new Error(`shift_handover "${label}" requires valid provider, api, and id.`);
+	}
+	const input = Array.isArray(r.input) ? r.input.filter((v): v is string => typeof v === "string") : [];
+	const family = typeof r.family === "string" && r.family.trim() ? r.family.trim() : undefined;
+	return { provider, api: r.api, id, ...(family ? { family } : {}), input };
+}
+
+function parseQuiescenceState(raw: unknown): QuiescenceState {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new ShiftHandoverError("SESSION_NOT_QUIESCENT", "shift_handover requires explicit sessionState.");
+	}
+	const r = raw as Record<string, unknown>;
+	if (typeof r.isStreaming !== "boolean" || typeof r.pendingToolCalls !== "number") {
+		throw new ShiftHandoverError(
+			"SESSION_NOT_QUIESCENT",
+			"sessionState requires boolean isStreaming and integer pendingToolCalls.",
+		);
+	}
+	if (r.inFlightOperationIds !== undefined && !Array.isArray(r.inFlightOperationIds)) {
+		throw new ShiftHandoverError(
+			"SESSION_NOT_QUIESCENT",
+			"sessionState.inFlightOperationIds must be an array.",
+		);
+	}
+	if (r.toolCallIds !== undefined && !Array.isArray(r.toolCallIds)) {
+		throw new Error("sessionState.toolCallIds must be an array.");
+	}
+	return {
+		isStreaming: r.isStreaming,
+		pendingToolCalls: r.pendingToolCalls,
+		inFlightOperationIds: Array.isArray(r.inFlightOperationIds)
+			? r.inFlightOperationIds.map((v) => String(v))
+			: undefined,
+		toolCallIds: Array.isArray(r.toolCallIds)
+			? r.toolCallIds.filter((v): v is string => typeof v === "string")
+			: undefined,
+	};
+}
+
+export function parseShiftHandoverToolParams(
+	params: Record<string, unknown>,
+	access: ResearchPlanCallerAccess,
+): Omit<ShiftHandoverRequest, "db" | "planId" | "now"> {
+	const ticketId = requireTrimmed(params, "ticketId");
+	const sessionState = parseQuiescenceState(params.sessionState);
+	const auditedSummary =
+		typeof params.auditedSummary === "string"
+			? params.auditedSummary
+			: typeof params.summary === "string"
+				? params.summary
+				: "";
+	const baseTaint = toSessionTaint(access);
+	const requestedTainted = typeof params.requestedTainted === "boolean" ? params.requestedTainted : undefined;
+	const sessionTaint =
+		baseTaint || requestedTainted !== undefined ? { ...baseTaint, requestedTainted } : undefined;
+	return {
+		ticketId,
+		fromModel: parseModelDescriptor(params.fromModel, "fromModel"),
+		toModel: parseModelDescriptor(params.toModel, "toModel"),
+		sessionState,
+		auditedSummary,
+		sessionTaint,
+	};
+}
+
+export function buildEventFreezeBridge(pi: ExtensionAPI): FreezePlanBridge {
+	return async (card, context) => {
+		const reply = await requestSingle<FreezePlanLinkInput>(pi.events, PLAN_FREEZE_EVENT_TOPIC, {
+			planId: context.planId,
+			ticketId: context.ticketId,
+			approvedBy: context.approvedBy,
+			card,
+		});
+		if (reply.claimed && reply.value) return reply.value;
+		const { digestJson } = await import("@gyoungwe/node-runtime/digest");
+		return {
+			planId: context.planId,
+			planPath: `.pi/plans/${card.studyId}/${card.cardId}.frozen.json`,
+			planSha256: digestJson({ ...context, card }),
+			plan: { studyId: card.studyId },
+		};
+	};
 }

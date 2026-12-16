@@ -32,7 +32,14 @@ export type CreatePlanTicketInput = Pick<ResearchTicket, "ticketId" | "kind" | "
 	Partial<
 		Pick<
 			ResearchTicket,
-			"botId" | "deps" | "blindVisibility" | "tainted" | "taintSources" | "maxReworkRounds" | "summary"
+			| "botId"
+			| "deps"
+			| "blindVisibility"
+			| "tainted"
+			| "taintSources"
+			| "maxReworkRounds"
+			| "summary"
+			| "requiresVision"
 		>
 	>;
 
@@ -135,6 +142,7 @@ export function buildTicket(
 		taintSources: i.tainted ? [...(i.taintSources ?? [])] : [],
 		...(i.botId ? { botId: i.botId } : {}),
 		...(i.summary ? { summary: i.summary.slice(0, 512) } : {}),
+		...(i.requiresVision ? { requiresVision: true } : {}),
 		createdAt: now,
 		updatedAt: now,
 		...extra,

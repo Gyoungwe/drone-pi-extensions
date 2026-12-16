@@ -1,7 +1,6 @@
 import { mkdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import { Check } from "@gyoungwe/node-runtime/schema";
 import { getPiBotsPaths } from "../paths.js";
 import {
@@ -9,7 +8,10 @@ import {
 	type DeliveryRecord,
 	type DeliveryStatus,
 	exportPlanLedgerJsonl,
+	isSyncedOrNetworkPath,
 	type LedgerAuditEntry,
+	type OperationRecord,
+	type OperationStatus,
 	type PlanDbTx,
 	type RawLedgerDriver,
 } from "./plan-db-jsonl.js";
@@ -21,8 +23,8 @@ import {
 	validateTicketDag,
 } from "./ticket-schema.js";
 
-export type { DeliveryRecord, DeliveryStatus, LedgerAuditEntry, PlanDbTx };
-export { exportPlanLedgerJsonl };
+export type { DeliveryRecord, DeliveryStatus, LedgerAuditEntry, OperationRecord, OperationStatus, PlanDbTx };
+export { exportPlanLedgerJsonl, isSyncedOrNetworkPath };
 export type PlanDbBackendKind = "sqlite" | "jsonl";
 
 export interface SqliteProbeResult {
@@ -35,34 +37,6 @@ export interface PlanDbOptions {
 	readonly dataDir?: string;
 	readonly backend?: "auto" | PlanDbBackendKind;
 	readonly sqliteProbe?: (dirPath: string) => SqliteProbeResult;
-}
-
-const SYNCED_PATH_PATTERNS = [
-	/(?:^|[/\\])mobile documents(?:[/\\]|$)/i,
-	/(?:^|[/\\])com~apple~clouddocs(?:[/\\]|$)/i,
-	/(?:^|[/\\])icloud(?:\s+drive)?(?:[/\\]|$)/i,
-	/(?:^|[/\\])dropbox(?:[/\\]|$)/i,
-	/(?:^|[/\\])onedrive(?:\s*-[^/\\]*)?(?:[/\\]|$)/i,
-	/(?:^|[/\\])google\s*drive(?:[/\\]|$)/i,
-	/(?:^|[/\\])cloudstorage(?:[/\\]|$)/i,
-	/(?:^|[/\\])box\s*sync(?:[/\\]|$)/i,
-	/(?:^|[/\\])(?:nextcloud|owncloud|pcloud)(?:[/\\]|$)/i,
-	/^(?:\\\\|\/\/)[^/\\]+[/\\][^/\\]+/,
-];
-
-export function isSyncedOrNetworkPath(dirPath: string): boolean {
-	const raw = dirPath.trim();
-	if (!raw) return false;
-	const resolved = resolve(raw);
-	let canonical = resolved;
-	try {
-		canonical = canonicalizePathSync(resolved);
-	} catch {
-		// Fall back to lexical resolution if path cannot be canonicalized.
-	}
-	return SYNCED_PATH_PATTERNS.some(
-		(pattern) => pattern.test(raw) || pattern.test(resolved) || pattern.test(canonical),
-	);
 }
 
 export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
@@ -106,6 +80,12 @@ const SCHEMA_SQL = [
 		attempt_count INTEGER NOT NULL, payload_digest TEXT NOT NULL, created_at TEXT NOT NULL, delivered_at TEXT,
 		PRIMARY KEY (plan_id, ticket_id, delivery_key), FOREIGN KEY (plan_id) REFERENCES plans(plan_id) ON DELETE CASCADE
 	);`,
+	`CREATE TABLE IF NOT EXISTS operations (
+		plan_id TEXT NOT NULL, operation_id TEXT NOT NULL, ticket_id TEXT NOT NULL, plan_hash TEXT NOT NULL,
+		status TEXT NOT NULL, shift_generation INTEGER NOT NULL, attempt_id TEXT,
+		created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
+		PRIMARY KEY (plan_id, operation_id), FOREIGN KEY (plan_id) REFERENCES plans(plan_id) ON DELETE CASCADE
+	);`,
 ].join("\n");
 
 const UPSERT_PLAN_SQL = `INSERT INTO plans (plan_id, swarm_id, title, plan_hash, status, root_budget_limit, root_budget_used, created_at, updated_at)
@@ -121,6 +101,10 @@ blind_visibility=excluded.blind_visibility, tainted=excluded.tainted, payload_js
 const UPSERT_DELIVERY_SQL = `INSERT INTO deliveries (plan_id, ticket_id, delivery_key, status, attempt_count, payload_digest, created_at, delivered_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plan_id, ticket_id, delivery_key) DO UPDATE SET
 status=excluded.status, attempt_count=excluded.attempt_count, payload_digest=excluded.payload_digest, delivered_at=excluded.delivered_at`;
+
+const UPSERT_OPERATION_SQL = `INSERT INTO operations (plan_id, operation_id, ticket_id, plan_hash, status, shift_generation, attempt_id, created_at, updated_at, completed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plan_id, operation_id) DO UPDATE SET
+status=excluded.status, shift_generation=excluded.shift_generation, attempt_id=excluded.attempt_id, updated_at=excluded.updated_at, completed_at=excluded.completed_at`;
 
 function rowToPlan(row: Record<string, unknown>): ResearchPlan {
 	return {
@@ -243,10 +227,59 @@ function createDeliveryOps(
 	};
 }
 
+function rowToOperation(r: Record<string, unknown>): OperationRecord {
+	return {
+		operationId: String(r.operation_id),
+		planId: String(r.plan_id),
+		ticketId: String(r.ticket_id),
+		planHash: String(r.plan_hash),
+		status: r.status as OperationStatus,
+		shiftGeneration: Number(r.shift_generation),
+		...(typeof r.attempt_id === "string" ? { attemptId: r.attempt_id } : {}),
+		createdAt: String(r.created_at),
+		updatedAt: String(r.updated_at),
+		...(typeof r.completed_at === "string" ? { completedAt: r.completed_at } : {}),
+	};
+}
+
+function createOperationOps(
+	db: DatabaseSync,
+): Pick<PlanDbTx, "getOperation" | "listOperations" | "putOperation"> {
+	return {
+		getOperation(planId, operationId) {
+			const row = db
+				.prepare("SELECT * FROM operations WHERE plan_id = ? AND operation_id = ?")
+				.get(planId, operationId) as Record<string, unknown> | undefined;
+			return row ? rowToOperation(row) : undefined;
+		},
+		listOperations(planId) {
+			const rows = db
+				.prepare("SELECT * FROM operations WHERE plan_id = ? ORDER BY created_at ASC, operation_id ASC")
+				.all(planId) as Record<string, unknown>[];
+			return rows.map(rowToOperation);
+		},
+		putOperation(o) {
+			db.prepare(UPSERT_OPERATION_SQL).run(
+				o.planId,
+				o.operationId,
+				o.ticketId,
+				o.planHash,
+				o.status,
+				o.shiftGeneration,
+				o.attemptId ?? null,
+				o.createdAt,
+				o.updatedAt,
+				o.completedAt ?? null,
+			);
+		},
+	};
+}
+
 const createSqliteTx = (db: DatabaseSync): PlanDbTx => ({
 	...createPlanOps(db),
 	...createTicketOps(db),
 	...createDeliveryOps(db),
+	...createOperationOps(db),
 });
 
 function createSqliteLedgerDriver(dataDir: string): RawLedgerDriver {
@@ -328,6 +361,10 @@ export class PlanDb {
 	getDeliveryRecord = (planId: string, ticketId: string, deliveryKey: string): DeliveryRecord | undefined =>
 		this.#driver.read((tx) => tx.getDelivery(planId, ticketId, deliveryKey));
 	listDeliveries = (planId: string): DeliveryRecord[] => this.#driver.read((tx) => tx.listDeliveries(planId));
+	getOperation = (planId: string, operationId: string): OperationRecord | undefined =>
+		this.#driver.read((tx) => tx.getOperation(planId, operationId));
+	listOperations = (planId: string): OperationRecord[] =>
+		this.#driver.read((tx) => tx.listOperations(planId));
 	close = (): void => this.#driver.close();
 
 	createPlan(plan: ResearchPlan, tickets: readonly ResearchTicket[]): void {

@@ -54,7 +54,30 @@ export {
 	readWaits,
 	type WaitFilter,
 } from "./store/waits.js";
-export type { DeliveryRecord, DeliveryStatus, PlanDbBackendKind, PlanDbOptions } from "./swarm/plan-db.js";
+export type {
+	DeliveryRecord,
+	DeliveryStatus,
+	OperationRecord,
+	OperationStatus,
+	PlanDbBackendKind,
+	PlanDbOptions,
+} from "./swarm/plan-db.js";
+export type {
+	QuiescenceState,
+	ShiftHandoverBrief,
+	ShiftHandoverErrorCode,
+	ShiftHandoverResult,
+	ShiftTaintInput,
+} from "./swarm/shift-handover.js";
+export type {
+	EndpointApiKind,
+	EndpointMatrixEntry,
+	EndpointProfile,
+	ModelCapabilityDescriptor,
+	ModelSwitchMatrixDecision,
+	ToolCallIdCollisionGroup,
+	ToolCallIdCollisionReport,
+} from "./swarm/shift-handover-matrix.js";
 export type {
 	ArtifactDigest,
 	BlindVisibility,

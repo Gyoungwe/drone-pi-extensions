@@ -13,10 +13,24 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { withFileLockSync } from "@gyoungwe/node-runtime/file-lock";
 import { writeJsonAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
-import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import type { ResearchPlan, ResearchTicket } from "./ticket-schema.js";
 
 export type DeliveryStatus = "pending" | "delivered";
+export type OperationStatus = "in_flight" | "completed";
+
+export interface OperationRecord {
+	readonly operationId: string;
+	readonly planId: string;
+	readonly ticketId: string;
+	readonly planHash: string;
+	readonly status: OperationStatus;
+	readonly shiftGeneration: number;
+	readonly attemptId?: string;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly completedAt?: string;
+}
 
 export interface DeliveryRecord {
 	readonly planId: string;
@@ -39,6 +53,9 @@ export interface PlanDbTx {
 	getDelivery(planId: string, ticketId: string, deliveryKey: string): DeliveryRecord | undefined;
 	listDeliveries(planId: string): DeliveryRecord[];
 	putDelivery(record: DeliveryRecord): void;
+	getOperation(planId: string, operationId: string): OperationRecord | undefined;
+	listOperations(planId: string): OperationRecord[];
+	putOperation(record: OperationRecord): void;
 }
 
 interface JsonlLedgerSnapshot {
@@ -46,14 +63,17 @@ interface JsonlLedgerSnapshot {
 	plans: Record<string, ResearchPlan>;
 	tickets: Record<string, ResearchTicket>;
 	deliveries: Record<string, DeliveryRecord>;
+	operations?: Record<string, OperationRecord>;
 }
 
 const ticketCompositeKey = (planId: string, ticketId: string): string => `${planId}\u0000${ticketId}`;
 const deliveryCompositeKey = (planId: string, ticketId: string, deliveryKey: string): string =>
 	`${planId}\u0000${ticketId}\u0000${deliveryKey}`;
+const operationCompositeKey = (planId: string, operationId: string): string =>
+	`${planId}\u0000${operationId}`;
 
 function emptySnapshot(): JsonlLedgerSnapshot {
-	return { version: 1, plans: {}, tickets: {}, deliveries: {} };
+	return { version: 1, plans: {}, tickets: {}, deliveries: {}, operations: {} };
 }
 
 function readSnapshot(filePath: string): JsonlLedgerSnapshot {
@@ -70,6 +90,7 @@ function readSnapshot(filePath: string): JsonlLedgerSnapshot {
 		plans: rec.plans && typeof rec.plans === "object" ? { ...rec.plans } : {},
 		tickets: rec.tickets && typeof rec.tickets === "object" ? { ...rec.tickets } : {},
 		deliveries: rec.deliveries && typeof rec.deliveries === "object" ? { ...rec.deliveries } : {},
+		operations: rec.operations && typeof rec.operations === "object" ? { ...rec.operations } : {},
 	};
 }
 
@@ -116,6 +137,21 @@ function createTxOverSnapshot(snapshot: JsonlLedgerSnapshot): { tx: PlanDbTx; is
 		putDelivery(record) {
 			snapshot.deliveries[deliveryCompositeKey(record.planId, record.ticketId, record.deliveryKey)] =
 				structuredClone(record);
+			dirty = true;
+		},
+		getOperation(planId, operationId) {
+			const record = snapshot.operations?.[operationCompositeKey(planId, operationId)];
+			return record ? structuredClone(record) : undefined;
+		},
+		listOperations(planId) {
+			return Object.values(snapshot.operations ?? {})
+				.filter((record) => record.planId === planId)
+				.map((record) => structuredClone(record))
+				.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.operationId.localeCompare(b.operationId));
+		},
+		putOperation(record) {
+			if (!snapshot.operations) snapshot.operations = {};
+			snapshot.operations[operationCompositeKey(record.planId, record.operationId)] = structuredClone(record);
 			dirty = true;
 		},
 	};
@@ -253,4 +289,32 @@ export function exportPlanLedgerJsonl(projectDir: string, swarmId: string, entry
 		closeSync(fd);
 	}
 	return ledgerPath;
+}
+
+const SYNCED_PATH_PATTERNS = [
+	/(?:^|[/\\])mobile documents(?:[/\\]|$)/i,
+	/(?:^|[/\\])com~apple~clouddocs(?:[/\\]|$)/i,
+	/(?:^|[/\\])icloud(?:\s+drive)?(?:[/\\]|$)/i,
+	/(?:^|[/\\])dropbox(?:[/\\]|$)/i,
+	/(?:^|[/\\])onedrive(?:\s*-[^/\\]*)?(?:[/\\]|$)/i,
+	/(?:^|[/\\])google\s*drive(?:[/\\]|$)/i,
+	/(?:^|[/\\])cloudstorage(?:[/\\]|$)/i,
+	/(?:^|[/\\])box\s*sync(?:[/\\]|$)/i,
+	/(?:^|[/\\])(?:nextcloud|owncloud|pcloud)(?:[/\\]|$)/i,
+	/^(?:\\\\|\/\/)[^/\\]+[/\\][^/\\]+/,
+];
+
+export function isSyncedOrNetworkPath(dirPath: string): boolean {
+	const raw = dirPath.trim();
+	if (!raw) return false;
+	const resolved = resolve(raw);
+	let canonical = resolved;
+	try {
+		canonical = canonicalizePathSync(resolved);
+	} catch {
+		// Fall back to lexical resolution if path cannot be canonicalized.
+	}
+	return SYNCED_PATH_PATTERNS.some(
+		(pattern) => pattern.test(raw) || pattern.test(resolved) || pattern.test(canonical),
+	);
 }
