@@ -11,13 +11,19 @@ import {
 } from "./scheduler.js";
 import { type ArtifactDigest, type FreezePlanLinkInput, validateParameterCard } from "./ticket-schema.js";
 import {
+	assertActionAllowedForCaller,
+	authorizeClaimInput,
 	authorizeHumanAction,
+	authorizeOwnedTicketMutation,
+	authorizeQuestionInput,
+	authorizeReviewInput,
 	type HumanConfirmBridge,
 	type HumanConfirmRequest,
 	type HumanConfirmResult,
 	PLAN_HUMAN_CONFIRM_EVENT_TOPIC,
 	type ResearchPlanCallerAccess,
 	resolveResearchPlanCallerAccess,
+	toSessionTaint,
 } from "./tool-auth.js";
 
 export const RESEARCH_PLAN_TOOL_NAME = "research_plan";
@@ -147,21 +153,21 @@ async function runLifecycleAction(
 	}
 	if (action === "status") {
 		const viewerId =
-			access.isChild || access.isReadOnly
-				? (access.runCtx?.botId ?? access.caps.id)
-				: optionalString(params, "viewerId");
+			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
 		const snapshot = scheduler.getPlanStatus(planId, viewerId);
 		return {
 			text: `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.`,
 			details: { v: 1, action, snapshot },
 		};
 	}
+	const ticketId = requireString(params, "ticketId");
 	if (action === "claim") {
+		const { claimerId, attemptId } = authorizeClaimInput(access, db, planId, ticketId, params);
 		const ticket = scheduler.claimTicket(
 			planId,
-			requireString(params, "ticketId"),
-			requireString(params, "claimerId"),
-			requireString(params, "attemptId"),
+			ticketId,
+			claimerId,
+			attemptId,
 			optionalNumber(params, "reserveBudget") ?? 0,
 		);
 		return {
@@ -169,9 +175,9 @@ async function runLifecycleAction(
 			details: { v: 1, action, ticket },
 		};
 	}
-	const ticketId = requireString(params, "ticketId");
 	if (action === "submit_param_card") {
-		const ticket = scheduler.submitParamCard(planId, ticketId, params.card);
+		authorizeOwnedTicketMutation(access, db, planId, ticketId, "submit_param_card");
+		const ticket = scheduler.submitParamCard(planId, ticketId, params.card, toSessionTaint(access));
 		return {
 			text: `Submitted parameter card on ${ticketId}; awaiting human freeze confirmation.`,
 			details: { v: 1, action, ticket },
@@ -224,13 +230,16 @@ async function runExecutionAction(
 	params: Record<string, unknown>,
 ): Promise<{ text: string; details: Record<string, unknown> }> {
 	if (action === "submit_artifact") {
+		const ticketId = requireString(params, "ticketId");
+		authorizeOwnedTicketMutation(access, db, planId, ticketId, "submit_artifact");
 		const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
-		const result = await scheduler.submitArtifact(planId, requireString(params, "ticketId"), artifacts, {
+		const result = await scheduler.submitArtifact(planId, ticketId, artifacts, {
 			summary: optionalString(params, "summary"),
 			budgetReserved: optionalNumber(params, "budgetReserved"),
 			budgetActual: optionalNumber(params, "budgetActual"),
 			autoCreateBlindReview: params.autoCreateBlindReview === true,
 			reviewerBotId: optionalString(params, "reviewerBotId"),
+			sessionTaint: toSessionTaint(access),
 		});
 		return {
 			text: `Submitted ${artifacts.length} artifact(s) for ${result.ticket.ticketId}; advanced=${result.dispatch.advancedTicketIds.length}.`,
@@ -238,11 +247,13 @@ async function runExecutionAction(
 		};
 	}
 	if (action === "ask_question") {
+		const reviewerId = authorizeQuestionInput(access, params);
 		const result = await scheduler.askQuestion(
 			planId,
 			requireString(params, "ticketId"),
-			requireString(params, "reviewerId"),
+			reviewerId,
 			requireString(params, "summary"),
+			toSessionTaint(access),
 		);
 		return {
 			text: result.escalatedToBlocker
@@ -255,14 +266,17 @@ async function runExecutionAction(
 		const verdict =
 			params.verdict === "approve" || params.verdict === "request_changes" ? params.verdict : undefined;
 		if (!verdict) throw new Error('submit_review requires verdict ("approve" | "request_changes").');
+		const ticketId = requireString(params, "ticketId");
+		const reviewerId = authorizeReviewInput(access, db, planId, ticketId, verdict, params);
 		const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
 		const result = await scheduler.submitReview(
 			planId,
-			requireString(params, "ticketId"),
-			requireString(params, "reviewerId"),
+			ticketId,
+			reviewerId,
 			verdict,
 			requireString(params, "summary"),
 			artifacts,
+			toSessionTaint(access),
 		);
 		return {
 			text: `Submitted ${verdict} review on ${result.reviewTicket.ticketId}.`,
@@ -272,7 +286,7 @@ async function runExecutionAction(
 	if (action === "resolve_blocker") {
 		return runResolveBlockerAction(pi, ctx, options, access, db, scheduler, planId, params);
 	}
-	const result = await scheduler.recover(planId);
+	const result = await scheduler.recover(planId, optionalString(params, "viewerId"));
 	return {
 		text: `Recovered plan ${planId}: reset ${result.recoveredTicketIds.length} in-flight ticket(s) to ready.`,
 		details: { v: 1, action, ...result },
@@ -289,9 +303,7 @@ function runAction(
 	action: ResearchPlanAction,
 	params: Record<string, unknown>,
 ): Promise<{ text: string; details: Record<string, unknown> }> {
-	if (action !== "status" && access.isReadOnly) {
-		throw new Error(`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`);
-	}
+	assertActionAllowedForCaller(access, action);
 	const planId = requireString(params, "planId");
 	if (
 		action === "create" ||
@@ -356,11 +368,7 @@ export function makeResearchPlanTool(
 				throw new Error(`Unsupported research_plan action: ${String(params.action)}`);
 			}
 			const access = resolveResearchPlanCallerAccess(ctx);
-			if (action !== "status" && access.isReadOnly) {
-				throw new Error(
-					`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`,
-				);
-			}
+			assertActionAllowedForCaller(access, action);
 			const ownedDb = options.db ? undefined : openPlanDb({ agentDir: options.agentDir });
 			const db = options.db ?? ownedDb;
 			if (!db) throw new Error("Failed to open research plan ledger database.");

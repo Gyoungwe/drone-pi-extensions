@@ -62,12 +62,18 @@ export type PlanSnapshot = {
 	doneTicketIds: string[];
 };
 
+export type SessionTaintInput = {
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+};
+
 export type SubmitArtifactOptions = {
 	summary?: string;
 	budgetReserved?: number;
 	budgetActual?: number;
 	autoCreateBlindReview?: boolean;
 	reviewerBotId?: string;
+	sessionTaint?: SessionTaintInput;
 };
 
 export const defaultFreeze: FreezePlanBridge = (card, ctx) => ({
@@ -133,6 +139,20 @@ export function buildTicket(
 		updatedAt: now,
 		...extra,
 	};
+}
+
+export function mergeTicketTaint(
+	ticket: Pick<ResearchTicket, "tainted" | "taintSources">,
+	sessionTaint?: SessionTaintInput,
+): { readonly tainted: boolean; readonly taintSources: string[] } {
+	const extraSources =
+		sessionTaint?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
+	const tainted = Boolean(
+		ticket.tainted || ticket.taintSources.length > 0 || sessionTaint?.tainted || extraSources.length > 0,
+	);
+	if (!tainted) return { tainted: false, taintSources: [] };
+	const sources = new Set<string>([...ticket.taintSources, ...extraSources]);
+	return { tainted: true, taintSources: [...sources].slice(0, 128) };
 }
 
 export function computeMonotonicTaint(
@@ -307,4 +327,34 @@ export function reopenDoneTicketTx(tx: PlanDbTx, planId: string, ticketId: strin
 	s.assertTicketTransition("invalidated", "ready", ticketId);
 	const { claimedBy: _c, attemptId: _a, ...rest } = cur;
 	putTicket(tx, rest, { status: "ready" }, now);
+}
+
+export function maybeCreateBlindReviewTx(
+	tx: PlanDbTx,
+	planId: string,
+	ticketId: string,
+	done: ResearchTicket,
+	opts: SubmitArtifactOptions,
+	now: string,
+): ResearchTicket | undefined {
+	const rid = `${ticketId}:blind_review`;
+	if (done.kind !== "task" || !opts.autoCreateBlindReview || tx.getTicket(planId, rid)) return undefined;
+	const review = buildTicket(
+		planId,
+		now,
+		{
+			ticketId: rid,
+			kind: "blind_review",
+			title: `Blind review: ${ticketId}`,
+			botId: opts.reviewerBotId,
+			deps: [ticketId],
+			blindVisibility: "isolated",
+			maxReworkRounds: done.maxReworkRounds,
+			tainted: done.tainted,
+			taintSources: [...done.taintSources],
+		},
+		{ parentTicketId: ticketId },
+	);
+	tx.putTicket(review);
+	return review;
 }

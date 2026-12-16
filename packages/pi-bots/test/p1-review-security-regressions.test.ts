@@ -1,170 +1,26 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
-import { afterEach, expect, it, vi } from "vitest";
-import { isWriteToolName, parseBotMarkdown } from "../src/definition.js";
+import { afterEach, expect, it } from "vitest";
+import { isWriteToolName } from "../src/definition.js";
 import { isReviewWriteBlocked } from "../src/runtime/guards.js";
-import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
-import { openPlanDb, type PlanDb } from "../src/swarm/plan-db.js";
+import { resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { openPlanDb } from "../src/swarm/plan-db.js";
 import { ResearchPlanScheduler } from "../src/swarm/scheduler.js";
-import { type ParameterCard, validateParameterCard } from "../src/swarm/ticket-schema.js";
+import { validateParameterCard } from "../src/swarm/ticket-schema.js";
+import { makeResearchPlanTool, RESEARCH_PLAN_TOOL_NAME } from "../src/swarm/tools.js";
 import {
-	makeResearchPlanTool,
-	PLAN_FREEZE_EVENT_TOPIC,
-	PLAN_HUMAN_CONFIRM_EVENT_TOPIC,
-	RESEARCH_PLAN_TOOL_NAME,
-} from "../src/swarm/tools.js";
-import { DEFAULT_RUN_BUDGET } from "../src/types.js";
+	createTempDirManager,
+	makeFakePi,
+	makeMainCtx,
+	setupParkedAuthPlan,
+	VALID_CARD,
+} from "./helpers/p1-security-fixtures.js";
 
-const tempDirs: string[] = [];
+const dirs = createTempDirManager();
+const mkTempDir = (prefix: string) => dirs.mkTempDir(prefix);
 afterEach(() => {
 	resetRuntimeStateForTests();
-	while (tempDirs.length > 0) {
-		const dir = tempDirs.pop();
-		if (dir) rmSync(dir, { recursive: true, force: true });
-	}
+	dirs.cleanup();
 });
-
-function mkTempDir(prefix: string): string {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
-	tempDirs.push(dir);
-	return dir;
-}
-
-const VALID_CARD: ParameterCard = {
-	cardId: "card-sec-1",
-	studyId: "pbmc_sec",
-	domain: "scrna",
-	parameters: [
-		{
-			name: "resolution",
-			paperValue: 0.8,
-			selectedValue: 0.8,
-			diffReasonCode: "match",
-			excerpt: { sourcePath: "papers/pbmc.pdf", page: 2 },
-		},
-	],
-};
-
-function makeFakePi(options: { humanApproved?: boolean } = {}) {
-	return {
-		events: {
-			emit: (topic: string, payload: Record<string, unknown>) => {
-				if (topic === PLAN_FREEZE_EVENT_TOPIC) {
-					(payload.reply as (val: unknown) => void)({
-						planId: String(payload.planId ?? "plan-1"),
-						planPath: ".pi/plans/pbmc_sec/card-sec-1.frozen.json",
-						planSha256: sha256Hex("frozen-plan-sec"),
-					});
-				}
-				if (topic === PLAN_HUMAN_CONFIRM_EVENT_TOPIC && options.humanApproved !== undefined) {
-					(payload.reply as (val: unknown) => void)({
-						approved: options.humanApproved,
-						approvedBy: "verified-owner",
-					});
-				}
-			},
-			on: vi.fn(() => () => undefined),
-		},
-		registerTool: vi.fn(),
-		getAllTools: () => [],
-		on: vi.fn(),
-	};
-}
-
-function makeMainCtx(sessionId: string, confirmed = true) {
-	return {
-		hasUI: true,
-		ui: { confirm: vi.fn(async () => confirmed) },
-		sessionManager: { getSessionId: () => sessionId },
-	};
-}
-
-function registerTestSessions() {
-	const state = getRuntimeState();
-	const dummyBot = parseBotMarkdown("---\nid: lit\ntools: read\n---\nLit bot", {
-		sourcePath: "/tmp/lit.md",
-		sourceKind: "user",
-	});
-	const taintedRunCtx = {
-		runId: "r1",
-		dispatchId: "d1",
-		rootRunId: "root1",
-		sessionId: "child-tainted",
-		parentSessionId: "main-sess",
-		botId: "lit",
-		bot: dummyBot,
-		callChain: ["main", "lit"],
-		depth: 1,
-		round: 1,
-		effectivePermission: "ask" as const,
-		parentHasUser: true,
-		cwd: "/tmp",
-		budget: DEFAULT_RUN_BUDGET,
-		tainted: true,
-		taintSources: ["pdf:evil"],
-	};
-	state.runContexts.set("child-tainted", taintedRunCtx);
-	state.runContexts.set("child-clean", {
-		...taintedRunCtx,
-		sessionId: "child-clean",
-		botId: "peer-child",
-		tainted: false,
-		taintSources: [],
-	});
-	state.sessionIdentities.set("readonly-sess", { botId: "review", isChild: false });
-}
-
-async function setupParkedAuthPlan(db: PlanDb) {
-	const tool = makeResearchPlanTool(makeFakePi() as never, { db });
-	const mainCtx = makeMainCtx("main-sess", true);
-	const exec = (id: string, params: Record<string, unknown>, ctx: unknown = mainCtx) =>
-		tool.execute(id, params, undefined, undefined, ctx as never);
-	const execHeadless = (id: string, params: Record<string, unknown>) =>
-		tool.execute(id, params, undefined, undefined, undefined as never);
-	await exec("c1", {
-		action: "create",
-		planId: "plan-auth",
-		title: "Auth test",
-		rootBudgetLimit: 5000,
-		tickets: [
-			{
-				ticketId: "T1",
-				kind: "task",
-				title: "Lit",
-				tainted: true,
-				taintSources: ["pdf:evil"],
-				blindVisibility: "isolated",
-			},
-			{ ticketId: "T2", kind: "param_card", title: "Card", deps: ["T1"] },
-			{ ticketId: "T3", kind: "task", title: "Compute", deps: ["T2"] },
-		],
-	});
-	await exec("c2", {
-		action: "claim",
-		planId: "plan-auth",
-		ticketId: "T1",
-		claimerId: "lit",
-		attemptId: "a1",
-	});
-	await exec("c3", {
-		action: "submit_artifact",
-		planId: "plan-auth",
-		ticketId: "T1",
-		artifacts: [{ path: "lit.json", sha256: sha256Hex("lit") }],
-	});
-	await exec("c4", {
-		action: "claim",
-		planId: "plan-auth",
-		ticketId: "T2",
-		claimerId: "coord",
-		attemptId: "a1",
-	});
-	await exec("c5", { action: "submit_param_card", planId: "plan-auth", ticketId: "T2", card: VALID_CARD });
-	registerTestSessions();
-	return { tool, mainCtx, exec, execHeadless };
-}
 
 it("blocks confirm_freeze from tainted child, clean child, read-only bot, headless, and declined UI callers", async () => {
 	const db = openPlanDb({ dataDir: mkTempDir("pi-bots-auth-") });
@@ -312,4 +168,203 @@ it("rejects path traversal/prompt injection in cardId/studyId, prototype keys, c
 			parameters: [{ ...VALID_CARD.parameters[0], diffRationale: "bad\u0000null" }],
 		}).ok,
 	).toBe(false);
+});
+
+it("blocks recover from child, tainted, and read-only callers and preserves blind redaction when viewerId is given", async () => {
+	const db = openPlanDb({ dataDir: mkTempDir("pi-bots-recover-sec-") });
+	try {
+		const { exec } = await setupParkedAuthPlan(db);
+		await exec("r0", {
+			action: "create",
+			planId: "plan-iso-rec",
+			title: "Iso recover",
+			tickets: [{ ticketId: "I1", kind: "blind_review", title: "Hidden", blindVisibility: "isolated" }],
+		});
+		const iso = db.getTicket("plan-iso-rec", "I1");
+		expect(iso).toBeDefined();
+		if (iso) {
+			db.upsertTicket({
+				...iso,
+				status: "claimed",
+				claimedBy: "lit",
+				attemptId: "att-1",
+				summary: "Private review draft",
+			});
+		}
+
+		await expect(
+			exec("r1", { action: "recover", planId: "plan-iso-rec" }, makeMainCtx("child-clean")),
+		).rejects.toThrow(/child\/subagent/i);
+		await expect(
+			exec("r2", { action: "recover", planId: "plan-iso-rec" }, makeMainCtx("child-tainted")),
+		).rejects.toThrow(/tainted session/i);
+		await expect(
+			exec("r3", { action: "recover", planId: "plan-iso-rec" }, makeMainCtx("readonly-sess")),
+		).rejects.toThrow(/read-only bot/i);
+		expect(db.getTicket("plan-iso-rec", "I1")?.status).toBe("claimed");
+		expect(db.getTicket("plan-iso-rec", "I1")?.claimedBy).toBe("lit");
+
+		const rec = await exec("r4", { action: "recover", planId: "plan-iso-rec", viewerId: "peer-child" });
+		const details = rec.details as {
+			recoveredTicketIds: string[];
+			tickets: Array<{ ticketId: string; summary?: string }>;
+		};
+		expect(details.recoveredTicketIds).toEqual(["I1"]);
+		expect(details.tickets[0]?.summary).toBeUndefined();
+	} finally {
+		db.close();
+	}
+});
+
+it("blocks child/tainted create and enforces claim/submit_artifact ownership", async () => {
+	const db = openPlanDb({ dataDir: mkTempDir("pi-bots-child-bind-") });
+	try {
+		const { exec } = await setupParkedAuthPlan(db);
+		await exec("f1", {
+			action: "confirm_freeze",
+			planId: "plan-auth",
+			ticketId: "T2",
+			approvedBy: "dr-owner",
+		});
+		await expect(
+			exec(
+				"cr1",
+				{
+					action: "create",
+					planId: "wash-plan",
+					title: "Wash",
+					tickets: [{ ticketId: "W1", kind: "task", title: "Clean", tainted: false }],
+				},
+				makeMainCtx("child-tainted"),
+			),
+		).rejects.toThrow(/tainted session/i);
+		await expect(
+			exec(
+				"cr2",
+				{ action: "create", planId: "child-plan", title: "Child", tickets: [] },
+				makeMainCtx("child-clean"),
+			),
+		).rejects.toThrow(/child\/subagent/i);
+		expect(db.getPlan("wash-plan")).toBeUndefined();
+
+		await expect(
+			exec(
+				"cl1",
+				{ action: "claim", planId: "plan-auth", ticketId: "T3", claimerId: "compute", attemptId: "a1" },
+				makeMainCtx("child-tainted"),
+			),
+		).rejects.toThrow(/spoof claimerId/i);
+		await expect(
+			exec(
+				"cl2",
+				{ action: "claim", planId: "plan-auth", ticketId: "T3", claimerId: "lit", attemptId: "a1" },
+				makeMainCtx("child-tainted"),
+			),
+		).rejects.toThrow(/tainted session.*cannot claim untainted/i);
+		await expect(
+			exec(
+				"cl3",
+				{ action: "claim", planId: "plan-auth", ticketId: "T3", claimerId: "review", attemptId: "a1" },
+				makeMainCtx("readonly-sess"),
+			),
+		).rejects.toThrow(/read-only bot.*cannot claim task/i);
+	} finally {
+		db.close();
+	}
+});
+
+it("blocks tainted child from hijacking another bot's claimed ticket via submit_artifact", async () => {
+	const db = openPlanDb({ dataDir: mkTempDir("pi-bots-hijack-") });
+	try {
+		const { exec } = await setupParkedAuthPlan(db);
+		await exec("f1", {
+			action: "confirm_freeze",
+			planId: "plan-auth",
+			ticketId: "T2",
+			approvedBy: "dr-owner",
+		});
+		await exec("cl4", {
+			action: "claim",
+			planId: "plan-auth",
+			ticketId: "T3",
+			claimerId: "compute",
+			attemptId: "a-comp",
+		});
+		await expect(
+			exec(
+				"sa1",
+				{
+					action: "submit_artifact",
+					planId: "plan-auth",
+					ticketId: "T3",
+					artifacts: [{ path: "evil.csv", sha256: sha256Hex("evil") }],
+					summary: "Injected",
+				},
+				makeMainCtx("child-tainted"),
+			),
+		).rejects.toThrow(/claimed by "compute"/i);
+		expect(db.getTicket("plan-auth", "T3")?.status).toBe("claimed");
+		expect(db.getTicket("plan-auth", "T3")?.tainted).toBe(false);
+	} finally {
+		db.close();
+	}
+});
+
+it("restricts blind_review claim/submit_review to owner and allows read-only review bot on its own ticket", async () => {
+	const db = openPlanDb({ dataDir: mkTempDir("pi-bots-ro-review-") });
+	try {
+		const { exec } = await setupParkedAuthPlan(db);
+		await exec("p2", {
+			action: "create",
+			planId: "plan-ro-rev",
+			title: "RO review",
+			tickets: [
+				{
+					ticketId: "B1",
+					kind: "blind_review",
+					title: "Review",
+					botId: "review",
+					blindVisibility: "isolated",
+				},
+			],
+		});
+		await expect(
+			exec(
+				"p2-q2",
+				{
+					action: "ask_question",
+					planId: "plan-ro-rev",
+					ticketId: "B1",
+					reviewerId: "review",
+					summary: "Spoof",
+				},
+				makeMainCtx("child-clean"),
+			),
+		).rejects.toThrow(/spoof reviewerId/i);
+		const roClaim = await exec(
+			"p2-rc",
+			{ action: "claim", planId: "plan-ro-rev", ticketId: "B1", attemptId: "rev-1" },
+			makeMainCtx("readonly-sess"),
+		);
+		expect((roClaim.details as { ticket: { claimedBy: string } }).ticket.claimedBy).toBe("review");
+		const approveParams = {
+			action: "submit_review",
+			planId: "plan-ro-rev",
+			ticketId: "B1",
+			verdict: "approve",
+			summary: "LGTM",
+		};
+		await expect(
+			exec("p2-sr-forged", { ...approveParams, reviewerId: "review" }, makeMainCtx("child-tainted")),
+		).rejects.toThrow(/spoof reviewerId/i);
+		await expect(exec("p2-sr-hijack", approveParams, makeMainCtx("child-clean"))).rejects.toThrow(
+			/claimed by "review"/i,
+		);
+		expect(db.getTicket("plan-ro-rev", "B1")?.status).toBe("claimed");
+
+		const roSubmit = await exec("p2-sr-ok", approveParams, makeMainCtx("readonly-sess"));
+		expect((roSubmit.details as { reviewTicket: { status: string } }).reviewTicket.status).toBe("done");
+	} finally {
+		db.close();
+	}
 });

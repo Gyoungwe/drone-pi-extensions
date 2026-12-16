@@ -10,6 +10,8 @@ import {
 	completeTicketTx,
 	computeMonotonicTaint,
 	defaultFreeze,
+	maybeCreateBlindReviewTx,
+	mergeTicketTaint,
 	mustTicket,
 	type PlanSnapshot,
 	putTicket,
@@ -17,6 +19,7 @@ import {
 	reopenDoneTicketTx,
 	resolveBlockerTx,
 	type SchedulerOptions,
+	type SessionTaintInput,
 	type SubmitArtifactOptions,
 	toDelta,
 	validArtifacts,
@@ -106,17 +109,28 @@ export class ResearchPlanScheduler {
 		return ticket;
 	}
 
-	submitParamCard(planId: string, ticketId: string, cardInput: unknown): ResearchTicket {
+	submitParamCard(
+		planId: string,
+		ticketId: string,
+		cardInput: unknown,
+		sessionTaint?: SessionTaintInput,
+	): ResearchTicket {
 		const v = s.validateParameterCard(cardInput);
 		if (!v.ok) throw new Error(v.error);
 		return this.#o.db.transaction((tx) => {
 			const t = mustTicket(tx, planId, ticketId);
 			if (t.kind !== "param_card") throw new Error(`${ticketId} is not a param_card`);
 			if (t.status !== "parked") s.assertTicketTransition(t.status, "parked", ticketId);
+			const taint = mergeTicketTaint(t, sessionTaint);
 			return putTicket(
 				tx,
 				t,
-				{ status: "parked", pendingParamCard: v.card, summary: `Awaiting freeze: ${v.card.cardId}` },
+				{
+					...taint,
+					status: "parked",
+					pendingParamCard: v.card,
+					summary: `Awaiting freeze: ${v.card.cardId}`,
+				},
 				this.#iso(),
 			);
 		});
@@ -193,6 +207,7 @@ export class ResearchPlanScheduler {
 		const { ticket, invalidation, blindReviewTicket } = this.#o.db.transaction((tx) => {
 			const now = this.#iso();
 			const existing = mustTicket(tx, planId, ticketId);
+			const taint = mergeTicketTaint(existing, opts.sessionTaint);
 			const inv =
 				existing.status === "done"
 					? claims.invalidateDownstreamOnDigestChangeTx(tx, planId, ticketId, artifacts, now)
@@ -201,33 +216,17 @@ export class ResearchPlanScheduler {
 				tx,
 				planId,
 				ticketId,
-				{ artifactDigests: [...artifacts], ...(opts.summary ? { summary: opts.summary.slice(0, 512) } : {}) },
+				{
+					...taint,
+					artifactDigests: [...artifacts],
+					...(opts.summary ? { summary: opts.summary.slice(0, 512) } : {}),
+				},
 				now,
 			);
 			if (opts.budgetActual !== undefined) {
 				claims.settleBudgetTx(tx, planId, opts.budgetReserved ?? 0, opts.budgetActual, now);
 			}
-			const rid = `${ticketId}:blind_review`;
-			const review =
-				done.kind === "task" && opts.autoCreateBlindReview && !tx.getTicket(planId, rid)
-					? buildTicket(
-							planId,
-							now,
-							{
-								ticketId: rid,
-								kind: "blind_review",
-								title: `Blind review: ${ticketId}`,
-								botId: opts.reviewerBotId,
-								deps: [ticketId],
-								blindVisibility: "isolated",
-								maxReworkRounds: done.maxReworkRounds,
-								tainted: done.tainted,
-								taintSources: [...done.taintSources],
-							},
-							{ parentTicketId: ticketId },
-						)
-					: undefined;
-			if (review) tx.putTicket(review);
+			const review = maybeCreateBlindReviewTx(tx, planId, ticketId, done, opts, now);
 			return { ticket: done, invalidation: inv, blindReviewTicket: review };
 		});
 		return {
@@ -238,13 +237,20 @@ export class ResearchPlanScheduler {
 		};
 	}
 
-	async askQuestion(planId: string, targetTicketId: string, reviewerId: string, summary: string) {
+	async askQuestion(
+		planId: string,
+		targetTicketId: string,
+		reviewerId: string,
+		summary: string,
+		sessionTaint?: SessionTaintInput,
+	) {
 		const outcome = claims.recordReviewQuestionOrRework(
 			this.#o.db,
 			planId,
 			targetTicketId,
 			reviewerId,
 			summary,
+			sessionTaint,
 		);
 		if (!outcome.escalatedToBlocker && outcome.targetTicket.status === "done") {
 			this.#o.db.transaction((tx) => reopenDoneTicketTx(tx, planId, targetTicketId, this.#iso()));
@@ -259,6 +265,7 @@ export class ResearchPlanScheduler {
 		verdict: "approve" | "request_changes",
 		summary: string,
 		artifacts: readonly ArtifactDigest[] = [],
+		sessionTaint?: SessionTaintInput,
 	) {
 		const review = this.#o.db.getTicket(planId, reviewTicketId);
 		if (review?.kind !== "blind_review")
@@ -272,33 +279,37 @@ export class ResearchPlanScheduler {
 			const digests = artifacts.length
 				? artifacts
 				: [{ path: `reviews/${reviewTicketId}.json`, sha256: sha256Hex(`${reviewTicketId}:${summary}`) }];
-			const reviewTicket = this.#o.db.transaction((tx) =>
-				completeTicketTx(
+			const reviewTicket = this.#o.db.transaction((tx) => {
+				const cur = mustTicket(tx, planId, reviewTicketId);
+				const taint = mergeTicketTaint(cur, sessionTaint);
+				return completeTicketTx(
 					tx,
 					planId,
 					reviewTicketId,
-					{ blindVisibility: "revealed", artifactDigests: [...digests], summary: summary.slice(0, 512) },
+					{
+						...taint,
+						blindVisibility: "revealed",
+						artifactDigests: [...digests],
+						summary: summary.slice(0, 512),
+					},
 					this.#iso(),
-				),
-			);
+				);
+			});
 			return { reviewTicket, dispatch: await this.advanceAndDeliver(planId, [toDelta(reviewTicket)]) };
 		}
 		const targetId = review.parentTicketId ?? review.deps[0];
 		if (!targetId) throw new Error(`Blind review ${reviewTicketId} has no target`);
-		const rework = await this.askQuestion(planId, targetId, reviewerId, summary);
+		const rework = await this.askQuestion(planId, targetId, reviewerId, summary, sessionTaint);
 		const reviewTicket = this.#o.db.transaction((tx) => {
 			const cur = mustTicket(tx, planId, reviewTicketId);
 			const nextStatus = rework.escalatedToBlocker ? "blocked" : "invalidated";
 			s.assertTicketTransition(cur.status, nextStatus, reviewTicketId);
 			const { claimedBy: _c, attemptId: _a, ...rest } = cur;
+			const taint = mergeTicketTaint(cur, sessionTaint);
 			return putTicket(
 				tx,
 				rest,
-				{
-					status: nextStatus,
-					blindVisibility: "revealed",
-					summary: summary.slice(0, 512),
-				},
+				{ ...taint, status: nextStatus, blindVisibility: "revealed", summary: summary.slice(0, 512) },
 				this.#iso(),
 			);
 		});
@@ -317,7 +328,7 @@ export class ResearchPlanScheduler {
 		return { ticket, dispatch: await this.advanceAndDeliver(planId, [toDelta(ticket, "blocked")]) };
 	}
 
-	async recover(planId: string) {
+	async recover(planId: string, viewerId?: string) {
 		const recoveredTicketIds = this.#o.db.transaction((tx) => recoverTicketsTx(tx, planId, this.#iso()));
 		const dispatch = await this.advanceAndDeliver(
 			planId,
@@ -328,7 +339,7 @@ export class ResearchPlanScheduler {
 				summary: "Recovered",
 			})),
 		);
-		return { ...this.getPlanStatus(planId), recoveredTicketIds, dispatch };
+		return { ...this.getPlanStatus(planId, viewerId), recoveredTicketIds, dispatch };
 	}
 
 	async advanceAndDeliver(planId: string, extraDeltas: readonly TicketDeltaItem[] = []) {

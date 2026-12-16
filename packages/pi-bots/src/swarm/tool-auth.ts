@@ -2,6 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { requestSingle } from "../events.js";
 import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
+import type { PlanDb } from "./plan-db.js";
+import type { SessionTaintInput } from "./scheduler-ops.js";
 import type { ParameterCard } from "./ticket-schema.js";
 
 export const PLAN_HUMAN_CONFIRM_EVENT_TOPIC = "pi-bots:plan.human-confirm/v1";
@@ -34,7 +36,20 @@ export interface ResearchPlanCallerAccess {
 	readonly isReadOnly: boolean;
 	readonly isChild: boolean;
 	readonly isTainted: boolean;
+	readonly callerBotId: string;
+	readonly taintSources: readonly string[];
 }
+
+const READ_ONLY_ALLOWED_ACTIONS = new Set(["status", "claim", "submit_review", "ask_question"]);
+
+const optionalTrimmed = (params: Record<string, unknown>, key: string): string | undefined =>
+	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
+
+const requireTrimmed = (params: Record<string, unknown>, key: string): string => {
+	const value = optionalTrimmed(params, key);
+	if (!value) throw new Error(`research_plan requires non-empty "${key}".`);
+	return value;
+};
 
 export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefined): ResearchPlanCallerAccess {
 	const sessionId = ctx?.sessionManager?.getSessionId?.();
@@ -42,13 +57,149 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	const runCtx = sessionId ? state.runContexts.get(sessionId) : undefined;
 	const identity = sessionId ? state.sessionIdentities.get(sessionId) : undefined;
 	const caps = sessionId ? caller(sessionId) : { id: "main", run: undefined, exec: true, egress: true };
+	const callerBotId = runCtx?.botId ?? caps.id;
+	const rawSources =
+		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
+	const isTainted = Boolean(runCtx?.tainted || rawSources.length > 0);
+	const taintSources = isTainted
+		? rawSources.length > 0
+			? [...new Set(rawSources)]
+			: [`session:${callerBotId}`]
+		: [];
 	return {
 		runCtx,
 		caps,
 		isReadOnly: !caps.exec || !caps.egress,
 		isChild: Boolean(runCtx || identity?.isChild),
-		isTainted: Boolean(runCtx?.tainted || (runCtx?.taintSources?.length ?? 0) > 0),
+		isTainted,
+		callerBotId,
+		taintSources,
 	};
+}
+
+export function toSessionTaint(access: ResearchPlanCallerAccess): SessionTaintInput | undefined {
+	return access.isTainted ? { tainted: true, taintSources: access.taintSources } : undefined;
+}
+
+export function assertActionAllowedForCaller(access: ResearchPlanCallerAccess, action: string): void {
+	if (access.isReadOnly && !READ_ONLY_ALLOWED_ACTIONS.has(action)) {
+		throw new Error(`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`);
+	}
+	if (action === "create" || action === "recover") {
+		if (access.isTainted) {
+			throw new Error(`Blocked: tainted session cannot execute "${action}".`);
+		}
+		if (access.isChild) {
+			throw new Error(`Blocked: child/subagent session cannot execute "${action}".`);
+		}
+	}
+}
+
+export function authorizeClaimInput(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	params: Record<string, unknown>,
+): { readonly claimerId: string; readonly attemptId: string } {
+	if (!access.isChild && !access.isReadOnly && !access.isTainted) {
+		return { claimerId: requireTrimmed(params, "claimerId"), attemptId: requireTrimmed(params, "attemptId") };
+	}
+	const existing = db.getTicket(planId, ticketId);
+	if (!existing) throw new Error(`Ticket not found: ${planId}/${ticketId}`);
+	if (access.isReadOnly && existing.kind !== "blind_review") {
+		throw new Error(
+			`Blocked: read-only bot "${access.callerBotId}" cannot claim ${existing.kind} ticket "${ticketId}".`,
+		);
+	}
+	if (access.isChild || access.isReadOnly) {
+		const requested = optionalTrimmed(params, "claimerId");
+		if (requested && requested !== access.callerBotId) {
+			throw new Error(`Blocked: session "${access.callerBotId}" cannot spoof claimerId "${requested}".`);
+		}
+		if (existing.botId && existing.botId !== access.callerBotId) {
+			throw new Error(
+				`Blocked: bot "${access.callerBotId}" cannot claim ticket "${ticketId}" assigned to "${existing.botId}".`,
+			);
+		}
+	}
+	if (access.isTainted && !existing.tainted) {
+		throw new Error(
+			`Blocked: tainted session "${access.callerBotId}" cannot claim untainted ticket "${ticketId}".`,
+		);
+	}
+	const claimerId =
+		access.isChild || access.isReadOnly ? access.callerBotId : requireTrimmed(params, "claimerId");
+	const attemptId = access.isChild
+		? (access.runCtx?.attemptId ?? access.runCtx?.runId ?? requireTrimmed(params, "attemptId"))
+		: requireTrimmed(params, "attemptId");
+	return { claimerId, attemptId };
+}
+
+export function authorizeOwnedTicketMutation(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	action: "submit_artifact" | "submit_param_card",
+): void {
+	if (!access.isChild) return;
+	const existing = db.getTicket(planId, ticketId);
+	if (!existing) throw new Error(`Ticket not found: ${planId}/${ticketId}`);
+	if (existing.claimedBy !== access.callerBotId) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot ${action} for ticket "${ticketId}" claimed by "${existing.claimedBy ?? "unclaimed"}".`,
+		);
+	}
+	if (access.runCtx?.attemptId && existing.attemptId && existing.attemptId !== access.runCtx.attemptId) {
+		throw new Error(
+			`Blocked: child session attempt "${access.runCtx.attemptId}" does not match ticket "${ticketId}" attempt "${existing.attemptId}".`,
+		);
+	}
+}
+
+export function authorizeReviewInput(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	ticketId: string,
+	verdict: "approve" | "request_changes",
+	params: Record<string, unknown>,
+): string {
+	if (!access.isChild && !access.isReadOnly && !access.isTainted) {
+		return requireTrimmed(params, "reviewerId");
+	}
+	const existing = db.getTicket(planId, ticketId);
+	if (existing?.kind !== "blind_review") throw new Error(`Blind review not found: ${planId}/${ticketId}`);
+	if (access.isChild || access.isReadOnly) {
+		const requested = optionalTrimmed(params, "reviewerId");
+		if (requested && requested !== access.callerBotId) {
+			throw new Error(`Blocked: session "${access.callerBotId}" cannot spoof reviewerId "${requested}".`);
+		}
+		if (existing.claimedBy !== access.callerBotId) {
+			throw new Error(
+				`Blocked: session "${access.callerBotId}" cannot submit_review for "${ticketId}" claimed by "${existing.claimedBy ?? "unclaimed"}".`,
+			);
+		}
+	}
+	if (access.isTainted && verdict === "approve" && !existing.tainted) {
+		throw new Error(
+			`Blocked: tainted session "${access.callerBotId}" cannot approve untainted blind_review "${ticketId}".`,
+		);
+	}
+	return access.isChild || access.isReadOnly ? access.callerBotId : requireTrimmed(params, "reviewerId");
+}
+
+export function authorizeQuestionInput(
+	access: ResearchPlanCallerAccess,
+	params: Record<string, unknown>,
+): string {
+	if (!access.isChild && !access.isReadOnly) return requireTrimmed(params, "reviewerId");
+	const requested = optionalTrimmed(params, "reviewerId");
+	if (requested && requested !== access.callerBotId) {
+		throw new Error(`Blocked: session "${access.callerBotId}" cannot spoof reviewerId "${requested}".`);
+	}
+	return access.callerBotId;
 }
 
 function formatHumanConfirmPrompt(req: HumanConfirmRequest): { title: string; details: string } {

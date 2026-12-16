@@ -272,6 +272,7 @@ export function recordReviewQuestionOrRework(
 	targetTicketId: string,
 	reviewerId: string,
 	questionSummary: string,
+	sessionTaint?: { readonly tainted?: boolean; readonly taintSources?: readonly string[] },
 ): ReworkOutcome {
 	const summary = questionSummary.trim().slice(0, 512);
 	if (!reviewerId.trim() || !summary) throw new Error("reviewerId and questionSummary are required");
@@ -288,6 +289,14 @@ export function recordReviewQuestionOrRework(
 			updatedAt: now,
 		};
 		tx.putTicket(updatedTarget);
+		const extraTaint =
+			sessionTaint?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
+		const createdTainted = Boolean(
+			target.tainted || target.taintSources.length > 0 || sessionTaint?.tainted || extraTaint.length > 0,
+		);
+		const createdTaintSources = createdTainted
+			? [...new Set<string>([...target.taintSources, ...extraTaint])].slice(0, 128)
+			: [];
 		const createdTicket: ResearchTicket = {
 			ticketId: exceeded ? `${targetTicketId}:blocker-r${nextRound}` : `${targetTicketId}:q${nextRound}`,
 			planId,
@@ -301,8 +310,8 @@ export function recordReviewQuestionOrRework(
 			reworkRound: nextRound,
 			maxReworkRounds: target.maxReworkRounds,
 			blindVisibility: "revealed",
-			tainted: target.tainted,
-			taintSources: [...target.taintSources],
+			tainted: createdTainted,
+			taintSources: createdTaintSources,
 			parentTicketId: targetTicketId,
 			summary,
 			createdAt: now,
