@@ -1,0 +1,237 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import {
+	collapseSystemMessages,
+	createAssistantMessageEventStream,
+	getSystemMessageText,
+} from "@earendil-works/pi-ai";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	ModelRuntime,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { describe, expect, it } from "vitest";
+import piCore from "../dist/index.mjs";
+import piCoreReadOnly from "../dist/index.readonly.mjs";
+import { listMemories, saveMemoryAsUser } from "../src/lib.ts";
+import { DURABLE_MEMORY_MARKER } from "../src/memory/prompt.ts";
+import { openMemoryLayer } from "../src/memory/store.ts";
+import { tempDir } from "./memory-helpers.mjs";
+
+function makeFakeModel(supportsMidConvoSystemMessages) {
+	return {
+		id: supportsMidConvoSystemMessages ? "fake-claude" : "fake-qwen",
+		name: supportsMidConvoSystemMessages ? "Fake Claude" : "Fake Qwen",
+		api: "openai-completions",
+		provider: "openai",
+		baseUrl: "http://127.0.0.1:0",
+		reasoning: false,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 128000,
+		maxTokens: 4096,
+		compat: { supportsMidConvoSystemMessages },
+	};
+}
+
+function makeFakeStreamFn(recordedCalls) {
+	return (model, context) => {
+		const systemMessages = context.messages.filter((m) => m.role === "system");
+		const collapsed = collapseSystemMessages(context);
+		const collapsedHead =
+			collapsed.messages[0]?.role === "system" ? getSystemMessageText(collapsed.messages[0]) : "";
+		recordedCalls.push({
+			systemMessages: structuredClone(systemMessages),
+			collapsedHead,
+		});
+		const stream = createAssistantMessageEventStream();
+		const message = {
+			role: "assistant",
+			content: [{ type: "text", text: `ok-${recordedCalls.length}` }],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 10,
+				output: 5,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 15,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: Date.now(),
+		};
+		queueMicrotask(() => {
+			stream.push({ type: "start", partial: message });
+			stream.push({ type: "done", reason: "stop", message });
+			stream.end();
+		});
+		return stream;
+	};
+}
+
+async function createSdkHarness({ supportsMidConvoSystemMessages, globalMemoryDir, trustRef }) {
+	const project = await tempDir("pi-core-sdk-proj-");
+	const agentDir = await tempDir("pi-core-sdk-agent-");
+	const settings = SettingsManager.inMemory({ "pi-core": { globalMemoryDir } });
+	settings.isProjectTrusted = () => trustRef.trusted;
+	const model = makeFakeModel(supportsMidConvoSystemMessages);
+	const recordedCalls = [];
+
+	const loader = new DefaultResourceLoader({
+		cwd: project,
+		agentDir,
+		settingsManager: settings,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		extensionFactories: [piCore, piCoreReadOnly],
+	});
+	await loader.reload();
+
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: null,
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	await modelRuntime.setRuntimeApiKey("openai", "test-key");
+
+	const { session } = await createAgentSession({
+		cwd: project,
+		agentDir,
+		model,
+		modelRuntime,
+		resourceLoader: loader,
+		settingsManager: settings,
+		sessionManager: SessionManager.inMemory(),
+	});
+	session.agent.streamFunction = makeFakeStreamFn(recordedCalls);
+	return { session, project, agentDir, recordedCalls };
+}
+
+async function verifyFreezeThenUserRefresh(h, globalDir, initial) {
+	// Turn 1: initial injection
+	await h.session.prompt("Turn 1");
+	expect(h.recordedCalls).toHaveLength(1);
+	expect(h.recordedCalls[0].systemMessages).toHaveLength(1);
+	expect(h.recordedCalls[0].collapsedHead).toContain(DURABLE_MEMORY_MARKER);
+	expect(h.recordedCalls[0].collapsedHead).toContain("Initial GRCh37");
+
+	// Cross-session non-user write to global memory (another bot & plain Pi session)
+	const globalStore = openMemoryLayer({ layer: "global", globalDir });
+	globalStore.save("bot:other", { type: "reference", name: "Other bot note", body: "Cross-session A" });
+	globalStore.save(null, { type: "project", name: "Other session note", body: "Cross-session B" });
+
+	// Turn 2 & Turn 3: 0 new system patches, byte-identical collapsed head, no patch=null deletion
+	await h.session.prompt("Turn 2");
+	await h.session.prompt("Turn 3");
+	expect(h.recordedCalls).toHaveLength(3);
+	expect(h.recordedCalls[1].systemMessages).toHaveLength(1);
+	expect(h.recordedCalls[2].systemMessages).toHaveLength(1);
+	expect(h.recordedCalls[1].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+	expect(h.recordedCalls[2].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+	expect(h.recordedCalls[2].collapsedHead).toContain("Initial GRCh37");
+
+	// Scenario B1: User edits existing entry -> refreshes once on Turn 4, stabilizes on Turn 5
+	saveMemoryAsUser(
+		{ layer: "global", globalDir },
+		{ type: "user", name: "Genome ref", body: "Corrected GRCh38", file: initial.file },
+	);
+	await h.session.prompt("Turn 4");
+	expect(h.recordedCalls[3].systemMessages).toHaveLength(2);
+	expect(h.recordedCalls[3].collapsedHead).toContain("Corrected GRCh38");
+	expect(h.recordedCalls[3].collapsedHead).not.toContain("Initial GRCh37");
+
+	await h.session.prompt("Turn 5");
+	expect(h.recordedCalls[4].systemMessages).toHaveLength(2);
+	expect(h.recordedCalls[4].collapsedHead).toBe(h.recordedCalls[3].collapsedHead);
+
+	// Scenario B2: Direct file deletion of an injected entry -> refreshes immediately on Turn 6
+	const filePath = join(listMemories({ layer: "global", globalDir }).dir, initial.file);
+	rmSync(filePath);
+	await h.session.prompt("Turn 6");
+	expect(h.recordedCalls[5].systemMessages).toHaveLength(3);
+	expect(h.recordedCalls[5].collapsedHead).not.toContain("Corrected GRCh38");
+}
+
+async function runCompactAndTrustRevocationScenario() {
+	const globalDir = await tempDir("pi-core-sdk-global-c-");
+	const trustRef = { trusted: true };
+	const h = await createSdkHarness({
+		supportsMidConvoSystemMessages: false,
+		globalMemoryDir: globalDir,
+		trustRef,
+	});
+	try {
+		saveMemoryAsUser({ layer: "global", globalDir }, { type: "user", name: "Lab rule", body: "Use GRCh38" });
+		await h.session.prompt("Turn 1 trusted");
+		expect(h.recordedCalls[0].collapsedHead).toContain("Use GRCh38");
+
+		openMemoryLayer({ layer: "global", globalDir }).save(null, {
+			type: "project",
+			name: "Fresh after compact",
+			body: "Picked up after session_compact",
+		});
+		await h.session.prompt("Turn 2 still frozen");
+		expect(h.recordedCalls[1].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+		expect(h.recordedCalls[1].collapsedHead).not.toContain("Picked up after session_compact");
+
+		await h.session.extensionRunner.emit({
+			type: "session_compact",
+			compactionEntry: {
+				type: "compaction",
+				id: "cmp-1",
+				parentId: null,
+				timestamp: new Date().toISOString(),
+				summary: "compacted",
+				firstKeptEntryId: "cmp-1",
+				tokensBefore: 100,
+			},
+			fromExtension: false,
+		});
+		await h.session.prompt("Turn 3 after compact");
+		expect(h.recordedCalls[2].collapsedHead).toContain("Use GRCh38");
+		expect(h.recordedCalls[2].collapsedHead).toContain("Picked up after session_compact");
+
+		trustRef.trusted = false;
+		await h.session.prompt("Turn 4 untrusted");
+		expect(h.recordedCalls[3].collapsedHead).not.toContain("Use GRCh38");
+		expect(h.recordedCalls[3].collapsedHead).not.toContain(DURABLE_MEMORY_MARKER);
+	} finally {
+		h.session.dispose();
+	}
+}
+
+describe("P0-5: Pi 1.10 real AgentSession SDK memory prompt freeze", () => {
+	it.each([
+		["supportsMidConvoSystemMessages=true (Anthropic-style)", true],
+		["supportsMidConvoSystemMessages=false (Qwen/GLM-style)", false],
+	])(
+		"Scenario A & B (%s): freezes across cross-session non-user writes and refreshes once on user edit/delete",
+		async (_label, supportsMidConvo) => {
+			const globalDir = await tempDir("pi-core-sdk-global-");
+			const h = await createSdkHarness({
+				supportsMidConvoSystemMessages: supportsMidConvo,
+				globalMemoryDir: globalDir,
+				trustRef: { trusted: true },
+			});
+			try {
+				const initial = saveMemoryAsUser(
+					{ layer: "global", globalDir },
+					{ type: "user", name: "Genome ref", body: "Initial GRCh37" },
+				);
+				await verifyFreezeThenUserRefresh(h, globalDir, initial);
+			} finally {
+				h.session.dispose();
+			}
+		},
+	);
+
+	it("Scenario C: clears snapshot on session_compact and trust revocation", async () => {
+		await runCompactAndTrustRevocationScenario();
+	});
+});

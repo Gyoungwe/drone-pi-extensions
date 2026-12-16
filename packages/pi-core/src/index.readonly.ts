@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { requestMemoryIdentity } from "./memory/context.js";
-import { hasDurableMemorySection, memoryBulkPrompt } from "./memory/prompt.js";
+import { hasDurableMemorySection } from "./memory/prompt.js";
+import { createMemoryPromptCache } from "./memory/prompt-freeze.js";
 import { MEMORY_SAVE_TOOL, makeMemorySaveTool } from "./memory/tool.js";
 import { readCoreSettings } from "./settings.js";
 import { makeAskUserTool } from "./tools/ask-user.js";
@@ -27,6 +28,7 @@ const workbenchStatus: ToolDefinition = {
  * and without an identity it only reads.
  */
 export default function piCoreReadOnly(pi: ExtensionAPI) {
+	const promptCache = createMemoryPromptCache();
 	pi.registerTool(makeAskUserTool(pi.events));
 	pi.registerTool(makeStatusTool());
 	pi.registerTool(workbenchStatus);
@@ -37,15 +39,29 @@ export default function piCoreReadOnly(pi: ExtensionAPI) {
 		pi.registerTool(makeMemorySaveTool(pi, { writesNeedIdentity: true }));
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
-		if (!ctx.isProjectTrusted()) return;
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (!ctx.isProjectTrusted()) {
+			promptCache.clear(sessionId);
+			return;
+		}
 		if (hasDurableMemorySection(event.systemPrompt)) return;
 		const identity = await requestMemoryIdentity(pi.events, {
-			sessionId: ctx.sessionManager.getSessionId(),
+			sessionId,
 			cwd: ctx.cwd,
 		});
-		const bulk = memoryBulkPrompt(ctx.cwd, readCoreSettings(pi.getSettings()).globalMemoryDir, identity);
+		const bulk = promptCache.resolve({
+			sessionId,
+			cwd: ctx.cwd,
+			globalDir: readCoreSettings(pi.getSettings()).globalMemoryDir,
+			identity,
+			trusted: true,
+		});
 		if (bulk && event.systemPromptOptions?.sections) {
 			event.systemPromptOptions.sections["pi-core"] = bulk;
 		}
 	});
+	pi.on("session_compact", (_event, ctx) => promptCache.clear(ctx.sessionManager.getSessionId()));
+	pi.on("session_tree", (_event, ctx) => promptCache.clear(ctx.sessionManager.getSessionId()));
+	pi.on("session_before_switch", (_event, ctx) => promptCache.clear(ctx.sessionManager.getSessionId()));
+	pi.on("session_shutdown", () => promptCache.clearAll());
 }

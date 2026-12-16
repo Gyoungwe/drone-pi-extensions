@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2 (2026-12-16)
+
+- **P0-1 Security write gate & fact downgrade gate**: Added `memory/guard.ts` to reject credentials/secrets (Bearer, `sk-`, GitHub tokens, AWS `AKIA`, private key blocks, explicit key/password assignments), abnormal invisible Unicode (zero-width, bidi, Unicode Tag, C0/C1 control chars), and XML/HTML section escape tags or durable-memory markers before disk writes; downgraded `claim: "fact"` to `"judgment"` unless backed by a valid provenance source (`artifact` existing inside project root, `doi`, `url`, `wiki`, or `zotero`); opened all 4 `type` values (`user`, `feedback`, `project`, `reference`).
+- **P0-2 Render gate & false-positive fix**: Escaped section tags/markers in `formatBulkEntry`, marked entries without `.history.jsonl` revisions as `[unverified: written outside pi-core]`, and restricted `hasDurableMemorySection` to `DURABLE_MEMORY_MARKER` only.
+- **P0-3 UI hand-edit protection**: Protected entries with `actor: "user"` revisions or unverified history in `revisions.ts`/`store.ts` from non-user overwrite or `forget`.
+- **P0-4 Precise Track 1/2 mutual exclusion**: Scanned untruncated `toolResult` receipts in `observations.ts` so only successful `target: "durable", action: "save"` suppresses same-turn observation, and normalized whitespace/newlines when deduplicating pending proposals.
+- **P0-5 Pi 1.10 session-level memory prompt freeze**: Added `memory/prompt-freeze.ts` so active sessions keep `<pi-core>` byte-identical across cross-session non-user writes while refreshing immediately on `actor: "user"` edits/deletions, trust/access changes, or `session_compact`/`session_tree`/`session_before_switch`.
+
 ## 1.2.2 (2026-12-08)
 
 - Hardened command version resolution and rebuilt with consolidated `node-runtime` path-safety and atomic-write helpers (T891, #158, #159).

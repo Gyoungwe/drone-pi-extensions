@@ -2,19 +2,26 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryIdentity } from "./context.js";
 import { indexLine, listMemoryDir, MEMORY_INDEX, type MemoryFile, sortEntries } from "./entries.js";
+import { DURABLE_MEMORY_MARKER, escapePromptTags } from "./guard.js";
 import { type MemoryLocation, MIGRATION_MARKER, memoryDirs } from "./locations.js";
+import { readRevisions } from "./revisions.js";
 
+export { DURABLE_MEMORY_MARKER };
 export const MAX_PROJECT_INDEX_LINES = 150;
 export const MAX_GLOBAL_INDEX_LINES = 50;
-export const DURABLE_MEMORY_MARKER = "<!-- drone:durable-memory -->";
 export const DEFAULT_BULK_MEMORY_MAX_CHARS = Number.MAX_SAFE_INTEGER;
 
 export interface MemoryBulkPromptOptions {
 	maxChars?: number;
 }
 
+export interface MemoryBulkSnapshot {
+	readonly text: string;
+	readonly files: readonly string[];
+}
+
 /** Read-only: before the first full-entry session copies the 0.x directory, show the old one. */
-function readableDir(location: MemoryLocation): string {
+export function readableMemoryDir(location: MemoryLocation): string {
 	const { dir, legacy } = memoryDirs(location);
 	return existsSync(join(dir, MIGRATION_MARKER)) || !existsSync(legacy) ? dir : legacy;
 }
@@ -30,20 +37,29 @@ function isOwnedGlobalEntry(identity: MemoryIdentity | null, author?: string): b
 	return !identity || !author || author === identity.author || author === "user";
 }
 
-function formatBulkEntry(entry: MemoryFile): string {
+function formatBulkEntry(entry: MemoryFile, unverified: boolean): string {
 	const meta: string[] = [`type: ${entry.type}`, `file: ${entry.file}`];
-	if (entry.author) meta.push(`author: ${entry.author}`);
+	if (entry.author) meta.push(`author: ${escapePromptTags(entry.author)}`);
 	if (entry.claim) meta.push(`claim: ${entry.claim}`);
-	const parts = [`#### ${entry.name} (${meta.join(", ")})`];
-	if (entry.description) parts.push(`_${entry.description}_`);
+	const badge = unverified ? " [unverified: written outside pi-core]" : "";
+	const parts = [`#### ${escapePromptTags(entry.name)} (${meta.join(", ")})${badge}`];
+	if (entry.description) parts.push(`_${escapePromptTags(entry.description)}_`);
 	if (entry.sources && entry.sources.length > 0) {
 		const refs = entry.sources.map((s) =>
-			s.label ? `${s.kind}:${s.ref} (${s.label})` : `${s.kind}:${s.ref}`,
+			s.label
+				? `${s.kind}:${escapePromptTags(s.ref)} (${escapePromptTags(s.label)})`
+				: `${s.kind}:${escapePromptTags(s.ref)}`,
 		);
 		parts.push(`Sources: ${refs.join("; ")}`);
 	}
-	if (entry.body) parts.push(entry.body);
+	if (entry.body) parts.push(escapePromptTags(entry.body));
 	return parts.join("\n");
+}
+
+function recordedFilesIn(dir: string): Set<string> {
+	const files = new Set<string>();
+	for (const row of readRevisions(dir)) files.add(row.file);
+	return files;
 }
 
 interface BulkRenderState {
@@ -55,7 +71,12 @@ interface BulkRenderState {
 	maxChars: number;
 }
 
-function appendSection(state: BulkRenderState, heading: string, entries: readonly MemoryFile[]): void {
+function appendSection(
+	state: BulkRenderState,
+	heading: string,
+	entries: readonly MemoryFile[],
+	recordedFiles: ReadonlySet<string>,
+): void {
 	if (entries.length === 0) return;
 	if (state.stopped) {
 		state.omitted += entries.length;
@@ -64,7 +85,8 @@ function appendSection(state: BulkRenderState, heading: string, entries: readonl
 	const parts: string[] = [heading];
 	let sectionUsed = 2 + heading.length;
 	for (let i = 0; i < entries.length; i += 1) {
-		const formatted = formatBulkEntry(entries[i]);
+		const entry = entries[i];
+		const formatted = formatBulkEntry(entry, !recordedFiles.has(entry.file));
 		const addition = 2 + formatted.length;
 		if (state.used + sectionUsed + addition > state.maxChars) {
 			if (state.rendered === 0) {
@@ -88,44 +110,37 @@ function appendSection(state: BulkRenderState, heading: string, entries: readonl
 	}
 }
 
-const HOST_DURABLE_MEMORY_HEADING_RE = /(?:^|\r?\n)# 长期记忆/u;
-
-/** Returns true when a host or another entry has already injected durable memory into the prompt. */
+/** Returns true only when the explicit durable-memory marker is already present in the prompt. */
 export function hasDurableMemorySection(systemPrompt: string): boolean {
-	return (
-		systemPrompt.includes(DURABLE_MEMORY_MARKER) ||
-		systemPrompt.includes("## Durable Memory") ||
-		HOST_DURABLE_MEMORY_HEADING_RE.test(systemPrompt)
-	);
+	return systemPrompt.includes(DURABLE_MEMORY_MARKER);
 }
 
 /**
- * Bulk durable memory block for the system prompt: reads all permitted project and global entries
- * with titles, metadata and full bodies in one block, optionally bounded by the caller.
+ * Bulk durable memory snapshot for the system prompt along with the exact entry file paths included.
  */
-export function memoryBulkPrompt(
+export function renderMemoryBulkSnapshot(
 	projectPath: string,
 	globalDir: string | null,
 	identity: MemoryIdentity | null,
 	options?: MemoryBulkPromptOptions,
-): string {
+): MemoryBulkSnapshot {
 	const access = identity?.access ?? {};
 	const active = (entry: MemoryFile) =>
 		!entry.sources?.some((s) => s.kind === "note" && s.ref.startsWith("sqlite:") && s.label === "promoted");
+	const projectDir = readableMemoryDir({ layer: "project", projectPath });
+	const resolvedGlobalDir = readableMemoryDir({ layer: "global", globalDir });
 	const projectEntries =
-		access.project === "off"
-			? []
-			: sortEntries(listMemoryDir(readableDir({ layer: "project", projectPath })).filter(active));
+		access.project === "off" ? [] : sortEntries(listMemoryDir(projectDir).filter(active));
 	const globalEntries =
 		access.global === "off"
 			? []
 			: sortEntries(
-					listMemoryDir(readableDir({ layer: "global", globalDir })).filter(
+					listMemoryDir(resolvedGlobalDir).filter(
 						(entry) => active(entry) && isOwnedGlobalEntry(identity, entry.author),
 					),
 				);
 	const total = projectEntries.length + globalEntries.length;
-	if (total === 0) return "";
+	if (total === 0) return { text: "", files: [] };
 
 	const requestedMax = options?.maxChars;
 	const maxChars = Math.max(
@@ -143,14 +158,31 @@ export function memoryBulkPrompt(
 		stopped: false,
 		maxChars,
 	};
-	appendSection(state, "### Project memory", projectEntries);
-	appendSection(state, "### Global memory", globalEntries);
+	appendSection(state, "### Project memory", projectEntries, recordedFilesIn(projectDir));
+	appendSection(state, "### Global memory", globalEntries, recordedFilesIn(resolvedGlobalDir));
 	if (state.omitted > 0) {
 		state.blocks.push(
 			`… ${state.omitted} more memory ${state.omitted === 1 ? "entry" : "entries"} omitted (budget ${maxChars} chars).`,
 		);
 	}
-	return state.blocks.join("\n\n");
+	const files = [
+		...projectEntries.map((entry) => join(projectDir, entry.file)),
+		...globalEntries.map((entry) => join(resolvedGlobalDir, entry.file)),
+	];
+	return { text: state.blocks.join("\n\n"), files };
+}
+
+/**
+ * Bulk durable memory block for the system prompt: reads all permitted project and global entries
+ * with titles, metadata and full bodies in one block, optionally bounded by the caller.
+ */
+export function memoryBulkPrompt(
+	projectPath: string,
+	globalDir: string | null,
+	identity: MemoryIdentity | null,
+	options?: MemoryBulkPromptOptions,
+): string {
+	return renderMemoryBulkSnapshot(projectPath, globalDir, identity, options).text;
 }
 
 /**
@@ -163,7 +195,7 @@ export function memoryIndexPrompt(
 	identity: MemoryIdentity | null,
 ): string {
 	const access = identity?.access ?? {};
-	const project = readableDir({ layer: "project", projectPath });
+	const project = readableMemoryDir({ layer: "project", projectPath });
 	const projectLines =
 		access.project === "off" || !existsSync(join(project, MEMORY_INDEX))
 			? []
@@ -174,7 +206,7 @@ export function memoryIndexPrompt(
 		access.global === "off"
 			? []
 			: sortEntries(
-					listMemoryDir(readableDir({ layer: "global", globalDir })).filter((entry) =>
+					listMemoryDir(readableMemoryDir({ layer: "global", globalDir })).filter((entry) =>
 						isOwnedGlobalEntry(identity, entry.author),
 					),
 				).map(indexLine);

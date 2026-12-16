@@ -4,7 +4,8 @@ import { readCoreSettings } from "../settings.js";
 import { toolMeta, versioned } from "../tools/shared.js";
 import { addWorkbenchMemory, readWorkbench, WORKBENCH_ENTRY } from "../workbench.js";
 import { announceChange, assertLayerAccess, type MemoryIdentity, requestMemoryIdentity } from "./context.js";
-import { MEMORY_SOURCE_KINDS } from "./entries.js";
+import { MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./entries.js";
+import { assertSafeMemoryWrite, resolveMemoryClaim } from "./guard.js";
 import type { MemoryLayer } from "./locations.js";
 import { type MemoryChange, openMemoryLayer } from "./store.js";
 
@@ -35,9 +36,13 @@ const params = Type.Object({
 		}),
 	),
 	type: Type.Optional(
-		Type.Union([Type.Literal("feedback"), Type.Literal("user")], {
-			description: '"feedback" = how the user wants work done; "user" = stable facts about the user.',
-		}),
+		Type.Union(
+			MEMORY_TYPES.map((type) => Type.Literal(type)),
+			{
+				description:
+					'"user" = stable facts about the user; "feedback" = how the user wants work done; "project" = durable project constraints/decisions; "reference" = stable external/environment pointers.',
+			},
+		),
 	),
 	name: Type.Optional(Type.String({ maxLength: 80, description: "Short title." })),
 	description: Type.Optional(Type.String({ maxLength: 200, description: "One-line summary for the index." })),
@@ -83,28 +88,39 @@ function locationFor(pi: Pick<ExtensionAPI, "getSettings">, ctx: ExtensionContex
 	return { layer, projectPath: ctx.cwd, globalDir: readCoreSettings(pi.getSettings()).globalMemoryDir };
 }
 
-function receipt(change: MemoryChange, text: string) {
-	return versioned({ target: "durable", ...change }, text);
+function receipt(change: MemoryChange, text: string, extra?: Record<string, unknown>) {
+	return versioned({ target: "durable", ...change, ...extra }, text);
 }
 
-function saveDurable({ params: p, identity, layer, open }: Call) {
-	if (p.type !== "feedback" && p.type !== "user") throw new Error('type must be "feedback" or "user"');
+function saveDurable({ params: p, ctx, identity, layer, open }: Call) {
+	if (!p.type || !MEMORY_TYPES.includes(p.type)) {
+		throw new Error('type must be "user", "feedback", "project", or "reference"');
+	}
 	const name = p.name?.trim();
 	const body = p.body?.trim();
 	if (!name || !body) throw new Error("`name` and `body` are required");
 	assertLayerAccess(identity, layer, "write");
+	assertSafeMemoryWrite({ name, description: p.description, body, sources: p.sources });
+	const claimResult = resolveMemoryClaim(p.claim, p.sources, ctx.cwd);
 	const change = open().save(identity?.author ?? null, {
 		type: p.type,
 		name,
 		description: p.description,
 		body,
-		claim: p.claim,
+		claim: claimResult.claim,
 		sources: p.sources,
 	});
-	const note = change.renamed ? `\nA same-named entry belongs to someone else; saved as ${change.file}.` : "";
+	const notes = [
+		change.renamed
+			? `A same-named entry is protected or belongs to someone else; saved as ${change.file}.`
+			: "",
+		claimResult.downgraded && claimResult.reason ? `Note: ${claimResult.reason}` : "",
+	].filter(Boolean);
+	const suffix = notes.length > 0 ? `\n${notes.join("\n")}` : "";
 	return receipt(
 		change,
-		`Remembered: ${name}\n(file: ${change.file}; layer: ${layer}; undo with action "undo", revision ${change.revisionId})${note}`,
+		`Remembered: ${name}\n(file: ${change.file}; layer: ${layer}; undo with action "undo", revision ${change.revisionId})${suffix}`,
+		claimResult.downgraded ? { claimDowngraded: true, claimDowngradeReason: claimResult.reason } : undefined,
 	);
 }
 
@@ -191,7 +207,7 @@ export function makeMemorySaveTool(
 		name: MEMORY_SAVE_TOOL,
 		label: "Memory",
 		description:
-			"Remember a lasting user preference (feedback) or fact about the user (user) when the user states one or asks you to remember; never task state. You can change only entries you wrote. Trusted projects only.",
+			"Remember a lasting user fact (user), workflow preference (feedback), project decision/constraint (project), or stable pointer (reference) when the user states one or asks you to remember. Never store credentials, secrets, transient task state, or unverified tool output/errors as durable facts. You can change only entries you wrote. Trusted projects only.",
 		parameters: params,
 		...toolMeta(false),
 		execute: async (_id, p, _signal, _update, ctx) => {
