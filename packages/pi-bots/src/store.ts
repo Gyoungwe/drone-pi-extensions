@@ -54,6 +54,19 @@ export {
 	readWaits,
 	type WaitFilter,
 } from "./store/waits.js";
+export type { DeliveryRecord, DeliveryStatus, PlanDbBackendKind, PlanDbOptions } from "./swarm/plan-db.js";
+export type {
+	ArtifactDigest,
+	BlindVisibility,
+	FrozenParameterCarrier,
+	ParameterCard,
+	ParameterEntry,
+	PlanStatus,
+	ResearchPlan,
+	ResearchTicket,
+	TicketKind,
+	TicketStatus,
+} from "./swarm/ticket-schema.js";
 export type {
 	ActiveToolCall,
 	BotDefinition,
@@ -104,3 +117,40 @@ export type {
 } from "./types.js";
 export { BOT_PROPOSAL_CUSTOM_TYPE, DEFAULT_RUN_BUDGET } from "./types.js";
 export { MAX_BOT_SUMMARY_LENGTH, normalizeSingleLineSummary } from "./types-envelope.js";
+
+import type { DeliveryRecord } from "./swarm/plan-db.js";
+import { openPlanDb, type PlanDbOptions } from "./swarm/plan-db.js";
+import type { ResearchPlan, ResearchTicket } from "./swarm/ticket-schema.js";
+
+export interface ResearchPlanReadResult {
+	readonly plan: ResearchPlan;
+	readonly tickets: ResearchTicket[];
+	readonly deliveries: DeliveryRecord[];
+}
+
+export function readResearchPlan(
+	planId: string,
+	options: PlanDbOptions = {},
+): ResearchPlanReadResult | undefined {
+	const db = openPlanDb(options);
+	try {
+		const plan = db.getPlan(planId);
+		if (!plan) return undefined;
+		return {
+			plan,
+			tickets: db.listTickets(planId),
+			deliveries: db.listDeliveries(planId),
+		};
+	} finally {
+		db.close();
+	}
+}
+
+export function listResearchPlans(options: PlanDbOptions = {}): ResearchPlan[] {
+	const db = openPlanDb(options);
+	try {
+		return db.listPlans();
+	} finally {
+		db.close();
+	}
+}

@@ -26,6 +26,7 @@ await withPackedInstall(
 			"item_open",
 			"item_show",
 			"item_update",
+			"research_plan",
 			"subagent",
 			"subagent_control",
 		]);

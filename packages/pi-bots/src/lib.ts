@@ -13,3 +13,51 @@ export {
 	validateBrief,
 } from "./runtime/guards.js";
 export * from "./store.js";
+export {
+	claimReadyTicket,
+	invalidateDownstreamOnDigestChange,
+	markDelivered,
+	recordDeliveryIntent,
+	recordReviewQuestionOrRework,
+	reserveBudget,
+	settleBudget,
+} from "./swarm/claims.js";
+export {
+	buildDeltaFollowUpPayload,
+	CACHE_WINDOW_MS,
+	DeliveryTelemetry,
+	type FollowUpDeliveryPayload,
+	MAX_DELTA_DELIVERY_CHARS,
+	type TicketDeltaItem,
+} from "./swarm/delivery.js";
+export {
+	BIOINFO_PILOT_SCENARIOS,
+	type BioinfoPilotScenario,
+	DEFAULT_PILOT_SEEDS,
+	evaluateGoNoGo,
+	type GoNoGoDecision,
+	type PilotAggregateMetrics,
+	type PilotBenchmarkReport,
+	type PilotPairResult,
+	runPilotBenchmark,
+} from "./swarm/pilot-benchmark.js";
+export { exportPlanLedgerJsonl, isSyncedOrNetworkPath, openPlanDb, PlanDb } from "./swarm/plan-db.js";
+export {
+	type CreatePlanTicketInput,
+	type CreateResearchPlanInput,
+	type DeliverySink,
+	type FreezePlanBridge,
+	type PlanSnapshot,
+	ResearchPlanScheduler,
+	type SchedulerOptions,
+	type SubmitArtifactOptions,
+} from "./swarm/scheduler.js";
+export {
+	buildUntaintedFrozenCarrier,
+	computeOperationId,
+	computePlanHash,
+	DEFAULT_MAX_REWORK_ROUNDS,
+	isBlindReviewVisibleTo,
+	validateParameterCard,
+	validateTicketDag,
+} from "./swarm/ticket-schema.js";
