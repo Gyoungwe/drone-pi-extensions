@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import * as libExports from "../src/lib.js";
 import { readHandoff, saveHandoff } from "../src/store/handoffs.js";
 import { readBotMessage, saveBotMessage } from "../src/store/messages.js";
+import { upsertRunRecord as upsertRunObservation } from "../src/store/runs.js";
 import {
 	cancelArmedWaitsForItem,
 	closeOrDeleteItem,
@@ -158,6 +159,87 @@ it("rejects same-revision and stale-revision overwrites on runs", ({ onTestFinis
 	expect(compareAndSetRunRecord("run-1", 0, { ...base, revision: 1 }, dir)).toBe(false);
 	expect(compareAndSetRunRecord("run-1", 1, { ...base, task: "advanced", revision: 2 }, dir)).toBe(true);
 	expect(readRunRecord("run-1", dir)).toMatchObject({ task: "advanced", revision: 2, tainted: true });
+});
+
+it("merges same-revision activitySeq and taint without overwriting business fields", ({ onTestFinished }) => {
+	const dir = makeTempDir(onTestFinished);
+	const base: RunRecord = {
+		...makeRun(dir, "run-obs"),
+		task: "original-task",
+		summary: "original-summary",
+		activitySeq: 1,
+		tainted: undefined,
+		taintSources: undefined,
+	};
+	upsertRunObservation(base, dir);
+
+	upsertRunObservation(
+		{
+			...base,
+			task: "clobbered",
+			summary: "clobbered",
+			activitySeq: 2,
+			tainted: true,
+			taintSources: ["read"],
+		},
+		dir,
+	);
+	expect(readRunRecord("run-obs", dir)).toMatchObject({
+		task: "original-task",
+		summary: "original-summary",
+		revision: 1,
+		activitySeq: 2,
+		tainted: true,
+		taintSources: ["read"],
+	});
+
+	upsertRunObservation(
+		{ ...base, task: "clobbered-2", activitySeq: 1, tainted: false, taintSources: ["web"] },
+		dir,
+	);
+	expect(readRunRecord("run-obs", dir)).toMatchObject({
+		task: "original-task",
+		revision: 1,
+		activitySeq: 2,
+		tainted: true,
+		taintSources: ["read", "web"],
+	});
+});
+
+it("preserves tainted provenance monotonically across revision advances", ({ onTestFinished }) => {
+	const dir = makeTempDir(onTestFinished);
+	const base: RunRecord = {
+		...makeRun(dir, "run-taint"),
+		tainted: true,
+		taintSources: ["read", "web"],
+	};
+	upsertRunObservation(base, dir);
+
+	expect(
+		compareAndSetRunRecord(
+			"run-taint",
+			1,
+			{ ...base, task: "advanced-cas", revision: 2, tainted: false, taintSources: ["pdf"] },
+			dir,
+		),
+	).toBe(true);
+	expect(readRunRecord("run-taint", dir)).toMatchObject({
+		task: "advanced-cas",
+		revision: 2,
+		tainted: true,
+		taintSources: ["read", "web", "pdf"],
+	});
+
+	upsertRunObservation(
+		{ ...base, task: "advanced-upsert", revision: 3, tainted: undefined, taintSources: undefined },
+		dir,
+	);
+	expect(readRunRecord("run-taint", dir)).toMatchObject({
+		task: "advanced-upsert",
+		revision: 3,
+		tainted: true,
+		taintSources: ["read", "web", "pdf"],
+	});
 });
 
 it("preserves extension fields across handoff and message round-trips", ({ onTestFinished }) => {

@@ -1,5 +1,6 @@
 import { getPiBotsPaths } from "../paths.js";
 import type { RunRecord, RunState } from "../types.js";
+import { mergeTaint } from "../types-envelope.js";
 import { readJsonSafe, withIndexLock, writeFileAtomic } from "./atomic.js";
 
 interface RunsIndexFile {
@@ -48,32 +49,66 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 	return { ...value, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
 }
 
+function preserveMonotonicTaint(current: RunRecord | undefined, next: RunRecord): RunRecord {
+	if (!current?.tainted && !current?.taintSources?.length) return next;
+	return { ...next, ...mergeTaint(current, next) };
+}
+
+function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): boolean {
+	if (!taint.tainted) return false;
+	if (!current.tainted) return true;
+	const existing = new Set(current.taintSources ?? []);
+	return (taint.taintSources ?? []).some((source) => !existing.has(source));
+}
+
 function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | undefined {
-	const { lastActivityAt, activeToolCall, stepCount, stalledSince, tokenUsage } = next;
-	if (tokenUsage > current.tokenUsage) return { ...current, tokenUsage };
-	if (current.state !== "running" || next.state !== current.state) return;
-	if (
-		lastActivityAt &&
-		lastActivityAt >= (current.lastActivityAt ?? current.startedAt) &&
-		Object.hasOwn(next, "activeToolCall") &&
-		!stalledSince
-	) {
-		return {
-			...current,
-			lastActivityAt,
-			activeToolCall,
-			stepCount: Math.max(stepCount ?? 0, current.stepCount ?? 0),
-			stalledSince: undefined,
-		};
+	const { activitySeq, lastActivityAt, activeToolCall, stepCount, stalledSince, tokenUsage } = next;
+	let merged: RunRecord = { ...current };
+	let changed = false;
+
+	const taint = mergeTaint(current, next);
+	if (hasNewTaint(current, taint)) {
+		merged = { ...merged, ...taint };
+		changed = true;
 	}
-	if (
-		stalledSince &&
-		!current.stalledSince &&
-		!current.activeToolCall &&
-		lastActivityAt === current.lastActivityAt
-	)
-		return { ...current, stalledSince };
-	return;
+	if (tokenUsage > current.tokenUsage) {
+		merged = { ...merged, tokenUsage };
+		changed = true;
+	}
+	if (current.state === "running" && next.state === current.state) {
+		if (
+			typeof activitySeq === "number" &&
+			Number.isSafeInteger(activitySeq) &&
+			activitySeq > (current.activitySeq ?? 0)
+		) {
+			merged = { ...merged, activitySeq };
+			changed = true;
+		}
+		if (
+			lastActivityAt &&
+			lastActivityAt >= (current.lastActivityAt ?? current.startedAt) &&
+			Object.hasOwn(next, "activeToolCall") &&
+			!stalledSince
+		) {
+			merged = {
+				...merged,
+				lastActivityAt,
+				activeToolCall,
+				stepCount: Math.max(stepCount ?? 0, current.stepCount ?? 0),
+				stalledSince: undefined,
+			};
+			changed = true;
+		} else if (
+			stalledSince &&
+			!current.stalledSince &&
+			!current.activeToolCall &&
+			lastActivityAt === current.lastActivityAt
+		) {
+			merged = { ...merged, stalledSince };
+			changed = true;
+		}
+	}
+	return changed ? merged : undefined;
 }
 
 export function upsertRunRecord(record: RunRecord, agentDir?: string): void {
@@ -90,7 +125,10 @@ function writeRun(record: RunRecord, agentDir?: string, observe?: typeof mergeOb
 		const current = Object.hasOwn(index.runs, record.runId) ? index.runs[record.runId] : undefined;
 		const next = normalizeRunRecord(record);
 		if (current && next.revision < current.revision) return;
-		const accepted = current && next.revision === current.revision ? observe?.(current, next) : next;
+		const accepted =
+			current && next.revision === current.revision
+				? observe?.(current, next)
+				: preserveMonotonicTaint(current, next);
 		if (!accepted) return;
 		index.runs = { ...index.runs, [record.runId]: accepted };
 		writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
@@ -111,7 +149,7 @@ export function compareAndSetRunRecord(
 		if (record.revision !== expectedRevision + 1) {
 			throw new Error(`Run revision must advance from ${expectedRevision} to ${expectedRevision + 1}.`);
 		}
-		index.runs = { ...index.runs, [runId]: normalizeRunRecord(record) };
+		index.runs = { ...index.runs, [runId]: preserveMonotonicTaint(current, normalizeRunRecord(record)) };
 		writeFileAtomic(getPiBotsPaths(agentDir).runsFile, `${JSON.stringify(index, null, 2)}\n`);
 		return true;
 	});
