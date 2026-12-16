@@ -24,6 +24,11 @@ import {
 	toDelta,
 	validArtifacts,
 } from "./scheduler-ops.js";
+import {
+	executeShiftHandover,
+	type ShiftHandoverRequest,
+	type ShiftHandoverResult,
+} from "./shift-handover.js";
 import type { ArtifactDigest, ParameterCard, ResearchPlan, ResearchTicket } from "./ticket-schema.js";
 import * as s from "./ticket-schema.js";
 
@@ -342,28 +347,35 @@ export class ResearchPlanScheduler {
 		return { ...this.getPlanStatus(planId, viewerId), recoveredTicketIds, dispatch };
 	}
 
+	shiftHandover(
+		planId: string,
+		input: Omit<ShiftHandoverRequest, "db" | "planId" | "now">,
+	): ShiftHandoverResult {
+		const res = executeShiftHandover({ ...input, db: this.#o.db, planId, now: this.#o.now });
+		this.#audit(this.#o.db.getPlan(planId), "ticket.shift_handover", input.ticketId, res.ticket.status);
+		return res;
+	}
+
 	async advanceAndDeliver(planId: string, extraDeltas: readonly TicketDeltaItem[] = []) {
 		const { advanced, plan } = this.#o.db.transaction((tx) => advanceFrontierTx(tx, planId, this.#iso()));
 		const deltas = [...extraDeltas, ...advanced.map((t) => toDelta(t, "pending"))];
 		const advancedTicketIds = advanced.map((t) => t.ticketId);
-		if (!deltas.length)
-			return {
-				advancedTicketIds,
-				deliveredPayload: undefined as FollowUpDeliveryPayload | undefined,
-				skippedDuplicate: false,
-			};
+		const noop = (skippedDuplicate: boolean) => ({
+			advancedTicketIds,
+			deliveredPayload: undefined as FollowUpDeliveryPayload | undefined,
+			skippedDuplicate,
+		});
+		if (!deltas.length) return noop(false);
 		const payload = buildDeltaFollowUpPayload(planId, deltas);
 		const anchorId = deltas[0]?.ticketId ?? planId;
-		if (
-			claims.recordDeliveryIntent(this.#o.db, planId, anchorId, payload.batchId, payload.payloadDigest)
-				.duplicate
-		) {
-			return {
-				advancedTicketIds,
-				deliveredPayload: undefined as FollowUpDeliveryPayload | undefined,
-				skippedDuplicate: true,
-			};
-		}
+		const intent = claims.recordDeliveryIntent(
+			this.#o.db,
+			planId,
+			anchorId,
+			payload.batchId,
+			payload.payloadDigest,
+		);
+		if (intent.duplicate) return noop(true);
 		const r = this.#o.deliver ? await this.#o.deliver(payload, advancedTicketIds) : undefined;
 		claims.markDelivered(this.#o.db, planId, anchorId, payload.batchId);
 		this.#o.telemetry?.record({

@@ -1,5 +1,4 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { requestSingle } from "../events.js";
 import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
@@ -9,7 +8,7 @@ import {
 	type FreezePlanBridge,
 	ResearchPlanScheduler,
 } from "./scheduler.js";
-import { type ArtifactDigest, type FreezePlanLinkInput, validateParameterCard } from "./ticket-schema.js";
+import { type ArtifactDigest, validateParameterCard } from "./ticket-schema.js";
 import {
 	assertActionAllowedForCaller,
 	authorizeClaimInput,
@@ -17,21 +16,24 @@ import {
 	authorizeOwnedTicketMutation,
 	authorizeQuestionInput,
 	authorizeReviewInput,
+	buildEventFreezeBridge,
 	type HumanConfirmBridge,
 	type HumanConfirmRequest,
 	type HumanConfirmResult,
+	PLAN_FREEZE_EVENT_TOPIC,
 	PLAN_HUMAN_CONFIRM_EVENT_TOPIC,
+	parseShiftHandoverToolParams,
 	type ResearchPlanCallerAccess,
 	resolveResearchPlanCallerAccess,
 	toSessionTaint,
 } from "./tool-auth.js";
 
 export const RESEARCH_PLAN_TOOL_NAME = "research_plan";
-export const PLAN_FREEZE_EVENT_TOPIC = "pi-bots:plan.freeze/v1";
 export {
 	type HumanConfirmBridge,
 	type HumanConfirmRequest,
 	type HumanConfirmResult,
+	PLAN_FREEZE_EVENT_TOPIC,
 	PLAN_HUMAN_CONFIRM_EVENT_TOPIC,
 };
 
@@ -46,6 +48,7 @@ const RESEARCH_PLAN_ACTIONS = [
 	"submit_review",
 	"resolve_blocker",
 	"recover",
+	"shift_handover",
 ] as const;
 
 type ResearchPlanAction = (typeof RESEARCH_PLAN_ACTIONS)[number];
@@ -73,25 +76,6 @@ const optionalString = (params: Record<string, unknown>, key: string): string | 
 
 const optionalNumber = (params: Record<string, unknown>, key: string): number | undefined =>
 	typeof params[key] === "number" && Number.isFinite(params[key]) ? params[key] : undefined;
-
-function buildEventFreezeBridge(pi: ExtensionAPI): FreezePlanBridge {
-	return async (card, context) => {
-		const reply = await requestSingle<FreezePlanLinkInput>(pi.events, PLAN_FREEZE_EVENT_TOPIC, {
-			planId: context.planId,
-			ticketId: context.ticketId,
-			approvedBy: context.approvedBy,
-			card,
-		});
-		if (reply.claimed && reply.value) return reply.value;
-		const { digestJson } = await import("@gyoungwe/node-runtime/digest");
-		return {
-			planId: context.planId,
-			planPath: `.pi/plans/${card.studyId}/${card.cardId}.frozen.json`,
-			planSha256: digestJson({ ...context, card }),
-			plan: { studyId: card.studyId },
-		};
-	};
-}
 
 async function runConfirmFreezeAction(
 	pi: ExtensionAPI,
@@ -225,7 +209,13 @@ async function runExecutionAction(
 	access: ResearchPlanCallerAccess,
 	db: PlanDb,
 	scheduler: ResearchPlanScheduler,
-	action: "submit_artifact" | "ask_question" | "submit_review" | "resolve_blocker" | "recover",
+	action:
+		| "submit_artifact"
+		| "ask_question"
+		| "submit_review"
+		| "resolve_blocker"
+		| "recover"
+		| "shift_handover",
 	planId: string,
 	params: Record<string, unknown>,
 ): Promise<{ text: string; details: Record<string, unknown> }> {
@@ -286,6 +276,13 @@ async function runExecutionAction(
 	if (action === "resolve_blocker") {
 		return runResolveBlockerAction(pi, ctx, options, access, db, scheduler, planId, params);
 	}
+	if (action === "shift_handover") {
+		const res = scheduler.shiftHandover(planId, parseShiftHandoverToolParams(params, access));
+		return {
+			text: `Shift handover gen=${res.shiftGeneration} for ${res.ticket.ticketId} (${res.brief.fromModel.api} -> ${res.brief.toModel.api}).`,
+			details: { v: 1, action, ...res },
+		};
+	}
 	const result = await scheduler.recover(planId, optionalString(params, "viewerId"));
 	return {
 		text: `Recovered plan ${planId}: reset ${result.recoveredTicketIds.length} in-flight ticket(s) to ready.`,
@@ -342,6 +339,11 @@ const RESEARCH_PLAN_PARAMETERS = {
 		reviewerId: { type: "string" },
 		verdict: { type: "string", enum: ["approve", "request_changes"] },
 		decision: { type: "string", enum: ["resume", "cancel"] },
+		fromModel: { type: "object" },
+		toModel: { type: "object" },
+		sessionState: { type: "object" },
+		auditedSummary: { type: "string" },
+		requestedTainted: { type: "boolean" },
 	},
 	required: ["action", "planId"],
 	additionalProperties: false,
