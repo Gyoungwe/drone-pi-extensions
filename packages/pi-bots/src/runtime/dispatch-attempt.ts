@@ -168,18 +168,27 @@ function schedulePark(options: AttemptOptions) {
 	const { live, finish } = options;
 	const attempt = live.record.attemptId;
 	clearTimeout(live.parkTimer);
-	live.parkTimer = setTimeout(async () => {
-		const current = live.record;
-		if (current.state !== "needs_input" || current.attemptId !== attempt) return;
-		if (current.pendingDelivery) return schedulePark(options);
-		const parked = await transitionDispatch(
-			live,
-			"parked",
-			{ sessionFile: live.handle.sessionFile ?? current.sessionFile },
-			{ expectedRevision: current.revision, settled: true },
-		);
-		if (parked) await finish();
-		else if (live.record.state === "needs_input") schedulePark(options);
+	live.parkTimer = setTimeout(() => {
+		void (async () => {
+			try {
+				const current = live.record;
+				if (current.state !== "needs_input" || current.attemptId !== attempt) return;
+				if (current.pendingDelivery) return schedulePark(options);
+				const parked = await transitionDispatch(
+					live,
+					"parked",
+					{
+						parkedAt: new Date().toISOString(),
+						sessionFile: live.handle.sessionFile ?? current.sessionFile,
+					},
+					{ expectedRevision: current.revision, settled: true },
+				);
+				if (parked) await finish();
+				else if (live.record.state === "needs_input") schedulePark(options);
+			} catch {
+				// Best-effort background park; avoid unhandled rejection if session already disposed.
+			}
+		})();
 	}, options.input.parkAfterMs ?? 300000);
 	live.parkTimer.unref?.();
 }

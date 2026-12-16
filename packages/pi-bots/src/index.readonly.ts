@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./runtime/guards.js";
+import { botCapabilities } from "./definition.js";
+import { attachCapabilities } from "./runtime/dispatch-access.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
@@ -36,21 +37,11 @@ export default function piBotsReadOnly(pi: ExtensionAPI) {
 		if (!existingNames.has("bot_reply")) {
 			pi.registerTool(makeBotReplyTool(pi));
 		}
-		if (runCtx.botId !== "review" && !existingNames.has(SUBAGENT_TOOL_NAME)) {
+		const caps = botCapabilities(runCtx.botId, runCtx.bot);
+		if (caps.exec && caps.egress && !existingNames.has(SUBAGENT_TOOL_NAME)) {
 			pi.registerTool(makeSubagentTool(pi));
 		}
 	});
 
-	pi.on("tool_call", (event, ctx) => {
-		const agentBlock = isAgentDirWriteBlocked(event.toolName, event.input, ctx.cwd);
-		if (agentBlock) return { block: true, reason: agentBlock };
-
-		const sessionId = ctx.sessionManager.getSessionId();
-		const runCtx = getRuntimeState().runContexts.get(sessionId);
-		if (runCtx?.botId === "review") {
-			const reviewBlock = isReviewWriteBlocked(event.toolName, pi.getAllTools());
-			if (reviewBlock) return { block: true, reason: reviewBlock };
-		}
-		return undefined;
-	});
+	attachCapabilities(pi);
 }

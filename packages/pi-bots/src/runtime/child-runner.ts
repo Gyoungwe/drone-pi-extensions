@@ -54,6 +54,14 @@ function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
 }
 
+function safeArgsString(args: unknown): string {
+	try {
+		return JSON.stringify(args ?? {});
+	} catch {
+		return "";
+	}
+}
+
 function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 	let exhausted = false;
 	return (raw: unknown) => {
@@ -68,7 +76,7 @@ function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 			const name = event.toolName;
 			const external =
 				/web|fetch|literature|pdf|mcp|download/i.test(name) ||
-				/\.pdf|downloads\//i.test(JSON.stringify(event.args ?? {})) ||
+				/\.pdf|downloads\//i.test(safeArgsString(event.args)) ||
 				live.pi.getAllTools().some((tool) => tool.name === name && tool.annotations?.openWorldHint === true);
 			if (!external) return;
 			const taint = mergeTaint(live.record, { tainted: true, taintSources: [name] });
@@ -88,6 +96,7 @@ function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 		upsertRunRecord(live.record, live.agentDir);
 		if (!exhausted && prepared.counters.totalTokens >= prepared.runCtx.budget.maxTokens) {
 			exhausted = true;
+			live.budgetExhausted = true;
 			void live.handle.abort?.();
 		}
 	};

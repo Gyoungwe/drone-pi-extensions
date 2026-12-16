@@ -10,9 +10,12 @@ import {
 	findLiveDispatch,
 	resetDispatchesForTests,
 	sendToDispatch,
+	settleDispatch,
+	transitionDispatch,
 } from "../src/runtime/dispatch-coordinator.js";
 import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { readRunRecord } from "../src/store/runs.js";
+import { makeBotSendTool } from "../src/tools/bot-comm.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
 import { makeSubagentControlTool } from "../src/tools/subagent-control.js";
 import { createFakeHost, must } from "./fake-host.js";
@@ -130,9 +133,10 @@ it("binds three blocked receipts to distinct attempts and never reuses H1", asyn
 	expect(attempts.size).toBe(3);
 });
 
-it("aborts during message_end and persists root usage", async () => {
+it("aborts during message_end without running AUTO_NUDGE and persists root usage", async () => {
 	const { host, input } = fixture();
 	const abort = vi.fn();
+	let promptCalls = 0;
 	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
 		const request = raw as { runContext: { sessionId: string }; reply: (value: unknown) => void };
 		const listeners = new Set<(event: unknown) => void>();
@@ -145,6 +149,7 @@ it("aborts during message_end and persists root usage", async () => {
 					return () => listeners.delete(listener);
 				},
 				prompt: async () => {
+					promptCalls += 1;
 					for (const listener of listeners) {
 						listener({
 							type: "message_end",
@@ -155,10 +160,57 @@ it("aborts during message_end and persists root usage", async () => {
 			},
 		});
 	});
-	await dispatchChildBot(input);
+	const outcome = await dispatchChildBot(input);
 	expect(abort).toHaveBeenCalledTimes(1);
+	expect(promptCalls).toBe(1);
+	expect(outcome.outcome).toBe("failed");
 	resetRuntimeStateForTests();
 	await expect(dispatchChildBot(input)).rejects.toThrow(/token/i);
+});
+
+it("clears pendingDelivery on settleDispatch and rejects forged sender/from in bot_send and subagent", async () => {
+	const { input, host } = blocked();
+	const result = await dispatchChildBot({ ...input, parkAfterMs: 60000 });
+	const live = must(findLiveDispatch(result), "live");
+	await transitionDispatch(live, "running", {
+		pendingDelivery: { id: "inflight-1", message: "[parent] steer" },
+	});
+	expect(live.record.pendingDelivery).toBeDefined();
+	const settled = await settleDispatch(live, {
+		outcome: "blocked",
+		verdict: "blocked",
+		handoffId: must(result.handoffId, "handoffId"),
+		summary: "blocked while steering",
+	});
+	expect(settled?.state).toBe("needs_input");
+	expect(settled?.pendingDelivery).toBeUndefined();
+
+	await expect(
+		makeSubagentTool(host.pi).execute(
+			"f1",
+			{ runId: result.runId, from: "user", task: "spoof" },
+			undefined,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/sender/i);
+
+	await expect(
+		makeBotSendTool(host.pi).execute(
+			"f2",
+			{
+				sender: "user",
+				to: "worker",
+				type: "question",
+				subject: "Spoof",
+				summary: "Spoof",
+				body: "Spoof",
+			},
+			undefined,
+			undefined,
+			host.ctx,
+		),
+	).rejects.toThrow(/forge sender/i);
 });
 
 it("preserves completed branches in parallel mode when a sibling branch fails", async () => {

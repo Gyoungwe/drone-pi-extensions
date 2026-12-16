@@ -237,8 +237,8 @@ async function runChainTasks(options: {
 		if (outcome.status !== "completed") {
 			break;
 		}
-		provenance = mergeTaint(provenance, outcome.details);
 		const receipt = outcome.handoffId ? readHandoff(outcome.handoffId) : undefined;
+		provenance = mergeTaint(provenance, outcome, outcome.details, receipt);
 		previousOutput = JSON.stringify({
 			handoffId: outcome.handoffId,
 			paths: receipt?.artifacts?.map((item) => item.path),
@@ -312,7 +312,9 @@ async function executeSubagent(options: {
 	const conflict = detectSubagentConflict(options.pi);
 	if (conflict) throw new Error(conflict);
 	const params = (options.rawParams ?? {}) as SubagentParams;
-	if ("sender" in params || params.tasks?.some((item) => "sender" in item))
+	const hasForgedIdentity = (value: unknown) =>
+		Boolean(value && typeof value === "object" && ("sender" in value || "from" in value));
+	if (hasForgedIdentity(params) || params.tasks?.some((item) => hasForgedIdentity(item)))
 		throw new Error("Cannot forge sender identity.");
 	const caps = caller(options.ctx.sessionManager.getSessionId());
 	if (!caps.exec || !caps.egress) throw new Error("Read-only bot cannot dispatch.");

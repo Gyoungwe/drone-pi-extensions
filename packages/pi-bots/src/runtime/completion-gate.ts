@@ -150,7 +150,7 @@ function emitReceipt(pi: ExtensionAPI, sessionId: string, record: HandoffRecord)
 		v: 1,
 		topic: "handoff.completed",
 		payload: {
-			...mergeTaint(getRunIdentity(sessionId).run),
+			...mergeTaint(getRunIdentity(sessionId).run, record),
 			handoffId: record.id,
 			runId: record.runId,
 			toBotId: record.botId,
@@ -182,7 +182,7 @@ export async function saveChildReceipt(
 	const live = identity.live;
 	const expectedRevision = live?.record.revision;
 	const record = await signRecord(pi, baseRecord({ pi, sessionId, input }));
-	saveHandoff(record, getPiBotsPaths().agentDir);
+	saveHandoff(record, live?.agentDir ?? getPiBotsPaths().agentDir);
 	if (live) {
 		try {
 			const settled = await settleDispatch(live, {
@@ -303,6 +303,14 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 		await live.handle.prompt(prompt);
 	} catch (error) {
 		if (isDispatchCancelled(live)) return undefined;
+		if (live.budgetExhausted) {
+			return saveSystemReceipt(live, {
+				outcome: "failed",
+				summary: "Token budget exceeded for root run.",
+				errorType: "BudgetExceeded",
+				lastOutput: live.handle.getLastAssistantText?.(),
+			});
+		}
 		const name = error instanceof Error ? error.name : "Error";
 		const summary = `${name}: ${error instanceof Error ? error.message : String(error)}`;
 		return saveSystemReceipt(live, {
@@ -316,6 +324,14 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 	const receipt = findNewReceipt(live, attempt);
 	if (receipt) return receipt;
 	if (live.record.state === "finished" || live.record.state === "needs_input") return undefined;
+	if (live.budgetExhausted) {
+		return saveSystemReceipt(live, {
+			outcome: "failed",
+			summary: "Token budget exceeded for root run.",
+			errorType: "BudgetExceeded",
+			lastOutput: live.handle.getLastAssistantText?.(),
+		});
+	}
 	const stopReason = live.handle.getLastStopReason?.();
 	const lastError = live.handle.getLastErrorMessage?.()?.trim();
 	if (stopReason === "aborted") {

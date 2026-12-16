@@ -170,7 +170,7 @@ export function isEgressToolName(toolName: string): boolean {
 }
 
 export function botCapabilities(id: string, bot?: Pick<BotDefinition, "capabilities">) {
-	const enabled = id !== "review";
+	const enabled = id.trim().toLowerCase() !== "review";
 	return {
 		exec: enabled && bot?.capabilities?.exec !== false,
 		egress: enabled && bot?.capabilities?.egress !== false,
@@ -183,10 +183,14 @@ export function parseBotMarkdown(raw: string, source: ParseBotSource): BotDefini
 	const explicitId = typeof meta.id === "string" && meta.id.trim().length > 0 ? meta.id.trim() : undefined;
 	const id = sanitizeId(explicitId ?? stem);
 	const flags = meta.capabilities;
+	const capMap =
+		flags && typeof flags === "object" && !Array.isArray(flags)
+			? (flags as Record<string, unknown>)
+			: undefined;
 	const capabilities = botCapabilities(id, {
 		capabilities: {
-			exec: !flags || (typeof flags === "object" && (!("exec" in flags) || flags.exec === true)),
-			egress: !flags || (typeof flags === "object" && (!("egress" in flags) || flags.egress === true)),
+			exec: !flags || (capMap !== undefined && (!("exec" in capMap) || capMap.exec === true)),
+			egress: !flags || (capMap !== undefined && (!("egress" in capMap) || capMap.egress === true)),
 		},
 	});
 	const isReview = !capabilities.exec || !capabilities.egress;

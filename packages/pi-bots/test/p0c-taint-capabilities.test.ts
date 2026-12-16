@@ -3,14 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseBotMarkdown } from "../src/definition.js";
-import { BOT_EVENTS } from "../src/events.js";
+import { BOT_EVENTS, MEMORY_CONTEXT_TOPIC } from "../src/events.js";
 import piBots from "../src/index.js";
+import piBotsReadOnly from "../src/index.readonly.js";
+import { needsWritableChildExtensions } from "../src/runtime/child-extensions.js";
 import { saveChildReceipt } from "../src/runtime/completion-gate.js";
 import { resetDispatchesForTests } from "../src/runtime/dispatch-coordinator.js";
 import { checkDispatchGuards, isReviewWriteBlocked } from "../src/runtime/guards.js";
+import { attachMemoryResponder } from "../src/runtime/memory-responder.js";
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { listBotMessages } from "../src/store/messages.js";
 import { readRunRecord } from "../src/store/runs.js";
+import { makeBotReportTool } from "../src/tools/bot-comm.js";
+import { makeContactSupervisorTool } from "../src/tools/child-tools.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
+import { DEFAULT_RUN_BUDGET } from "../src/types.js";
 import { mergeTaint } from "../src/types-envelope.js";
 import { createFakeHost, must } from "./fake-host.js";
 
@@ -129,16 +136,24 @@ it("limits a custom non-review read-only bot via capabilities across guards and 
 			callerBot: bot,
 			targetBot: target,
 			depth: 1,
-			callStack: ["auditor"],
+			callChain: ["auditor"],
 			totalRuns: 0,
-			activeByParent: 0,
-			pairRound: 1,
+			activeInParent: 0,
+			pairRoundCount: 0,
 			totalTokens: 0,
 		}),
 	).toBeDefined();
 	expect(isReviewWriteBlocked("bash", undefined, { exec: false, egress: false })).toBeDefined();
 	expect(isReviewWriteBlocked("web_fetch", undefined, { exec: true, egress: false })).toBeDefined();
 	expect(isReviewWriteBlocked("discovery_status", undefined, { exec: false, egress: false })).toBeUndefined();
+	expect(needsWritableChildExtensions({ id: "auditor", tools: ["*"], capabilities: { exec: false } })).toBe(
+		false,
+	);
+	const malformed = parseBotMarkdown("---\nid: badcaps\ncapabilities: []\n---\nBad", {
+		sourcePath: "badcaps.md",
+		sourceKind: "user",
+	});
+	expect(malformed.capabilities).toEqual({ exec: false, egress: false });
 
 	const cwd = mkdtempSync(join(tmpdir(), "bots523-ro-"));
 	dirs.push(cwd);
@@ -157,4 +172,108 @@ it("limits a custom non-review read-only bot via capabilities across guards and 
 	await expect(
 		host.tools.get("subagent")?.execute("c1", { bot: "worker", task: "run" }, undefined, undefined, host.ctx),
 	).rejects.toThrow(/Read-only bot cannot dispatch/i);
+});
+
+it("enforces capabilities in readonly child entry and clamps memory access for custom read-only bots", async () => {
+	const bot = parseBotMarkdown(
+		"---\nid: auditor\ntools: read, discovery_status, bash, web_fetch, bot_send\ncapabilities:\n  exec: false\n  egress: false\n---\nAudit",
+		{ sourcePath: "audit.md", sourceKind: "user" },
+	);
+	const cwd = mkdtempSync(join(tmpdir(), "bots523-ro-child-"));
+	dirs.push(cwd);
+	const childHost = createFakeHost({ cwd, sessionId: "auditor-child" });
+	piBotsReadOnly(childHost.pi);
+	attachMemoryResponder(childHost.pi.events);
+	getRuntimeState().runContexts.set("auditor-child", {
+		runId: "run-auditor",
+		dispatchId: "disp-auditor",
+		rootRunId: "root-auditor",
+		sessionId: "auditor-child",
+		parentSessionId: "parent-1",
+		botId: "auditor",
+		bot: { ...bot, memoryAccess: { project: "readwrite", global: "readwrite" } },
+		callChain: ["main", "auditor"],
+		depth: 1,
+		round: 1,
+		effectivePermission: "ask",
+		parentHasUser: true,
+		cwd,
+		budget: DEFAULT_RUN_BUDGET,
+	});
+	await childHost.emitHook("session_start", {});
+	expect(childHost.tools.has("subagent")).toBe(false);
+	const childBash = await childHost.emitHook("tool_call", { toolName: "bash", input: { command: "id" } });
+	expect(childBash.some((entry) => Boolean((entry as { block?: boolean } | undefined)?.block))).toBe(true);
+	const childFetch = await childHost.emitHook("tool_call", {
+		toolName: "web_fetch",
+		input: { url: "https://x" },
+	});
+	expect(childFetch.some((entry) => Boolean((entry as { block?: boolean } | undefined)?.block))).toBe(true);
+	let memReply: { access?: Record<string, string> } | undefined;
+	childHost.pi.events.emit(MEMORY_CONTEXT_TOPIC, {
+		v: 1,
+		sessionId: "auditor-child",
+		reply: (answer: unknown) => {
+			memReply = answer as { access?: Record<string, string> };
+		},
+	});
+	expect(memReply?.access).toEqual({ project: "read", global: "read" });
+});
+
+it("preserves structured taint on bot_report and contact_supervisor envelopes", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "bots523-env-taint-"));
+	dirs.push(cwd);
+	vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
+	const host = createFakeHost({ cwd, sessionId: "tainted-child" });
+	const bot = parseBotMarkdown("---\nid: lit\nname: Lit\ntools: read\n---\nLit", {
+		sourcePath: "lit.md",
+		sourceKind: "bundled",
+	});
+	getRuntimeState().runContexts.set("tainted-child", {
+		runId: "run-lit",
+		dispatchId: "disp-lit",
+		rootRunId: "root-lit",
+		sessionId: "tainted-child",
+		parentSessionId: "parent-1",
+		botId: "lit",
+		bot,
+		callChain: ["main", "lit"],
+		depth: 1,
+		round: 1,
+		effectivePermission: "ask",
+		parentHasUser: false,
+		cwd,
+		budget: DEFAULT_RUN_BUDGET,
+		tainted: true,
+		taintSources: ["web_fetch"],
+	});
+
+	const reportEvents: Array<Record<string, unknown>> = [];
+	host.pi.events.on(BOT_EVENTS.botReceipt, (payload) =>
+		reportEvents.push(payload as Record<string, unknown>),
+	);
+	const reportTool = makeBotReportTool(host.pi);
+	await reportTool.execute(
+		"r1",
+		{ outcome: "succeeded", summary: "Extracted params" },
+		undefined,
+		undefined,
+		host.ctx,
+	);
+	expect(reportEvents[0]).toMatchObject({ tainted: true, taintSources: ["web_fetch"] });
+
+	const supTool = makeContactSupervisorTool(host.pi);
+	await supTool.execute(
+		"s1",
+		{ kind: "progress_update", message: "Halfway done" },
+		undefined,
+		undefined,
+		host.ctx,
+	);
+	const messages = listBotMessages({ from: "lit" }, cwd);
+	expect(messages.length).toBeGreaterThanOrEqual(2);
+	for (const msg of messages) {
+		expect(msg.tainted).toBe(true);
+		expect(msg.taintSources).toContain("web_fetch");
+	}
 });

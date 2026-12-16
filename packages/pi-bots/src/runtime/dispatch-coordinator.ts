@@ -17,6 +17,7 @@ export interface LiveDispatch {
 	stop: () => Promise<void>;
 	stallAfterMs: number;
 	cancelRequested?: boolean;
+	budgetExhausted?: boolean;
 	stallTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -161,6 +162,7 @@ export async function settleDispatch(
 		live,
 		state,
 		{
+			pendingDelivery: undefined,
 			outcome: input.outcome,
 			...(input.verdict ? { verdict: input.verdict } : {}),
 			handoffId: input.handoffId,

@@ -240,6 +240,58 @@ it("preserves tainted provenance monotonically across revision advances", ({ onT
 		tainted: true,
 		taintSources: ["read", "web", "pdf"],
 	});
+
+	// First write with tainted: false alongside taintSources must normalize to tainted: true
+	upsertRunObservation({ ...makeRun(dir, "run-taint-init"), tainted: false, taintSources: ["pdf"] }, dir);
+	expect(readRunRecord("run-taint-init", dir)).toMatchObject({
+		tainted: true,
+		taintSources: ["pdf"],
+	});
+});
+
+it("ignores stale same-millisecond activitySeq so activeToolCall and stalledSince never regress", ({
+	onTestFinished,
+}) => {
+	const dir = makeTempDir(onTestFinished);
+	const ts = "2026-12-16T12:00:00.000Z";
+	const base: RunRecord = {
+		...makeRun(dir, "run-seq"),
+		activitySeq: 2,
+		lastActivityAt: ts,
+		activeToolCall: undefined,
+		stalledSince: "2026-12-16T12:05:00.000Z",
+		tokenUsage: 10,
+	};
+	upsertRunObservation(base, dir);
+
+	// Stale lower activitySeq with identical timestamp must not revive activeToolCall or clear stalledSince
+	upsertRunObservation(
+		{
+			...base,
+			activitySeq: 1,
+			lastActivityAt: ts,
+			activeToolCall: { toolCallId: "tc-old", toolName: "bash", startedAt: ts },
+			stalledSince: undefined,
+		},
+		dir,
+	);
+	const afterStale = readRunRecord("run-seq", dir);
+	expect(afterStale).toMatchObject({
+		activitySeq: 2,
+		stalledSince: "2026-12-16T12:05:00.000Z",
+	});
+	expect(afterStale?.activeToolCall).toBeUndefined();
+
+	// Same-seq tokenUsage update must not clear stalledSince
+	upsertRunObservation(
+		{ ...base, activitySeq: 2, lastActivityAt: ts, stalledSince: undefined, tokenUsage: 25 },
+		dir,
+	);
+	expect(readRunRecord("run-seq", dir)).toMatchObject({
+		activitySeq: 2,
+		tokenUsage: 25,
+		stalledSince: "2026-12-16T12:05:00.000Z",
+	});
 });
 
 it("preserves extension fields across handoff and message round-trips", ({ onTestFinished }) => {

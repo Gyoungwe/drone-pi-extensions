@@ -3,7 +3,7 @@ import { BOT_IDENTITY_ENTRY_TYPE, registerBotCommand } from "./commands/bot.js";
 import { registerItemsCommands } from "./commands/items.js";
 import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
-import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./runtime/guards.js";
+import { attachCapabilities } from "./runtime/dispatch-access.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
@@ -103,16 +103,5 @@ export default function piBots(pi: ExtensionAPI) {
 		return undefined;
 	});
 
-	pi.on("tool_call", (event, ctx) => {
-		const agentBlock = isAgentDirWriteBlocked(event.toolName, event.input, ctx.cwd);
-		if (agentBlock) return { block: true, reason: agentBlock };
-
-		const sessionId = ctx.sessionManager.getSessionId();
-		const identity = getRuntimeState().sessionIdentities.get(sessionId);
-		if (identity?.botId === "review") {
-			const reviewBlock = isReviewWriteBlocked(event.toolName, pi.getAllTools());
-			if (reviewBlock) return { block: true, reason: reviewBlock };
-		}
-		return undefined;
-	});
+	attachCapabilities(pi);
 }

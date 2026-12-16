@@ -26,7 +26,13 @@ export function resolveCallerBotId(sessionId: string): string {
 }
 
 export function assertNotForgedSender(params: Record<string, unknown>, from: string, toolName: string): void {
-	if (typeof params.from === "string" && params.from.trim() && params.from.trim() !== from) {
+	const forgedFrom =
+		typeof params.from === "string" && params.from.trim().length > 0 && params.from.trim() !== from;
+	const forgedSender =
+		"sender" in params &&
+		params.sender !== undefined &&
+		(typeof params.sender !== "string" || params.sender.trim() !== from);
+	if (forgedFrom || forgedSender) {
 		throw new Error(`Cannot forge sender identity in ${toolName}.`);
 	}
 }
@@ -43,6 +49,7 @@ export function emitBotMessageEvent(
 ): void {
 	pi.events.emit(BOT_EVENTS.botMessage, {
 		v: 2,
+		...mergeTaint(envelope),
 		id: envelope.id,
 		kind: envelope.kind,
 		from: envelope.from,
@@ -59,13 +66,17 @@ export function emitBotMessageEvent(
 	});
 }
 
+function trimmedString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function resolveChildTarget(
 	params: Record<string, unknown>,
 	to: string,
 ): { live?: LiveDispatch; explicitChild: boolean } {
-	const dispatchId = typeof params.dispatchId === "string" ? params.dispatchId.trim() : undefined;
-	const sessionId = typeof params.childSessionId === "string" ? params.childSessionId.trim() : undefined;
-	const runId = typeof params.runId === "string" ? params.runId.trim() : undefined;
+	const dispatchId = trimmedString(params.dispatchId);
+	const sessionId = trimmedString(params.childSessionId);
+	const runId = trimmedString(params.runId);
 	const explicitChild = Boolean(dispatchId || sessionId || runId);
 	const live = explicitChild
 		? findLiveDispatch({ dispatchId, sessionId, runId })
@@ -174,10 +185,10 @@ export async function executeBotSend(pi: ExtensionAPI, raw: unknown, ctx: Extens
 			throw new Error("Blocked: read-only review bot cannot send mid-flight instructions to a child bot.");
 		}
 		authorize(ctx, live.record, {
-			runId: typeof params.runId === "string" ? params.runId : undefined,
-			dispatchId: typeof params.dispatchId === "string" ? params.dispatchId : undefined,
-			sessionId: typeof params.childSessionId === "string" ? params.childSessionId : undefined,
-			attemptId: typeof params.attemptId === "string" ? params.attemptId : undefined,
+			runId: trimmedString(params.runId),
+			dispatchId: trimmedString(params.dispatchId),
+			sessionId: trimmedString(params.childSessionId),
+			attemptId: trimmedString(params.attemptId),
 		});
 		return deliverToLiveChild(pi, live, sessionId, {
 			kind: typedKind,

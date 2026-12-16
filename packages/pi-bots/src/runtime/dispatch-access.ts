@@ -115,9 +115,10 @@ export function attachCapabilities(pi: ExtensionAPI) {
 
 export function nativeModel(ctx: ExtensionContext, model?: string) {
 	if (!model) return undefined;
-	const matches = ctx.modelRegistry
-		.getAll()
-		.filter((entry) => entry.id === model || `${entry.provider}/${entry.id}` === model);
+	const allModels = ctx.modelRegistry?.getAll?.() ?? [];
+	const matches = allModels.filter(
+		(entry) => entry.id === model || `${entry.provider}/${entry.id}` === model,
+	);
 	if (matches.length !== 1) throw new Error(`Unknown or ambiguous bot model: ${model}`);
 	return matches[0];
 }

@@ -50,8 +50,12 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 }
 
 function preserveMonotonicTaint(current: RunRecord | undefined, next: RunRecord): RunRecord {
-	if (!current?.tainted && !current?.taintSources?.length) return next;
-	return { ...next, ...mergeTaint(current, next) };
+	const merged = mergeTaint(current, next);
+	if (!merged.tainted) {
+		const { tainted: _tainted, taintSources: _taintSources, ...clean } = next;
+		return clean;
+	}
+	return { ...next, ...merged };
 }
 
 function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): boolean {
@@ -76,15 +80,17 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 		changed = true;
 	}
 	if (current.state === "running" && next.state === current.state) {
-		if (
+		const seqAdvanced =
 			typeof activitySeq === "number" &&
 			Number.isSafeInteger(activitySeq) &&
-			activitySeq > (current.activitySeq ?? 0)
-		) {
+			activitySeq > (current.activitySeq ?? 0);
+		if (seqAdvanced) {
 			merged = { ...merged, activitySeq };
 			changed = true;
 		}
+		const seqFresh = typeof activitySeq !== "number" || current.activitySeq === undefined || seqAdvanced;
 		if (
+			seqFresh &&
 			lastActivityAt &&
 			lastActivityAt >= (current.lastActivityAt ?? current.startedAt) &&
 			Object.hasOwn(next, "activeToolCall") &&
@@ -99,6 +105,7 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 			};
 			changed = true;
 		} else if (
+			seqFresh &&
 			stalledSince &&
 			!current.stalledSince &&
 			!current.activeToolCall &&

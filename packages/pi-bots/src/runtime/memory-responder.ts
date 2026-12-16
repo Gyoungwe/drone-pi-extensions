@@ -1,3 +1,4 @@
+import { botCapabilities } from "../definition.js";
 import { type EventBusLike, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "../events.js";
 import type { BotDefinition, BotMemoryAccess, MemoryAccess } from "../types.js";
 import { getRuntimeState } from "./state.js";
@@ -14,8 +15,8 @@ function clampReviewAccess(raw?: BotMemoryAccess): BotMemoryAccess {
 }
 
 function buildMemoryAnswer(botId: string, bot?: BotDefinition): Record<string | symbol, unknown> {
-	const isReview = botId === "review";
-	const access = isReview ? clampReviewAccess(bot?.memoryAccess) : { ...(bot?.memoryAccess ?? {}) };
+	const isReadOnly = !botCapabilities(botId, bot).exec;
+	const access = isReadOnly ? clampReviewAccess(bot?.memoryAccess) : { ...(bot?.memoryAccess ?? {}) };
 	return {
 		[MEMORY_CONTEXT_BRAND]: true,
 		v: 1,

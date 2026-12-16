@@ -125,6 +125,7 @@ export interface RunRecord extends Provenance {
 	summary?: string;
 	tokenUsage: number;
 	startedAt: string;
+	parkedAt?: string;
 	finishedAt?: string;
 }
 
