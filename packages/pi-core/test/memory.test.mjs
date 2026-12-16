@@ -152,11 +152,11 @@ describe("authors come from the branded identity answer only", () => {
 		);
 	});
 
-	it("plain Pi without an identity writes author-less entries and can change only those", async () => {
+	it("plain Pi without an identity writes with session:main pseudo-author and can change only its own", async () => {
 		const h = await host();
 		const saved = await h.call("memory_save", note("No identity"));
-		expect(saved.details.actor).toBeNull();
-		expect(readMemory(project(h), saved.details.file).entry.author).toBeNull();
+		expect(saved.details.actor).toBe("session:main");
+		expect(readMemory(project(h), saved.details.file).entry.author).toBe("session:main");
 		const updated = await h.call("memory_save", note("No identity", { body: "updated" }));
 		expect(updated.details).toMatchObject({ file: saved.details.file, renamed: false });
 	});

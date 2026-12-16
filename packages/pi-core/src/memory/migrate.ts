@@ -3,6 +3,7 @@ import { join, parse } from "node:path";
 import { contentHash, isEntryFile, parseMemory } from "./entries.js";
 import { atomicWrite, rebuildMemoryIndex } from "./files.js";
 import { MIGRATION_MARKER, memoryDirs } from "./locations.js";
+import { withMemoryDirLock } from "./lock.js";
 
 export interface MigrationRecord {
 	source: string;
@@ -41,13 +42,18 @@ export function migrateLegacyMemory(legacy: string, dir: string): "done" | "migr
 	if (existsSync(join(dir, MIGRATION_MARKER))) return "done";
 	const sources = entryFiles(legacy);
 	if (!sources.length) return "none";
-	mkdirSync(dir, { recursive: true });
-	const records = copyEntries(legacy, dir, sources);
-	atomicWrite(
-		join(dir, MIGRATION_MARKER),
-		`${JSON.stringify({ v: 1, source: legacy, migratedAt: new Date().toISOString(), count: records.length, files: records }, null, 2)}\n`,
-	);
-	return "migrated";
+	return withMemoryDirLock(dir, () => {
+		if (existsSync(join(dir, MIGRATION_MARKER))) return "done";
+		const freshSources = entryFiles(legacy);
+		if (!freshSources.length) return "none";
+		mkdirSync(dir, { recursive: true });
+		const records = copyEntries(legacy, dir, freshSources);
+		atomicWrite(
+			join(dir, MIGRATION_MARKER),
+			`${JSON.stringify({ v: 1, source: legacy, migratedAt: new Date().toISOString(), count: records.length, files: records }, null, 2)}\n`,
+		);
+		return "migrated";
+	});
 }
 function copyEntries(legacy: string, dir: string, sources: string[]) {
 	const present = new Map(
@@ -103,6 +109,8 @@ export function copyProjectMemories(source: string, target: string) {
 	);
 	if (!files.length) return 0;
 	migrateLegacyMemory(to.legacy, to.dir);
-	mkdirSync(to.dir, { recursive: true });
-	return copyEntries(from.dir, to.dir, files).length;
+	return withMemoryDirLock(to.dir, () => {
+		mkdirSync(to.dir, { recursive: true });
+		return copyEntries(from.dir, to.dir, files).length;
+	});
 }

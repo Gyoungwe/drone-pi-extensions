@@ -83,7 +83,7 @@ test("every bundled entry registers its tools once, with pi-research's full and 
 });
 
 test("bundled versions and the public research library match the suite pins", async () => {
-	assert.equal(suite.version, "1.3.4");
+	assert.equal(suite.version, "1.3.5");
 	for (const name of suite.bundleDependencies) {
 		const dependencyRoot = join(root, "node_modules", ...name.split("/"));
 		const dependency = JSON.parse(await readFile(join(dependencyRoot, "package.json"), "utf8"));

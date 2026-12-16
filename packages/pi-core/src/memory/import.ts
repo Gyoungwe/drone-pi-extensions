@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { contentHash, listMemoryDir, serializeMemory } from "./entries.js";
 import { atomicWrite, rebuildMemoryIndex } from "./files.js";
 import { type MemoryLocation, memoryDirs } from "./locations.js";
+import { withMemoryDirLock } from "./lock.js";
 import { migrateLegacyMemory } from "./migrate.js";
 
 export interface ObservationRow {
@@ -56,21 +57,23 @@ export function importObservations(location: MemoryLocation, source: string, row
 	);
 	if (batch.size !== rows.length) throw new Error("Duplicate observation id");
 	migrateLegacyMemory(legacy, dir);
-	mkdirSync(dir, { recursive: true });
-	let inserted = 0;
-	for (const [file, text] of batch) {
-		const path = join(dir, file);
-		checkPath(path);
-		if (existsSync(path)) {
-			if (readFileSync(path, "utf8") !== text) throw new Error(`Observation conflict: ${file}`);
-		} else {
-			atomicWrite(path, text);
-			inserted++;
+	return withMemoryDirLock(dir, () => {
+		mkdirSync(dir, { recursive: true });
+		let inserted = 0;
+		for (const [file, text] of batch) {
+			const path = join(dir, file);
+			checkPath(path);
+			if (existsSync(path)) {
+				if (readFileSync(path, "utf8") !== text) throw new Error(`Observation conflict: ${file}`);
+			} else {
+				atomicWrite(path, text);
+				inserted++;
+			}
 		}
-	}
-	rebuildMemoryIndex(dir);
-	const actual = new Map(listMemoryDir(dir).map((entry) => [entry.file, entry.text]));
-	for (const [file, text] of batch)
-		if (actual.get(file) !== text) throw new Error(`Observation read-back failed: ${file}`);
-	return { inserted, verified: batch.size };
+		rebuildMemoryIndex(dir);
+		const actual = new Map(listMemoryDir(dir).map((entry) => [entry.file, entry.text]));
+		for (const [file, text] of batch)
+			if (actual.get(file) !== text) throw new Error(`Observation read-back failed: ${file}`);
+		return { inserted, verified: batch.size };
+	});
 }

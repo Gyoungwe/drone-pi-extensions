@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.3 (2026-12-16)
+
+- **Directory-level short file lock**: Added `memory/lock.ts` (`withMemoryDirLock`, atomic `open("wx")` + PID/timestamp stale-lock reclamation + `try/finally` release) and serialized `save`, `forget`, `undo`, `migrateLegacyMemory`, `copyProjectMemories`, and `.history.jsonl` writes across processes.
+- **Persistent `edited: user` frontmatter & prompt-freeze P2 closure**: Persisted `edited: user` in frontmatter on user saves so `isUserProtected` and `prompt-freeze.ts` remain accurate even after 200+ non-user revisions roll out `.history.jsonl`.
+- **Main-session pseudo-author**: Replaced ambiguous `null` main-session writes with `MAIN_SESSION_AUTHOR = "session:main"`, eliminated `canModify(null, null)` always-true ambiguity, and preserved backward compatibility for legacy `author: null` files.
+- **Credential plaintext purge on `forget`**: Redacted credential-bearing `before`/`after` plaintext in `.history.jsonl` to `[purged: credential redacted sha256:<short>]` on `forget` while preserving audit hashes and normal non-credential `undo`.
+- **Cross-repo proposal types & idempotent resolution**: Added `suggestedType`, `suggestedLayer`, and `resolutionKey` (`memory/proposal-meta.ts` + `memory/proposals.ts` + `memory/observations.ts`) with per-layer `.resolved-proposals.json` and `resolvedIdempotencyKeys` checks so duplicate/concurrent resolutions write at most once.
+- **Project `.pi/pi-core/.gitignore` auto-generation**: Atomically creates `<project>/.pi/pi-core/.gitignore` (ignoring `memory/`, `.history.jsonl`, `*.lock`) on first project-layer write without overwriting existing user customizations or touching global directories.
+
 ## 1.4.2 (2026-12-16)
 
 - **P0-1 Security write gate & fact downgrade gate**: Added `memory/guard.ts` to reject credentials/secrets (Bearer, `sk-`, GitHub tokens, AWS `AKIA`, private key blocks, explicit key/password assignments), abnormal invisible Unicode (zero-width, bidi, Unicode Tag, C0/C1 control chars), and XML/HTML section escape tags or durable-memory markers before disk writes; downgraded `claim: "fact"` to `"judgment"` unless backed by a valid provenance source (`artifact` existing inside project root, `doi`, `url`, `wiki`, or `zotero`); opened all 4 `type` values (`user`, `feedback`, `project`, `reference`).
