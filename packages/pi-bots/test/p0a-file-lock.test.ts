@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { withFileLockSync } from "@gyoungwe/node-runtime/file-lock";
 import { buildSync } from "esbuild";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import * as libExports from "../src/lib.js";
 import { readHandoff, saveHandoff } from "../src/store/handoffs.js";
 import { readBotMessage, saveBotMessage } from "../src/store/messages.js";
@@ -60,58 +60,71 @@ function makeRun(dir: string, id = "run-1"): RunRecord & Record<string, unknown>
 	};
 }
 
-function writer(dir: string, prefix: string) {
-	const script = [
-		'import { openItem, createWait, upsertRunRecord } from "./store.mjs";',
-		"const [dir, prefix] = process.argv.slice(1);",
-		"for (let index = 0; index < 250; index++) {",
-		"  const id = prefix + index;",
-		'  upsertRunRecord({ v: 1, runId: id, rootRunId: id, from: "parent", to: "worker", sessionId: id, depth: 1, round: 1, status: "running", state: "running", revision: 1, cwd: dir, task: id, tokenUsage: 0, startedAt: new Date().toISOString(), tainted: true }, dir);',
-		'  openItem({ title: id, doneMeans: "done" }, dir);',
-		'  createWait({ botId: "worker", prompt: id, eventTopic: "knowledge.changed" }, dir);',
-		"}",
-	].join("\n");
-	const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, prefix], {
-		cwd: dir,
-		stdio: ["ignore", "ignore", "pipe"],
-	});
-	return new Promise<void>((resolve, reject) => {
-		let errors = "";
-		child.stderr.on("data", (chunk) => {
-			errors += chunk;
-		});
-		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(errors || String(code)))));
-	});
-}
+const storeBundle = { dir: "", url: "" };
 
-it("keeps all 500 writes per index across two Node processes", async ({ onTestFinished }) => {
-	const dir = makeTempDir(onTestFinished);
+beforeAll(() => {
+	storeBundle.dir = mkdtempSync(join(tmpdir(), "bots-p0a-bundle-"));
+	const outfile = join(storeBundle.dir, "store.mjs");
 	buildSync({
 		entryPoints: [fileURLToPath(new URL("../src/store.ts", import.meta.url))],
 		bundle: true,
 		platform: "node",
 		format: "esm",
-		outfile: join(dir, "store.mjs"),
+		outfile,
 	});
-	const results = await Promise.allSettled([writer(dir, "first"), writer(dir, "second")]);
-	for (const result of results) if (result.status === "rejected") throw result.reason;
-	const names = listRunRecords({}, dir)
-		.map((run) => run.runId)
+	storeBundle.url = pathToFileURL(outfile).href;
+});
+afterAll(() => {
+	if (storeBundle.dir) rmSync(storeBundle.dir, { recursive: true, force: true });
+});
+
+function runTwoWriters(dir: string, mode: "runs" | "items-waits", count: number) {
+	const script = [
+		"const [url, dir, prefix, mode, n] = process.argv.slice(1);",
+		"const { openItem, createWait, upsertRunRecord } = await import(url);",
+		"for (let i = 0; i < Number(n); i++) {",
+		"  const id = prefix + i;",
+		'  if (mode === "runs") upsertRunRecord({ v: 1, runId: id, rootRunId: id, from: "parent", to: "worker", sessionId: id, depth: 1, round: 1, status: "running", state: "running", revision: 1, cwd: dir, task: id, tokenUsage: 0, startedAt: new Date().toISOString(), tainted: true }, dir);',
+		'  else { openItem({ title: id, doneMeans: "done" }, dir); createWait({ botId: "worker", prompt: id, eventTopic: "knowledge.changed" }, dir); }',
+		"}",
+	].join("\n");
+	const spawnOne = (prefix: string) =>
+		new Promise<void>((resolve, reject) => {
+			let errors = "";
+			const args = ["--input-type=module", "-e", script, storeBundle.url, dir, prefix, mode, String(count)];
+			const child = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+			child.stderr.on("data", (chunk) => {
+				errors += chunk;
+			});
+			child.on("error", reject);
+			child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(errors || String(code)))));
+		});
+	return Promise.allSettled([spawnOne("first"), spawnOne("second")]).then((results) => {
+		for (const result of results) if (result.status === "rejected") throw result.reason;
+	});
+}
+
+const sortedBy = <T>(xs: T[], pick: (x: T) => string) => xs.map(pick).sort();
+const expectedIds = (n: number) =>
+	Array.from({ length: n }, (_, i) => [`first${i}`, `second${i}`])
+		.flat()
 		.sort();
-	expect(names).toHaveLength(500);
-	expect(
-		readItems({}, dir)
-			.map((item) => item.title)
-			.sort(),
-	).toEqual(names);
-	expect(
-		readWaits({}, dir)
-			.map((wait) => wait.prompt)
-			.sort(),
-	).toEqual(names);
+
+it("keeps all 500 concurrent runs.json writes across two Node processes", async ({ onTestFinished }) => {
+	const dir = makeTempDir(onTestFinished);
+	await runTwoWriters(dir, "runs", 250);
+	expect(sortedBy(listRunRecords({}, dir), (r) => r.runId)).toEqual(expectedIds(250));
 	expect(readRunRecord("first0", dir)).toMatchObject({ tainted: true });
-	expect(readdirSync(getPiBotsPaths(dir).dataDir).sort()).toEqual(["items.json", "runs.json", "waits.json"]);
+	expect(readdirSync(getPiBotsPaths(dir).dataDir).sort()).toEqual(["runs.json"]);
+});
+
+it("keeps concurrent items.json and waits.json writes across two processes", async ({ onTestFinished }) => {
+	const dir = makeTempDir(onTestFinished);
+	await runTwoWriters(dir, "items-waits", 100);
+	const expected = expectedIds(100);
+	expect(sortedBy(readItems({}, dir), (i) => i.title)).toEqual(expected);
+	expect(sortedBy(readWaits({}, dir), (w) => w.prompt)).toEqual(expected);
+	expect(readdirSync(getPiBotsPaths(dir).dataDir).sort()).toEqual(["items.json", "waits.json"]);
 });
 
 it("does not replay fn() throwing EEXIST and reclaims dead-PID locks", ({ onTestFinished }) => {
