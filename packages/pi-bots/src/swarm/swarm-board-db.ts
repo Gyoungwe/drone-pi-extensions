@@ -281,7 +281,8 @@ function syncEphemeralFinish(
 		const nextStatus = statusFromEphemeralOutcome(outcome);
 		const terminal = nextStatus === "done" || nextStatus === "failed" || nextStatus === "stopped";
 		const linked = built.ticketId ? db.getTicket(planId, built.ticketId) : undefined;
-		const isolated = isTicketUnrevealedBlind(linked);
+		// Fail closed: an unresolved ticketId may be a case/whitespace variant of a blind ticket.
+		const isolated = Boolean(built.ticketId) && (!linked || isTicketUnrevealedBlind(linked));
 		const summaryText = isolated
 			? `@${built.bot.id} finished blind review step (${nextStatus}).`
 			: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;

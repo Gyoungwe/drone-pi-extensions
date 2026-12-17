@@ -127,7 +127,11 @@ async function postBlindDrafts(tool: ToolDefinition, dir: string): Promise<FakeH
 		ticketId: "t1:blind_review",
 		text: "SECRET_BLIND_CRITIQUE_TOKEN",
 	});
-	await execTool(tool, reviewerHost, "c7", {
+	// Orphan isolated post from a non-reviewer child stays hidden forever (fail-closed); an active
+	// blind reviewer's untagged posts are instead scoped to its blind ticket (red-team fix #535).
+	const assemblerHost = createFakeHost({ cwd: dir, sessionId: "sess-assembler" });
+	registerChildRun("sess-assembler", "assembler", { exec: false, egress: false });
+	await execTool(tool, assemblerHost, "c7", {
 		action: "post_board",
 		planId: "plan-blind",
 		kind: "review",

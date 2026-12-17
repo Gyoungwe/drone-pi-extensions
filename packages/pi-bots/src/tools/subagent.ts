@@ -11,7 +11,8 @@ import { mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 import { statusDetails } from "./subagent-control.js";
 import {
-	buildEphemeralBotDefinition,
+	assertEphemeralItemShape,
+	buildEphemeralForDispatch,
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
 	SUBAGENT_PARAMETERS,
@@ -89,8 +90,9 @@ async function runSingleTask(options: {
 	waitMs?: number;
 	ephemeralMemberSync?: EphemeralMemberSync;
 }): Promise<DispatchChildOutcome> {
-	const ephemeral = options.item.ephemeralRole
-		? buildEphemeralBotDefinition({ ephemeralRole: options.item.ephemeralRole, ctx: options.ctx })
+	const { ephemeralRole } = options.item;
+	const ephemeral = ephemeralRole
+		? await buildEphemeralForDispatch({ ...options, item: { ...options.item, ephemeralRole } })
 		: undefined;
 	const botQuery = (options.item.bot ?? options.item.agent ?? ephemeral?.bot.id ?? "").trim();
 	if (!botQuery) throw new Error('subagent requires a "bot" (or "agent") identifier or "ephemeralRole".');
@@ -318,6 +320,7 @@ async function executeSubagent(options: {
 		options.onUpdate?.({ content: [{ type: "text", text }], details });
 	};
 	if (mode === "single") {
+		if (params.ephemeralRole) assertEphemeralItemShape(params);
 		const followUp = await followUpLiveDispatch(params, options.ctx);
 		if (followUp) return followUp;
 		const outcome = await runSingleTask({

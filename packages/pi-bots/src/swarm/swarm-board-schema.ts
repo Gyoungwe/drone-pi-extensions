@@ -154,6 +154,30 @@ function isAuthorizedBlindViewer(
 	return ticket.botId !== undefined && ticket.botId === authorizedViewerId;
 }
 
+/**
+ * Resolves the ticket scope of a board post fail-closed: unknown ticketIds are rejected, and a child
+ * that is the active reviewer of an unrevealed blind ticket may only post isolated to that ticket.
+ */
+export function resolveBoardPostScope(
+	tickets: readonly ResearchTicket[],
+	ticketId: string | undefined,
+	childViewerId: string | undefined,
+	requestIsolated: boolean,
+): { ticketId?: string; isolated: boolean } {
+	const linked = ticketId ? tickets.find((t) => t.ticketId === ticketId) : undefined;
+	if (ticketId && !linked) throw new Error(`Ticket not found: ${ticketId}`);
+	const blind = childViewerId
+		? tickets.filter((t) => isTicketUnrevealedBlind(t) && isAuthorizedBlindViewer(t, childViewerId))
+		: [];
+	if (blind.length === 0) return { ticketId, isolated: requestIsolated || isTicketUnrevealedBlind(linked) };
+	if (ticketId && !blind.some((t) => t.ticketId === ticketId)) {
+		throw new Error(`Blocked: active blind reviewer "${childViewerId}" may only post to its blind ticket.`);
+	}
+	const scoped = ticketId ?? (blind.length === 1 ? blind[0]?.ticketId : undefined);
+	if (!scoped) throw new Error('Active blind reviewer with several blind tickets must pass "ticketId".');
+	return { ticketId: scoped, isolated: true };
+}
+
 export interface RedactedBoardSnapshot {
 	readonly members: ResearchSwarmMemberSnapshot[];
 	readonly posts: ResearchSwarmBoardPostRecord[];
@@ -180,7 +204,8 @@ export function redactBoardSnapshot(
 		const postIsIsolated = post.isolated === true;
 		const linkedIsUnrevealed = isTicketUnrevealedBlind(linked);
 
-		if (postIsIsolated) {
+		// Fail closed: a ticketId that does not resolve could be a case/whitespace variant of a blind ticket.
+		if (postIsIsolated || (post.ticketId !== undefined && !linked)) {
 			if (!linked) {
 				redactedBoardPostCount += 1;
 				continue;
@@ -199,7 +224,10 @@ export function redactBoardSnapshot(
 	const safeMembers = members.map((member) => {
 		if (!member.currentTicketId || !member.childSessionId) return member;
 		const linked = ticketById.get(member.currentTicketId);
-		if (linked && isTicketUnrevealedBlind(linked) && !isAuthorizedBlindViewer(linked, authorizedViewerId)) {
+		if (
+			!linked ||
+			(isTicketUnrevealedBlind(linked) && !isAuthorizedBlindViewer(linked, authorizedViewerId))
+		) {
 			const { childSessionId: _hidden, ...rest } = member;
 			return rest;
 		}

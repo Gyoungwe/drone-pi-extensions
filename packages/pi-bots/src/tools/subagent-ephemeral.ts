@@ -1,5 +1,6 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { sha256Text } from "../definition.js";
+import { discoverBots, findBotInRoster } from "../discovery.js";
 import type { DispatchChildOutcome } from "../runtime/child-runner.js";
 import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
@@ -13,6 +14,7 @@ import {
 } from "../swarm/swarm-board-schema.js";
 import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
 import type { BotDefinition } from "../types.js";
+import type { Provenance } from "../types-envelope.js";
 
 export interface EphemeralRoleInput {
 	id: string;
@@ -91,9 +93,34 @@ function parseEphemeralRoleFields(raw: EphemeralRoleInput) {
 	return { id, name, brief, roleSummary, model, planId, ticketId };
 }
 
+/** Target/resume fields that would let a one-shot ephemeral role re-target an existing bot or child. */
+const EPHEMERAL_CONFLICTING_FIELDS = [
+	"bot",
+	"agent",
+	"continue",
+	"sessionId",
+	"resumeSessionFile",
+	"runId",
+	"dispatchId",
+	"attemptId",
+] as const;
+
+type EphemeralConflictFields = Partial<Record<(typeof EPHEMERAL_CONFLICTING_FIELDS)[number], unknown>>;
+
+export function assertEphemeralItemShape(item: EphemeralConflictFields): void {
+	const conflict = EPHEMERAL_CONFLICTING_FIELDS.find((key) => {
+		const value = item[key];
+		return typeof value === "string" && value.trim().length > 0;
+	});
+	if (conflict) {
+		throw new Error(`ephemeralRole is one-shot and cannot be combined with "${conflict}".`);
+	}
+}
+
 export function buildEphemeralBotDefinition(options: {
 	ephemeralRole: EphemeralRoleInput;
 	ctx: ExtensionContext;
+	provenance?: Provenance;
 }): BuiltEphemeralBot {
 	const sessionId = options.ctx.sessionManager.getSessionId();
 	const callerInfo = caller(sessionId);
@@ -104,7 +131,12 @@ export function buildEphemeralBotDefinition(options: {
 			`Blocked: child/subagent session "${callerInfo.id}" cannot spawn an ephemeralRole worker.`,
 		);
 	}
-	if (access.isTainted) {
+	// Chain steps inherit taint from earlier handoffs; that provenance never reaches runContexts.
+	if (
+		access.isTainted ||
+		options.provenance?.tainted ||
+		(options.provenance?.taintSources?.length ?? 0) > 0
+	) {
 		throw new Error(`Blocked: tainted session "${callerInfo.id}" cannot spawn an ephemeralRole worker.`);
 	}
 	const { id, name, brief, roleSummary, model, planId, ticketId } = parseEphemeralRoleFields(
@@ -146,6 +178,36 @@ export function buildEphemeralBotDefinition(options: {
 		bundledVerified: false,
 	};
 	return { bot, roleSummary, brief, capabilities, planId, ticketId };
+}
+
+/**
+ * Full gate used by `subagent`: shape check, the in-memory build, and a roster check so an
+ * ephemeral id can never shadow (and inherit the identity of) an approval-gated static bot.
+ */
+export async function buildEphemeralForDispatch(options: {
+	pi: ExtensionAPI;
+	ctx: ExtensionContext;
+	item: EphemeralConflictFields & { ephemeralRole: EphemeralRoleInput };
+	provenance?: Provenance;
+}): Promise<BuiltEphemeralBot> {
+	assertEphemeralItemShape(options.item);
+	const built = buildEphemeralBotDefinition({
+		ephemeralRole: options.item.ephemeralRole,
+		ctx: options.ctx,
+		provenance: options.provenance,
+	});
+	const roster = await discoverBots({
+		cwd: options.ctx.cwd,
+		projectTrusted: options.ctx.isProjectTrusted(),
+		events: options.pi.events,
+	});
+	const shadowed = findBotInRoster(roster, built.bot.id) ?? findBotInRoster(roster, built.bot.name);
+	if (shadowed) {
+		throw new Error(
+			`ephemeralRole "${built.bot.id}" would shadow static bot "${shadowed.id}"; pick a distinct id/name.`,
+		);
+	}
+	return built;
 }
 
 export type EphemeralOutcomeLike =

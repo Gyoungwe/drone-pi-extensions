@@ -16,6 +16,7 @@ import {
 	type ResearchSwarmMemberSnapshot,
 	type ResearchSwarmMemberStatus,
 	redactBoardSnapshot,
+	resolveBoardPostScope,
 	SWARM_BOARD_ACTIONS,
 	type SwarmBoardAction,
 	sanitizeSwarmField,
@@ -30,6 +31,12 @@ const optStr = (params: Record<string, unknown>, key: string): string | undefine
 
 const optNum = (params: Record<string, unknown>, key: string): number | undefined =>
 	typeof params[key] === "number" && Number.isFinite(params[key]) ? params[key] : undefined;
+
+const requireTicket = (db: PlanDb, planId: string, ticketId: string) => {
+	const ticket = db.getTicket(planId, ticketId);
+	if (!ticket) throw new Error(`Ticket not found: ${ticketId}`);
+	return ticket;
+};
 
 function parseCapabilities(raw: unknown, access: ResearchPlanCallerAccess): ResearchSwarmMemberCapabilities {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -103,7 +110,7 @@ function runSpawnMember(
 	if (!db.getPlan(planId)) throw new Error(`Plan not found: ${planId}`);
 	const memberId = assertValidSwarmMemberId(optStr(params, "memberId") ?? "");
 	const member = buildSpawnedMember(access, params, db.getMember(planId, memberId), nowIso);
-	const linked = member.currentTicketId ? db.getTicket(planId, member.currentTicketId) : undefined;
+	const linked = member.currentTicketId ? requireTicket(db, planId, member.currentTicketId) : undefined;
 	const isolated = isTicketUnrevealedBlind(linked);
 	const post = db.transaction((tx) => {
 		tx.putMember(planId, member);
@@ -164,6 +171,7 @@ function runUpdateMember(
 	const nextModel = optStr(params, "model")
 		? sanitizeSwarmField(optStr(params, "model") ?? "", 128, true)
 		: existing.model;
+	if (nextTicketId) requireTicket(db, planId, nextTicketId);
 	const updated: ResearchSwarmMemberSnapshot = {
 		...existing,
 		status: nextStatus,
@@ -190,30 +198,27 @@ function runPostBoard(
 ): { text: string; details: Record<string, unknown> } {
 	if (!db.getPlan(planId)) throw new Error(`Plan not found: ${planId}`);
 	const requestedAuthor = optStr(params, "authorId");
-	if (access.isChild) {
-		if (requestedAuthor && requestedAuthor !== access.callerBotId) {
-			throw new Error(
-				`Blocked: child session "${access.callerBotId}" cannot spoof board authorId "${requestedAuthor}".`,
-			);
-		}
+	if (access.isChild && requestedAuthor && requestedAuthor !== access.callerBotId) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot spoof board authorId "${requestedAuthor}".`,
+		);
 	}
 	const authorId = access.isChild ? access.callerBotId : (requestedAuthor ?? "coordinator");
 	const rawKind = params.kind;
-	const kind: ResearchSwarmBoardPostKind =
-		rawKind === undefined
-			? "progress"
-			: isValidBoardPostKind(rawKind)
-				? rawKind
-				: (() => {
-						throw new Error(`Invalid board post kind: ${String(rawKind)}`);
-					})();
+	if (rawKind !== undefined && !isValidBoardPostKind(rawKind)) {
+		throw new Error(`Invalid board post kind: ${String(rawKind)}`);
+	}
+	const kind: ResearchSwarmBoardPostKind = isValidBoardPostKind(rawKind) ? rawKind : "progress";
 	const rawText = optStr(params, "text");
 	if (!rawText) throw new Error('post_board requires non-empty "text".');
 	const text = sanitizeSwarmField(rawText, MAX_BOARD_POST_TEXT_CHARS, false);
 	if (!text) throw new Error('post_board requires non-empty sanitized "text".');
-	const ticketId = optStr(params, "ticketId");
-	const linked = ticketId ? db.getTicket(planId, ticketId) : undefined;
-	const isolated = params.isolated === true || isTicketUnrevealedBlind(linked);
+	const { ticketId, isolated } = resolveBoardPostScope(
+		db.listTickets(planId),
+		optStr(params, "ticketId"),
+		access.isChild ? access.callerBotId : undefined,
+		params.isolated === true,
+	);
 	const artifacts = parseValidatedArtifacts(params.artifacts);
 	const authorName = optStr(params, "authorName")
 		? sanitizeSwarmField(optStr(params, "authorName") ?? "", MAX_MEMBER_DISPLAY_NAME_CHARS, true)
