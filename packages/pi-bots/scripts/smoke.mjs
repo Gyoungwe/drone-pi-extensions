@@ -6,6 +6,13 @@ import { checkTypeScriptConsumer, withPackedInstall } from "../../../scripts/lib
 
 async function verifySwarmCommandAndLib(packageDir, installRoot) {
 	const libMod = await import(pathToFileURL(join(packageDir, "dist/lib.mjs")).href);
+	const db = libMod.openPlanDb({ dataDir: join(installRoot, "ledger"), backend: "sqlite" });
+	try {
+		assert.deepEqual(db.listBoardPosts("fresh"), []);
+		assert.deepEqual(db.listMembers("fresh"), []);
+	} finally {
+		db.close();
+	}
 	const registeredCommands = new Map();
 	libMod.registerSwarmCommand({
 		registerCommand: (name, def) => registeredCommands.set(name, def),

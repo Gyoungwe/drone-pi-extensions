@@ -7,6 +7,7 @@
 	"type": "module",
 	"exports": {
 		"./sensitive-path": "./src/sensitive-path.ts",
+		"./text-safety": "./src/text-safety.ts",
 		"./utf8": "./src/utf8.ts",
 		"./pending-calls": "./src/pending-calls.ts",
 		"./receipt-tone": "./src/receipt-tone.ts",

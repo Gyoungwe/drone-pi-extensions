@@ -37,6 +37,11 @@ export default function piBotsReadOnly(pi: ExtensionAPI) {
 		if (!existingNames.has("bot_reply")) {
 			pi.registerTool(makeBotReplyTool(pi));
 		}
+		if (runCtx.bot.sourceKind === "ephemeral") {
+			const tool = getRuntimeState().parentBridges.get(sessionId)?.planTool;
+			if (tool) pi.registerTool({ ...tool, exposure: "direct" });
+			return;
+		}
 		const caps = botCapabilities(runCtx.botId, runCtx.bot);
 		if (caps.exec && caps.egress && !existingNames.has(SUBAGENT_TOOL_NAME)) {
 			pi.registerTool(makeSubagentTool(pi));

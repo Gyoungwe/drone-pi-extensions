@@ -4,6 +4,7 @@
 
 | 子路径 | 内容 |
 |---|---|
+| `text-safety` | `isDisallowedControlOrInvisible` 与 `stripControlAndInvisible`：过滤控制符、BiDi 和不可见字符，保留制表符与换行。 |
 | `./binary-state-read` | 受限二进制状态文件的只读快照（不含写 API，只读入口可用） |
 | `./binary-state-write` | 二进制状态的 CAS 写与写后回读；`writeJsonStateFile` 在其上做 1 MiB JSON CAS 写 |
 | `./reservations` | 同用户资源预留（租约） |

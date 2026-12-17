@@ -161,7 +161,7 @@ it("monotonically clamps capabilities to caller and rejects child/tainted/reserv
 		ctx: rootHost.ctx,
 	});
 	expect(clamped.capabilities).toEqual({ exec: true, egress: false });
-	expect(clamped.bot.tools).not.toContain("web_fetch");
+	expect(clamped.bot.tools).not.toContain("fetch_content");
 
 	const childHost = createFakeHost({ cwd: dir, sessionId: "sess-child-1" });
 	const runCtx: RunContext = {

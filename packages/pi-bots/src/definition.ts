@@ -164,7 +164,17 @@ export interface ParseBotSource {
 
 export function isEgressToolName(toolName: string): boolean {
 	const lower = toolName.trim().toLowerCase();
-	if (lower === "web_fetch" || lower === "web_search" || lower === "omics_fetch") return true;
+	if (
+		[
+			"omics_fetch",
+			"literature_search",
+			"literature_fulltext",
+			"research_search_sources",
+			"research_read_source",
+			"bio_db",
+		].includes(lower)
+	)
+		return true;
 	if (lower === "ssh" || lower === "ssh_probe" || lower === "curl" || lower === "wget") return true;
 	if (lower === "knowledge_cloud_sync" || lower.startsWith("research_zotero_")) return true;
 	return /^(?:web|http|fetch|download)[_-]/u.test(lower);

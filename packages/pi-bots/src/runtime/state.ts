@@ -1,4 +1,4 @@
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { listRunRecords } from "../store/runs.js";
 import type { BotDefinition, RunContext } from "../types.js";
 
@@ -16,6 +16,7 @@ export interface RootRunCounters {
 }
 
 export interface ParentBridge {
+	planTool?: ToolDefinition;
 	parentSessionId: string;
 	hasUI: boolean;
 	ui?: ExtensionUIContext;
@@ -23,6 +24,7 @@ export interface ParentBridge {
 }
 
 export interface PiBotsRuntimeState {
+	planTools: WeakMap<object, ToolDefinition>;
 	runContexts: Map<string, RunContext>;
 	sessionIdentities: Map<string, SessionIdentityState>;
 	approvedBots: Map<string, string>;
@@ -40,6 +42,7 @@ const RUNTIME_SYMBOL = Symbol.for("@gyoungwe/pi-bots/runtime-state@1");
 
 function createFreshState(): PiBotsRuntimeState {
 	return {
+		planTools: new WeakMap(),
 		runContexts: new Map(),
 		sessionIdentities: new Map(),
 		approvedBots: new Map(),

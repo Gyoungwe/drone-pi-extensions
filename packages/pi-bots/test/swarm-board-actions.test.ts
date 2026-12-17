@@ -111,6 +111,27 @@ async function createBlindPlanAndReviewer(tool: ToolDefinition, host: FakeHost):
 	});
 }
 
+it("keeps committed creation successful when the milestone fails", async () => {
+	const dir = makeTempDir();
+	const db = openPlanDb({ dataDir: dir, backend: "sqlite" });
+	const host = createFakeHost({ cwd: dir, sessionId: "parent" });
+	db.appendBoardPost = () => {
+		throw new Error("board unavailable");
+	};
+	try {
+		const result = await execTool(makeResearchPlanTool(host.pi, { db }), host, "create", {
+			action: "create",
+			planId: "committed",
+			title: "Committed",
+			tickets: [{ ticketId: "task", kind: "task", title: "Produce" }],
+		});
+		expect(result.details).toMatchObject({ boardPostError: "board unavailable" });
+		expect(db.getPlan("committed")).toBeDefined();
+	} finally {
+		db.close();
+	}
+});
+
 async function postBlindDrafts(tool: ToolDefinition, dir: string): Promise<FakeHost> {
 	const reviewerHost = createFakeHost({ cwd: dir, sessionId: "secret-child-sess-999" });
 	registerChildRun("secret-child-sess-999", "blind-verifier", { exec: false, egress: false });

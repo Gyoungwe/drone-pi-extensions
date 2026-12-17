@@ -64,7 +64,9 @@ export default function piBots(pi: ExtensionAPI) {
 	pi.registerTool(makeBotSendTool(pi));
 	pi.registerTool(makeBotReplyTool(pi));
 	pi.registerTool(makeBotReportTool(pi));
-	pi.registerTool(makeResearchPlanTool(pi));
+	const planTool = makeResearchPlanTool(pi);
+	getRuntimeState().planTools.set(pi, planTool);
+	pi.registerTool(planTool);
 	registerBotCommand(pi);
 	registerItemsCommands(pi);
 	registerSwarmCommand(pi);
