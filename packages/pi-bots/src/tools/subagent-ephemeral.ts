@@ -110,7 +110,8 @@ type EphemeralConflictFields = Partial<Record<(typeof EPHEMERAL_CONFLICTING_FIEL
 export function assertEphemeralItemShape(item: EphemeralConflictFields): void {
 	const conflict = EPHEMERAL_CONFLICTING_FIELDS.find((key) => {
 		const value = item[key];
-		return typeof value === "string" && value.trim().length > 0;
+		// Any non-undefined value (wrong type included) is a conflict; never rely on downstream TypeErrors.
+		return value !== undefined && !(typeof value === "string" && value.trim().length === 0);
 	});
 	if (conflict) {
 		throw new Error(`ephemeralRole is one-shot and cannot be combined with "${conflict}".`);

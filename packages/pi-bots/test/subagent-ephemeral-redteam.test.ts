@@ -8,8 +8,9 @@ import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { openPlanDb } from "../src/swarm/plan-db.js";
 import { createEphemeralMemberSync } from "../src/swarm/swarm-board-db.js";
 import { computePlanHash } from "../src/swarm/ticket-schema.js";
+import { makeResearchPlanTool } from "../src/swarm/tools.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
-import { buildEphemeralBotDefinition } from "../src/tools/subagent-ephemeral.js";
+import { assertEphemeralItemShape, buildEphemeralBotDefinition } from "../src/tools/subagent-ephemeral.js";
 import { createFakeHost } from "./fake-host.js";
 
 // Red-team regressions for Item #535 v2 ephemeralRole gates.
@@ -135,4 +136,72 @@ it("keeps ephemeral approval path silent while static bots still prompt", async 
 		tool.execute("t", { bot: "static-bot", task: "Run" }, undefined, undefined, host.ctx),
 	).rejects.toThrow(/denied/);
 	expect(approvals).toEqual(["static-bot"]);
+});
+
+it("rejects non-string mixed fields next to ephemeralRole instead of relying on downstream TypeErrors", async () => {
+	const { dir } = seedAgentDir();
+	const host = createFakeHost({ cwd: dir, sessionId: "sess-main-1", hasUI: false });
+	const tool = makeSubagentTool(host.pi);
+	const exec = (params: Record<string, unknown>) => tool.execute("t", params, undefined, undefined, host.ctx);
+	for (const extra of [
+		{ continue: 123 },
+		{ continue: ["run-prior"] },
+		{ continue: true },
+		{ sessionId: { id: "x" } },
+		{ bot: ["static-bot"] },
+		{ attemptId: 7 },
+	]) {
+		await expect(exec({ ephemeralRole: role, task: "Run", ...extra })).rejects.toThrow(
+			/one-shot and cannot be combined/i,
+		);
+		await expect(
+			exec({ mode: "parallel", tasks: [{ ephemeralRole: role, task: "Run", ...extra }] }),
+		).resolves.toMatchObject({ isError: true });
+	}
+	expect(() => assertEphemeralItemShape({ continue: 123 })).toThrow(/one-shot and cannot be combined/i);
+	expect(() => assertEphemeralItemShape({ resumeSessionFile: false })).toThrow(/resumeSessionFile/);
+	expect(() => assertEphemeralItemShape({ continue: "  ", bot: "" })).not.toThrow();
+});
+
+it("keeps a ticketId-less ephemeral blind reviewer's result and childSessionId hidden until reveal", async () => {
+	const { dir, agentDir } = seedAgentDir();
+	const host = createFakeHost({ cwd: dir, sessionId: "sess-main-1" });
+	const db = openPlanDb({ agentDir });
+	const plan = makeResearchPlanTool(host.pi, { db, projectDir: dir });
+	const run = (params: Record<string, unknown>) =>
+		plan.execute("call", { planId: "plan-f1", ...params }, undefined, undefined, host.ctx);
+	try {
+		await run({
+			action: "create",
+			title: "F1",
+			tickets: [{ ticketId: "t1", kind: "task", title: "Produce" }],
+		});
+		await run({ action: "claim", ticketId: "t1", claimerId: "assembler", attemptId: "a1" });
+		await run({
+			action: "submit_artifact",
+			ticketId: "t1",
+			artifacts: [{ path: "out/a.fa", sha256: "b".repeat(64) }],
+			autoCreateBlindReview: true,
+			reviewerBotId: "blind-verifier",
+		});
+		await run({ action: "claim", ticketId: "t1:blind_review", claimerId: "Blind-Verifier", attemptId: "a2" });
+		const built = buildEphemeralBotDefinition({
+			ephemeralRole: { id: "blind-verifier", name: "Verifier", brief: "Blind review.", planId: "plan-f1" },
+			ctx: host.ctx,
+		});
+		const sync = createEphemeralMemberSync(agentDir);
+		sync.onStart(built);
+		sync.onFinish(built, { status: "completed", text: "SECRET_BLIND_DRAFT", sessionId: "child-secret-sess" });
+		const hidden = JSON.stringify((await run({ action: "read_board" })).details);
+		expect(hidden).not.toContain("SECRET_BLIND_DRAFT");
+		expect(hidden).not.toContain("child-secret-sess");
+		expect((await run({ action: "read_board" })).details).toMatchObject({ redactedBoardPostCount: 1 });
+		const stored = db.getTicket("plan-f1", "t1:blind_review");
+		if (!stored) throw new Error("blind ticket missing");
+		db.transaction((tx) => tx.putTicket({ ...stored, status: "done" }));
+		const revealed = JSON.stringify((await run({ action: "read_board" })).details);
+		expect(revealed).toContain("child-secret-sess");
+	} finally {
+		db.close();
+	}
 });

@@ -7,6 +7,7 @@ import type {
 import { openPlanDb } from "./plan-db.js";
 import type { OperationRecord, OperationStatus, PlanDbTx } from "./plan-db-jsonl.js";
 import {
+	findActiveBlindTicketsFor,
 	isTicketUnrevealedBlind,
 	type ListSwarmBoardPostsOptions,
 	MAX_BOARD_POST_TEXT_CHARS,
@@ -16,6 +17,7 @@ import {
 	type ResearchSwarmMemberStatus,
 	sanitizeSwarmField,
 } from "./swarm-board-schema.js";
+import type { ResearchTicket } from "./ticket-schema.js";
 
 export type StoredJsonlMemberRecord = ResearchSwarmMemberSnapshot & { readonly planId: string };
 
@@ -240,6 +242,24 @@ function statusFromEphemeralOutcome(outcome: EphemeralOutcomeLike): ResearchSwar
 	return outcome.state === "needs_input" ? "waiting" : "working";
 }
 
+/** Fail closed: a member that is the assignee of an unrevealed blind ticket is always scoped (and isolated) to it. */
+function resolveEphemeralScope(
+	db: {
+		getTicket(planId: string, id: string): ResearchTicket | undefined;
+		listTickets(planId: string): ResearchTicket[];
+	},
+	planId: string,
+	built: BuiltEphemeralBot,
+): { ticketId?: string; isolated: boolean } {
+	const active = findActiveBlindTicketsFor(db.listTickets(planId), built.bot.id);
+	const ticketId = built.ticketId || active[0]?.ticketId;
+	const linked = built.ticketId ? db.getTicket(planId, built.ticketId) : undefined;
+	// An unresolved explicit ticketId may be a case/whitespace variant of a blind ticket.
+	const isolated =
+		active.length > 0 || (Boolean(built.ticketId) && (!linked || isTicketUnrevealedBlind(linked)));
+	return { ...(ticketId ? { ticketId } : {}), isolated };
+}
+
 function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string): void {
 	const planId = built.planId;
 	if (!planId) return;
@@ -248,6 +268,7 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string): void {
 		if (!db.getPlan(planId)) return;
 		const nowIso = new Date().toISOString();
 		const existing = db.getMember(planId, built.bot.id);
+		const scope = resolveEphemeralScope(db, planId, built);
 		db.putMember(planId, {
 			memberId: built.bot.id,
 			displayName: built.bot.name,
@@ -257,7 +278,7 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string): void {
 			status: "working",
 			capabilities: built.capabilities,
 			...(built.bot.model ? { model: built.bot.model } : {}),
-			...(built.ticketId ? { currentTicketId: built.ticketId } : {}),
+			...(scope.ticketId ? { currentTicketId: scope.ticketId } : {}),
 			spawnedAt: existing?.spawnedAt ?? nowIso,
 			updatedAt: nowIso,
 		});
@@ -280,9 +301,7 @@ function syncEphemeralFinish(
 		const existing = db.getMember(planId, built.bot.id);
 		const nextStatus = statusFromEphemeralOutcome(outcome);
 		const terminal = nextStatus === "done" || nextStatus === "failed" || nextStatus === "stopped";
-		const linked = built.ticketId ? db.getTicket(planId, built.ticketId) : undefined;
-		// Fail closed: an unresolved ticketId may be a case/whitespace variant of a blind ticket.
-		const isolated = Boolean(built.ticketId) && (!linked || isTicketUnrevealedBlind(linked));
+		const { ticketId, isolated } = resolveEphemeralScope(db, planId, built);
 		const summaryText = isolated
 			? `@${built.bot.id} finished blind review step (${nextStatus}).`
 			: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
@@ -296,7 +315,7 @@ function syncEphemeralFinish(
 				status: nextStatus,
 				capabilities: existing?.capabilities ?? built.capabilities,
 				...(built.bot.model ? { model: built.bot.model } : {}),
-				...(built.ticketId ? { currentTicketId: built.ticketId } : {}),
+				...(ticketId ? { currentTicketId: ticketId } : {}),
 				...(outcome.sessionId ? { childSessionId: outcome.sessionId } : {}),
 				spawnedAt: existing?.spawnedAt ?? nowIso,
 				updatedAt: nowIso,
@@ -308,7 +327,7 @@ function syncEphemeralFinish(
 				authorName: built.bot.name,
 				targetIds: ["coordinator"],
 				kind: terminal ? "handoff" : "progress",
-				...(built.ticketId ? { ticketId: built.ticketId } : {}),
+				...(ticketId ? { ticketId } : {}),
 				text: sanitizeSwarmField(summaryText, MAX_BOARD_POST_TEXT_CHARS, false),
 				...(isolated ? { isolated: true } : {}),
 				createdAt: nowIso,

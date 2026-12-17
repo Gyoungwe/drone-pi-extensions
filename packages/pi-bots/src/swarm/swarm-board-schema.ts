@@ -145,6 +145,23 @@ export function isTicketUnrevealedBlind(
 	);
 }
 
+/** Same normalization the host projection uses to match blind reviewers across case/whitespace variants. */
+export function normalizeKey(value: string | undefined): string {
+	return (value ?? "").trim().toLowerCase();
+}
+
+/** Unrevealed blind tickets whose assignee/claimer matches `memberId` (normalized). */
+export function findActiveBlindTicketsFor(
+	tickets: readonly ResearchTicket[],
+	memberId: string,
+): ResearchTicket[] {
+	const key = normalizeKey(memberId);
+	if (!key) return [];
+	return tickets.filter(
+		(t) => isTicketUnrevealedBlind(t) && (normalizeKey(t.botId) === key || normalizeKey(t.claimedBy) === key),
+	);
+}
+
 function isAuthorizedBlindViewer(
 	ticket: Pick<ResearchTicket, "claimedBy" | "botId">,
 	authorizedViewerId?: string,
@@ -221,17 +238,23 @@ export function redactBoardSnapshot(
 		visiblePosts.push(post);
 	}
 
+	const blindAssignees = new Set<string>();
+	for (const t of tickets) {
+		if (!isTicketUnrevealedBlind(t)) continue;
+		for (const id of [t.botId, t.claimedBy]) if (id) blindAssignees.add(normalizeKey(id));
+	}
+	const viewerKey = normalizeKey(authorizedViewerId);
 	const safeMembers = members.map((member) => {
-		if (!member.currentTicketId || !member.childSessionId) return member;
-		const linked = ticketById.get(member.currentTicketId);
-		if (
-			!linked ||
-			(isTicketUnrevealedBlind(linked) && !isAuthorizedBlindViewer(linked, authorizedViewerId))
-		) {
-			const { childSessionId: _hidden, ...rest } = member;
-			return rest;
-		}
-		return member;
+		if (!member.childSessionId) return member;
+		const linked = member.currentTicketId ? ticketById.get(member.currentTicketId) : undefined;
+		const ticketHides =
+			member.currentTicketId !== undefined &&
+			(!linked || (isTicketUnrevealedBlind(linked) && !isAuthorizedBlindViewer(linked, authorizedViewerId)));
+		const memberKey = normalizeKey(member.memberId);
+		const assigneeHides = blindAssignees.has(memberKey) && memberKey !== viewerKey;
+		if (!ticketHides && !assigneeHides) return member;
+		const { childSessionId: _hidden, ...rest } = member;
+		return rest;
 	});
 
 	return { members: safeMembers, posts: visiblePosts, redactedBoardPostCount };
