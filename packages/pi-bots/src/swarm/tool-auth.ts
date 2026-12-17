@@ -55,7 +55,15 @@ export interface ResearchPlanCallerAccess {
 	readonly taintSources: readonly string[];
 }
 
-const READ_ONLY_ALLOWED_ACTIONS = new Set(["status", "claim", "submit_review", "ask_question"]);
+const READ_ONLY_ALLOWED_ACTIONS = new Set([
+	"status",
+	"claim",
+	"submit_review",
+	"ask_question",
+	"read_board",
+	"post_board",
+	"update_member",
+]);
 
 const optionalTrimmed = (params: Record<string, unknown>, key: string): string | undefined =>
 	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
@@ -106,7 +114,12 @@ export function assertActionAllowedForCaller(access: ResearchPlanCallerAccess, a
 	if (access.isReadOnly && !READ_ONLY_ALLOWED_ACTIONS.has(action)) {
 		throw new Error(`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`);
 	}
-	if (action === "create" || action === "recover" || action === "shift_handover") {
+	if (
+		action === "create" ||
+		action === "recover" ||
+		action === "shift_handover" ||
+		action === "spawn_member"
+	) {
 		if (access.isTainted) {
 			throw new Error(`Blocked: tainted session cannot execute "${action}".`);
 		}

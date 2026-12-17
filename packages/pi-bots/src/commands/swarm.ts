@@ -5,6 +5,7 @@ import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
 import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
 import { buildPlanSnapshot, type PlanSnapshot } from "../swarm/scheduler-ops.js";
+import { type RedactedBoardSnapshot, redactBoardSnapshot } from "../swarm/swarm-board-schema.js";
 import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
 import {
 	buildSwarmCoordinatorPrompt,
@@ -37,8 +38,7 @@ export type ParsedSwarmCommand =
 export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 	const trimmed = args.trim();
 	if (!trimmed) return { kind: "help" };
-	const tokens = trimmed.split(/\s+/u).filter(Boolean);
-	const rawHead = tokens[0] ?? "";
+	const rawHead = trimmed.split(/\s+/u).find(Boolean) ?? "";
 	const head = rawHead.toLowerCase();
 	const tail = trimmed.slice(rawHead.length).trim() || undefined;
 	if (head === "help" || head === "-h" || head === "--help") return { kind: "help" };
@@ -67,11 +67,18 @@ function validateOptionalPlanId(ctx: ExtensionCommandContext, planId?: string): 
 	return false;
 }
 
-function resolveStatusViewerId(ctx: ExtensionCommandContext): string {
+function resolveStatusViewer(ctx: ExtensionCommandContext): {
+	readonly viewerId: string;
+	readonly authorizedBlindViewerId?: string;
+} {
 	const sessionId = ctx.sessionManager?.getSessionId?.()?.trim();
-	if (!sessionId) return "__anonymous__";
+	if (!sessionId) return { viewerId: "__anonymous__" };
 	const access = resolveResearchPlanCallerAccess(ctx);
-	return access.callerBotId.trim() || "__anonymous__";
+	const viewerId = access.callerBotId.trim() || "__anonymous__";
+	return {
+		viewerId,
+		authorizedBlindViewerId: access.isChild ? access.callerBotId : undefined,
+	};
 }
 
 function checkSwarmWriteAccess(
@@ -111,34 +118,35 @@ function hasExistingPlanLedger(agentDir?: string): boolean {
 	return existsSync(join(dataDir, "plans.sqlite")) || existsSync(join(dataDir, "plans-ledger.json"));
 }
 
-function readPlanSnapshots(options: SwarmCommandOptions, viewerId: string, planId?: string): PlanSnapshot[] {
-	if (!options.db && !hasExistingPlanLedger(options.agentDir)) return [];
+function readPlanStatusData(
+	options: SwarmCommandOptions,
+	viewerId: string,
+	authorizedBlindViewerId: string | undefined,
+	planId?: string,
+): { snapshots: PlanSnapshot[]; boardByPlanId: Map<string, RedactedBoardSnapshot> } {
+	const boardByPlanId = new Map<string, RedactedBoardSnapshot>();
+	if (!options.db && !hasExistingPlanLedger(options.agentDir)) return { snapshots: [], boardByPlanId };
 	const effectiveViewerId = viewerId.trim() || "__anonymous__";
 	const owned = !options.db;
 	const db = options.db ?? openPlanDb({ agentDir: options.agentDir });
 	try {
-		if (planId) {
-			const plan = db.getPlan(planId);
-			if (!plan) return [];
-			return [
-				buildPlanSnapshot(
-					plan,
-					db.listTickets(plan.planId),
-					db.listDeliveries(plan.planId),
-					effectiveViewerId,
-				),
-			];
-		}
-		return db
-			.listPlans()
-			.map((plan) =>
-				buildPlanSnapshot(
-					plan,
-					db.listTickets(plan.planId),
-					db.listDeliveries(plan.planId),
-					effectiveViewerId,
+		const plans = planId
+			? [db.getPlan(planId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
+			: db.listPlans();
+		const snapshots = plans.map((plan) => {
+			const rawTickets = db.listTickets(plan.planId);
+			boardByPlanId.set(
+				plan.planId,
+				redactBoardSnapshot(
+					db.listMembers(plan.planId),
+					db.listBoardPosts(plan.planId, { includeIsolated: true }),
+					rawTickets,
+					authorizedBlindViewerId,
 				),
 			);
+			return buildPlanSnapshot(plan, rawTickets, db.listDeliveries(plan.planId), effectiveViewerId);
+		});
+		return { snapshots, boardByPlanId };
 	} finally {
 		if (owned) db.close();
 	}
@@ -175,8 +183,14 @@ function handleSwarmStatus(
 	planId?: string,
 ): void {
 	if (!validateOptionalPlanId(ctx, planId)) return;
-	const snapshots = readPlanSnapshots(options, resolveStatusViewerId(ctx), planId);
-	const report = formatSwarmStatusReport(snapshots, planId);
+	const viewer = resolveStatusViewer(ctx);
+	const { snapshots, boardByPlanId } = readPlanStatusData(
+		options,
+		viewer.viewerId,
+		viewer.authorizedBlindViewerId,
+		planId,
+	);
+	const report = formatSwarmStatusReport(snapshots, planId, boardByPlanId);
 	notify(ctx, report, "info");
 }
 
@@ -211,9 +225,12 @@ function handleSwarmHandoff(
 }
 
 function handleSwarmHelp(ctx: ExtensionCommandContext, options: SwarmCommandOptions): void {
-	const activeCount = readPlanSnapshots(options, resolveStatusViewerId(ctx)).filter(
-		(snapshot) => snapshot.plan.status === "active",
-	).length;
+	const viewer = resolveStatusViewer(ctx);
+	const activeCount = readPlanStatusData(
+		options,
+		viewer.viewerId,
+		viewer.authorizedBlindViewerId,
+	).snapshots.filter((snapshot) => snapshot.plan.status === "active").length;
 	notify(ctx, formatSwarmHelpText(activeCount), "info");
 }
 

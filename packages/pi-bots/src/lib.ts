@@ -96,6 +96,25 @@ export {
 	normalizeToolCallIdForTarget,
 } from "./swarm/shift-handover-matrix.js";
 export {
+	assertValidSwarmMemberId,
+	isTicketUnrevealedBlind,
+	isValidBoardPostKind,
+	isValidMemberStatus,
+	isValidSwarmMemberId,
+	type ListSwarmBoardPostsOptions,
+	type NewSwarmBoardPostInput,
+	type RedactedBoardSnapshot,
+	type ResearchSwarmBoardPostKind,
+	type ResearchSwarmBoardPostRecord,
+	type ResearchSwarmMemberCapabilities,
+	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
+	redactBoardSnapshot,
+	SWARM_BOARD_POST_KINDS,
+	SWARM_MEMBER_STATUSES,
+	sanitizeSwarmField,
+} from "./swarm/swarm-board-schema.js";
+export {
 	buildUntaintedFrozenCarrier,
 	computeOperationId,
 	computePlanHash,

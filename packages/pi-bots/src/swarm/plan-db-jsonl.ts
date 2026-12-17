@@ -14,6 +14,11 @@ import { dirname, join, resolve } from "node:path";
 import { withFileLockSync } from "@gyoungwe/node-runtime/file-lock";
 import { writeJsonAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
 import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import {
+	createJsonlSwarmBoardOps,
+	type JsonlBoardSnapshotPart,
+	type SwarmBoardTxOps,
+} from "./swarm-board-db.js";
 import type { ResearchPlan, ResearchTicket } from "./ticket-schema.js";
 
 export type DeliveryStatus = "pending" | "delivered";
@@ -43,7 +48,7 @@ export interface DeliveryRecord {
 	readonly deliveredAt?: string;
 }
 
-export interface PlanDbTx {
+export interface PlanDbTx extends SwarmBoardTxOps {
 	getPlan(planId: string): ResearchPlan | undefined;
 	listPlans(): ResearchPlan[];
 	putPlan(plan: ResearchPlan): void;
@@ -58,7 +63,7 @@ export interface PlanDbTx {
 	putOperation(record: OperationRecord): void;
 }
 
-interface JsonlLedgerSnapshot {
+interface JsonlLedgerSnapshot extends JsonlBoardSnapshotPart {
 	version: 1;
 	plans: Record<string, ResearchPlan>;
 	tickets: Record<string, ResearchTicket>;
@@ -91,6 +96,8 @@ function readSnapshot(filePath: string): JsonlLedgerSnapshot {
 		tickets: rec.tickets && typeof rec.tickets === "object" ? { ...rec.tickets } : {},
 		deliveries: rec.deliveries && typeof rec.deliveries === "object" ? { ...rec.deliveries } : {},
 		operations: rec.operations && typeof rec.operations === "object" ? { ...rec.operations } : {},
+		...(rec.members && typeof rec.members === "object" ? { members: { ...rec.members } } : {}),
+		...(rec.boardPosts && typeof rec.boardPosts === "object" ? { boardPosts: { ...rec.boardPosts } } : {}),
 	};
 }
 
@@ -154,6 +161,9 @@ function createTxOverSnapshot(snapshot: JsonlLedgerSnapshot): { tx: PlanDbTx; is
 			snapshot.operations[operationCompositeKey(record.planId, record.operationId)] = structuredClone(record);
 			dirty = true;
 		},
+		...createJsonlSwarmBoardOps(snapshot, () => {
+			dirty = true;
+		}),
 	};
 	return { tx, isDirty: () => dirty };
 }

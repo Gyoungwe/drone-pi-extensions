@@ -10,6 +10,12 @@ import type { HandoffBrief, SubagentUpdateDetails } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 import { statusDetails } from "./subagent-control.js";
+import {
+	buildEphemeralBotDefinition,
+	type EphemeralMemberSync,
+	type EphemeralRoleInput,
+	SUBAGENT_PARAMETERS,
+} from "./subagent-ephemeral.js";
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 
@@ -29,6 +35,7 @@ export interface SubagentTaskItem {
 	resumeSessionFile?: string;
 	cwd?: string;
 	required_tools?: string[];
+	ephemeralRole?: EphemeralRoleInput;
 }
 
 export interface SubagentParams extends SubagentTaskItem {
@@ -37,44 +44,6 @@ export interface SubagentParams extends SubagentTaskItem {
 	waitMs?: number;
 	tasks?: SubagentTaskItem[];
 }
-
-const BRIEF_SCHEMA = {
-	type: "object",
-	required: ["goal", "scope", "acceptance", "verify", "report"],
-	properties: {
-		goal: { type: "string" },
-		scope: { type: "string" },
-		acceptance: { type: "string" },
-		verify: { type: "string" },
-		report: { type: "string" },
-	},
-	additionalProperties: false,
-};
-
-const SUBAGENT_PARAMETERS = {
-	type: "object",
-	properties: {
-		bot: { type: "string", description: "Target bot id/name (omit when following up a live sessionId)." },
-		agent: { type: "string" },
-		task: { type: "string", description: "Task or follow-up message." },
-		brief: BRIEF_SCHEMA,
-		playbook: { type: "string" },
-		review_files: { type: "array", items: { type: "string" } },
-		mode: { type: "string", enum: ["single", "parallel", "chain"] },
-		waitMode: { type: "string", enum: ["async", "bounded", "sync"] },
-		waitMs: { type: "integer", minimum: 0, maximum: 120_000 },
-		tasks: { type: "array", items: { type: "object" } },
-		continue: { type: "string" },
-		sessionId: { type: "string", description: "Live or persisted child sessionId to continue." },
-		runId: { type: "string" },
-		dispatchId: { type: "string" },
-		attemptId: { type: "string" },
-		resumeSessionFile: { type: "string" },
-		cwd: { type: "string" },
-		required_tools: { type: "array", items: { type: "string" } },
-	},
-	additionalProperties: false,
-};
 
 export function detectSubagentConflict(pi: ExtensionAPI): string | undefined {
 	const matches = pi.getAllTools().filter((tool) => tool.name === SUBAGENT_TOOL_NAME);
@@ -118,34 +87,49 @@ async function runSingleTask(options: {
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
+	ephemeralMemberSync?: EphemeralMemberSync;
 }): Promise<DispatchChildOutcome> {
-	const botQuery = (options.item.bot ?? options.item.agent ?? "").trim();
-	if (!botQuery) throw new Error('subagent requires a "bot" (or "agent") identifier.');
+	const ephemeral = options.item.ephemeralRole
+		? buildEphemeralBotDefinition({ ephemeralRole: options.item.ephemeralRole, ctx: options.ctx })
+		: undefined;
+	const botQuery = (options.item.bot ?? options.item.agent ?? ephemeral?.bot.id ?? "").trim();
+	if (!botQuery) throw new Error('subagent requires a "bot" (or "agent") identifier or "ephemeralRole".');
 	if (!options.item.task || options.item.task.trim().length === 0) {
 		throw new Error('subagent requires a non-empty "task".');
 	}
-	const targetBot = await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery });
-	return dispatchChildBot({
-		...mergeTaint(options.provenance),
-		pi: options.pi,
-		ctx: options.ctx,
-		targetBot,
-		task: options.item.task.trim(),
-		displayTask: options.displayTask,
-		brief: options.item.brief,
-		playbook: options.item.playbook,
-		reviewFiles: options.item.review_files,
-		continueRunId: options.item.continue,
-		sessionId: options.item.sessionId,
-		resumeSessionFile: options.item.resumeSessionFile,
-		rootRunId: options.rootRunId,
-		cwd: options.item.cwd,
-		requiredTools: options.item.required_tools,
-		signal: options.signal,
-		onUpdate: options.onUpdate,
-		waitMode: options.waitMode,
-		waitMs: options.waitMs,
-	});
+	const targetBot =
+		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
+	if (ephemeral) options.ephemeralMemberSync?.onStart(ephemeral);
+	try {
+		const outcome = await dispatchChildBot({
+			...mergeTaint(options.provenance),
+			pi: options.pi,
+			ctx: options.ctx,
+			targetBot,
+			task: options.item.task.trim(),
+			displayTask: options.displayTask,
+			brief: options.item.brief,
+			playbook: options.item.playbook,
+			reviewFiles: options.item.review_files,
+			continueRunId: options.item.continue,
+			sessionId: options.item.sessionId,
+			resumeSessionFile: options.item.resumeSessionFile,
+			rootRunId: options.rootRunId,
+			cwd: options.item.cwd,
+			requiredTools: options.item.required_tools,
+			signal: options.signal,
+			onUpdate: options.onUpdate,
+			waitMode: options.waitMode,
+			waitMs: options.waitMs,
+		});
+		if (ephemeral) options.ephemeralMemberSync?.onFinish(ephemeral, outcome);
+		return outcome;
+	} catch (error) {
+		if (ephemeral) {
+			options.ephemeralMemberSync?.onFinish(ephemeral, { status: "failed", text: errorMessage(error) });
+		}
+		throw error;
+	}
 }
 
 async function runParallelTasks(options: {
@@ -156,6 +140,7 @@ async function runParallelTasks(options: {
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
+	ephemeralMemberSync?: EphemeralMemberSync;
 }) {
 	const results = await Promise.allSettled(
 		options.tasks.map((item) =>
@@ -167,6 +152,7 @@ async function runParallelTasks(options: {
 				onUpdate: options.emitProgress,
 				waitMode: options.waitMode,
 				waitMs: options.waitMs,
+				ephemeralMemberSync: options.ephemeralMemberSync,
 			}),
 		),
 	);
@@ -177,7 +163,10 @@ async function runParallelTasks(options: {
 					status: "failed" as const,
 					text: errorMessage(result.reason),
 					details: {
-						to: options.tasks[index].bot ?? options.tasks[index].agent,
+						to:
+							options.tasks[index].bot ??
+							options.tasks[index].agent ??
+							options.tasks[index].ephemeralRole?.id,
 						status: "failed",
 						error: errorMessage(result.reason),
 					},
@@ -209,6 +198,7 @@ async function runChainTasks(options: {
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
+	ephemeralMemberSync?: EphemeralMemberSync;
 }) {
 	const chainOutcomes: DispatchChildOutcome[] = [];
 	let previousOutput = "";
@@ -228,6 +218,7 @@ async function runChainTasks(options: {
 			onUpdate: options.emitProgress,
 			waitMode: options.waitMode,
 			waitMs: options.waitMs,
+			ephemeralMemberSync: options.ephemeralMemberSync,
 		});
 		chainOutcomes.push(outcome);
 		if (outcome.status === "failed") {
@@ -308,6 +299,7 @@ async function executeSubagent(options: {
 		details: SubagentUpdateDetails;
 	}) => void;
 	ctx: ExtensionContext;
+	ephemeralMemberSync?: EphemeralMemberSync;
 }) {
 	const conflict = detectSubagentConflict(options.pi);
 	if (conflict) throw new Error(conflict);
@@ -336,6 +328,7 @@ async function executeSubagent(options: {
 			onUpdate: emitProgress,
 			waitMode: params.waitMode,
 			waitMs: params.waitMs,
+			ephemeralMemberSync: options.ephemeralMemberSync,
 		});
 		return {
 			content: [{ type: "text" as const, text: formatOutcome(outcome) }],
@@ -354,6 +347,7 @@ async function executeSubagent(options: {
 			emitProgress,
 			waitMode: params.waitMode,
 			waitMs: params.waitMs,
+			ephemeralMemberSync: options.ephemeralMemberSync,
 		});
 	}
 	return runChainTasks({
@@ -364,10 +358,14 @@ async function executeSubagent(options: {
 		emitProgress,
 		waitMode: params.waitMode,
 		waitMs: params.waitMs,
+		ephemeralMemberSync: options.ephemeralMemberSync,
 	});
 }
 
-export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
+export function makeSubagentTool(
+	pi: ExtensionAPI,
+	options?: { ephemeralMemberSync?: EphemeralMemberSync },
+): ToolDefinition {
 	attachCapabilities(pi);
 	return {
 		name: SUBAGENT_TOOL_NAME,
@@ -379,6 +377,13 @@ export function makeSubagentTool(pi: ExtensionAPI): ToolDefinition {
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		parameters: SUBAGENT_PARAMETERS,
 		execute: async (_id, rawParams, signal, onUpdate, ctx) =>
-			executeSubagent({ pi, rawParams, signal, onUpdate, ctx }),
+			executeSubagent({
+				pi,
+				rawParams,
+				signal,
+				onUpdate,
+				ctx,
+				ephemeralMemberSync: options?.ephemeralMemberSync,
+			}),
 	};
 }

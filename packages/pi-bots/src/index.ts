@@ -9,6 +9,7 @@ import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { attachWaitEventListener } from "./runtime/waits.js";
+import { createEphemeralMemberSync } from "./swarm/swarm-board-db.js";
 import { makeResearchPlanTool } from "./swarm/tools.js";
 import { makeBotReplyTool, makeBotReportTool, makeBotSendTool } from "./tools/bot-comm.js";
 import { makeHandoffCandidatesTool } from "./tools/handoff-candidates.js";
@@ -51,7 +52,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
  * `before_agent_start` role prompt switching, and memory/handoff event responders.
  */
 export default function piBots(pi: ExtensionAPI) {
-	pi.registerTool(makeSubagentTool(pi));
+	pi.registerTool(makeSubagentTool(pi, { ephemeralMemberSync: createEphemeralMemberSync() }));
 	pi.registerTool(makeSubagentControlTool(pi));
 	pi.registerTool(makeHandoffCandidatesTool(pi));
 	pi.registerTool(makeItemOpenTool());
