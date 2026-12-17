@@ -3,7 +3,7 @@ export type BotPermission = "ask" | "full";
 export type MemoryLayer = "project" | "global";
 export type MemoryAccess = "off" | "read" | "readwrite";
 export type BotMemoryAccess = Partial<Record<MemoryLayer, MemoryAccess>>;
-export type BotSourceKind = "project" | "user" | "bundled";
+export type BotSourceKind = "project" | "user" | "bundled" | "ephemeral";
 
 export interface BotScheduleEntry {
 	cron?: string;

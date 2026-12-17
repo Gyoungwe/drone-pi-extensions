@@ -3,6 +3,24 @@
  * Zero Pi SDK imports.
  */
 
+export {
+	type ParsedSwarmCommand,
+	parseSwarmCommandArgs,
+	registerSwarmCommand,
+	SWARM_COMMAND_DESCRIPTION,
+	SWARM_COMMAND_NAME,
+	type SwarmCommandOptions,
+} from "./commands/swarm.js";
+export {
+	type BuildSwarmCoordinatorPromptInput,
+	buildSwarmCoordinatorPrompt,
+	buildSwarmHandoffPrompt,
+	buildSwarmRecoverPrompt,
+	formatSwarmHelpText,
+	formatSwarmStatusReport,
+	isValidSwarmPlanId,
+	sanitizeSwarmText,
+} from "./commands/swarm-prompt.js";
 export type { ChildSessionSpawnResult } from "./events.js";
 export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
 export {
@@ -77,6 +95,25 @@ export {
 	isEndpointApiKind,
 	normalizeToolCallIdForTarget,
 } from "./swarm/shift-handover-matrix.js";
+export {
+	assertValidSwarmMemberId,
+	isTicketUnrevealedBlind,
+	isValidBoardPostKind,
+	isValidMemberStatus,
+	isValidSwarmMemberId,
+	type ListSwarmBoardPostsOptions,
+	type NewSwarmBoardPostInput,
+	type RedactedBoardSnapshot,
+	type ResearchSwarmBoardPostKind,
+	type ResearchSwarmBoardPostRecord,
+	type ResearchSwarmMemberCapabilities,
+	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
+	redactBoardSnapshot,
+	SWARM_BOARD_POST_KINDS,
+	SWARM_MEMBER_STATUSES,
+	sanitizeSwarmField,
+} from "./swarm/swarm-board-schema.js";
 export {
 	buildUntaintedFrozenCarrier,
 	computeOperationId,

@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { botCapabilities } from "../definition.js";
 import { requestSingle } from "../events.js";
-import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
 import type { PlanDb } from "./plan-db.js";
 import type { FreezePlanBridge, SessionTaintInput } from "./scheduler-ops.js";
@@ -36,11 +36,18 @@ export type HumanConfirmBridge = (
 	request: HumanConfirmRequest,
 ) => Promise<HumanConfirmResult> | HumanConfirmResult;
 
-export interface ResearchPlanCallerAccess {
-	readonly runCtx: ReturnType<typeof getRuntimeState>["runContexts"] extends Map<string, infer V>
+type CallerCaps = {
+	readonly id: string;
+	readonly run: ReturnType<typeof getRuntimeState>["runContexts"] extends Map<string, infer V>
 		? V | undefined
 		: never;
-	readonly caps: ReturnType<typeof caller>;
+	readonly exec: boolean;
+	readonly egress: boolean;
+};
+
+export interface ResearchPlanCallerAccess {
+	readonly runCtx: CallerCaps["run"];
+	readonly caps: CallerCaps;
 	readonly isReadOnly: boolean;
 	readonly isChild: boolean;
 	readonly isTainted: boolean;
@@ -48,7 +55,15 @@ export interface ResearchPlanCallerAccess {
 	readonly taintSources: readonly string[];
 }
 
-const READ_ONLY_ALLOWED_ACTIONS = new Set(["status", "claim", "submit_review", "ask_question"]);
+const READ_ONLY_ALLOWED_ACTIONS = new Set([
+	"status",
+	"claim",
+	"submit_review",
+	"ask_question",
+	"read_board",
+	"post_board",
+	"update_member",
+]);
 
 const optionalTrimmed = (params: Record<string, unknown>, key: string): string | undefined =>
 	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
@@ -64,8 +79,14 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	const state = getRuntimeState();
 	const runCtx = sessionId ? state.runContexts.get(sessionId) : undefined;
 	const identity = sessionId ? state.sessionIdentities.get(sessionId) : undefined;
-	const caps = sessionId ? caller(sessionId) : { id: "main", run: undefined, exec: true, egress: true };
-	const callerBotId = runCtx?.botId ?? caps.id;
+	const callerIdentity = runCtx ?? identity;
+	const isChild = Boolean(runCtx || identity?.isChild);
+	const rawCallerId = callerIdentity?.botId?.trim();
+	const callerId = rawCallerId || (isChild ? "__child_unknown__" : "main");
+	const caps: CallerCaps = sessionId
+		? { id: callerId, run: runCtx, ...botCapabilities(callerId, callerIdentity?.bot) }
+		: { id: "main", run: undefined, exec: true, egress: true };
+	const callerBotId = runCtx?.botId?.trim() || caps.id;
 	const rawSources =
 		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
 	const isTainted = Boolean(runCtx?.tainted || rawSources.length > 0);
@@ -78,7 +99,7 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 		runCtx,
 		caps,
 		isReadOnly: !caps.exec || !caps.egress,
-		isChild: Boolean(runCtx || identity?.isChild),
+		isChild,
 		isTainted,
 		callerBotId,
 		taintSources,
@@ -93,7 +114,12 @@ export function assertActionAllowedForCaller(access: ResearchPlanCallerAccess, a
 	if (access.isReadOnly && !READ_ONLY_ALLOWED_ACTIONS.has(action)) {
 		throw new Error(`Blocked: read-only bot "${access.caps.id}" cannot mutate research_plan (${action}).`);
 	}
-	if (action === "create" || action === "recover" || action === "shift_handover") {
+	if (
+		action === "create" ||
+		action === "recover" ||
+		action === "shift_handover" ||
+		action === "spawn_member"
+	) {
 		if (access.isTainted) {
 			throw new Error(`Blocked: tainted session cannot execute "${action}".`);
 		}
@@ -308,7 +334,7 @@ function parseQuiescenceState(raw: unknown): QuiescenceState {
 		isStreaming: r.isStreaming,
 		pendingToolCalls: r.pendingToolCalls,
 		inFlightOperationIds: Array.isArray(r.inFlightOperationIds)
-			? r.inFlightOperationIds.map((v) => String(v))
+			? r.inFlightOperationIds.map(String)
 			: undefined,
 		toolCallIds: Array.isArray(r.toolCallIds)
 			? r.toolCallIds.filter((v): v is string => typeof v === "string")

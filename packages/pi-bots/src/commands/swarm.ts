@@ -1,0 +1,261 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { discoverBots } from "../discovery.js";
+import { getPiBotsPaths } from "../paths.js";
+import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
+import { buildPlanSnapshot, type PlanSnapshot } from "../swarm/scheduler-ops.js";
+import { type RedactedBoardSnapshot, redactBoardSnapshot } from "../swarm/swarm-board-schema.js";
+import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
+import {
+	buildSwarmCoordinatorPrompt,
+	buildSwarmHandoffPrompt,
+	buildSwarmRecoverPrompt,
+	formatSwarmHelpText,
+	formatSwarmStatusReport,
+	isValidSwarmPlanId,
+	sanitizeSwarmText,
+} from "./swarm-prompt.js";
+
+export const SWARM_COMMAND_NAME = "swarm";
+
+export const SWARM_COMMAND_DESCRIPTION =
+	"发起或管理多 Bot 科研协作（研究工单账本：/swarm <研究目标 | status | recover | handoff | help>）";
+
+export interface SwarmCommandOptions {
+	readonly db?: PlanDb;
+	readonly agentDir?: string;
+	readonly readOnly?: boolean;
+}
+
+export type ParsedSwarmCommand =
+	| { readonly kind: "help" }
+	| { readonly kind: "status"; readonly planId?: string }
+	| { readonly kind: "recover"; readonly planId?: string }
+	| { readonly kind: "handoff"; readonly planId?: string }
+	| { readonly kind: "start"; readonly goal: string };
+
+export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
+	const trimmed = args.trim();
+	if (!trimmed) return { kind: "help" };
+	const rawHead = trimmed.split(/\s+/u).find(Boolean) ?? "";
+	const head = rawHead.toLowerCase();
+	const tail = trimmed.slice(rawHead.length).trim() || undefined;
+	if (head === "help" || head === "-h" || head === "--help") return { kind: "help" };
+	if (head === "status" || head === "list") return { kind: "status", planId: tail };
+	if (head === "recover" || head === "resume") return { kind: "recover", planId: tail };
+	if (head === "handoff") return { kind: "handoff", planId: tail };
+	return { kind: "start", goal: trimmed };
+}
+
+function notify(
+	ctx: ExtensionCommandContext,
+	text: string,
+	level: "info" | "warning" | "error" = "info",
+): void {
+	if (ctx.hasUI) ctx.ui.notify(text, level);
+}
+
+function validateOptionalPlanId(ctx: ExtensionCommandContext, planId?: string): boolean {
+	if (planId === undefined) return true;
+	if (isValidSwarmPlanId(planId)) return true;
+	notify(
+		ctx,
+		`无效的 planId "${sanitizeSwarmText(planId, 128, true)}"：仅允许字母、数字、点、下划线、冒号与连字符（1-128 字符，不含 ".." 或空白）。`,
+		"error",
+	);
+	return false;
+}
+
+function resolveStatusViewer(ctx: ExtensionCommandContext): {
+	readonly viewerId: string;
+	readonly authorizedBlindViewerId?: string;
+} {
+	const sessionId = ctx.sessionManager?.getSessionId?.()?.trim();
+	if (!sessionId) return { viewerId: "__anonymous__" };
+	const access = resolveResearchPlanCallerAccess(ctx);
+	const viewerId = access.callerBotId.trim() || "__anonymous__";
+	return {
+		viewerId,
+		authorizedBlindViewerId: access.isChild ? access.callerBotId : undefined,
+	};
+}
+
+function checkSwarmWriteAccess(
+	ctx: ExtensionCommandContext,
+	action: "start" | "recover" | "handoff",
+	readOnly?: boolean,
+): string | undefined {
+	if (readOnly) {
+		return `已拒绝（Blocked）：当前只读模式禁止执行 /swarm ${action}。`;
+	}
+	const sessionId = ctx.sessionManager?.getSessionId?.()?.trim();
+	if (!sessionId) {
+		return `已拒绝（Blocked）：缺少有效会话身份，禁止执行 /swarm ${action}。`;
+	}
+	const access = resolveResearchPlanCallerAccess(ctx);
+	if (access.isTainted) {
+		return `已拒绝（Blocked）：受污染会话（tainted session "${access.callerBotId}"）不能执行 /swarm ${action}。`;
+	}
+	if (access.isChild) {
+		return `已拒绝（Blocked）：子会话（child/subagent session "${access.callerBotId}"）不能执行 /swarm ${action}，请在主会话中发起。`;
+	}
+	if (access.isReadOnly) {
+		return `已拒绝（Blocked）：只读 Bot（read-only bot "${access.callerBotId}"）不能执行 /swarm ${action}。`;
+	}
+	return undefined;
+}
+
+function dispatchSwarmUserMessage(pi: ExtensionAPI, ctx: ExtensionCommandContext, prompt: string): void {
+	if (typeof ctx.isIdle === "function" && !ctx.isIdle()) {
+		notify(ctx, "当前会话正在生成中，已将 /swarm 指令排队为 followUp，待本轮结束后自动执行。", "info");
+	}
+	pi.sendUserMessage(prompt, { deliverAs: "followUp", expandPromptTemplates: false });
+}
+
+function hasExistingPlanLedger(agentDir?: string): boolean {
+	const { dataDir } = getPiBotsPaths(agentDir);
+	return existsSync(join(dataDir, "plans.sqlite")) || existsSync(join(dataDir, "plans-ledger.json"));
+}
+
+function readPlanStatusData(
+	options: SwarmCommandOptions,
+	viewerId: string,
+	authorizedBlindViewerId: string | undefined,
+	planId?: string,
+): { snapshots: PlanSnapshot[]; boardByPlanId: Map<string, RedactedBoardSnapshot> } {
+	const boardByPlanId = new Map<string, RedactedBoardSnapshot>();
+	if (!options.db && !hasExistingPlanLedger(options.agentDir)) return { snapshots: [], boardByPlanId };
+	const effectiveViewerId = viewerId.trim() || "__anonymous__";
+	const owned = !options.db;
+	const db = options.db ?? openPlanDb({ agentDir: options.agentDir });
+	try {
+		const plans = planId
+			? [db.getPlan(planId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
+			: db.listPlans();
+		const snapshots = plans.map((plan) => {
+			const rawTickets = db.listTickets(plan.planId);
+			boardByPlanId.set(
+				plan.planId,
+				redactBoardSnapshot(
+					db.listMembers(plan.planId),
+					db.listBoardPosts(plan.planId, { includeIsolated: true }),
+					rawTickets,
+					authorizedBlindViewerId,
+				),
+			);
+			return buildPlanSnapshot(plan, rawTickets, db.listDeliveries(plan.planId), effectiveViewerId);
+		});
+		return { snapshots, boardByPlanId };
+	} finally {
+		if (owned) db.close();
+	}
+}
+
+async function handleSwarmStart(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	goal: string,
+	options: SwarmCommandOptions,
+): Promise<void> {
+	const blocked = checkSwarmWriteAccess(ctx, "start", options.readOnly);
+	if (blocked) {
+		notify(ctx, blocked, "error");
+		return;
+	}
+	if (!sanitizeSwarmText(goal)) {
+		notify(ctx, "请提供有效的研究目标：/swarm <研究目标>", "warning");
+		return;
+	}
+	const bots = await discoverBots({
+		cwd: ctx.cwd,
+		projectTrusted: ctx.isProjectTrusted(),
+		agentDir: options.agentDir,
+		events: pi.events,
+	});
+	const prompt = buildSwarmCoordinatorPrompt({ goal, bots, cwd: ctx.cwd });
+	dispatchSwarmUserMessage(pi, ctx, prompt);
+}
+
+function handleSwarmStatus(
+	ctx: ExtensionCommandContext,
+	options: SwarmCommandOptions,
+	planId?: string,
+): void {
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	const viewer = resolveStatusViewer(ctx);
+	const { snapshots, boardByPlanId } = readPlanStatusData(
+		options,
+		viewer.viewerId,
+		viewer.authorizedBlindViewerId,
+		planId,
+	);
+	const report = formatSwarmStatusReport(snapshots, planId, boardByPlanId);
+	notify(ctx, report, "info");
+}
+
+function handleSwarmRecover(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	options: SwarmCommandOptions,
+	planId?: string,
+): void {
+	const blocked = checkSwarmWriteAccess(ctx, "recover", options.readOnly);
+	if (blocked) {
+		notify(ctx, blocked, "error");
+		return;
+	}
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	dispatchSwarmUserMessage(pi, ctx, buildSwarmRecoverPrompt(planId));
+}
+
+function handleSwarmHandoff(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	options: SwarmCommandOptions,
+	planId?: string,
+): void {
+	const blocked = checkSwarmWriteAccess(ctx, "handoff", options.readOnly);
+	if (blocked) {
+		notify(ctx, blocked, "error");
+		return;
+	}
+	if (!validateOptionalPlanId(ctx, planId)) return;
+	dispatchSwarmUserMessage(pi, ctx, buildSwarmHandoffPrompt(planId));
+}
+
+function handleSwarmHelp(ctx: ExtensionCommandContext, options: SwarmCommandOptions): void {
+	const viewer = resolveStatusViewer(ctx);
+	const activeCount = readPlanStatusData(
+		options,
+		viewer.viewerId,
+		viewer.authorizedBlindViewerId,
+	).snapshots.filter((snapshot) => snapshot.plan.status === "active").length;
+	notify(ctx, formatSwarmHelpText(activeCount), "info");
+}
+
+export function registerSwarmCommand(pi: ExtensionAPI, options: SwarmCommandOptions = {}): void {
+	pi.registerCommand(SWARM_COMMAND_NAME, {
+		description: SWARM_COMMAND_DESCRIPTION,
+		handler: async (args, ctx) => {
+			const parsed = parseSwarmCommandArgs(args);
+			if (parsed.kind === "help") {
+				handleSwarmHelp(ctx, options);
+				return;
+			}
+			if (parsed.kind === "status") {
+				handleSwarmStatus(ctx, options, parsed.planId);
+				return;
+			}
+			if (parsed.kind === "recover") {
+				handleSwarmRecover(pi, ctx, options, parsed.planId);
+				return;
+			}
+			if (parsed.kind === "handoff") {
+				handleSwarmHandoff(pi, ctx, options, parsed.planId);
+				return;
+			}
+			await handleSwarmStart(pi, ctx, parsed.goal, options);
+		},
+	});
+}
