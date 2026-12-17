@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
 	DefaultPackageManager,
 	DefaultResourceLoader,
@@ -13,20 +13,38 @@ import {
 	needsWritableChildExtensions,
 } from "./child-extensions.js";
 
-export function ephemeralEntries(pi: ExtensionAPI, run: RunContext, agentDir: string): string[] {
+function installedRoots(pi: ExtensionAPI, run: RunContext, agentDir: string): string[] {
 	const settings = pi.getSettings();
 	const manager = new DefaultPackageManager({
 		cwd: run.cwd,
 		agentDir,
 		settingsManager: SettingsManager.inMemory(settings),
 	});
+	return (settings.packages ?? []).flatMap((spec) => {
+		const source = typeof spec === "string" ? spec : spec.source;
+		const root = manager.getInstalledPath(source, "user") ?? manager.getInstalledPath(source, "project");
+		return root ? [root] : [];
+	});
+}
+
+/** Hosts such as Drone load built-in packages by path, outside `settings.packages`. */
+function loadedRoots(pi: ExtensionAPI): string[] {
+	return pi.getAllTools().flatMap((tool) => {
+		const path = tool.sourceInfo?.path;
+		if (!path || !isAbsolute(path)) return [];
+		for (let dir = dirname(path); dir !== dirname(dir); dir = dirname(dir)) {
+			if (existsSync(join(dir, "package.json"))) return [dir];
+		}
+		return [];
+	});
+}
+
+export function ephemeralEntries(pi: ExtensionAPI, run: RunContext, agentDir: string): string[] {
 	const wanted = new Set(["@gyoungwe/pi-bots"]);
 	if (run.bot.capabilities?.egress) wanted.add("@gyoungwe/pi-research");
 	const entries: string[] = [];
-	for (const spec of settings.packages ?? []) {
-		const source = typeof spec === "string" ? spec : spec.source;
-		const root = manager.getInstalledPath(source, "user") ?? manager.getInstalledPath(source, "project");
-		if (!root || !existsSync(join(root, "package.json"))) continue;
+	for (const root of new Set([...installedRoots(pi, run, agentDir), ...loadedRoots(pi)])) {
+		if (!existsSync(join(root, "package.json"))) continue;
 		const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 		if (!wanted.delete(manifest.name)) continue;
 		for (const entry of manifest.pi?.extensions ?? []) {
