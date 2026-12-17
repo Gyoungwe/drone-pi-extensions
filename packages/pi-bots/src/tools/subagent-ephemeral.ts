@@ -58,7 +58,7 @@ export interface BuiltEphemeralBot {
 
 const EPHEMERAL_BASE_TOOLS = ["read", "grep", "find", "ls", "research_plan"] as const;
 const EPHEMERAL_EXEC_TOOLS = ["edit", "write", "bash"] as const;
-const EPHEMERAL_EGRESS_TOOLS = ["web_search", "web_fetch"] as const;
+const EPHEMERAL_EGRESS_TOOLS = ["web_search", "fetch_content"] as const;
 
 function buildMinimalTools(capabilities: ResearchSwarmMemberCapabilities): string[] {
 	const tools: string[] = [...EPHEMERAL_BASE_TOOLS];

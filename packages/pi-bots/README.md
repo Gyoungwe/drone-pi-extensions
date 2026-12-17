@@ -1,5 +1,7 @@
 # `@gyoungwe/pi-bots`
 
+Ephemeral workers resolve the installed `@gyoungwe/pi-bots` readonly entry from parent Pi settings and use the parent’s guarded `research_plan` tool with child identity. Egress also requires `@gyoungwe/pi-research` for `web_search` and `fetch_content`. Native startup fails if requested tools are missing. A committed action remains successful if its separate milestone fails; inspect `details.boardPostError` rather than retrying the action.
+
 Explicit single dispatches need `task` plus a `brief` with string fields `goal`, `scope`, `acceptance`, `verify` and `report`. During the child prompt the readonly bundle delegates receipt submission to the active parent gate; the parent retains the dispatch handle and checks identity and revision before settlement.
 
 **0.1.0** (released alongside `Drone v0.35.0`, tag [`pi-bots-v0.1.0`](https://github.com/Gyoungwe/drone-pi-extensions/releases/tag/pi-bots-v0.1.0)). See [CHANGELOG](CHANGELOG.md).

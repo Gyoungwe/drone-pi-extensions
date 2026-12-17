@@ -1,21 +1,15 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
 	createAgentSession,
-	DefaultResourceLoader,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type ExtensionUIContext,
 	SessionManager,
-	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { BOT_EVENTS, type ChildSessionSpawnResult, type EventBusLike, requestSingle } from "../events.js";
 import type { BotDefinition, HandoffBrief, RunContext, SubagentUpdateDetails } from "../types.js";
 import { sanitizeActivityText } from "./child-activity.js";
-import {
-	buildChildSettingsInit,
-	filterChildExtensions,
-	needsWritableChildExtensions,
-} from "./child-extensions.js";
+import { childLoader, ephemeralEntries } from "./child-loader.js";
 import { validateResumePath } from "./child-session-path.js";
 import { buildNativeUsageRecord, type ChildUsageRecord, forwardChildUsageToParent } from "./child-usage.js";
 import { nativeModel } from "./dispatch-access.js";
@@ -38,6 +32,7 @@ export interface ChildSessionHandle {
 	getLastAssistantText?: () => string | undefined;
 	getLastStopReason?: () => string | undefined;
 	getLastErrorMessage?: () => string | undefined;
+	getActiveToolNames?: () => string[];
 	getTokenUsage?: () => number;
 	getUsageRecord?: () => ChildUsageRecord | undefined;
 }
@@ -118,6 +113,7 @@ export function registerChildContext(
 	const state = getRuntimeState();
 	state.runContexts.set(runCtx.sessionId, runCtx);
 	state.parentBridges.set(runCtx.sessionId, {
+		planTool: bot.sourceKind === "ephemeral" ? state.planTools.get(pi) : undefined,
 		parentSessionId: runCtx.parentSessionId,
 		hasUI: ctx.hasUI,
 		ui: ctx.hasUI ? ctx.ui : undefined,
@@ -252,6 +248,7 @@ export async function disposeChildSession(
 export async function bindNativeChildExtensions(
 	session: {
 		sessionId: string;
+		getActiveToolNames?: () => string[];
 		bindExtensions: (o: { uiContext?: ExtensionUIContext }) => Promise<void>;
 		dispose?: () => void;
 	},
@@ -262,6 +259,12 @@ export async function bindNativeChildExtensions(
 	const uiProxy = proxyChildUi(parentUi);
 	try {
 		await session.bindExtensions(uiProxy ? { uiContext: uiProxy as ExtensionUIContext } : {});
+		if (runCtx.bot.sourceKind === "ephemeral") {
+			const active = new Set(session.getActiveToolNames?.());
+			const missing = runCtx.bot.tools.filter((name) => !active.has(name));
+			if (missing.length)
+				throw new Error(`Ephemeral tools unavailable (check Pi packages): ${missing.join(", ")}`);
+		}
 	} catch (error) {
 		deleteChildRuntimeContext(session.sessionId);
 		session.dispose?.();
@@ -282,25 +285,7 @@ async function createNativeChildSession(options: {
 	}
 	const sessionDir = resolve(agentDir, "pi-bots", "child-sessions");
 	const validatedResume = resumeSessionFile ? validateResumePath(resumeSessionFile, sessionDir) : undefined;
-	const writable = needsWritableChildExtensions(runCtx.bot);
-	const parentSettings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
-	const childSettingsInit = buildChildSettingsInit(runCtx.bot, parentSettings);
-	const hasPackages = (childSettingsInit.packages?.length ?? 0) > 0;
-	const childSettings = SettingsManager.inMemory(childSettingsInit);
-	const loader = new DefaultResourceLoader({
-		cwd: runCtx.cwd,
-		agentDir,
-		settingsManager: childSettings,
-		eventBus: pi.events,
-		noExtensions: !hasPackages,
-		noSkills: runCtx.bot.skills.length === 0,
-		noPromptTemplates: true,
-		extensionsOverride: (base) => ({
-			...base,
-			extensions: filterChildExtensions(base.extensions, writable),
-		}),
-	});
-	await loader.reload();
+	const { loader, childSettings } = await childLoader(pi, runCtx, agentDir);
 	const sessionManager = validatedResume
 		? SessionManager.open(validatedResume, sessionDir, runCtx.cwd)
 		: SessionManager.create(runCtx.cwd, sessionDir);
@@ -333,6 +318,7 @@ async function createNativeChildSession(options: {
 		getLastAssistantText: tracker.getLastAssistantText,
 		getLastStopReason: tracker.getLastStopReason,
 		getLastErrorMessage: tracker.getLastErrorMessage,
+		getActiveToolNames: () => session.getActiveToolNames(),
 		getTokenUsage: () => session.getSessionStats().tokens.total,
 		getUsageRecord: () => buildNativeUsageRecord(session),
 	};
@@ -362,6 +348,9 @@ export async function spawnChildSession(options: {
 	agentDir: string;
 }): Promise<ChildSessionHandle> {
 	const { pi, ctx, runCtx, promptSegments, continueRunId, resumeSessionFile, agentDir } = options;
+	if (runCtx.bot.sourceKind === "ephemeral") {
+		runCtx.bot.extensions = ephemeralEntries(pi, runCtx, agentDir);
+	}
 	const validatedResume = resumeSessionFile ? validateHostResumePath(resumeSessionFile, agentDir) : undefined;
 	const hostSpawn = await requestSingle<ChildSessionSpawnResult<ChildSessionHandle>>(
 		pi.events,

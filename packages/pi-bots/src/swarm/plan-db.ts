@@ -57,6 +57,7 @@ export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
 	let db: DatabaseSync | undefined;
 	try {
 		db = new DatabaseSync(probePath);
+		db.exec("PRAGMA busy_timeout = 5000");
 		const row = db.prepare("PRAGMA journal_mode = WAL").get() as { journal_mode?: string } | undefined;
 		const mode = String(row?.journal_mode ?? "").toLowerCase();
 		return mode === "wal" ? { ok: true } : { ok: false, reason: `wal_unavailable:${mode || "unknown"}` };
@@ -97,7 +98,6 @@ const SCHEMA_SQL = [
 		created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
 		PRIMARY KEY (plan_id, operation_id), FOREIGN KEY (plan_id) REFERENCES plans(plan_id) ON DELETE CASCADE
 	);`,
-	SWARM_BOARD_SCHEMA_SQL,
 ].join("\n");
 
 const UPSERT_PLAN_SQL = `INSERT INTO plans (plan_id, swarm_id, title, plan_hash, status, root_budget_limit, root_budget_used, created_at, updated_at)
@@ -248,9 +248,10 @@ function createSqliteLedgerDriver(dataDir: string): RawLedgerDriver {
 	const storagePath = join(dataDir, "plans.sqlite");
 	const db = new DatabaseSync(storagePath);
 	db.exec(
-		"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
 	);
 	db.exec(SCHEMA_SQL);
+	db.exec(SWARM_BOARD_SCHEMA_SQL);
 	const tx = createSqliteTx(db);
 	let closed = false;
 	const assertOpen = () => {

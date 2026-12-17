@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
@@ -318,15 +319,12 @@ async function runAction(
 		action === "confirm_freeze"
 			? await runLifecycleAction(pi, ctx, options, access, db, scheduler, action, planId, params)
 			: await runExecutionAction(pi, ctx, options, access, db, scheduler, action, planId, params);
-	postMilestoneForOutcome({
-		db,
-		planId,
-		action,
-		access,
-		text: outcome.text,
-		details: outcome.details,
-		nowMs,
-	});
+	try {
+		postMilestoneForOutcome({ db, planId, action, access, ...outcome, nowMs });
+	} catch (error) {
+		// The ledger action already committed; reporting failure would invite a non-idempotent retry.
+		outcome.details.boardPostError = errorMessage(error);
+	}
 	return outcome;
 }
 

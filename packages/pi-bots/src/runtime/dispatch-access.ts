@@ -107,6 +107,7 @@ export function attachCapabilities(pi: ExtensionAPI) {
 		if (agentBlock) return { block: true, reason: agentBlock };
 		const caps = caller(ctx.sessionManager.getSessionId());
 		if (caps.exec && caps.egress) return undefined;
+		if (caps.run?.bot.sourceKind === "ephemeral" && event.toolName === "research_plan") return undefined;
 		const reason = isReviewWriteBlocked(event.toolName, pi.getAllTools(), caps);
 		if (reason) return { block: true, reason };
 		return undefined;

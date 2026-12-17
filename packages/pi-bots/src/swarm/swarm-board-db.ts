@@ -142,6 +142,7 @@ export function createSqliteSwarmBoardOps(db: DatabaseSync): SwarmBoardTxOps {
 			return rows.map((row) => JSON.parse(row.payload_json) as ResearchSwarmMemberSnapshot);
 		},
 		appendBoardPost(planId, post) {
+			if (!db.isTransaction) throw new Error("Board sequence allocation requires a write transaction.");
 			const maxRow = db
 				.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM swarm_board_posts WHERE plan_id = ?")
 				.get(planId) as { max_seq?: number } | undefined;
