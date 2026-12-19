@@ -62,7 +62,7 @@ function resolveWalDirCacheKey(dirPath: string): string | null {
 export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
 	if (isSyncedOrNetworkPath(dirPath)) return { ok: false, reason: "synced_or_network_path" };
 	mkdirSync(dirPath, { recursive: true });
-	const probePath = join(dirPath, `.plans-wal-probe-${process.pid}-${Date.now()}-.sqlite`);
+	const probePath = join(dirPath, `.plans-wal-probe-${process.pid}-${Date.now()}.sqlite`);
 	let db: DatabaseSync | undefined;
 	try {
 		db = new DatabaseSync(probePath);
@@ -82,6 +82,16 @@ export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
 			}
 		}
 	}
+}
+
+/** WAL support is a property of the directory's filesystem, so one successful probe per dev:ino suffices. */
+function probeSqliteWalSupportCached(dirPath: string): SqliteProbeResult {
+	const key = resolveWalDirCacheKey(dirPath);
+	if (key && verifiedWalDirKeys.has(key)) return { ok: true };
+	const probe = probeSqliteWalSupport(dirPath);
+	const verifiedKey = probe.ok ? resolveWalDirCacheKey(dirPath) : null;
+	if (verifiedKey) verifiedWalDirKeys.add(verifiedKey);
+	return probe;
 }
 
 const SCHEMA_SQL = [
@@ -319,14 +329,8 @@ export class PlanDb {
 		if (requested === "jsonl") {
 			this.#driver = createJsonlLedgerDriver(dataDir);
 		} else {
-			const dirKey = !options.sqliteProbe ? resolveWalDirCacheKey(dataDir) : null;
-			const probe =
-				dirKey && verifiedWalDirKeys.has(dirKey)
-					? { ok: true as const }
-					: (options.sqliteProbe ?? probeSqliteWalSupport)(dataDir);
+			const probe = (options.sqliteProbe ?? probeSqliteWalSupportCached)(dataDir);
 			if (probe.ok) {
-				const postKey = !options.sqliteProbe ? resolveWalDirCacheKey(dataDir) : null;
-				if (postKey) verifiedWalDirKeys.add(postKey);
 				this.#driver = createSqliteLedgerDriver(dataDir);
 			} else if (requested === "sqlite") {
 				throw new Error(`SQLite WAL unavailable for ${dataDir}: ${probe.reason ?? "unknown"}`);

@@ -122,22 +122,18 @@ function hasExistingPlanLedger(agentDir?: string): boolean {
 	return existsSync(join(dataDir, "plans.sqlite")) || existsSync(join(dataDir, "plans-ledger.json"));
 }
 
-function normalizeWorkspaceFilter(cwd?: string): string | undefined {
+function workspaceIdForCwd(cwd?: string): string | undefined {
 	const trimmed = cwd?.trim();
-	if (!trimmed) return undefined;
-	try {
-		return canonicalWorkspaceId(canonicalizePathSync(trimmed));
-	} catch {
-		return canonicalWorkspaceId(trimmed);
-	}
+	return trimmed ? canonicalWorkspaceId(canonicalizePathSync(trimmed)) : undefined;
 }
 
+/** Plans persist an already-canonical projectDir; legacy plans without one stay visible everywhere. */
 function matchesProjectScope(
 	planProjectDir: string | undefined,
 	targetWorkspaceId: string | undefined,
 ): boolean {
 	if (!targetWorkspaceId || !planProjectDir) return true;
-	return normalizeWorkspaceFilter(planProjectDir) === targetWorkspaceId;
+	return canonicalWorkspaceId(planProjectDir) === targetWorkspaceId;
 }
 
 function readPlanStatusData(
@@ -153,7 +149,7 @@ function readPlanStatusData(
 	const owned = !options.db;
 	const db = options.db ?? openPlanDb({ agentDir: options.agentDir });
 	try {
-		const targetWorkspaceId = normalizeWorkspaceFilter(cwd);
+		const targetWorkspaceId = workspaceIdForCwd(cwd);
 		const rawPlans = planId
 			? [db.getPlan(planId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
 			: db.listPlans();

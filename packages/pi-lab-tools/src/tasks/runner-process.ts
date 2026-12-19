@@ -65,16 +65,8 @@ function hasNonZombieInLinuxPgrp(pgid: number): boolean {
 		for (const name of readdirSync("/proc")) {
 			if (!/^[0-9]+$/.test(name)) continue;
 			try {
-				const raw = readFileSync(`/proc/${name}/stat`, "utf8");
-				const right = raw.lastIndexOf(")");
-				if (right < 0) continue;
-				const after = raw
-					.slice(right + 1)
-					.trim()
-					.split(/\s+/);
-				const state = after[0];
-				const memberPgid = Number(after[2]);
-				if (memberPgid === pgid && state !== "Z" && state !== "X") return true;
+				const stat = parseLinuxProcStat(readFileSync(`/proc/${name}/stat`, "utf8"));
+				if (stat?.pgid === pgid && stat.state !== "Z" && stat.state !== "X") return true;
 			} catch {
 				// Process exited concurrently while scanning /proc.
 			}

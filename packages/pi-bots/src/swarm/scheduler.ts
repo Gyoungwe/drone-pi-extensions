@@ -59,14 +59,7 @@ export class ResearchPlanScheduler {
 		const planHash = s.computePlanHash(norm);
 		const now = this.#iso();
 		const rawProjectDir = (i.projectDir ?? this.#o.projectDir)?.trim();
-		let canonicalProjectDir: string | undefined;
-		if (rawProjectDir) {
-			try {
-				canonicalProjectDir = canonicalizePathSync(rawProjectDir);
-			} catch {
-				canonicalProjectDir = rawProjectDir;
-			}
-		}
+		const canonicalProjectDir = rawProjectDir ? canonicalizePathSync(rawProjectDir) : undefined;
 		const plan: ResearchPlan = {
 			planId: i.planId,
 			swarmId: i.swarmId,
