@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 (2026-12-20)
+
+- Scoped swarm plans to the canonical project directory: `/swarm status` lists only the current project's plans by default, and `/swarm status <planId> --all` inspects another project's plan explicitly (#548).
+- Recovered every claimed/running step held by an aborted or failed ephemeral member in the member-status transaction through legal transitions (`running -> parked -> ready`) (#548).
+
 ## 0.2.0 (2026-12-10)
 
 - Added Orca-aligned asynchronous resumable child-bot lifecycle (`queued | running | needs_input | paused | finished | cancelled`), monotonic `revision` CAS, activity-driven liveness (no fixed wall-clock timeout; 10-minute stall indicator without aborting active tools), and versioned `pi-bots:run.state/v1` + `pi-bots:run.settled/v1` events (T924a, #166).
