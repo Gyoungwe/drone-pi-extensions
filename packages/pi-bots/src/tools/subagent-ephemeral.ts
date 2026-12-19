@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { sha256Text } from "../definition.js";
 import { discoverBots, findBotInRoster } from "../discovery.js";
 import type { DispatchChildOutcome } from "../runtime/child-runner.js";
@@ -218,6 +219,32 @@ export type EphemeralOutcomeLike =
 export interface EphemeralMemberSync {
 	onStart(built: BuiltEphemeralBot): void;
 	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike): void;
+}
+
+/**
+ * Ledger sync must not abort or discard the child run, so its failure is returned for the caller to
+ * surface; a failed finish is kept and replayed by the next research_plan call (member-finish-retry).
+ */
+export function trySyncEphemeralMember(run: () => void): string | undefined {
+	try {
+		run();
+		return undefined;
+	} catch (error) {
+		return errorMessage(error);
+	}
+}
+
+export function withMemberSyncError(
+	outcome: DispatchChildOutcome,
+	...errors: (string | undefined)[]
+): DispatchChildOutcome {
+	const memberSyncError = errors.filter(Boolean).join("; ");
+	if (!memberSyncError) return outcome;
+	return {
+		...outcome,
+		text: `${outcome.text}\n\nSwarm ledger member sync failed (retried on the next research_plan call): ${memberSyncError}`,
+		details: { ...outcome.details, memberSyncError },
+	};
 }
 
 export const SUBAGENT_PARAMETERS = {

@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
+import { retryPendingMemberFinishes } from "./member-finish-retry.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -350,6 +351,7 @@ export function makeResearchPlanTool(
 			}
 			const access = resolveResearchPlanCallerAccess(ctx);
 			assertActionAllowedForCaller(access, action);
+			const memberSyncErrors = retryPendingMemberFinishes();
 			const ownedDb = options.db ? undefined : openPlanDb({ agentDir: options.agentDir });
 			const db = options.db ?? ownedDb;
 			if (!db) throw new Error("Failed to open research plan ledger database.");
@@ -363,7 +365,11 @@ export function makeResearchPlanTool(
 					now: options.now,
 				});
 				const outcome = await runAction(pi, ctx, options, access, db, scheduler, action, params);
-				return { content: [{ type: "text", text: outcome.text }], details: outcome.details };
+				if (memberSyncErrors.length === 0) {
+					return { content: [{ type: "text", text: outcome.text }], details: outcome.details };
+				}
+				const text = `${outcome.text}\n\nDeferred member sync still failing (retried next call):\n${memberSyncErrors.join("\n")}`;
+				return { content: [{ type: "text", text }], details: { ...outcome.details, memberSyncErrors } };
 			} finally {
 				ownedDb?.close();
 			}

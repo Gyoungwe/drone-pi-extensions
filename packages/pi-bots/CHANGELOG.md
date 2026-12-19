@@ -4,6 +4,7 @@
 
 - Scoped swarm plans to the canonical project directory: `/swarm status` lists only the current project's plans by default, and `/swarm status <planId> --all` inspects another project's plan explicitly (#548).
 - Recovered every claimed/running step held by an aborted or failed ephemeral member in the member-status transaction through legal transitions (`running -> parked -> ready`) (#548).
+- Surfaced swarm ledger member-sync failures as `details.memberSyncError` instead of swallowing them, and replayed a failed member-finish write on the next `research_plan` call (reporting `details.memberSyncErrors` while it still fails), so a busy or rejected ledger no longer leaves the member's steps stuck in `claimed`/`running` (#548).
 
 ## 0.2.0 (2026-12-10)
 

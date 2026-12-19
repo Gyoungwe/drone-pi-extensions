@@ -202,6 +202,8 @@ export interface SubagentUpdateDetails extends Provenance {
 	reviewFiles?: string[];
 	activity?: SubagentActivityEvent;
 	recentActivities?: SubagentActivityEvent[];
+	/** Swarm ledger member sync failed; the finish is retried on the next research_plan call. */
+	memberSyncError?: string;
 }
 
 export interface BotIdentityEntry {

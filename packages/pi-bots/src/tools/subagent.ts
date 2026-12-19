@@ -16,6 +16,8 @@ import {
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
 	SUBAGENT_PARAMETERS,
+	trySyncEphemeralMember,
+	withMemberSyncError,
 } from "./subagent-ephemeral.js";
 export const SUBAGENT_TOOL_NAME = "subagent";
 export interface SubagentTaskItem {
@@ -95,13 +97,8 @@ async function runSingleTask(options: {
 	}
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
-	if (ephemeral) {
-		try {
-			options.ephemeralMemberSync?.onStart(ephemeral);
-		} catch {
-			// Never abort child dispatch if board telemetry encounters transient DB lock contention.
-		}
-	}
+	const sync = options.ephemeralMemberSync;
+	const startError = ephemeral ? trySyncEphemeralMember(() => sync?.onStart(ephemeral)) : undefined;
 	try {
 		const outcome = await dispatchChildBot({
 			...mergeTaint(options.provenance),
@@ -124,23 +121,17 @@ async function runSingleTask(options: {
 			waitMode: options.waitMode,
 			waitMs: options.waitMs,
 		});
-		if (ephemeral) {
-			try {
-				options.ephemeralMemberSync?.onFinish(ephemeral, outcome);
-			} catch {
-				// Preserve completed child outcome even if board sync fails.
-			}
-		}
-		return outcome;
+		const finishError = ephemeral
+			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome))
+			: undefined;
+		return withMemberSyncError(outcome, startError, finishError);
 	} catch (error) {
-		if (ephemeral) {
-			try {
-				options.ephemeralMemberSync?.onFinish(ephemeral, { status: "failed", text: errorMessage(error) });
-			} catch {
-				// Never mask the original child execution error.
-			}
-		}
-		throw error;
+		const failed = { status: "failed" as const, text: errorMessage(error) };
+		const finishError = ephemeral
+			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed))
+			: undefined;
+		if (!finishError) throw error;
+		throw new Error(`${failed.text} (swarm member sync failed: ${finishError})`, { cause: error });
 	}
 }
 async function runParallelTasks(options: {

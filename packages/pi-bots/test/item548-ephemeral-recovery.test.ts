@@ -175,4 +175,7 @@ it("keeps dispatching when ephemeralMemberSync hooks throw", async () => {
 	);
 	expect(calls).toEqual(["start", "finish"]);
 	expect(JSON.stringify(result.content)).toContain("BUSCO done");
+	expect((result.details as { memberSyncError?: string }).memberSyncError).toBe(
+		"database is locked; database is locked",
+	);
 });

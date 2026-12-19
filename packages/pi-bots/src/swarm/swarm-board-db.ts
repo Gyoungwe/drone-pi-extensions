@@ -5,6 +5,7 @@ import type {
 	EphemeralOutcomeLike,
 } from "../tools/subagent-ephemeral.js";
 import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
+import { runMemberFinish, supersedeMemberFinish } from "./member-finish-retry.js";
 import { openPlanDb } from "./plan-db.js";
 import type { OperationRecord, OperationStatus, PlanDbTx } from "./plan-db-jsonl.js";
 import {
@@ -352,7 +353,11 @@ function syncEphemeralFinish(
 
 export function createEphemeralMemberSync(agentDir?: string): EphemeralMemberSync {
 	return {
-		onStart: (built) => syncEphemeralStart(built, agentDir),
-		onFinish: (built, outcome) => syncEphemeralFinish(built, outcome, agentDir),
+		onStart: (built) => {
+			supersedeMemberFinish(`${built.planId}/${built.bot.id}`);
+			syncEphemeralStart(built, agentDir);
+		},
+		onFinish: (built, outcome) =>
+			runMemberFinish(`${built.planId}/${built.bot.id}`, () => syncEphemeralFinish(built, outcome, agentDir)),
 	};
 }
