@@ -57,7 +57,10 @@ function hasNonZombieInLinuxPgrp(pgid: number): boolean {
 				const raw = readFileSync(`/proc/${name}/stat`, "utf8");
 				const right = raw.lastIndexOf(")");
 				if (right < 0) continue;
-				const after = raw.slice(right + 1).trim().split(/\s+/);
+				const after = raw
+					.slice(right + 1)
+					.trim()
+					.split(/\s+/);
 				const state = after[0];
 				const memberPgid = Number(after[2]);
 				if (memberPgid === pgid && state !== "Z" && state !== "X") return true;

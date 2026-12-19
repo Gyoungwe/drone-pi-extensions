@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
 import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
@@ -132,7 +132,10 @@ function normalizeWorkspaceFilter(cwd?: string): string | undefined {
 	}
 }
 
-function matchesProjectScope(planProjectDir: string | undefined, targetWorkspaceId: string | undefined): boolean {
+function matchesProjectScope(
+	planProjectDir: string | undefined,
+	targetWorkspaceId: string | undefined,
+): boolean {
 	if (!targetWorkspaceId || !planProjectDir) return true;
 	return normalizeWorkspaceFilter(planProjectDir) === targetWorkspaceId;
 }

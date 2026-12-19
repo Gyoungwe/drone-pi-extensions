@@ -133,7 +133,9 @@ function rowToPlan(row: Record<string, unknown>): ResearchPlan {
 		status: row.status as ResearchPlan["status"],
 		rootBudgetLimit: Number(row.root_budget_limit),
 		rootBudgetUsed: Number(row.root_budget_used),
-		...(typeof row.project_dir === "string" && row.project_dir.trim() ? { projectDir: row.project_dir.trim() } : {}),
+		...(typeof row.project_dir === "string" && row.project_dir.trim()
+			? { projectDir: row.project_dir.trim() }
+			: {}),
 		createdAt: String(row.created_at),
 		updatedAt: String(row.updated_at),
 	};
