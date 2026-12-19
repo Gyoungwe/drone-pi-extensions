@@ -44,8 +44,10 @@ export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 	const tail = trimmed.slice(rawHead.length).trim() || undefined;
 	if (head === "help" || head === "-h" || head === "--help") return { kind: "help" };
 	if (head === "status" || head === "list") {
-		if (tail === "--all" || tail === "--all-projects") return { kind: "status", allProjects: true };
-		return { kind: "status", planId: tail };
+		const words = tail?.split(/\s+/u) ?? [];
+		const allProjects = words.some((w) => w === "--all" || w === "--all-projects");
+		const planId = words.filter((w) => w !== "--all" && w !== "--all-projects").join(" ") || undefined;
+		return { kind: "status", ...(planId ? { planId } : {}), ...(allProjects ? { allProjects } : {}) };
 	}
 	if (head === "recover" || head === "resume") return { kind: "recover", planId: tail };
 	if (head === "handoff") return { kind: "handoff", planId: tail };

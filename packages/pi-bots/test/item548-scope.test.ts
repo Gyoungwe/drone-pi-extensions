@@ -53,6 +53,11 @@ it("parses --all as a cross-project status request", () => {
 	expect(parseSwarmCommandArgs("status --all")).toEqual({ kind: "status", allProjects: true });
 	expect(parseSwarmCommandArgs("list --all-projects")).toEqual({ kind: "status", allProjects: true });
 	expect(parseSwarmCommandArgs("status legacy-plan")).toEqual({ kind: "status", planId: "legacy-plan" });
+	expect(parseSwarmCommandArgs("status plan-b --all")).toEqual({
+		kind: "status",
+		planId: "plan-b",
+		allProjects: true,
+	});
 });
 
 it("persists the canonical projectDir and leaves legacy plans without one", () => {
@@ -78,8 +83,19 @@ it("lists every project with /swarm status --all", async () => {
 	for (const planId of ["plan-a", "plan-b", "plan-legacy"]) expect(report).toContain(planId);
 });
 
+it("shows another project's plan by id only with --all", async () => {
+	expect(await runSwarm(env.projectA, "status plan-b")).not.toContain("plan-b [");
+	const report = await runSwarm(env.projectA, "status plan-b --all");
+	expect(report).toContain("plan-b [");
+	expect(report).not.toContain("plan-a");
+});
+
 it("scopes the /swarm help active plan count the same way", async () => {
-	expect(await runSwarm(env.projectA, "help")).toContain("当前活跃研究计划数：2");
+	const help = await runSwarm(env.projectA, "help");
+	expect(help).toContain("只读查看当前项目的计划");
+	expect(help).toContain("/swarm status --all");
+	expect(help).toContain("按 planId 查看其他项目的计划需加 --all");
+	expect(help).toContain("当前活跃研究计划数：2");
 	expect(await runSwarm(env.projectB, "help")).toContain("当前活跃研究计划数：2");
 	expect(await runSwarm(env.projectC, "help")).toContain("当前活跃研究计划数：1");
 });

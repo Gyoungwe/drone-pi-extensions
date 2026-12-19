@@ -266,7 +266,8 @@ export function formatSwarmHelpText(activePlanCount: number): string {
 	return [
 		"Swarm 多 Bot 科研协作命令用法：",
 		"  /swarm <研究目标>       发起研究协作（建 DAG 工单账本并调度专业 Bot）",
-		"  /swarm status [planId]  只读查看活跃计划与工单进度（零 LLM Token，别名 list）",
+		"  /swarm status [planId]  只读查看当前项目的计划与工单进度（零 LLM Token，别名 list）",
+		"  /swarm status --all     查看全部项目的计划；按 planId 查看其他项目的计划需加 --all",
 		"  /swarm recover [planId] 恢复中断/卡滞的研究工单并续跑（别名 resume）",
 		"  /swarm handoff [planId] 执行跨厂商换班制（遵守静默态、视觉硬锁与幂等键）",
 		"  /swarm help             显示此帮助信息",
