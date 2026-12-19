@@ -1,4 +1,5 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import * as claims from "./claims.js";
 import { buildDeltaFollowUpPayload, type FollowUpDeliveryPayload, type TicketDeltaItem } from "./delivery.js";
 import { exportPlanLedgerJsonl } from "./plan-db.js";
@@ -31,9 +32,7 @@ import {
 } from "./shift-handover.js";
 import type { ArtifactDigest, ParameterCard, ResearchPlan, ResearchTicket } from "./ticket-schema.js";
 import * as s from "./ticket-schema.js";
-
 export type * from "./scheduler-ops.js";
-
 export class ResearchPlanScheduler {
 	readonly #o: SchedulerOptions;
 	constructor(opts: SchedulerOptions) {
@@ -52,17 +51,26 @@ export class ResearchPlanScheduler {
 			});
 		}
 	};
-
 	createPlan(i: CreateResearchPlanInput): PlanSnapshot {
 		const norm = i.tickets.map((t) => ({ ticketId: t.ticketId, kind: t.kind, deps: [...(t.deps ?? [])] }));
 		const dag = s.validateTicketDag(norm);
 		if (!dag.ok) throw new Error(dag.error ?? "Invalid DAG");
 		const planHash = s.computePlanHash(norm);
 		const now = this.#iso();
+		const rawProjectDir = (i.projectDir ?? this.#o.projectDir)?.trim();
+		let canonicalProjectDir: string | undefined;
+		if (rawProjectDir) {
+			try {
+				canonicalProjectDir = canonicalizePathSync(rawProjectDir);
+			} catch {
+				canonicalProjectDir = rawProjectDir;
+			}
+		}
 		const plan: ResearchPlan = {
 			planId: i.planId,
 			swarmId: i.swarmId,
 			title: i.title,
+			...(canonicalProjectDir ? { projectDir: canonicalProjectDir } : {}),
 			planHash,
 			status: "active",
 			rootBudgetLimit: i.rootBudgetLimit,
@@ -82,7 +90,6 @@ export class ResearchPlanScheduler {
 		this.#audit(plan, "plan.created", undefined, "active");
 		return this.getPlanStatus(i.planId);
 	}
-
 	getPlanStatus(planId: string, viewerId?: string): PlanSnapshot {
 		const plan = this.#o.db.getPlan(planId);
 		if (!plan) throw new Error(`Plan not found: ${planId}`);
@@ -93,7 +100,6 @@ export class ResearchPlanScheduler {
 			viewerId,
 		);
 	}
-
 	claimTicket(planId: string, ticketId: string, claimerId: string, attemptId: string, reserve = 0) {
 		if (!claimerId.trim() || !attemptId.trim()) throw new Error("claimerId and attemptId are required");
 		const { ticket, plan } = this.#o.db.transaction((tx) => {
@@ -113,7 +119,6 @@ export class ResearchPlanScheduler {
 		this.#audit(plan, "ticket.claimed", ticketId, ticket.status);
 		return ticket;
 	}
-
 	submitParamCard(
 		planId: string,
 		ticketId: string,
@@ -140,7 +145,6 @@ export class ResearchPlanScheduler {
 			);
 		});
 	}
-
 	async confirmFreezePlan(planId: string, ticketId: string, approvedBy: string, cardOverride?: unknown) {
 		const approver = approvedBy.trim();
 		if (!approver) throw new Error("approvedBy is required");
@@ -201,7 +205,6 @@ export class ResearchPlanScheduler {
 			dispatch: await this.advanceAndDeliver(planId, [toDelta(ticket, "parked")]),
 		};
 	}
-
 	async submitArtifact(
 		planId: string,
 		ticketId: string,
@@ -241,7 +244,6 @@ export class ResearchPlanScheduler {
 			dispatch: await this.advanceAndDeliver(planId, [toDelta(ticket)]),
 		};
 	}
-
 	async askQuestion(
 		planId: string,
 		targetTicketId: string,
@@ -262,7 +264,6 @@ export class ResearchPlanScheduler {
 		}
 		return { ...outcome, dispatch: await this.advanceAndDeliver(planId, [toDelta(outcome.createdTicket)]) };
 	}
-
 	async submitReview(
 		planId: string,
 		reviewTicketId: string,
@@ -320,7 +321,6 @@ export class ResearchPlanScheduler {
 		});
 		return { reviewTicket, rework, dispatch: rework.dispatch };
 	}
-
 	async resolveBlocker(
 		planId: string,
 		blockerTicketId: string,
@@ -332,7 +332,6 @@ export class ResearchPlanScheduler {
 		);
 		return { ticket, dispatch: await this.advanceAndDeliver(planId, [toDelta(ticket, "blocked")]) };
 	}
-
 	async recover(planId: string, viewerId?: string) {
 		const recoveredTicketIds = this.#o.db.transaction((tx) => recoverTicketsTx(tx, planId, this.#iso()));
 		const dispatch = await this.advanceAndDeliver(
@@ -346,7 +345,6 @@ export class ResearchPlanScheduler {
 		);
 		return { ...this.getPlanStatus(planId, viewerId), recoveredTicketIds, dispatch };
 	}
-
 	shiftHandover(
 		planId: string,
 		input: Omit<ShiftHandoverRequest, "db" | "planId" | "now">,
@@ -355,7 +353,6 @@ export class ResearchPlanScheduler {
 		this.#audit(this.#o.db.getPlan(planId), "ticket.shift_handover", input.ticketId, res.ticket.status);
 		return res;
 	}
-
 	async advanceAndDeliver(planId: string, extraDeltas: readonly TicketDeltaItem[] = []) {
 		const { advanced, plan } = this.#o.db.transaction((tx) => advanceFrontierTx(tx, planId, this.#iso()));
 		const deltas = [...extraDeltas, ...advanced.map((t) => toDelta(t, "pending"))];

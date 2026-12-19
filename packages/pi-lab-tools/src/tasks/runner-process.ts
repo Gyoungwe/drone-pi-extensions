@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
@@ -48,14 +49,39 @@ export function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
 	}
 }
 
+function hasNonZombieInLinuxPgrp(pgid: number): boolean {
+	try {
+		for (const name of readdirSync("/proc")) {
+			if (!/^[0-9]+$/.test(name)) continue;
+			try {
+				const raw = readFileSync(`/proc/${name}/stat`, "utf8");
+				const right = raw.lastIndexOf(")");
+				if (right < 0) continue;
+				const after = raw.slice(right + 1).trim().split(/\s+/);
+				const state = after[0];
+				const memberPgid = Number(after[2]);
+				if (memberPgid === pgid && state !== "Z" && state !== "X") return true;
+			} catch {
+				// Process exited concurrently while scanning /proc.
+			}
+		}
+		return false;
+	} catch {
+		return true;
+	}
+}
+
 export function isProcessGroupAlive(pid: number): boolean {
 	if (!isSafeTargetPid(pid)) return false;
 	try {
 		process.kill(process.platform !== "win32" ? -pid : pid, 0);
-		return true;
 	} catch {
 		return false;
 	}
+	if (process.platform === "linux") {
+		return hasNonZombieInLinuxPgrp(pid);
+	}
+	return true;
 }
 
 export function validateTaskWorkdir(cwd: string, home: string): string {

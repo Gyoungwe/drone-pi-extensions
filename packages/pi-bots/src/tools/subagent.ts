@@ -17,9 +17,7 @@ import {
 	type EphemeralRoleInput,
 	SUBAGENT_PARAMETERS,
 } from "./subagent-ephemeral.js";
-
 export const SUBAGENT_TOOL_NAME = "subagent";
-
 export interface SubagentTaskItem {
 	bot?: string;
 	agent?: string;
@@ -38,14 +36,12 @@ export interface SubagentTaskItem {
 	required_tools?: string[];
 	ephemeralRole?: EphemeralRoleInput;
 }
-
 export interface SubagentParams extends SubagentTaskItem {
 	mode?: "single" | "parallel" | "chain";
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
 	tasks?: SubagentTaskItem[];
 }
-
 export function detectSubagentConflict(pi: ExtensionAPI): string | undefined {
 	const matches = pi.getAllTools().filter((tool) => tool.name === SUBAGENT_TOOL_NAME);
 	if (matches.length <= 1) return undefined;
@@ -54,7 +50,6 @@ export function detectSubagentConflict(pi: ExtensionAPI): string | undefined {
 		"(e.g. @gyoungwe/pi-bots and pi-subagents). Please disable one of them in your Pi settings."
 	);
 }
-
 async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionContext; botQuery: string }) {
 	const roster = await discoverBots({
 		cwd: options.ctx.cwd,
@@ -76,7 +71,6 @@ async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionC
 	if (!approval.approved) throw new Error(approval.reason ?? `Bot "${verified.id}" was not approved.`);
 	return verified;
 }
-
 async function runSingleTask(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -101,7 +95,13 @@ async function runSingleTask(options: {
 	}
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
-	if (ephemeral) options.ephemeralMemberSync?.onStart(ephemeral);
+	if (ephemeral) {
+		try {
+			options.ephemeralMemberSync?.onStart(ephemeral);
+		} catch {
+			// Never abort child dispatch if board telemetry encounters transient DB lock contention.
+		}
+	}
 	try {
 		const outcome = await dispatchChildBot({
 			...mergeTaint(options.provenance),
@@ -124,16 +124,25 @@ async function runSingleTask(options: {
 			waitMode: options.waitMode,
 			waitMs: options.waitMs,
 		});
-		if (ephemeral) options.ephemeralMemberSync?.onFinish(ephemeral, outcome);
+		if (ephemeral) {
+			try {
+				options.ephemeralMemberSync?.onFinish(ephemeral, outcome);
+			} catch {
+				// Preserve completed child outcome even if board sync fails.
+			}
+		}
 		return outcome;
 	} catch (error) {
 		if (ephemeral) {
-			options.ephemeralMemberSync?.onFinish(ephemeral, { status: "failed", text: errorMessage(error) });
+			try {
+				options.ephemeralMemberSync?.onFinish(ephemeral, { status: "failed", text: errorMessage(error) });
+			} catch {
+				// Never mask the original child execution error.
+			}
 		}
 		throw error;
 	}
 }
-
 async function runParallelTasks(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -191,7 +200,6 @@ async function runParallelTasks(options: {
 		...(allFailed ? { isError: true } : {}),
 	};
 }
-
 async function runChainTasks(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -256,7 +264,6 @@ async function runChainTasks(options: {
 		...(chainFailed ? { isError: true } : {}),
 	};
 }
-
 function formatOutcome(outcome: DispatchChildOutcome): string {
 	if (outcome.state === "running") {
 		return `Child remains running in the background (${outcome.dispatchId}, run ${outcome.runId}, session ${outcome.sessionId}). It will report when finished or blocked; do not sleep-poll.`;
@@ -266,7 +273,6 @@ function formatOutcome(outcome: DispatchChildOutcome): string {
 	}
 	return outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
 }
-
 async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContext) {
 	if (!params.sessionId && !params.runId && !params.dispatchId) return undefined;
 	const target = findLiveDispatch({
@@ -291,7 +297,6 @@ async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContex
 	const details = statusDetails(record);
 	return { content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }], details };
 }
-
 async function executeSubagent(options: {
 	pi: ExtensionAPI;
 	rawParams: unknown;
@@ -364,7 +369,6 @@ async function executeSubagent(options: {
 		ephemeralMemberSync: options.ephemeralMemberSync,
 	});
 }
-
 export function makeSubagentTool(
 	pi: ExtensionAPI,
 	options?: { ephemeralMemberSync?: EphemeralMemberSync },

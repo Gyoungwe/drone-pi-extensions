@@ -322,6 +322,27 @@ function syncEphemeralFinish(
 				updatedAt: nowIso,
 				...(terminal ? { stoppedAt: nowIso } : {}),
 			});
+			if ((nextStatus === "failed" || nextStatus === "stopped") && ticketId) {
+				const curTicket = tx.getTicket(planId, ticketId);
+				if (
+					curTicket &&
+					(curTicket.status === "claimed" || curTicket.status === "running") &&
+					(!curTicket.claimedBy || curTicket.claimedBy === built.bot.id)
+				) {
+					if (nextStatus === "stopped") {
+						const { claimedBy: _c, attemptId: _a, ...released } = curTicket;
+						tx.putTicket({ ...released, status: "ready", updatedAt: nowIso });
+					} else {
+						const failNote = !isolated && outcome.text ? outcome.text.slice(0, 512) : curTicket.summary;
+						tx.putTicket({
+							...curTicket,
+							status: "failed",
+							...(failNote ? { summary: failNote } : {}),
+							updatedAt: nowIso,
+						});
+					}
+				}
+			}
 			tx.appendBoardPost(planId, {
 				planId,
 				authorId: built.bot.id,
