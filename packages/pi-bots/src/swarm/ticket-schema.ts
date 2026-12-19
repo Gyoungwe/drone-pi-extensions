@@ -192,6 +192,7 @@ export const ResearchPlanSchema = Type.Object(
 		planId: idStr,
 		swarmId: idStr,
 		title: Type.String({ minLength: 1, maxLength: 240 }),
+		projectDir: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
 		planHash: shaStr,
 		status: PlanStatusSchema,
 		rootBudgetLimit: Type.Number({ minimum: 0 }),

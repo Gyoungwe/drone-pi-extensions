@@ -56,6 +56,7 @@ export type CreateResearchPlanInput = {
 	planId: string;
 	swarmId: string;
 	title: string;
+	projectDir?: string;
 	rootBudgetLimit: number;
 	tickets: readonly CreatePlanTicketInput[];
 };

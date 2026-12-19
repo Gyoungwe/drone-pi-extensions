@@ -23,6 +23,12 @@ export interface ParentBridge {
 	sendSteer: (text: string) => void;
 }
 
+/** A member-finish ledger write that failed; replayed by the next scheduling call (#548). */
+export interface PendingMemberFinish {
+	readonly run: () => void;
+	lastError: string;
+}
+
 export interface PiBotsRuntimeState {
 	planTools: WeakMap<object, ToolDefinition>;
 	runContexts: Map<string, RunContext>;
@@ -36,6 +42,7 @@ export interface PiBotsRuntimeState {
 	handoffQueryAttached: WeakSet<object>;
 	waitListenerAttached: WeakSet<object>;
 	pendingNotices: Map<string, string[]>;
+	pendingMemberFinishes: Map<string, PendingMemberFinish>;
 }
 
 const RUNTIME_SYMBOL = Symbol.for("@gyoungwe/pi-bots/runtime-state@1");
@@ -54,6 +61,7 @@ function createFreshState(): PiBotsRuntimeState {
 		handoffQueryAttached: new WeakSet(),
 		waitListenerAttached: new WeakSet(),
 		pendingNotices: new Map(),
+		pendingMemberFinishes: new Map(),
 	};
 }
 

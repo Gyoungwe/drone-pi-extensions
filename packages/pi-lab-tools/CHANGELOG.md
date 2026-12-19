@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4 (2026-12-20)
+
+- Treated a Linux process group whose remaining members are all zombies as dead in `isProcessGroupAlive`, so finished background tasks no longer report as running (#548).
+
 ## 0.5.3 (2026-12-15)
 
 - Fixed Windows `agy.provider` environment filtering to preserve case-insensitive Windows system/proxy variables and set both `HOME` and `USERPROFILE` (without case-duplicate collisions) in isolated profile mode.

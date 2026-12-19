@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
 import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
@@ -30,7 +31,7 @@ export interface SwarmCommandOptions {
 
 export type ParsedSwarmCommand =
 	| { readonly kind: "help" }
-	| { readonly kind: "status"; readonly planId?: string }
+	| { readonly kind: "status"; readonly planId?: string; readonly allProjects?: boolean }
 	| { readonly kind: "recover"; readonly planId?: string }
 	| { readonly kind: "handoff"; readonly planId?: string }
 	| { readonly kind: "start"; readonly goal: string };
@@ -42,7 +43,12 @@ export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 	const head = rawHead.toLowerCase();
 	const tail = trimmed.slice(rawHead.length).trim() || undefined;
 	if (head === "help" || head === "-h" || head === "--help") return { kind: "help" };
-	if (head === "status" || head === "list") return { kind: "status", planId: tail };
+	if (head === "status" || head === "list") {
+		const words = tail?.split(/\s+/u) ?? [];
+		const allProjects = words.some((w) => w === "--all" || w === "--all-projects");
+		const planId = words.filter((w) => w !== "--all" && w !== "--all-projects").join(" ") || undefined;
+		return { kind: "status", ...(planId ? { planId } : {}), ...(allProjects ? { allProjects } : {}) };
+	}
 	if (head === "recover" || head === "resume") return { kind: "recover", planId: tail };
 	if (head === "handoff") return { kind: "handoff", planId: tail };
 	return { kind: "start", goal: trimmed };
@@ -118,11 +124,26 @@ function hasExistingPlanLedger(agentDir?: string): boolean {
 	return existsSync(join(dataDir, "plans.sqlite")) || existsSync(join(dataDir, "plans-ledger.json"));
 }
 
+function workspaceIdForCwd(cwd?: string): string | undefined {
+	const trimmed = cwd?.trim();
+	return trimmed ? canonicalWorkspaceId(canonicalizePathSync(trimmed)) : undefined;
+}
+
+/** Plans persist an already-canonical projectDir; legacy plans without one stay visible everywhere. */
+function matchesProjectScope(
+	planProjectDir: string | undefined,
+	targetWorkspaceId: string | undefined,
+): boolean {
+	if (!targetWorkspaceId || !planProjectDir) return true;
+	return canonicalWorkspaceId(planProjectDir) === targetWorkspaceId;
+}
+
 function readPlanStatusData(
 	options: SwarmCommandOptions,
 	viewerId: string,
 	authorizedBlindViewerId: string | undefined,
 	planId?: string,
+	cwd?: string,
 ): { snapshots: PlanSnapshot[]; boardByPlanId: Map<string, RedactedBoardSnapshot> } {
 	const boardByPlanId = new Map<string, RedactedBoardSnapshot>();
 	if (!options.db && !hasExistingPlanLedger(options.agentDir)) return { snapshots: [], boardByPlanId };
@@ -130,9 +151,11 @@ function readPlanStatusData(
 	const owned = !options.db;
 	const db = options.db ?? openPlanDb({ agentDir: options.agentDir });
 	try {
-		const plans = planId
+		const targetWorkspaceId = workspaceIdForCwd(cwd);
+		const rawPlans = planId
 			? [db.getPlan(planId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
 			: db.listPlans();
+		const plans = rawPlans.filter((p) => matchesProjectScope(p.projectDir, targetWorkspaceId));
 		const snapshots = plans.map((plan) => {
 			const rawTickets = db.listTickets(plan.planId);
 			boardByPlanId.set(
@@ -181,6 +204,7 @@ function handleSwarmStatus(
 	ctx: ExtensionCommandContext,
 	options: SwarmCommandOptions,
 	planId?: string,
+	allProjects?: boolean,
 ): void {
 	if (!validateOptionalPlanId(ctx, planId)) return;
 	const viewer = resolveStatusViewer(ctx);
@@ -189,6 +213,7 @@ function handleSwarmStatus(
 		viewer.viewerId,
 		viewer.authorizedBlindViewerId,
 		planId,
+		allProjects ? undefined : ctx.cwd,
 	);
 	const report = formatSwarmStatusReport(snapshots, planId, boardByPlanId);
 	notify(ctx, report, "info");
@@ -230,6 +255,8 @@ function handleSwarmHelp(ctx: ExtensionCommandContext, options: SwarmCommandOpti
 		options,
 		viewer.viewerId,
 		viewer.authorizedBlindViewerId,
+		undefined,
+		ctx.cwd,
 	).snapshots.filter((snapshot) => snapshot.plan.status === "active").length;
 	notify(ctx, formatSwarmHelpText(activeCount), "info");
 }
@@ -244,7 +271,7 @@ export function registerSwarmCommand(pi: ExtensionAPI, options: SwarmCommandOpti
 				return;
 			}
 			if (parsed.kind === "status") {
-				handleSwarmStatus(ctx, options, parsed.planId);
+				handleSwarmStatus(ctx, options, parsed.planId, parsed.allProjects);
 				return;
 			}
 			if (parsed.kind === "recover") {
