@@ -49,6 +49,17 @@ export function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
 	}
 }
 
+export function parseLinuxProcStat(raw: string): { state: string; pgid: number } | undefined {
+	const right = raw.lastIndexOf(")");
+	if (right < 0) return undefined;
+	const after = raw
+		.slice(right + 1)
+		.trim()
+		.split(/\s+/);
+	const pgid = Number(after[2]);
+	return after[0] && Number.isFinite(pgid) ? { state: after[0], pgid } : undefined;
+}
+
 function hasNonZombieInLinuxPgrp(pgid: number): boolean {
 	try {
 		for (const name of readdirSync("/proc")) {
