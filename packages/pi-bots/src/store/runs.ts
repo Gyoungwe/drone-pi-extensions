@@ -46,7 +46,11 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 			: value.status === "completed" || value.status === "failed"
 				? "finished"
 				: "running");
-	return { ...value, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
+	const tokenUsage =
+		typeof value.tokenUsage === "number" && Number.isFinite(value.tokenUsage) && value.tokenUsage >= 0
+			? value.tokenUsage
+			: 0;
+	return { ...value, tokenUsage, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
 }
 
 function preserveMonotonicTaint(current: RunRecord | undefined, next: RunRecord): RunRecord {
@@ -88,7 +92,7 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 		merged = { ...merged, ...taint };
 		changed = true;
 	}
-	if (tokenUsage > current.tokenUsage) {
+	if (isMonotonicMetric(tokenUsage, current.tokenUsage)) {
 		merged = { ...merged, tokenUsage };
 		changed = true;
 	}

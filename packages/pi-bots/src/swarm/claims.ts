@@ -101,8 +101,9 @@ export function reserveBudgetTx(
 	assertFiniteNonNegative(amount, "amount");
 	const plan = tx.getPlan(planId);
 	if (!plan) return { ok: false, reason: "plan_not_found", remaining: 0, requested: amount };
-	const remaining = Math.max(0, plan.rootBudgetLimit - plan.rootBudgetUsed);
-	if (plan.rootBudgetUsed + amount > plan.rootBudgetLimit) {
+	const unlimited = plan.rootBudgetLimit === 0;
+	const remaining = unlimited ? 0 : Math.max(0, plan.rootBudgetLimit - plan.rootBudgetUsed);
+	if (!unlimited && plan.rootBudgetUsed + amount > plan.rootBudgetLimit) {
 		return { ok: false, reason: "budget_exceeded", remaining, requested: amount };
 	}
 	const updated: ResearchPlan = { ...plan, rootBudgetUsed: plan.rootBudgetUsed + amount, updatedAt: now };
@@ -110,7 +111,7 @@ export function reserveBudgetTx(
 	return {
 		ok: true,
 		plan: updated,
-		remaining: Math.max(0, updated.rootBudgetLimit - updated.rootBudgetUsed),
+		remaining: unlimited ? 0 : Math.max(0, updated.rootBudgetLimit - updated.rootBudgetUsed),
 	};
 }
 
@@ -133,11 +134,13 @@ export function settleBudgetTx(
 	const nextUsed = Math.max(0, plan.rootBudgetUsed - reservedAmount + actualAmount);
 	const updated: ResearchPlan = { ...plan, rootBudgetUsed: nextUsed, updatedAt: now };
 	tx.putPlan(updated);
+	const unlimited = updated.rootBudgetLimit === 0;
+	const exceeded = !unlimited && nextUsed > updated.rootBudgetLimit;
 	return {
-		ok: nextUsed <= updated.rootBudgetLimit,
-		exceeded: nextUsed > updated.rootBudgetLimit,
+		ok: !exceeded,
+		exceeded,
 		plan: updated,
-		remaining: Math.max(0, updated.rootBudgetLimit - nextUsed),
+		remaining: unlimited ? 0 : Math.max(0, updated.rootBudgetLimit - nextUsed),
 	};
 }
 

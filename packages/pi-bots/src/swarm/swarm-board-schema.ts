@@ -22,6 +22,7 @@ export interface ResearchSwarmMemberSnapshot {
 	readonly model?: string;
 	readonly currentTicketId?: string;
 	readonly childSessionId?: string;
+	readonly dispatchToken?: string;
 	readonly spawnedAt: string;
 	readonly updatedAt: string;
 	readonly stoppedAt?: string;

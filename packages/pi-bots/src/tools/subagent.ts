@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
@@ -100,7 +101,10 @@ async function runSingleTask(options: {
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
 	const sync = options.ephemeralMemberSync;
-	const startError = ephemeral ? trySyncEphemeralMember(() => sync?.onStart(ephemeral)) : undefined;
+	const dispatchToken = ephemeral ? randomUUID() : undefined;
+	const startError = ephemeral
+		? trySyncEphemeralMember(() => sync?.onStart(ephemeral, dispatchToken))
+		: undefined;
 	try {
 		const outcome = await dispatchChildBot({
 			...mergeTaint(options.provenance),
@@ -124,26 +128,27 @@ async function runSingleTask(options: {
 			waitMs: options.waitMs,
 			budget: options.budget,
 			planId: ephemeral?.planId,
+			dispatchToken,
 			onSessionBound: ephemeral
 				? (sessionId) => {
-						trySyncEphemeralMember(() => sync?.onSessionBound?.(ephemeral, sessionId));
+						trySyncEphemeralMember(() => sync?.onSessionBound?.(ephemeral, sessionId, dispatchToken));
 					}
 				: undefined,
 			onSettled: ephemeral
 				? (settled) => {
-						trySyncEphemeralMember(() => sync?.onFinish(ephemeral, settled));
+						trySyncEphemeralMember(() => sync?.onFinish(ephemeral, settled, dispatchToken));
 					}
 				: undefined,
 		});
 		const finishError =
 			ephemeral && outcome.state !== "running"
-				? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome))
+				? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome, dispatchToken))
 				: undefined;
 		return withMemberSyncError(outcome, startError, finishError);
 	} catch (error) {
 		const failed = { status: "failed" as const, text: errorMessage(error) };
 		const finishError = ephemeral
-			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed))
+			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed, dispatchToken))
 			: undefined;
 		if (!finishError) throw error;
 		throw new Error(`${failed.text} (swarm member sync failed: ${finishError})`, { cause: error });

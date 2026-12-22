@@ -127,6 +127,7 @@ export interface RunRecord extends Provenance {
 	effectiveTokenUsage?: number;
 	cacheReadTokens?: number;
 	planId?: string;
+	dispatchToken?: string;
 	startedAt: string;
 	parkedAt?: string;
 	finishedAt?: string;

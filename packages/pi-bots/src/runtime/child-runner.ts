@@ -7,6 +7,7 @@ import {
 	computeEffectiveTokens,
 	createStallGuard,
 	extractCacheReadTokens,
+	sanitizeTokenMetric,
 	syncPlanBudgetUsed,
 	type TokenUsageLike,
 } from "./budget-guard.js";
@@ -55,14 +56,20 @@ export interface ChildDispatchController {
 
 function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
-	const tokenUsage = Math.max(current.tokenUsage, live.handle.getTokenUsage?.() ?? 0);
+	const tokenUsage = Math.max(
+		sanitizeTokenMetric(current.tokenUsage),
+		sanitizeTokenMetric(live.handle.getTokenUsage?.()),
+	);
 	const usageRec = live.handle.getUsageRecord?.();
 	const effectiveFromRec = usageRec ? computeEffectiveTokens(usageRec.usage) : undefined;
-	const priorEffective = Math.max(current.effectiveTokenUsage ?? 0, live.record.effectiveTokenUsage ?? 0);
+	const priorEffective = Math.max(
+		sanitizeTokenMetric(current.effectiveTokenUsage),
+		sanitizeTokenMetric(live.record.effectiveTokenUsage),
+	);
 	const effectiveTokenUsage =
 		effectiveFromRec !== undefined ? Math.max(priorEffective, effectiveFromRec) : current.effectiveTokenUsage;
 	const cacheReadTokens = usageRec
-		? Math.max(current.cacheReadTokens ?? 0, extractCacheReadTokens(usageRec.usage))
+		? Math.max(sanitizeTokenMetric(current.cacheReadTokens), extractCacheReadTokens(usageRec.usage))
 		: current.cacheReadTokens;
 	if (effectiveTokenUsage !== undefined) {
 		const delta = effectiveTokenUsage - priorEffective;
@@ -72,6 +79,7 @@ function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 				agentDir: live.agentDir,
 				cwd: prepared.runCtx.cwd,
 				planId: prepared.runCtx.planId,
+				rootRunId: prepared.runCtx.rootRunId,
 				usedTokens: prepared.counters.totalTokens,
 				counters: prepared.counters,
 			});

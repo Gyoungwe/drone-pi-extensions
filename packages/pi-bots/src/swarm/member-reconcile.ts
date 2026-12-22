@@ -38,6 +38,9 @@ function matchesPlanScope(run: RunRecord, planId: string, planWorkspaceId?: stri
 function hasLiveRunningDispatch(member: ResearchSwarmMemberSnapshot, planId: string): boolean {
 	return listLiveDispatches().some((live) => {
 		if (live.record.state !== "running") return false;
+		if (member.dispatchToken && live.record.dispatchToken) {
+			return live.record.dispatchToken === member.dispatchToken;
+		}
 		if (member.childSessionId) return live.record.sessionId === member.childSessionId;
 		return live.record.to === member.memberId && (!live.record.planId || live.record.planId === planId);
 	});
@@ -49,6 +52,11 @@ function findLatestMatchingRun(
 	planId: string,
 	planWorkspaceId?: string,
 ): RunRecord | undefined {
+	if (member.dispatchToken) {
+		return runs.find(
+			(run) => run.dispatchToken === member.dispatchToken && matchesPlanScope(run, planId, planWorkspaceId),
+		);
+	}
 	if (member.childSessionId) {
 		return runs.find(
 			(run) => run.sessionId === member.childSessionId && matchesPlanScope(run, planId, planWorkspaceId),
@@ -61,7 +69,7 @@ function findLatestMatchingRun(
 		if (run.to !== member.memberId || !matchesPlanScope(run, planId, planWorkspaceId)) return false;
 		if (!Number.isFinite(floorMs)) return true;
 		const startedMs = Date.parse(run.startedAt);
-		return Number.isFinite(startedMs) && startedMs >= floorMs - 1000;
+		return Number.isFinite(startedMs) && startedMs >= floorMs;
 	});
 }
 
@@ -95,6 +103,8 @@ export function reconcileStaleWorkingMembers(db: PlanDb, planId: string, agentDi
 			const current = tx.getMember(planId, snapshot.memberId);
 			if (current?.status !== "working") continue;
 			if (current.childSessionId && matched.sessionId && current.childSessionId !== matched.sessionId)
+				continue;
+			if (current.dispatchToken && matched.dispatchToken && current.dispatchToken !== matched.dispatchToken)
 				continue;
 			tx.putMember(planId, {
 				...current,

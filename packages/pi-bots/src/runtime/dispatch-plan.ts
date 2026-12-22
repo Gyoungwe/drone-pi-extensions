@@ -35,6 +35,7 @@ export interface DispatchChildInput {
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 	budget?: Partial<RunBudget>;
 	planId?: string;
+	dispatchToken?: string;
 	onSessionBound?: (sessionId: string) => void;
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
@@ -116,6 +117,7 @@ function buildRunMetadata(options: {
 		task: input.task,
 		...(options.effectiveBrief ? { brief: options.effectiveBrief } : {}),
 		...(input.planId ? { planId: input.planId } : {}),
+		...(input.dispatchToken ? { dispatchToken: input.dispatchToken } : {}),
 		tokenUsage: 0,
 		startedAt: new Date().toISOString(),
 	};

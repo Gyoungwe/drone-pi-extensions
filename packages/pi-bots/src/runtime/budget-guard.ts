@@ -88,6 +88,10 @@ export function extractRawTokens(usage: TokenUsageLike | undefined): number {
 	);
 }
 
+export function sanitizeTokenMetric(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 export function extractCacheReadTokens(usage: TokenUsageLike | undefined): number {
 	return finiteNonNegative(usage?.cacheRead) ?? 0;
 }
@@ -111,15 +115,16 @@ export function accountAssistantUsage(options: {
 	if (effectiveTokens > 0) counters.totalTokens += effectiveTokens;
 	live.record = {
 		...live.record,
-		tokenUsage: live.record.tokenUsage + rawTokens,
-		effectiveTokenUsage: (live.record.effectiveTokenUsage ?? 0) + effectiveTokens,
-		cacheReadTokens: (live.record.cacheReadTokens ?? 0) + cacheRead,
+		tokenUsage: sanitizeTokenMetric(live.record.tokenUsage) + rawTokens,
+		effectiveTokenUsage: sanitizeTokenMetric(live.record.effectiveTokenUsage) + effectiveTokens,
+		cacheReadTokens: sanitizeTokenMetric(live.record.cacheReadTokens) + cacheRead,
 	};
 	if (effectiveTokens > 0) {
 		syncPlanBudgetUsed({
 			agentDir: live.agentDir,
 			cwd,
 			planId,
+			rootRunId: live.record.rootRunId,
 			usedTokens: counters.totalTokens,
 			counters,
 		});
@@ -141,7 +146,9 @@ export function syncPlanBudgetUsed(options: {
 	agentDir: string;
 	cwd: string;
 	planId?: string;
+	rootRunId?: string;
 	usedTokens: number;
+	reset?: boolean;
 	counters: RootRunCounters;
 }): void {
 	getRuntimeState().budgetSync?.(options);
@@ -199,7 +206,9 @@ export function refreshRootBudgetForSession(sessionId: string, cwd: string, agen
 				agentDir: agentDir ?? getPiBotsPaths().agentDir,
 				cwd,
 				planId: counters.planId,
+				rootRunId,
 				usedTokens: 0,
+				reset: true,
 				counters,
 			});
 		}

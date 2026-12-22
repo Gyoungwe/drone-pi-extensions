@@ -16,6 +16,7 @@ export interface RootRunCounters {
 	warned80?: boolean;
 	budgetExhausted?: boolean;
 	planId?: string;
+	rootRunId?: string;
 }
 
 export interface ParentBridge {
@@ -36,7 +37,9 @@ export interface BudgetSyncArgs {
 	agentDir: string;
 	cwd: string;
 	planId?: string;
+	rootRunId?: string;
 	usedTokens: number;
+	reset?: boolean;
 	counters: RootRunCounters;
 }
 
@@ -100,7 +103,11 @@ export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
 		totalRuns: runs.length,
 		activeByParent: new Map(),
 		pairRounds: new Map(),
-		totalTokens: runs.reduce((sum, run) => sum + (run.effectiveTokenUsage ?? run.tokenUsage), 0),
+		totalTokens: runs.reduce((sum, run) => {
+			const val = run.effectiveTokenUsage ?? run.tokenUsage;
+			return sum + (typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 0);
+		}, 0),
+		rootRunId,
 		...(planId ? { planId } : {}),
 	};
 	for (const run of runs) {

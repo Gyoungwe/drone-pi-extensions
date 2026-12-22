@@ -217,9 +217,9 @@ export type EphemeralOutcomeLike =
 	| { status: "failed"; text: string; sessionId?: string; state?: string };
 
 export interface EphemeralMemberSync {
-	onStart(built: BuiltEphemeralBot): void;
-	onSessionBound?(built: BuiltEphemeralBot, sessionId: string): void;
-	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike): void;
+	onStart(built: BuiltEphemeralBot, dispatchToken?: string): void;
+	onSessionBound?(built: BuiltEphemeralBot, sessionId: string, dispatchToken?: string): void;
+	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike, dispatchToken?: string): void;
 }
 
 /**

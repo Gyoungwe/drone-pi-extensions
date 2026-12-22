@@ -35,11 +35,15 @@ export function syncPlanBudgetUsed(options: {
 	agentDir: string;
 	cwd: string;
 	planId?: string;
+	rootRunId?: string;
 	usedTokens: number;
+	reset?: boolean;
 	counters: RootRunCounters;
 }): void {
 	const { agentDir, cwd, usedTokens, counters } = options;
+	const rootRunId = options.rootRunId ?? counters.rootRunId ?? "__default_root__";
 	if (!hasPlanLedgerFile(agentDir)) return;
+	if (!Number.isFinite(usedTokens) || usedTokens < 0) return;
 	try {
 		const targetPlanId = options.planId ?? counters.planId ?? findActivePlanIdForCwd(agentDir, cwd);
 		if (!targetPlanId) return;
@@ -49,8 +53,25 @@ export function syncPlanBudgetUsed(options: {
 				const plan = tx.getPlan(targetPlanId);
 				if (!plan) return;
 				counters.planId = plan.planId;
-				if (plan.rootBudgetUsed === usedTokens) return;
-				tx.putPlan({ ...plan, rootBudgetUsed: usedTokens, updatedAt: new Date().toISOString() });
+				const prevShare = tx.getRootBudgetShare(plan.planId, rootRunId);
+				if (options.reset === true) {
+					if (prevShare === 0) return;
+					tx.setRootBudgetShare(plan.planId, rootRunId, 0);
+					tx.putPlan({
+						...plan,
+						rootBudgetUsed: Math.max(0, plan.rootBudgetUsed - prevShare),
+						updatedAt: new Date().toISOString(),
+					});
+					return;
+				}
+				const delta = usedTokens - prevShare;
+				if (delta <= 0) return;
+				tx.setRootBudgetShare(plan.planId, rootRunId, usedTokens);
+				tx.putPlan({
+					...plan,
+					rootBudgetUsed: plan.rootBudgetUsed + delta,
+					updatedAt: new Date().toISOString(),
+				});
 			});
 		} finally {
 			db.close();
