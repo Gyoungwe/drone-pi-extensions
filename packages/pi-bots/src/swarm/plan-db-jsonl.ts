@@ -98,6 +98,9 @@ function readSnapshot(filePath: string): JsonlLedgerSnapshot {
 		operations: rec.operations && typeof rec.operations === "object" ? { ...rec.operations } : {},
 		...(rec.members && typeof rec.members === "object" ? { members: { ...rec.members } } : {}),
 		...(rec.boardPosts && typeof rec.boardPosts === "object" ? { boardPosts: { ...rec.boardPosts } } : {}),
+		...(rec.budgetShares && typeof rec.budgetShares === "object" && !Array.isArray(rec.budgetShares)
+			? { budgetShares: { ...rec.budgetShares } }
+			: {}),
 	};
 }
 

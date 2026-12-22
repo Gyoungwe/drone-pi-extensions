@@ -356,3 +356,41 @@ it("Item #563 sec-6: rejects Infinity/NaN raw tokenUsage in mergeObservation so 
 	expect(persisted.tokenUsage).toBe(3);
 	expect(JSON.stringify(persisted)).not.toContain('"tokenUsage":null');
 });
+
+it("Item #563 sec-1 (JSONL): preserves budgetShares across JSONL transactions and resets only target root", () => {
+	const jsonlDir = mkdtempSync(join(tmpdir(), "i563-jsonl-"));
+	try {
+		const db = openPlanDb({ dataDir: jsonlDir, backend: "jsonl" });
+		try {
+			new ResearchPlanScheduler({ db }).createPlan({
+				planId: "plan-jsonl",
+				swarmId: "swarm-jsonl",
+				title: "JSONL shares",
+				rootBudgetLimit: 100,
+				tickets: [{ ticketId: "t1", kind: "task", title: "T1" }],
+			});
+			const applyShare = (rootRunId: string, used: number, reset = false) =>
+				db.transaction((tx) => {
+					const p = must(tx.getPlan("plan-jsonl"), "plan-jsonl");
+					const prev = tx.getRootBudgetShare(p.planId, rootRunId);
+					const nextUsed = reset
+						? Math.max(0, p.rootBudgetUsed - prev)
+						: p.rootBudgetUsed + Math.max(0, used - prev);
+					tx.setRootBudgetShare(p.planId, rootRunId, reset ? 0 : Math.max(prev, used));
+					tx.putPlan({ ...p, rootBudgetUsed: nextUsed, updatedAt: new Date().toISOString() });
+				});
+			applyShare("root-a", 80);
+			applyShare("root-b", 10);
+			expect(reserveBudget(db, "plan-jsonl", 10).ok).toBe(true);
+			applyShare("root-a", 85);
+			applyShare("root-a", 85);
+			expect(db.getPlan("plan-jsonl")?.rootBudgetUsed).toBe(105);
+			applyShare("root-a", 0, true);
+			expect(db.getPlan("plan-jsonl")?.rootBudgetUsed).toBe(20);
+		} finally {
+			db.close();
+		}
+	} finally {
+		rmSync(jsonlDir, { recursive: true, force: true });
+	}
+});
