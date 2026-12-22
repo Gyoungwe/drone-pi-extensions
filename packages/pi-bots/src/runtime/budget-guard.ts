@@ -1,0 +1,271 @@
+import { getPiBotsPaths } from "../paths.js";
+import type { RunBudget } from "../types.js";
+import { DEFAULT_RUN_BUDGET } from "../types.js";
+import type { LiveDispatch } from "./dispatch-coordinator.js";
+import { listLiveDispatches } from "./dispatch-coordinator.js";
+import { getRuntimeState, type RootRunCounters } from "./state.js";
+
+const DEFAULT_STALL_WARN_THRESHOLD = 5;
+const DEFAULT_STALL_ABORT_THRESHOLD = 7;
+const MAX_ERROR_SIG_CHARS = 160;
+const BUDGET_WARN_RATIO = 0.8;
+
+export interface TokenUsageLike {
+	totalTokens?: number;
+	input?: number;
+	output?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+}
+
+function finiteNonNegative(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function parseEnvMaxTokens(raw = process.env.DRONE_SWARM_MAX_TOKENS): number | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw.trim();
+	if (!/^\d+$/u.test(trimmed)) return undefined;
+	const parsed = Number.parseInt(trimmed, 10);
+	return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+export function resolveEffectiveRunBudget(
+	inputBudget?: Partial<RunBudget>,
+	parentBudget?: RunBudget,
+): RunBudget {
+	const base = parentBudget ?? DEFAULT_RUN_BUDGET;
+	const envMaxTokens = parseEnvMaxTokens();
+	const defaultMaxTokens =
+		parentBudget === undefined && envMaxTokens !== undefined ? envMaxTokens : base.maxTokens;
+	const pickPositive = (candidate: number | undefined, fallback: number): number =>
+		typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0 ? candidate : fallback;
+	const pickNonNegative = (candidate: number | undefined, fallback: number): number =>
+		typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0 ? candidate : fallback;
+	return {
+		maxDepth: pickPositive(inputBudget?.maxDepth, base.maxDepth),
+		maxTotalRuns: pickPositive(inputBudget?.maxTotalRuns, base.maxTotalRuns),
+		maxParallelPerParent: pickPositive(inputBudget?.maxParallelPerParent, base.maxParallelPerParent),
+		maxPairRounds: pickPositive(inputBudget?.maxPairRounds, base.maxPairRounds),
+		maxTokens: pickNonNegative(inputBudget?.maxTokens, defaultMaxTokens),
+	};
+}
+
+/**
+ * Effective billable tokens exclude prompt-cache reads (`cacheRead`).
+ * Falls back to `totalTokens` only when `input`, `output`, and `cacheWrite` are all missing/non-finite.
+ */
+export function computeEffectiveTokens(usage: TokenUsageLike | undefined): number {
+	if (!usage) return 0;
+	const input = finiteNonNegative(usage.input);
+	const output = finiteNonNegative(usage.output);
+	const cacheWrite = finiteNonNegative(usage.cacheWrite);
+	if (input !== undefined || output !== undefined || cacheWrite !== undefined) {
+		return (input ?? 0) + (output ?? 0) + (cacheWrite ?? 0);
+	}
+	return finiteNonNegative(usage.totalTokens) ?? 0;
+}
+
+export function extractRawTokens(usage: TokenUsageLike | undefined): number {
+	if (!usage) return 0;
+	const total = finiteNonNegative(usage.totalTokens);
+	if (total !== undefined) return total;
+	return (
+		(finiteNonNegative(usage.input) ?? 0) +
+		(finiteNonNegative(usage.output) ?? 0) +
+		(finiteNonNegative(usage.cacheRead) ?? 0) +
+		(finiteNonNegative(usage.cacheWrite) ?? 0)
+	);
+}
+
+export function extractCacheReadTokens(usage: TokenUsageLike | undefined): number {
+	return finiteNonNegative(usage?.cacheRead) ?? 0;
+}
+
+export function accountAssistantUsage(options: {
+	usage: TokenUsageLike | undefined;
+	live: LiveDispatch;
+	counters: RootRunCounters;
+	maxTokens: number;
+	cwd: string;
+	planId?: string;
+	alreadyExhausted: boolean;
+}): { changed: boolean; exhausted: boolean } {
+	const { usage, live, counters, maxTokens, cwd, planId } = options;
+	const rawTokens = extractRawTokens(usage);
+	const cacheRead = extractCacheReadTokens(usage);
+	const effectiveTokens = computeEffectiveTokens(usage);
+	if (rawTokens <= 0 && cacheRead <= 0 && effectiveTokens <= 0) {
+		return { changed: false, exhausted: options.alreadyExhausted };
+	}
+	if (effectiveTokens > 0) counters.totalTokens += effectiveTokens;
+	live.record = {
+		...live.record,
+		tokenUsage: live.record.tokenUsage + rawTokens,
+		effectiveTokenUsage: (live.record.effectiveTokenUsage ?? 0) + effectiveTokens,
+		cacheReadTokens: (live.record.cacheReadTokens ?? 0) + cacheRead,
+	};
+	if (effectiveTokens > 0) {
+		syncPlanBudgetUsed({
+			agentDir: live.agentDir,
+			cwd,
+			planId,
+			usedTokens: counters.totalTokens,
+			counters,
+		});
+	}
+	if (shouldWarnBudget80(counters, maxTokens)) {
+		counters.warned80 = true;
+		notifyBudgetWarning80(live.record.rootRunId, counters.totalTokens, maxTokens);
+	}
+	if (!options.alreadyExhausted && isBudgetExceeded(counters.totalTokens, maxTokens)) {
+		counters.budgetExhausted = true;
+		live.budgetExhausted = true;
+		void live.handle.abort?.();
+		return { changed: true, exhausted: true };
+	}
+	return { changed: true, exhausted: options.alreadyExhausted };
+}
+
+export function syncPlanBudgetUsed(options: {
+	agentDir: string;
+	cwd: string;
+	planId?: string;
+	usedTokens: number;
+	counters: RootRunCounters;
+}): void {
+	getRuntimeState().budgetSync?.(options);
+}
+
+export function notifyBudgetWarning80(rootRunId: string, usedTokens: number, maxTokens: number): void {
+	const pct = Math.round((usedTokens / maxTokens) * 100);
+	const message = `[budget] Root run effective token usage reached ${usedTokens}/${maxTokens} (${pct}%). Please wrap up soon, prioritize essential checks, and call bot_report with your findings.`;
+	for (const live of listLiveDispatches()) {
+		if (live.record.rootRunId !== rootRunId || live.record.state !== "running") continue;
+		const deliver = live.handle.steer ?? live.handle.followUp;
+		void deliver?.(message)?.catch(() => undefined);
+	}
+}
+
+export function shouldWarnBudget80(counters: RootRunCounters, maxTokens: number): boolean {
+	if (maxTokens <= 0 || counters.warned80) return false;
+	return counters.totalTokens >= maxTokens * BUDGET_WARN_RATIO && counters.totalTokens < maxTokens;
+}
+
+export function isBudgetExceeded(totalTokens: number, maxTokens: number): boolean {
+	return maxTokens > 0 && totalTokens >= maxTokens;
+}
+
+export function trackSessionRootRun(sessionId: string, rootRunId: string): void {
+	const map = getRuntimeState().rootRunIdsBySession;
+	const existing = map.get(sessionId);
+	if (existing) existing.add(rootRunId);
+	else map.set(sessionId, new Set([rootRunId]));
+}
+
+export function isInternalSubagentPrompt(prompt: string | undefined): boolean {
+	return typeof prompt === "string" && prompt.startsWith("[subagent ");
+}
+
+export function refreshRootBudgetForSession(sessionId: string, cwd: string, agentDir?: string): boolean {
+	const state = getRuntimeState();
+	if (state.runContexts.has(sessionId) || state.sessionIdentities.get(sessionId)?.isChild) return false;
+	const rootIds = state.rootRunIdsBySession.get(sessionId);
+	if (!rootIds || rootIds.size === 0) return false;
+	let refreshed = false;
+	for (const rootRunId of rootIds) {
+		const counters = state.rootCounters.get(rootRunId);
+		if (!counters) continue;
+		const hadUsage = counters.totalTokens > 0 || counters.warned80 || counters.budgetExhausted;
+		if (!hadUsage) continue;
+		counters.totalTokens = 0;
+		counters.warned80 = false;
+		counters.budgetExhausted = false;
+		for (const live of listLiveDispatches()) {
+			if (live.record.rootRunId === rootRunId) live.budgetExhausted = false;
+		}
+		if (counters.planId) {
+			syncPlanBudgetUsed({
+				agentDir: agentDir ?? getPiBotsPaths().agentDir,
+				cwd,
+				planId: counters.planId,
+				usedTokens: 0,
+				counters,
+			});
+		}
+		refreshed = true;
+	}
+	return refreshed;
+}
+
+function extractErrorSignature(result: unknown): string {
+	if (typeof result === "string") return result.replaceAll(/\s+/gu, " ").trim().slice(0, MAX_ERROR_SIG_CHARS);
+	if (!result || typeof result !== "object") return "";
+	const rec = result as { content?: unknown; message?: unknown; error?: unknown };
+	if (Array.isArray(rec.content)) {
+		const text = rec.content
+			.flatMap((part) => {
+				const p = part as { type?: unknown; text?: unknown } | undefined;
+				return p?.type === "text" && typeof p.text === "string" ? [p.text] : [];
+			})
+			.join(" ")
+			.replaceAll(/\s+/gu, " ")
+			.trim();
+		if (text) return text.slice(0, MAX_ERROR_SIG_CHARS);
+	}
+	const fallback =
+		typeof rec.message === "string" ? rec.message : typeof rec.error === "string" ? rec.error : "";
+	return fallback.replaceAll(/\s+/gu, " ").trim().slice(0, MAX_ERROR_SIG_CHARS);
+}
+
+/**
+ * Guards against repeated identical tool failures / thrash loops without interrupting
+ * normal multi-turn reading, writing, or research.
+ */
+export function createStallGuard(
+	live: LiveDispatch,
+	options?: { warnThreshold?: number; abortThreshold?: number },
+): (raw: unknown) => void {
+	const warnThreshold = options?.warnThreshold ?? DEFAULT_STALL_WARN_THRESHOLD;
+	const abortThreshold = options?.abortThreshold ?? DEFAULT_STALL_ABORT_THRESHOLD;
+	let lastToolName = "";
+	let lastErrorSig = "";
+	let sameToolErrors = 0;
+	let sameErrorSigErrors = 0;
+	let warned = false;
+	let aborted = false;
+
+	return (raw: unknown) => {
+		if (!raw || typeof raw !== "object" || aborted) return;
+		const event = raw as { type?: string; toolName?: string; isError?: boolean; result?: unknown };
+		if (event.type !== "tool_execution_end") return;
+		if (event.isError !== true) {
+			sameToolErrors = 0;
+			sameErrorSigErrors = 0;
+			lastToolName = "";
+			lastErrorSig = "";
+			warned = false;
+			return;
+		}
+		const toolName =
+			typeof event.toolName === "string" && event.toolName.trim() ? event.toolName.trim() : "unknown";
+		const errSig = extractErrorSignature(event.result);
+		sameToolErrors = toolName === lastToolName ? sameToolErrors + 1 : 1;
+		sameErrorSigErrors = errSig && errSig === lastErrorSig ? sameErrorSigErrors + 1 : errSig ? 1 : 0;
+		lastToolName = toolName;
+		lastErrorSig = errSig;
+		const streak = Math.max(sameToolErrors, sameErrorSigErrors);
+		if (streak >= warnThreshold && !warned) {
+			warned = true;
+			const deliver = live.handle.steer ?? live.handle.followUp;
+			const reminder = `[stall-guard] Detected ${streak} consecutive failures on "${toolName}". Stop repeating the same failing call; inspect the exact error, switch strategy, or call bot_report with outcome=failed/blocked.`;
+			void deliver?.(reminder)?.catch(() => undefined);
+		}
+		if (streak >= abortThreshold) {
+			aborted = true;
+			live.stallAborted = true;
+			live.stallReason = `检测到连续重复失败/空跑浪费，已中止（${toolName} 连续失败 ${streak} 次）`;
+			void live.handle.abort?.();
+		}
+	};
+}

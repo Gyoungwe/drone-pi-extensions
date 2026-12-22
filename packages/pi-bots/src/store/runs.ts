@@ -66,7 +66,16 @@ function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): 
 }
 
 function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | undefined {
-	const { activitySeq, lastActivityAt, activeToolCall, stepCount, stalledSince, tokenUsage } = next;
+	const {
+		activitySeq,
+		lastActivityAt,
+		activeToolCall,
+		stepCount,
+		stalledSince,
+		tokenUsage,
+		effectiveTokenUsage,
+		cacheReadTokens,
+	} = next;
 	let merged: RunRecord = { ...current };
 	let changed = false;
 
@@ -77,6 +86,14 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 	}
 	if (tokenUsage > current.tokenUsage) {
 		merged = { ...merged, tokenUsage };
+		changed = true;
+	}
+	if (typeof effectiveTokenUsage === "number" && effectiveTokenUsage > (current.effectiveTokenUsage ?? -1)) {
+		merged = { ...merged, effectiveTokenUsage };
+		changed = true;
+	}
+	if (typeof cacheReadTokens === "number" && cacheReadTokens > (current.cacheReadTokens ?? -1)) {
+		merged = { ...merged, cacheReadTokens };
 		changed = true;
 	}
 	if (current.state === "running" && next.state === current.state) {

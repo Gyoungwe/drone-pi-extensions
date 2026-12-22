@@ -81,7 +81,7 @@ it("resolves ephemeral entries from packages the host loaded by path", async () 
 		const child = await spawnChildSession({ pi, ctx, agentDir: cwd, promptSegments: [], runCtx });
 		try {
 			expect(child.getActiveToolNames?.().sort()).toEqual(
-				["read", "grep", "find", "ls", "research_plan", "web_search", "fetch_content"].sort(),
+				["read", "grep", "find", "ls", "research_plan", "bot_report", "web_search", "fetch_content"].sort(),
 			);
 		} finally {
 			await child.dispose?.();

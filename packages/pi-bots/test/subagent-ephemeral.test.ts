@@ -111,7 +111,7 @@ it("builds an in-memory ephemeral BotDefinition with minimal tools, permission=a
 	expect(ro.bot.permission).toBe("ask");
 	expect(ro.bot.calls).toEqual([]);
 	expect(ro.bot.capabilities).toEqual({ exec: false, egress: false });
-	expect(ro.bot.tools).toEqual(["read", "grep", "find", "ls", "research_plan"]);
+	expect(ro.bot.tools).toEqual(["read", "grep", "find", "ls", "research_plan", "bot_report"]);
 
 	const execOnly = buildEphemeralBotDefinition({
 		ephemeralRole: {
@@ -128,6 +128,7 @@ it("builds an in-memory ephemeral BotDefinition with minimal tools, permission=a
 		"find",
 		"ls",
 		"research_plan",
+		"bot_report",
 		"edit",
 		"write",
 		"bash",

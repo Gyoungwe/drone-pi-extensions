@@ -98,7 +98,7 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	return {
 		runCtx,
 		caps,
-		isReadOnly: !caps.exec || !caps.egress,
+		isReadOnly: !caps.exec,
 		isChild,
 		isTainted,
 		callerBotId,

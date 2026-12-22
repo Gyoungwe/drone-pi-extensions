@@ -13,6 +13,9 @@ export interface RootRunCounters {
 	activeByParent: Map<string, number>;
 	pairRounds: Map<string, number>;
 	totalTokens: number;
+	warned80?: boolean;
+	budgetExhausted?: boolean;
+	planId?: string;
 }
 
 export interface ParentBridge {
@@ -29,6 +32,16 @@ export interface PendingMemberFinish {
 	lastError: string;
 }
 
+export interface BudgetSyncArgs {
+	agentDir: string;
+	cwd: string;
+	planId?: string;
+	usedTokens: number;
+	counters: RootRunCounters;
+}
+
+export type BudgetSyncHandler = (options: BudgetSyncArgs) => void;
+
 export interface PiBotsRuntimeState {
 	planTools: WeakMap<object, ToolDefinition>;
 	runContexts: Map<string, RunContext>;
@@ -37,12 +50,14 @@ export interface PiBotsRuntimeState {
 	localSlots: Set<string>;
 	activeByParent: Map<string, number>;
 	rootCounters: Map<string, RootRunCounters>;
+	rootRunIdsBySession: Map<string, Set<string>>;
 	parentBridges: Map<string, ParentBridge>;
 	memoryResponderAttached: WeakSet<object>;
 	handoffQueryAttached: WeakSet<object>;
 	waitListenerAttached: WeakSet<object>;
 	pendingNotices: Map<string, string[]>;
 	pendingMemberFinishes: Map<string, PendingMemberFinish>;
+	budgetSync?: BudgetSyncHandler;
 }
 
 const RUNTIME_SYMBOL = Symbol.for("@gyoungwe/pi-bots/runtime-state@1");
@@ -56,6 +71,7 @@ function createFreshState(): PiBotsRuntimeState {
 		localSlots: new Set(),
 		activeByParent: new Map(),
 		rootCounters: new Map(),
+		rootRunIdsBySession: new Map(),
 		parentBridges: new Map(),
 		memoryResponderAttached: new WeakSet(),
 		handoffQueryAttached: new WeakSet(),
@@ -83,7 +99,7 @@ export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
 		totalRuns: runs.length,
 		activeByParent: new Map(),
 		pairRounds: new Map(),
-		totalTokens: runs.reduce((sum, run) => sum + run.tokenUsage, 0),
+		totalTokens: runs.reduce((sum, run) => sum + (run.effectiveTokenUsage ?? run.tokenUsage), 0),
 	};
 	for (const run of runs) {
 		const key = `${run.from}->${run.to}`;

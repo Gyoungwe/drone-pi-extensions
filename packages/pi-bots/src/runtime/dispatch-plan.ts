@@ -10,7 +10,7 @@ import type {
 	RunRecord,
 	SubagentUpdateDetails,
 } from "../types.js";
-import { DEFAULT_RUN_BUDGET } from "../types.js";
+import { resolveEffectiveRunBudget, trackSessionRootRun } from "./budget-guard.js";
 import { acquireSlot, buildChildDispatchDetails } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
 import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
@@ -33,7 +33,8 @@ export interface DispatchChildInput {
 	source?: "interactive" | "channel" | "schedule";
 	signal?: AbortSignal;
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
-	budget?: RunBudget;
+	budget?: Partial<RunBudget>;
+	planId?: string;
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
 	stallAfterMs?: number;
@@ -85,45 +86,35 @@ function buildRunMetadata(options: {
 		parentHasUser: options.parentHasUser,
 		cwd,
 		budget: options.budget,
+		...(input.planId ? { planId: input.planId } : {}),
 	};
-	const baseDetails = buildChildDispatchDetails(
-		{
-			v: 1,
-			runId,
-			dispatchId,
-			sessionId,
-			...(parentRunId ? { parentRunId } : {}),
-			rootRunId,
-			from: callerBotId,
-			to: input.targetBot.id,
-			depth,
-			round,
-			status: "running",
-			state: "queued",
-			revision: 0,
-			...(input.source ? { source: input.source } : {}),
-		},
-		{ ...input, brief: options.effectiveBrief },
-	);
-	const runRecord: RunRecord = {
-		v: 1,
+	const identityFields = {
+		v: 1 as const,
 		runId,
 		dispatchId,
-		rootRunId,
-		...(parentRunId ? { parentRunId } : {}),
 		sessionId,
-		parentSessionId,
+		...(parentRunId ? { parentRunId } : {}),
+		rootRunId,
 		from: callerBotId,
 		to: input.targetBot.id,
 		depth,
 		round,
-		status: "running",
-		state: "queued",
+		status: "running" as const,
+		state: "queued" as const,
 		revision: 0,
+		...(input.source ? { source: input.source } : {}),
+	};
+	const baseDetails = buildChildDispatchDetails(identityFields, {
+		...input,
+		brief: options.effectiveBrief,
+	});
+	const runRecord: RunRecord = {
+		...identityFields,
+		parentSessionId,
 		cwd,
 		task: input.task,
 		...(options.effectiveBrief ? { brief: options.effectiveBrief } : {}),
-		...(input.source ? { source: input.source } : {}),
+		...(input.planId ? { planId: input.planId } : {}),
 		tokenUsage: 0,
 		startedAt: new Date().toISOString(),
 	};
@@ -142,6 +133,24 @@ function resolveValidatedBrief(input: DispatchChildInput): HandoffBrief | undefi
 	return resolveEffectiveBrief(input.brief, briefOpts);
 }
 
+function reserveCounters(
+	state: ReturnType<typeof getRuntimeState>,
+	counters: RootRunCounters,
+	parentSessionId: string,
+	rootRunId: string,
+	pairKey: string,
+	round: number,
+	activeInParent: number,
+	planId?: string,
+) {
+	trackSessionRootRun(parentSessionId, rootRunId);
+	if (planId) counters.planId = planId;
+	counters.totalRuns += 1;
+	counters.pairRounds.set(pairKey, round);
+	counters.activeByParent.set(parentSessionId, activeInParent + 1);
+	state.activeByParent.set(parentSessionId, activeInParent + 1);
+}
+
 export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const state = getRuntimeState();
 	const parentSessionId = input.ctx.sessionManager.getSessionId();
@@ -157,7 +166,7 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const pairKey = `${callerBotId}->${input.targetBot.id}`;
 	const round = (counters.pairRounds.get(pairKey) ?? 0) + 1;
 	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
-	const budget = input.budget ?? parentRun?.budget ?? DEFAULT_RUN_BUDGET;
+	const budget = resolveEffectiveRunBudget(input.budget, parentRun?.budget);
 	const effectiveBrief = resolveValidatedBrief(input);
 	const guardError = checkDispatchGuards({
 		callerBotId,
@@ -173,10 +182,7 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		budget,
 	});
 	if (guardError) throw new Error(guardError);
-	counters.totalRuns += 1;
-	counters.pairRounds.set(pairKey, round);
-	counters.activeByParent.set(parentSessionId, activeInParent + 1);
-	state.activeByParent.set(parentSessionId, activeInParent + 1);
+	reserveCounters(state, counters, parentSessionId, rootRunId, pairKey, round, activeInParent, input.planId);
 	const background = input.source === "channel" || input.source === "schedule";
 	const metadata = buildRunMetadata({
 		input,
@@ -191,15 +197,15 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		budget,
 		effectiveBrief,
 	});
+	const agentDir = getPiBotsPaths().agentDir;
 	const previousSummary = input.continueRunId
-		? readRunRecord(input.continueRunId, getPiBotsPaths().agentDir)?.summary
+		? readRunRecord(input.continueRunId, agentDir)?.summary
 		: undefined;
-	const resumeSessionFile =
-		input.resumeSessionFile ?? findSessionFile(input.sessionId, getPiBotsPaths().agentDir);
+	const resumeSessionFile = input.resumeSessionFile ?? findSessionFile(input.sessionId, agentDir);
 	return {
 		...metadata,
 		counters,
-		agentDir: getPiBotsPaths().agentDir,
+		agentDir,
 		background,
 		effectiveBrief,
 		previousSummary,

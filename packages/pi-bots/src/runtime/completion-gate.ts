@@ -297,20 +297,34 @@ export async function runCompletionGate(
 	}
 }
 
+function saveAbortReasonReceipt(live: LiveDispatch): Promise<HandoffRecord> | undefined {
+	if (live.stallAborted) {
+		return saveSystemReceipt(live, {
+			outcome: "failed",
+			summary: live.stallReason ?? "检测到连续重复失败/空跑浪费，已中止。",
+			errorType: "StallDetected",
+			lastOutput: live.handle.getLastAssistantText?.(),
+		});
+	}
+	if (live.budgetExhausted) {
+		return saveSystemReceipt(live, {
+			outcome: "failed",
+			summary: "Token budget exceeded for root run.",
+			errorType: "BudgetExceeded",
+			lastOutput: live.handle.getLastAssistantText?.(),
+		});
+	}
+	return undefined;
+}
+
 async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<HandoffRecord | undefined> {
 	const attempt = live.record;
 	try {
 		await live.handle.prompt(prompt);
 	} catch (error) {
 		if (isDispatchCancelled(live)) return undefined;
-		if (live.budgetExhausted) {
-			return saveSystemReceipt(live, {
-				outcome: "failed",
-				summary: "Token budget exceeded for root run.",
-				errorType: "BudgetExceeded",
-				lastOutput: live.handle.getLastAssistantText?.(),
-			});
-		}
+		const abortReceipt = saveAbortReasonReceipt(live);
+		if (abortReceipt) return abortReceipt;
 		const name = error instanceof Error ? error.name : "Error";
 		const summary = `${name}: ${error instanceof Error ? error.message : String(error)}`;
 		return saveSystemReceipt(live, {
@@ -324,14 +338,8 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 	const receipt = findNewReceipt(live, attempt);
 	if (receipt) return receipt;
 	if (live.record.state === "finished" || live.record.state === "needs_input") return undefined;
-	if (live.budgetExhausted) {
-		return saveSystemReceipt(live, {
-			outcome: "failed",
-			summary: "Token budget exceeded for root run.",
-			errorType: "BudgetExceeded",
-			lastOutput: live.handle.getLastAssistantText?.(),
-		});
-	}
+	const abortReceipt = saveAbortReasonReceipt(live);
+	if (abortReceipt) return abortReceipt;
 	const stopReason = live.handle.getLastStopReason?.();
 	const lastError = live.handle.getLastErrorMessage?.()?.trim();
 	if (stopReason === "aborted") {

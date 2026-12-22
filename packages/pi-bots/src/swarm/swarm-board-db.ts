@@ -10,6 +10,7 @@ import { openPlanDb } from "./plan-db.js";
 import type { OperationRecord, OperationStatus, PlanDbTx } from "./plan-db-jsonl.js";
 import {
 	findActiveBlindTicketsFor,
+	isTerminalMemberStatus,
 	isTicketUnrevealedBlind,
 	type ListSwarmBoardPostsOptions,
 	MAX_BOARD_POST_TEXT_CHARS,
@@ -303,7 +304,14 @@ function syncEphemeralFinish(
 		const nowIso = new Date().toISOString();
 		const existing = db.getMember(planId, built.bot.id);
 		const nextStatus = statusFromEphemeralOutcome(outcome);
-		const terminal = nextStatus === "done" || nextStatus === "failed" || nextStatus === "stopped";
+		if (
+			existing &&
+			(isTerminalMemberStatus(existing.status) ||
+				(existing.childSessionId && outcome.sessionId && existing.childSessionId !== outcome.sessionId))
+		) {
+			return;
+		}
+		const terminal = isTerminalMemberStatus(nextStatus);
 		const { ticketId, isolated } = resolveEphemeralScope(db, planId, built);
 		const summaryText = isolated
 			? `@${built.bot.id} finished blind review step (${nextStatus}).`

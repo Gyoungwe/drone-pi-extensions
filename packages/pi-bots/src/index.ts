@@ -4,11 +4,13 @@ import { registerItemsCommands } from "./commands/items.js";
 import { registerSwarmCommand } from "./commands/swarm.js";
 import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
+import { isInternalSubagentPrompt, refreshRootBudgetForSession } from "./runtime/budget-guard.js";
 import { attachCapabilities } from "./runtime/dispatch-access.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { attachWaitEventListener } from "./runtime/waits.js";
+import { syncPlanBudgetUsed } from "./swarm/budget-sync.js";
 import { createEphemeralMemberSync } from "./swarm/swarm-board-db.js";
 import { makeResearchPlanTool } from "./swarm/tools.js";
 import { makeBotReplyTool, makeBotReportTool, makeBotSendTool } from "./tools/bot-comm.js";
@@ -52,6 +54,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
  * `before_agent_start` role prompt switching, and memory/handoff event responders.
  */
 export default function piBots(pi: ExtensionAPI) {
+	getRuntimeState().budgetSync = syncPlanBudgetUsed;
 	pi.registerTool(makeSubagentTool(pi, { ephemeralMemberSync: createEphemeralMemberSync() }));
 	pi.registerTool(makeSubagentControlTool(pi));
 	pi.registerTool(makeHandoffCandidatesTool(pi));
@@ -98,6 +101,9 @@ export default function piBots(pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
+		if (event.messageType === "user" && !isInternalSubagentPrompt(event.prompt)) {
+			refreshRootBudgetForSession(sessionId, ctx.cwd);
+		}
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
 		const rolePrompt = identity?.bot?.prompt?.trim();
 		if (!identity || !rolePrompt) return undefined;
