@@ -83,9 +83,14 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	const isChild = Boolean(runCtx || identity?.isChild);
 	const rawCallerId = callerIdentity?.botId?.trim();
 	const callerId = rawCallerId || (isChild ? "__child_unknown__" : "main");
-	const caps: CallerCaps = sessionId
-		? { id: callerId, run: runCtx, ...botCapabilities(callerId, callerIdentity?.bot) }
-		: { id: "main", run: undefined, exec: true, egress: true };
+	const rawCaps = callerIdentity?.bot?.capabilities;
+	const baseCaps = sessionId ? botCapabilities(callerId, callerIdentity?.bot) : { exec: true, egress: true };
+	const caps: CallerCaps = {
+		id: sessionId ? callerId : "main",
+		run: sessionId ? runCtx : undefined,
+		exec: isChild ? baseCaps.exec && rawCaps?.exec === true : baseCaps.exec,
+		egress: baseCaps.egress,
+	};
 	const callerBotId = runCtx?.botId?.trim() || caps.id;
 	const rawSources =
 		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
@@ -98,7 +103,7 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 	return {
 		runCtx,
 		caps,
-		isReadOnly: !caps.exec || !caps.egress,
+		isReadOnly: !caps.exec,
 		isChild,
 		isTainted,
 		callerBotId,

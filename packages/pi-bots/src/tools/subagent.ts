@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
@@ -6,7 +7,7 @@ import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-ru
 import { attachCapabilities, authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import { readHandoff } from "../store/handoffs.js";
-import type { HandoffBrief, SubagentUpdateDetails } from "../types.js";
+import type { HandoffBrief, RunBudget, SubagentUpdateDetails } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 import { statusDetails } from "./subagent-control.js";
@@ -42,6 +43,7 @@ export interface SubagentParams extends SubagentTaskItem {
 	mode?: "single" | "parallel" | "chain";
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
+	budget?: Partial<RunBudget>;
 	tasks?: SubagentTaskItem[];
 }
 export function detectSubagentConflict(pi: ExtensionAPI): string | undefined {
@@ -84,6 +86,7 @@ async function runSingleTask(options: {
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
+	budget?: Partial<RunBudget>;
 	ephemeralMemberSync?: EphemeralMemberSync;
 }): Promise<DispatchChildOutcome> {
 	const { ephemeralRole } = options.item;
@@ -98,7 +101,10 @@ async function runSingleTask(options: {
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
 	const sync = options.ephemeralMemberSync;
-	const startError = ephemeral ? trySyncEphemeralMember(() => sync?.onStart(ephemeral)) : undefined;
+	const dispatchToken = ephemeral ? randomUUID() : undefined;
+	const startError = ephemeral
+		? trySyncEphemeralMember(() => sync?.onStart(ephemeral, dispatchToken))
+		: undefined;
 	try {
 		const outcome = await dispatchChildBot({
 			...mergeTaint(options.provenance),
@@ -120,21 +126,35 @@ async function runSingleTask(options: {
 			onUpdate: options.onUpdate,
 			waitMode: options.waitMode,
 			waitMs: options.waitMs,
+			budget: options.budget,
+			planId: ephemeral?.planId,
+			dispatchToken,
+			onSessionBound: ephemeral
+				? (sessionId) => {
+						trySyncEphemeralMember(() => sync?.onSessionBound?.(ephemeral, sessionId, dispatchToken));
+					}
+				: undefined,
+			onSettled: ephemeral
+				? (settled) => {
+						trySyncEphemeralMember(() => sync?.onFinish(ephemeral, settled, dispatchToken));
+					}
+				: undefined,
 		});
-		const finishError = ephemeral
-			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome))
-			: undefined;
+		const finishError =
+			ephemeral && outcome.state !== "running"
+				? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome, dispatchToken))
+				: undefined;
 		return withMemberSyncError(outcome, startError, finishError);
 	} catch (error) {
 		const failed = { status: "failed" as const, text: errorMessage(error) };
 		const finishError = ephemeral
-			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed))
+			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed, dispatchToken))
 			: undefined;
 		if (!finishError) throw error;
 		throw new Error(`${failed.text} (swarm member sync failed: ${finishError})`, { cause: error });
 	}
 }
-async function runParallelTasks(options: {
+interface BatchOptions {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
 	tasks: SubagentTaskItem[];
@@ -142,22 +162,12 @@ async function runParallelTasks(options: {
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
+	budget?: Partial<RunBudget>;
 	ephemeralMemberSync?: EphemeralMemberSync;
-}) {
-	const results = await Promise.allSettled(
-		options.tasks.map((item) =>
-			runSingleTask({
-				pi: options.pi,
-				ctx: options.ctx,
-				item,
-				signal: options.signal,
-				onUpdate: options.emitProgress,
-				waitMode: options.waitMode,
-				waitMs: options.waitMs,
-				ephemeralMemberSync: options.ephemeralMemberSync,
-			}),
-		),
-	);
+}
+async function runParallelTasks(options: BatchOptions) {
+	const { emitProgress: onUpdate, tasks, ...shared } = options;
+	const results = await Promise.allSettled(tasks.map((item) => runSingleTask({ ...shared, item, onUpdate })));
 	const outcomes = results.map((result, index) =>
 		result.status === "fulfilled"
 			? result.value
@@ -191,35 +201,22 @@ async function runParallelTasks(options: {
 		...(allFailed ? { isError: true } : {}),
 	};
 }
-async function runChainTasks(options: {
-	pi: ExtensionAPI;
-	ctx: ExtensionContext;
-	tasks: SubagentTaskItem[];
-	signal?: AbortSignal;
-	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
-	waitMode?: SubagentParams["waitMode"];
-	waitMs?: number;
-	ephemeralMemberSync?: EphemeralMemberSync;
-}) {
+async function runChainTasks(options: BatchOptions) {
+	const { emitProgress: onUpdate, tasks, ...shared } = options;
 	const chainOutcomes: DispatchChildOutcome[] = [];
 	let previousOutput = "";
 	let provenance: Provenance = {};
 	let chainFailed = false;
-	for (const item of options.tasks) {
+	for (const item of tasks) {
 		const taskWithPrev = previousOutput
 			? `${item.task}\n\nPrevious handoff references (read artifacts on demand):\n${previousOutput}`
 			: item.task;
 		const outcome = await runSingleTask({
-			pi: options.pi,
-			ctx: options.ctx,
+			...shared,
 			item: { ...item, task: taskWithPrev },
 			displayTask: item.task,
 			provenance,
-			signal: options.signal,
-			onUpdate: options.emitProgress,
-			waitMode: options.waitMode,
-			waitMs: options.waitMs,
-			ephemeralMemberSync: options.ephemeralMemberSync,
+			onUpdate,
 		});
 		chainOutcomes.push(outcome);
 		if (outcome.status === "failed") {
@@ -327,6 +324,7 @@ async function executeSubagent(options: {
 			onUpdate: emitProgress,
 			waitMode: params.waitMode,
 			waitMs: params.waitMs,
+			budget: params.budget,
 			ephemeralMemberSync: options.ephemeralMemberSync,
 		});
 		return {
@@ -337,19 +335,7 @@ async function executeSubagent(options: {
 	}
 	const tasks = Array.isArray(params.tasks) ? params.tasks : [];
 	if (tasks.length === 0) throw new Error(`subagent mode "${mode}" requires a non-empty "tasks" array.`);
-	if (mode === "parallel") {
-		return runParallelTasks({
-			pi: options.pi,
-			ctx: options.ctx,
-			tasks,
-			signal: options.signal,
-			emitProgress,
-			waitMode: params.waitMode,
-			waitMs: params.waitMs,
-			ephemeralMemberSync: options.ephemeralMemberSync,
-		});
-	}
-	return runChainTasks({
+	const batch: BatchOptions = {
 		pi: options.pi,
 		ctx: options.ctx,
 		tasks,
@@ -357,8 +343,10 @@ async function executeSubagent(options: {
 		emitProgress,
 		waitMode: params.waitMode,
 		waitMs: params.waitMs,
+		budget: params.budget,
 		ephemeralMemberSync: options.ephemeralMemberSync,
-	});
+	};
+	return mode === "parallel" ? runParallelTasks(batch) : runChainTasks(batch);
 }
 export function makeSubagentTool(
 	pi: ExtensionAPI,

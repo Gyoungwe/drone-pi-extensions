@@ -57,7 +57,7 @@ export interface BuiltEphemeralBot {
 	readonly ticketId?: string;
 }
 
-const EPHEMERAL_BASE_TOOLS = ["read", "grep", "find", "ls", "research_plan"] as const;
+const EPHEMERAL_BASE_TOOLS = ["read", "grep", "find", "ls", "research_plan", "bot_report"] as const;
 const EPHEMERAL_EXEC_TOOLS = ["edit", "write", "bash"] as const;
 const EPHEMERAL_EGRESS_TOOLS = ["web_search", "fetch_content"] as const;
 
@@ -217,8 +217,9 @@ export type EphemeralOutcomeLike =
 	| { status: "failed"; text: string; sessionId?: string; state?: string };
 
 export interface EphemeralMemberSync {
-	onStart(built: BuiltEphemeralBot): void;
-	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike): void;
+	onStart(built: BuiltEphemeralBot, dispatchToken?: string): void;
+	onSessionBound?(built: BuiltEphemeralBot, sessionId: string, dispatchToken?: string): void;
+	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike, dispatchToken?: string): void;
 }
 
 /**
@@ -279,6 +280,17 @@ export const SUBAGENT_PARAMETERS = {
 		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
 		required_tools: { type: "array", items: { type: "string" } },
+		budget: {
+			type: "object",
+			properties: {
+				maxDepth: { type: "integer", minimum: 1 },
+				maxTotalRuns: { type: "integer", minimum: 1 },
+				maxParallelPerParent: { type: "integer", minimum: 1 },
+				maxPairRounds: { type: "integer", minimum: 1 },
+				maxTokens: { type: "integer", minimum: 0 },
+			},
+			additionalProperties: false,
+		},
 		ephemeralRole: EPHEMERAL_ROLE_SCHEMA,
 	},
 	additionalProperties: false,

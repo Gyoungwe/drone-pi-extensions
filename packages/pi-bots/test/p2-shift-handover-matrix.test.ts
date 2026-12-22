@@ -322,6 +322,7 @@ it("enforces root-only untainted authority on research_plan shift_handover tool 
 		getRuntimeState().runContexts.set("sess-tainted", {
 			runId: "r1",
 			botId: "compute",
+			bot: { capabilities: { exec: true, egress: true } },
 			tainted: true,
 			taintSources: ["pdf:bad.pdf"],
 		} as never);

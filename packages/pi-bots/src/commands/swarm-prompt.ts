@@ -85,7 +85,7 @@ export function buildSwarmCoordinatorPrompt(input: BuildSwarmCoordinatorPromptIn
 		"</available_bots>",
 		"",
 		"请作为主协调者（Coordinator）严格按以下确定性四步推进，聚焦规划、派发、验收与汇总，不在主轮硬扛重计算或大批量实现：",
-		"不要局限于固定预置 Bot！请根据当前科研目标现场设计 2–5 个专属一次性临时角色（如生信任务 `@downloader` / `@busco-qc` / `@hic-scaffold` / `@blind-verifier`；文献综述 `@literature-miner` / `@evidence-extractor` / `@stats-auditor` / `@blind-reviewer`），为每个临时蜂写清专属职责、最小权限（`capabilities: { exec, egress }`）与互不踩踏的文件所有权；仅在需要用户长期自定义规范/知识角色时再可选复用 `<available_bots>` 中的预置 Bot。",
+		"不要局限于固定预置 Bot！请根据当前科研目标现场设计 2–5 个专属一次性临时角色（如生信任务 `@downloader` / `@busco-qc` / `@hic-scaffold` / `@blind-verifier`；文献综述 `@literature-miner` / `@evidence-extractor` / `@stats-auditor` / `@blind-reviewer`），为每个临时蜂写清专属职责、最小权限（`capabilities: { exec, egress }`）与互不踩踏的文件所有权；凡需写文件或认领 `task` 工单的 `ephemeralRole` 必须显式传 `capabilities: { exec: true }`；仅在需要用户长期自定义规范/知识角色时再可选复用 `<available_bots>` 中的预置 Bot。",
 		'1. 建立有界研究工单账本与蜂群花名册：先调用 `research_plan(action="create", ...)` 建立 DAG 工单（清晰分组、显式 `deps` 依赖边、无交集文件/run-dir 归属、明确 `rootBudgetLimit`），再调用 `research_plan(action="spawn_member", ...)` 登记每个一次性临时角色。',
 		'2. 动态派发一次性临时蜂与实时记板：对依赖已满足（`ready`）且写边界无交集的工单，通过 `subagent(ephemeralRole={ id, name, roleSummary, brief, capabilities, planId, ticketId }, task=...)` 并行派工（或在需要时复用预置 Bot），并在拆解、冻结参数、阶段里程碑与交接时调用 `research_plan(action="post_board", ...)` 实时更新交互看板（严禁把未揭盲盲审内容发到公开看板）。',
 		'3. 关键参数与不可逆决策人工门禁：涉及实验/统计参数冻结、口径变更或高风险决策时，必须先走 `research_plan(action="submit_param_card")` 与 `research_plan(action="confirm_freeze")` 人工确认门禁，绝不绕过。',

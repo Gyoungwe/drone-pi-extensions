@@ -154,7 +154,7 @@ it("aborts during message_end without running AUTO_NUDGE and persists root usage
 					for (const listener of listeners) {
 						listener({
 							type: "message_end",
-							message: { role: "assistant", usage: { totalTokens: 600000 } },
+							message: { role: "assistant", usage: { totalTokens: 2_100_000 } },
 						});
 					}
 				},

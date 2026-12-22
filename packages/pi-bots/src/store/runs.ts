@@ -46,7 +46,11 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 			: value.status === "completed" || value.status === "failed"
 				? "finished"
 				: "running");
-	return { ...value, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
+	const tokenUsage =
+		typeof value.tokenUsage === "number" && Number.isFinite(value.tokenUsage) && value.tokenUsage >= 0
+			? value.tokenUsage
+			: 0;
+	return { ...value, tokenUsage, state, revision: Number.isInteger(value.revision) ? value.revision : 0 };
 }
 
 function preserveMonotonicTaint(current: RunRecord | undefined, next: RunRecord): RunRecord {
@@ -65,8 +69,21 @@ function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): 
 	return (taint.taintSources ?? []).some((source) => !existing.has(source));
 }
 
+function isMonotonicMetric(value: unknown, current: number | undefined): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 && value > (current ?? -1);
+}
+
 function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | undefined {
-	const { activitySeq, lastActivityAt, activeToolCall, stepCount, stalledSince, tokenUsage } = next;
+	const {
+		activitySeq,
+		lastActivityAt,
+		activeToolCall,
+		stepCount,
+		stalledSince,
+		tokenUsage,
+		effectiveTokenUsage,
+		cacheReadTokens,
+	} = next;
 	let merged: RunRecord = { ...current };
 	let changed = false;
 
@@ -75,8 +92,16 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 		merged = { ...merged, ...taint };
 		changed = true;
 	}
-	if (tokenUsage > current.tokenUsage) {
+	if (isMonotonicMetric(tokenUsage, current.tokenUsage)) {
 		merged = { ...merged, tokenUsage };
+		changed = true;
+	}
+	if (isMonotonicMetric(effectiveTokenUsage, current.effectiveTokenUsage)) {
+		merged = { ...merged, effectiveTokenUsage };
+		changed = true;
+	}
+	if (isMonotonicMetric(cacheReadTokens, current.cacheReadTokens)) {
+		merged = { ...merged, cacheReadTokens };
 		changed = true;
 	}
 	if (current.state === "running" && next.state === current.state) {

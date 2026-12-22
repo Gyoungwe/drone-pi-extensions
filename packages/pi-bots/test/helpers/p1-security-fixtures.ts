@@ -82,10 +82,13 @@ export function makeMainCtx(sessionId: string, confirmed = true) {
 
 export function registerTestSessions() {
 	const state = getRuntimeState();
-	const dummyBot = parseBotMarkdown("---\nid: lit\ntools: read\n---\nLit bot", {
-		sourcePath: "/tmp/lit.md",
-		sourceKind: "user",
-	});
+	const dummyBot = parseBotMarkdown(
+		"---\nid: lit\ntools: read\ncapabilities:\n  exec: true\n  egress: true\n---\nLit bot",
+		{
+			sourcePath: "/tmp/lit.md",
+			sourceKind: "user",
+		},
+	);
 	const taintedRunCtx = {
 		runId: "r1",
 		dispatchId: "d1",

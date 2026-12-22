@@ -113,9 +113,9 @@ it("enforces total runs, parallel limit, token budget, required_tools, and permi
 		pairRoundCount: 0,
 		totalTokens: 0,
 	};
-	expect(checkDispatchGuards({ ...base, totalRuns: 12 })).toMatch(/Root run limit/i);
-	expect(checkDispatchGuards({ ...base, activeInParent: 3 })).toMatch(/Parallel child limit/i);
-	expect(checkDispatchGuards({ ...base, totalTokens: 500_000 })).toMatch(/Token budget/i);
+	expect(checkDispatchGuards({ ...base, totalRuns: 24 })).toMatch(/Root run limit/i);
+	expect(checkDispatchGuards({ ...base, activeInParent: 6 })).toMatch(/Parallel child limit/i);
+	expect(checkDispatchGuards({ ...base, totalTokens: 2_000_000 })).toMatch(/Token budget/i);
 	expect(checkDispatchGuards({ ...base, requiredTools: ["read", "bash"] })).toMatch(
 		/lacks required tools: bash/i,
 	);

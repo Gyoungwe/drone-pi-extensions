@@ -2,6 +2,15 @@ import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { SubagentUpdateDetails } from "../types.js";
 import { mergeTaint } from "../types-envelope.js";
+import {
+	accountAssistantUsage,
+	computeEffectiveTokens,
+	createStallGuard,
+	extractCacheReadTokens,
+	sanitizeTokenMetric,
+	syncPlanBudgetUsed,
+	type TokenUsageLike,
+} from "./budget-guard.js";
 import { type ChildActivitySnapshot, observeChildSessionActivity } from "./child-activity.js";
 import {
 	buildChildPrompt,
@@ -47,9 +56,41 @@ export interface ChildDispatchController {
 
 function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
-	const tokenUsage = Math.max(current.tokenUsage, live.handle.getTokenUsage?.() ?? 0);
-	prepared.counters.totalTokens += tokenUsage - current.tokenUsage;
-	live.record = { ...current, tokenUsage };
+	const tokenUsage = Math.max(
+		sanitizeTokenMetric(current.tokenUsage),
+		sanitizeTokenMetric(live.handle.getTokenUsage?.()),
+	);
+	const usageRec = live.handle.getUsageRecord?.();
+	const effectiveFromRec = usageRec ? computeEffectiveTokens(usageRec.usage) : undefined;
+	const priorEffective = Math.max(
+		sanitizeTokenMetric(current.effectiveTokenUsage),
+		sanitizeTokenMetric(live.record.effectiveTokenUsage),
+	);
+	const effectiveTokenUsage =
+		effectiveFromRec !== undefined ? Math.max(priorEffective, effectiveFromRec) : current.effectiveTokenUsage;
+	const cacheReadTokens = usageRec
+		? Math.max(sanitizeTokenMetric(current.cacheReadTokens), extractCacheReadTokens(usageRec.usage))
+		: current.cacheReadTokens;
+	if (effectiveTokenUsage !== undefined) {
+		const delta = effectiveTokenUsage - priorEffective;
+		if (delta > 0) {
+			prepared.counters.totalTokens += delta;
+			syncPlanBudgetUsed({
+				agentDir: live.agentDir,
+				cwd: prepared.runCtx.cwd,
+				planId: prepared.runCtx.planId,
+				rootRunId: prepared.runCtx.rootRunId,
+				usedTokens: prepared.counters.totalTokens,
+				counters: prepared.counters,
+			});
+		}
+	}
+	live.record = {
+		...current,
+		tokenUsage,
+		...(effectiveTokenUsage !== undefined ? { effectiveTokenUsage } : {}),
+		...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+	};
 	upsertRunRecord(live.record, live.agentDir);
 	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
 }
@@ -63,14 +104,13 @@ function safeArgsString(args: unknown): string {
 }
 
 function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
-	let exhausted = false;
 	return (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
 		const event = raw as {
 			type?: string;
 			toolName?: string;
 			args?: unknown;
-			message?: { role?: string; usage?: { totalTokens?: number; input?: number; output?: number } };
+			message?: { role?: string; usage?: TokenUsageLike };
 		};
 		if (event.type === "tool_execution_start" && event.toolName) {
 			const name = event.toolName;
@@ -88,17 +128,17 @@ function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 			return;
 		}
 		if (event.type !== "message_end" || event.message?.role !== "assistant") return;
-		const usage = event.message.usage;
-		const tokens = usage?.totalTokens ?? (usage?.input ?? 0) + (usage?.output ?? 0);
-		if (!Number.isFinite(tokens) || tokens <= 0) return;
-		prepared.counters.totalTokens += tokens;
-		live.record = { ...live.record, tokenUsage: live.record.tokenUsage + tokens };
+		const accounted = accountAssistantUsage({
+			usage: event.message.usage,
+			live,
+			counters: prepared.counters,
+			maxTokens: prepared.runCtx.budget.maxTokens,
+			cwd: prepared.runCtx.cwd,
+			planId: prepared.runCtx.planId,
+			alreadyExhausted: Boolean(live.budgetExhausted),
+		});
+		if (!accounted.changed) return;
 		upsertRunRecord(live.record, live.agentDir);
-		if (!exhausted && prepared.counters.totalTokens >= prepared.runCtx.budget.maxTokens) {
-			exhausted = true;
-			live.budgetExhausted = true;
-			void live.handle.abort?.();
-		}
 	};
 }
 
@@ -152,9 +192,11 @@ async function prepareChildSession(
 		session: {
 			subscribe: (listener) => {
 				const account = observeBudget(live, prepared);
+				const stall = createStallGuard(live);
 				return (
 					handle.subscribe?.((event) => {
 						account(event);
+						stall(event);
 						listener(event);
 					}) ?? (() => undefined)
 				);
@@ -265,6 +307,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 			await live.handle.abort?.();
 			throw new Error("Subagent dispatch aborted during child session spawn.");
 		}
+		input.onSessionBound?.(live.record.sessionId);
 		const runAttempt = createAttemptRunner({ input, prepared, live, finish, resolveSettled });
 		live.resume = async (text) => () => void runAttempt(text);
 		live.stop = async () => {
@@ -316,16 +359,30 @@ function boundedWait(input: DispatchChildInput): number {
 	return Math.min(120_000, Math.max(0, input.waitMs ?? 90_000));
 }
 
-export async function dispatchChildBot(input: DispatchChildInput): Promise<DispatchChildOutcome> {
+export type DispatchRunInput = DispatchChildInput & {
+	onSettled?: (outcome: DispatchChildOutcome) => void;
+};
+
+export async function dispatchChildBot(input: DispatchRunInput): Promise<DispatchChildOutcome> {
 	const controller = await launchChildBot(input);
 	const waitMs = boundedWait(input);
-	if (waitMs === 0)
-		return buildOutcome(
+	const attachSettled = () => {
+		if (!input.onSettled) return;
+		const cb = input.onSettled;
+		void controller.settled
+			.then((outcome) => cb(outcome))
+			.catch((error) => console.warn(`[pi-bots] onSettled callback failed: ${errorMessage(error)}`));
+	};
+	if (waitMs === 0) {
+		const outcome = buildOutcome(
 			controller.live.record,
 			controller.baseDetails,
 			controller.live.handle,
 			controller.live.agentDir,
 		);
+		if (outcome.state === "running") attachSettled();
+		return outcome;
+	}
 	let timeout: ReturnType<typeof setTimeout> | number | undefined;
 	const timeoutResult = new Promise<undefined>((resolve) => {
 		timeout = setTimeout(resolve, waitMs);
@@ -335,5 +392,7 @@ export async function dispatchChildBot(input: DispatchChildInput): Promise<Dispa
 	if (settled) return settled;
 	const run = readRunRecord(controller.live.record.runId, controller.live.agentDir) ?? controller.live.record;
 	controller.live.record = run;
-	return buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);
+	const outcome = buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);
+	if (outcome.state === "running") attachSettled();
+	return outcome;
 }

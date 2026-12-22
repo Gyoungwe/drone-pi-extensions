@@ -1,8 +1,10 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { resolveEffectiveRunBudget } from "../runtime/budget-guard.js";
 import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { retryPendingMemberFinishes } from "./member-finish-retry.js";
+import { reconcileStaleWorkingMembers } from "./member-reconcile.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -125,13 +127,14 @@ async function runLifecycleAction(
 			planId,
 			swarmId: optionalString(params, "swarmId") ?? planId,
 			title: requireString(params, "title"),
-			rootBudgetLimit: optionalNumber(params, "rootBudgetLimit") ?? 100000,
+			rootBudgetLimit: optionalNumber(params, "rootBudgetLimit") ?? resolveEffectiveRunBudget().maxTokens,
 			tickets,
 		});
 		const text = `Created research plan ${planId} (${snapshot.tickets.length} tickets, ready=${snapshot.readyTicketIds.length}).`;
 		return { text, details: { v: 1, action, snapshot } };
 	}
 	if (action === "status") {
+		reconcileStaleWorkingMembers(db, planId, options.agentDir);
 		const viewerId =
 			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
 		const snapshot = scheduler.getPlanStatus(planId, viewerId);

@@ -1,34 +1,29 @@
 import type { DatabaseSync } from "node:sqlite";
-import type {
-	BuiltEphemeralBot,
-	EphemeralMemberSync,
-	EphemeralOutcomeLike,
-} from "../tools/subagent-ephemeral.js";
-import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
-import { runMemberFinish, supersedeMemberFinish } from "./member-finish-retry.js";
-import { openPlanDb } from "./plan-db.js";
-import type { OperationRecord, OperationStatus, PlanDbTx } from "./plan-db-jsonl.js";
 import {
-	findActiveBlindTicketsFor,
-	isTicketUnrevealedBlind,
-	type ListSwarmBoardPostsOptions,
-	MAX_BOARD_POST_TEXT_CHARS,
-	type NewSwarmBoardPostInput,
-	type ResearchSwarmBoardPostRecord,
-	type ResearchSwarmMemberSnapshot,
-	type ResearchSwarmMemberStatus,
-	sanitizeSwarmField,
+	BUDGET_SHARE_SCHEMA_SQL,
+	type BudgetShareTxOps,
+	createJsonlBudgetShareOps,
+	createSqliteBudgetShareOps,
+	type JsonlBudgetSharesPart,
+} from "./budget-shares.js";
+import type { OperationRecord, OperationStatus, PlanDbTx } from "./plan-db-jsonl.js";
+import type {
+	ListSwarmBoardPostsOptions,
+	NewSwarmBoardPostInput,
+	ResearchSwarmBoardPostRecord,
+	ResearchSwarmMemberSnapshot,
 } from "./swarm-board-schema.js";
-import type { ResearchTicket } from "./ticket-schema.js";
+
+export { createEphemeralMemberSync } from "./ephemeral-member-sync.js";
 
 export type StoredJsonlMemberRecord = ResearchSwarmMemberSnapshot & { readonly planId: string };
 
-export interface JsonlBoardSnapshotPart {
+export interface JsonlBoardSnapshotPart extends JsonlBudgetSharesPart {
 	members?: Record<string, StoredJsonlMemberRecord>;
 	boardPosts?: Record<string, ResearchSwarmBoardPostRecord>;
 }
 
-export interface SwarmBoardTxOps {
+export interface SwarmBoardTxOps extends BudgetShareTxOps {
 	putMember(planId: string, member: ResearchSwarmMemberSnapshot): void;
 	getMember(planId: string, memberId: string): ResearchSwarmMemberSnapshot | undefined;
 	listMembers(planId: string): ResearchSwarmMemberSnapshot[];
@@ -47,6 +42,7 @@ export const SWARM_BOARD_SCHEMA_SQL = [
 		ticket_id TEXT, isolated INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
 		PRIMARY KEY (plan_id, seq), FOREIGN KEY (plan_id) REFERENCES plans(plan_id) ON DELETE CASCADE
 	);`,
+	BUDGET_SHARE_SCHEMA_SQL,
 ].join("\n");
 
 const UPSERT_OPERATION_SQL = `INSERT INTO operations (plan_id, operation_id, ticket_id, plan_hash, status, shift_generation, attempt_id, created_at, updated_at, completed_at)
@@ -118,6 +114,7 @@ function stripPlanIdFromMember(record: StoredJsonlMemberRecord): ResearchSwarmMe
 
 export function createSqliteSwarmBoardOps(db: DatabaseSync): SwarmBoardTxOps {
 	return {
+		...createSqliteBudgetShareOps(db),
 		putMember(planId, member) {
 			db.prepare(UPSERT_MEMBER_SQL).run(
 				planId,
@@ -188,6 +185,7 @@ export function createJsonlSwarmBoardOps(
 	markDirty: () => void,
 ): SwarmBoardTxOps {
 	return {
+		...createJsonlBudgetShareOps(snapshot, markDirty),
 		putMember(planId, member) {
 			if (!snapshot.members) snapshot.members = {};
 			snapshot.members[memberKey(planId, member.memberId)] = { ...structuredClone(member), planId };
@@ -235,129 +233,5 @@ export function createJsonlSwarmBoardOps(
 			}
 			return filtered;
 		},
-	};
-}
-
-function statusFromEphemeralOutcome(outcome: EphemeralOutcomeLike): ResearchSwarmMemberStatus {
-	if (outcome.status === "completed") return "done";
-	if (outcome.status === "aborted") return "stopped";
-	if (outcome.status === "failed") return "failed";
-	return outcome.state === "needs_input" ? "waiting" : "working";
-}
-
-/** Fail closed: a member that is the assignee of an unrevealed blind ticket is always scoped (and isolated) to it. */
-function resolveEphemeralScope(
-	db: {
-		getTicket(planId: string, id: string): ResearchTicket | undefined;
-		listTickets(planId: string): ResearchTicket[];
-	},
-	planId: string,
-	built: BuiltEphemeralBot,
-): { ticketId?: string; isolated: boolean } {
-	const active = findActiveBlindTicketsFor(db.listTickets(planId), built.bot.id);
-	const ticketId = built.ticketId || active[0]?.ticketId;
-	const linked = built.ticketId ? db.getTicket(planId, built.ticketId) : undefined;
-	// An unresolved explicit ticketId may be a case/whitespace variant of a blind ticket.
-	const isolated =
-		active.length > 0 || (Boolean(built.ticketId) && (!linked || isTicketUnrevealedBlind(linked)));
-	return { ...(ticketId ? { ticketId } : {}), isolated };
-}
-
-function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string): void {
-	const planId = built.planId;
-	if (!planId) return;
-	const db = openPlanDb({ agentDir });
-	try {
-		if (!db.getPlan(planId)) return;
-		const nowIso = new Date().toISOString();
-		const existing = db.getMember(planId, built.bot.id);
-		const scope = resolveEphemeralScope(db, planId, built);
-		db.putMember(planId, {
-			memberId: built.bot.id,
-			displayName: built.bot.name,
-			roleSummary: built.roleSummary,
-			brief: built.brief,
-			ephemeral: true,
-			status: "working",
-			capabilities: built.capabilities,
-			...(built.bot.model ? { model: built.bot.model } : {}),
-			...(scope.ticketId ? { currentTicketId: scope.ticketId } : {}),
-			spawnedAt: existing?.spawnedAt ?? nowIso,
-			updatedAt: nowIso,
-		});
-	} finally {
-		db.close();
-	}
-}
-
-function syncEphemeralFinish(
-	built: BuiltEphemeralBot,
-	outcome: EphemeralOutcomeLike,
-	agentDir?: string,
-): void {
-	const planId = built.planId;
-	if (!planId) return;
-	const db = openPlanDb({ agentDir });
-	try {
-		if (!db.getPlan(planId)) return;
-		const nowIso = new Date().toISOString();
-		const existing = db.getMember(planId, built.bot.id);
-		const nextStatus = statusFromEphemeralOutcome(outcome);
-		const terminal = nextStatus === "done" || nextStatus === "failed" || nextStatus === "stopped";
-		const { ticketId, isolated } = resolveEphemeralScope(db, planId, built);
-		const summaryText = isolated
-			? `@${built.bot.id} finished blind review step (${nextStatus}).`
-			: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
-		db.transaction((tx) => {
-			tx.putMember(planId, {
-				memberId: built.bot.id,
-				displayName: built.bot.name,
-				roleSummary: existing?.roleSummary ?? built.roleSummary,
-				brief: existing?.brief ?? built.brief,
-				ephemeral: true,
-				status: nextStatus,
-				capabilities: existing?.capabilities ?? built.capabilities,
-				...(built.bot.model ? { model: built.bot.model } : {}),
-				...(ticketId ? { currentTicketId: ticketId } : {}),
-				...(outcome.sessionId ? { childSessionId: outcome.sessionId } : {}),
-				spawnedAt: existing?.spawnedAt ?? nowIso,
-				updatedAt: nowIso,
-				...(terminal ? { stoppedAt: nowIso } : {}),
-			});
-			if (nextStatus === "failed" || nextStatus === "stopped") {
-				releaseEphemeralMemberTicketsTx(tx, {
-					planId,
-					memberId: built.bot.id,
-					...(ticketId ? { scopeTicketId: ticketId } : {}),
-					status: nextStatus,
-					...(!isolated && outcome.text ? { failNote: outcome.text } : {}),
-					now: nowIso,
-				});
-			}
-			tx.appendBoardPost(planId, {
-				planId,
-				authorId: built.bot.id,
-				authorName: built.bot.name,
-				targetIds: ["coordinator"],
-				kind: terminal ? "handoff" : "progress",
-				...(ticketId ? { ticketId } : {}),
-				text: sanitizeSwarmField(summaryText, MAX_BOARD_POST_TEXT_CHARS, false),
-				...(isolated ? { isolated: true } : {}),
-				createdAt: nowIso,
-			});
-		});
-	} finally {
-		db.close();
-	}
-}
-
-export function createEphemeralMemberSync(agentDir?: string): EphemeralMemberSync {
-	return {
-		onStart: (built) => {
-			supersedeMemberFinish(`${built.planId}/${built.bot.id}`);
-			syncEphemeralStart(built, agentDir);
-		},
-		onFinish: (built, outcome) =>
-			runMemberFinish(`${built.planId}/${built.bot.id}`, () => syncEphemeralFinish(built, outcome, agentDir)),
 	};
 }

@@ -18,6 +18,8 @@ export interface LiveDispatch {
 	stallAfterMs: number;
 	cancelRequested?: boolean;
 	budgetExhausted?: boolean;
+	stallAborted?: boolean;
+	stallReason?: string;
 	stallTimer?: ReturnType<typeof setTimeout>;
 }
 

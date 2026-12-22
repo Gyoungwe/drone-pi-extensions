@@ -109,15 +109,22 @@ it("blocks untainted child, tainted child, and read-only bot on research_plan sh
 	const { db, tool, base } = seedAuthPlan("pi-bots-p2-sec-auth-");
 	try {
 		const state = getRuntimeState();
+		const writableChildBot = { capabilities: { exec: true, egress: true } };
 		state.runContexts.set("sess-child-clean", {
 			runId: "r-clean",
 			botId: "compute",
+			bot: writableChildBot,
 			tainted: false,
 		} as never);
-		state.sessionIdentities.set("sess-child-ident", { botId: "compute", isChild: true } as never);
+		state.sessionIdentities.set("sess-child-ident", {
+			botId: "compute",
+			bot: writableChildBot,
+			isChild: true,
+		} as never);
 		state.runContexts.set("sess-child-taint-src", {
 			runId: "r-tsrc",
 			botId: "compute",
+			bot: writableChildBot,
 			tainted: false,
 			taintSources: ["pdf:injected.pdf"],
 		} as never);

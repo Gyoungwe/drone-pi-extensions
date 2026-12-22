@@ -77,7 +77,7 @@ it.each([
 		}
 		const child = await pending;
 		try {
-			const expected = ["read", "grep", "find", "ls", "research_plan"];
+			const expected = ["read", "grep", "find", "ls", "research_plan", "bot_report"];
 			if (egress) expected.push("web_search", "fetch_content");
 			expect(child.getActiveToolNames?.().sort()).toEqual(expected.sort());
 		} finally {

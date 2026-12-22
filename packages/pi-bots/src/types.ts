@@ -124,6 +124,10 @@ export interface RunRecord extends Provenance {
 	source?: "interactive" | "channel" | "schedule";
 	summary?: string;
 	tokenUsage: number;
+	effectiveTokenUsage?: number;
+	cacheReadTokens?: number;
+	planId?: string;
+	dispatchToken?: string;
 	startedAt: string;
 	parkedAt?: string;
 	finishedAt?: string;
@@ -157,6 +161,7 @@ export interface RunContext extends Provenance {
 	parentHasUser: boolean;
 	cwd: string;
 	budget: RunBudget;
+	planId?: string;
 }
 
 export interface SubagentActivityEvent {
@@ -315,8 +320,8 @@ export interface PiBotsStorePaths {
 
 export const DEFAULT_RUN_BUDGET: RunBudget = Object.freeze({
 	maxDepth: 3,
-	maxTotalRuns: 12,
-	maxParallelPerParent: 3,
+	maxTotalRuns: 24,
+	maxParallelPerParent: 6,
 	maxPairRounds: 2,
-	maxTokens: 500_000,
+	maxTokens: 2_000_000,
 });
