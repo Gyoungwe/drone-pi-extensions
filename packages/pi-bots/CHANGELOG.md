@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 (2026-12-22)
+
+- Switched swarm runtime token accounting to effective billable tokens (`input + output + cacheWrite`, excluding `cacheRead`, falling back to `totalTokens` only when all three are absent or non-finite), raised `DEFAULT_RUN_BUDGET` to `maxTokens: 2_000_000`, `maxParallelPerParent: 6`, `maxTotalRuns: 24`, added `DRONE_SWARM_MAX_TOKENS` (`0` = unlimited) and monotonic parent-clamped `budget` overrides, 80% convergence reminders, user-turn budget refresh, `StallDetected` repeated-failure guard, and per-`(planId, rootRunId)` `plans.sqlite`/JSONL `root_budget_used` delta sync (#563, #194).
+- Added `bot_report` to `EPHEMERAL_BASE_TOOLS` so every ephemeral child bot receives `bot_report` regardless of `exec`/`egress` capabilities (#563, #194).
+- Decoupled `resolveResearchPlanCallerAccess` `isReadOnly` from `egress` (`!caps.exec`, requiring strict `exec === true` for child sessions) and documented `capabilities: { exec: true }` for writable `ephemeralRole` workers in `/swarm` (#563, #194).
+- Wired `ephemeralMemberSync.onFinish` onto `controller.settled` for async/bounded timeouts with transactional `dispatchToken` stale-round protection and added plan/workspace-scoped `research_plan(action="status")` reconciliation against `runs.json` (#563, #194).
+
 ## 0.4.3 (2026-12-20)
 
 - Scoped swarm plans to the canonical project directory: `/swarm status` lists only the current project's plans by default, and `/swarm status <planId> --all` inspects another project's plan explicitly (#548).
