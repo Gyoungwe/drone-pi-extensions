@@ -65,6 +65,10 @@ function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): 
 	return (taint.taintSources ?? []).some((source) => !existing.has(source));
 }
 
+function isMonotonicMetric(value: unknown, current: number | undefined): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 && value > (current ?? -1);
+}
+
 function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | undefined {
 	const {
 		activitySeq,
@@ -88,11 +92,11 @@ function mergeObservation(current: RunRecord, next: RunRecord): RunRecord | unde
 		merged = { ...merged, tokenUsage };
 		changed = true;
 	}
-	if (typeof effectiveTokenUsage === "number" && effectiveTokenUsage > (current.effectiveTokenUsage ?? -1)) {
+	if (isMonotonicMetric(effectiveTokenUsage, current.effectiveTokenUsage)) {
 		merged = { ...merged, effectiveTokenUsage };
 		changed = true;
 	}
-	if (typeof cacheReadTokens === "number" && cacheReadTokens > (current.cacheReadTokens ?? -1)) {
+	if (isMonotonicMetric(cacheReadTokens, current.cacheReadTokens)) {
 		merged = { ...merged, cacheReadTokens };
 		changed = true;
 	}

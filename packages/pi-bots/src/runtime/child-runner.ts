@@ -7,6 +7,7 @@ import {
 	computeEffectiveTokens,
 	createStallGuard,
 	extractCacheReadTokens,
+	syncPlanBudgetUsed,
 	type TokenUsageLike,
 } from "./budget-guard.js";
 import { type ChildActivitySnapshot, observeChildSessionActivity } from "./child-activity.js";
@@ -57,16 +58,24 @@ function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	const tokenUsage = Math.max(current.tokenUsage, live.handle.getTokenUsage?.() ?? 0);
 	const usageRec = live.handle.getUsageRecord?.();
 	const effectiveFromRec = usageRec ? computeEffectiveTokens(usageRec.usage) : undefined;
+	const priorEffective = Math.max(current.effectiveTokenUsage ?? 0, live.record.effectiveTokenUsage ?? 0);
 	const effectiveTokenUsage =
-		effectiveFromRec !== undefined
-			? Math.max(current.effectiveTokenUsage ?? 0, effectiveFromRec)
-			: current.effectiveTokenUsage;
+		effectiveFromRec !== undefined ? Math.max(priorEffective, effectiveFromRec) : current.effectiveTokenUsage;
 	const cacheReadTokens = usageRec
 		? Math.max(current.cacheReadTokens ?? 0, extractCacheReadTokens(usageRec.usage))
 		: current.cacheReadTokens;
-	if (effectiveTokenUsage !== undefined && current.effectiveTokenUsage !== undefined) {
-		const delta = effectiveTokenUsage - current.effectiveTokenUsage;
-		if (delta > 0) prepared.counters.totalTokens += delta;
+	if (effectiveTokenUsage !== undefined) {
+		const delta = effectiveTokenUsage - priorEffective;
+		if (delta > 0) {
+			prepared.counters.totalTokens += delta;
+			syncPlanBudgetUsed({
+				agentDir: live.agentDir,
+				cwd: prepared.runCtx.cwd,
+				planId: prepared.runCtx.planId,
+				usedTokens: prepared.counters.totalTokens,
+				counters: prepared.counters,
+			});
+		}
 	}
 	live.record = {
 		...current,
@@ -87,7 +96,6 @@ function safeArgsString(args: unknown): string {
 }
 
 function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
-	let exhausted = false;
 	return (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
 		const event = raw as {
@@ -119,10 +127,9 @@ function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 			maxTokens: prepared.runCtx.budget.maxTokens,
 			cwd: prepared.runCtx.cwd,
 			planId: prepared.runCtx.planId,
-			alreadyExhausted: exhausted,
+			alreadyExhausted: Boolean(live.budgetExhausted),
 		});
 		if (!accounted.changed) return;
-		exhausted = accounted.exhausted;
 		upsertRunRecord(live.record, live.agentDir);
 	};
 }
@@ -292,6 +299,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 			await live.handle.abort?.();
 			throw new Error("Subagent dispatch aborted during child session spawn.");
 		}
+		input.onSessionBound?.(live.record.sessionId);
 		const runAttempt = createAttemptRunner({ input, prepared, live, finish, resolveSettled });
 		live.resume = async (text) => () => void runAttempt(text);
 		live.stop = async () => {
@@ -353,16 +361,19 @@ export async function dispatchChildBot(input: DispatchRunInput): Promise<Dispatc
 	const attachSettled = () => {
 		if (!input.onSettled) return;
 		const cb = input.onSettled;
-		void controller.settled.then((outcome) => cb(outcome));
+		void controller.settled
+			.then((outcome) => cb(outcome))
+			.catch((error) => console.warn(`[pi-bots] onSettled callback failed: ${errorMessage(error)}`));
 	};
 	if (waitMs === 0) {
-		attachSettled();
-		return buildOutcome(
+		const outcome = buildOutcome(
 			controller.live.record,
 			controller.baseDetails,
 			controller.live.handle,
 			controller.live.agentDir,
 		);
+		if (outcome.state === "running") attachSettled();
+		return outcome;
 	}
 	let timeout: ReturnType<typeof setTimeout> | number | undefined;
 	const timeoutResult = new Promise<undefined>((resolve) => {
@@ -371,8 +382,9 @@ export async function dispatchChildBot(input: DispatchRunInput): Promise<Dispatc
 	const settled = await Promise.race([controller.settled, timeoutResult]);
 	if (timeout) clearTimeout(timeout);
 	if (settled) return settled;
-	attachSettled();
 	const run = readRunRecord(controller.live.record.runId, controller.live.agentDir) ?? controller.live.record;
 	controller.live.record = run;
-	return buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);
+	const outcome = buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);
+	if (outcome.state === "running") attachSettled();
+	return outcome;
 }

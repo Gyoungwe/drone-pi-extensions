@@ -38,16 +38,26 @@ export function resolveEffectiveRunBudget(
 	const envMaxTokens = parseEnvMaxTokens();
 	const defaultMaxTokens =
 		parentBudget === undefined && envMaxTokens !== undefined ? envMaxTokens : base.maxTokens;
-	const pickPositive = (candidate: number | undefined, fallback: number): number =>
-		typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0 ? candidate : fallback;
-	const pickNonNegative = (candidate: number | undefined, fallback: number): number =>
-		typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0 ? candidate : fallback;
+	const pickPositive = (candidate: number | undefined, fallback: number): number => {
+		const picked =
+			typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0
+				? candidate
+				: fallback;
+		return parentBudget ? Math.min(picked, fallback) : picked;
+	};
+	const pickMaxTokens = (candidate: number | undefined, fallback: number): number => {
+		const valid = typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0;
+		if (!valid) return fallback;
+		if (!parentBudget) return candidate;
+		if (parentBudget.maxTokens === 0) return candidate;
+		return candidate > 0 ? Math.min(candidate, parentBudget.maxTokens) : parentBudget.maxTokens;
+	};
 	return {
 		maxDepth: pickPositive(inputBudget?.maxDepth, base.maxDepth),
 		maxTotalRuns: pickPositive(inputBudget?.maxTotalRuns, base.maxTotalRuns),
 		maxParallelPerParent: pickPositive(inputBudget?.maxParallelPerParent, base.maxParallelPerParent),
 		maxPairRounds: pickPositive(inputBudget?.maxPairRounds, base.maxPairRounds),
-		maxTokens: pickNonNegative(inputBudget?.maxTokens, defaultMaxTokens),
+		maxTokens: pickMaxTokens(inputBudget?.maxTokens, defaultMaxTokens),
 	};
 }
 
@@ -121,7 +131,7 @@ export function accountAssistantUsage(options: {
 	if (!options.alreadyExhausted && isBudgetExceeded(counters.totalTokens, maxTokens)) {
 		counters.budgetExhausted = true;
 		live.budgetExhausted = true;
-		void live.handle.abort?.();
+		void live.handle.abort?.()?.catch(() => undefined);
 		return { changed: true, exhausted: true };
 	}
 	return { changed: true, exhausted: options.alreadyExhausted };
@@ -164,7 +174,7 @@ export function trackSessionRootRun(sessionId: string, rootRunId: string): void 
 }
 
 export function isInternalSubagentPrompt(prompt: string | undefined): boolean {
-	return typeof prompt === "string" && prompt.startsWith("[subagent ");
+	return typeof prompt === "string" && prompt.trimStart().startsWith("[subagent ");
 }
 
 export function refreshRootBudgetForSession(sessionId: string, cwd: string, agentDir?: string): boolean {
@@ -265,7 +275,7 @@ export function createStallGuard(
 			aborted = true;
 			live.stallAborted = true;
 			live.stallReason = `检测到连续重复失败/空跑浪费，已中止（${toolName} 连续失败 ${streak} 次）`;
-			void live.handle.abort?.();
+			void live.handle.abort?.()?.catch(() => undefined);
 		}
 	};
 }

@@ -1,3 +1,5 @@
+import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
+import { listLiveDispatches } from "../runtime/dispatch-coordinator.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { listRunRecords } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
@@ -21,20 +23,42 @@ function terminalStatusFromRun(run: RunRecord): ResearchSwarmMemberStatus | unde
 	return undefined;
 }
 
+function workspaceId(dir?: string): string | undefined {
+	const trimmed = dir?.trim();
+	return trimmed ? canonicalWorkspaceId(canonicalizePathSync(trimmed)) : undefined;
+}
+
+function matchesPlanScope(run: RunRecord, planId: string, planWorkspaceId?: string): boolean {
+	if (run.planId) return run.planId === planId;
+	if (!planWorkspaceId) return true;
+	const runWs = workspaceId(run.workspace ?? run.cwd);
+	return runWs === planWorkspaceId;
+}
+
+function hasLiveRunningDispatch(member: ResearchSwarmMemberSnapshot, planId: string): boolean {
+	return listLiveDispatches().some((live) => {
+		if (live.record.state !== "running") return false;
+		if (member.childSessionId) return live.record.sessionId === member.childSessionId;
+		return live.record.to === member.memberId && (!live.record.planId || live.record.planId === planId);
+	});
+}
+
 function findLatestMatchingRun(
 	member: ResearchSwarmMemberSnapshot,
 	runs: readonly RunRecord[],
+	planId: string,
+	planWorkspaceId?: string,
 ): RunRecord | undefined {
 	if (member.childSessionId) {
-		return runs.find((run) => run.sessionId === member.childSessionId);
+		return runs.find(
+			(run) => run.sessionId === member.childSessionId && matchesPlanScope(run, planId, planWorkspaceId),
+		);
 	}
 	const memberSpawnedMs = Date.parse(member.spawnedAt);
 	const memberUpdatedMs = Date.parse(member.updatedAt);
-	const floorMs = Number.isFinite(memberUpdatedMs)
-		? Math.min(memberSpawnedMs, memberUpdatedMs)
-		: memberSpawnedMs;
+	const floorMs = Number.isFinite(memberUpdatedMs) ? memberUpdatedMs : memberSpawnedMs;
 	return runs.find((run) => {
-		if (run.to !== member.memberId) return false;
+		if (run.to !== member.memberId || !matchesPlanScope(run, planId, planWorkspaceId)) return false;
 		if (!Number.isFinite(floorMs)) return true;
 		const startedMs = Date.parse(run.startedAt);
 		return Number.isFinite(startedMs) && startedMs >= floorMs - 1000;
@@ -49,16 +73,22 @@ export function reconcileStaleWorkingMembers(db: PlanDb, planId: string, agentDi
 	const pendingFinishes = getRuntimeState().pendingMemberFinishes;
 	const working = db
 		.listMembers(planId)
-		.filter((member) => member.status === "working" && !pendingFinishes.has(`${planId}/${member.memberId}`));
+		.filter(
+			(member) =>
+				member.status === "working" &&
+				!pendingFinishes.has(`${planId}/${member.memberId}`) &&
+				!hasLiveRunningDispatch(member, planId),
+		);
 	if (working.length === 0) return [];
 	const runs = listRunRecords(undefined, agentDir);
 	if (runs.length === 0) return [];
+	const planWorkspaceId = workspaceId(db.getPlan(planId)?.projectDir);
 	const reconciled: string[] = [];
 	const nowIso = new Date().toISOString();
 	db.transaction((tx) => {
 		const tickets = tx.listTickets(planId);
 		for (const snapshot of working) {
-			const matched = findLatestMatchingRun(snapshot, runs);
+			const matched = findLatestMatchingRun(snapshot, runs, planId, planWorkspaceId);
 			if (!matched) continue;
 			const nextStatus = terminalStatusFromRun(matched);
 			if (!nextStatus) continue;

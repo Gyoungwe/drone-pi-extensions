@@ -291,6 +291,33 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string): void {
 	}
 }
 
+function syncEphemeralSessionBound(built: BuiltEphemeralBot, sessionId: string, agentDir?: string): void {
+	const planId = built.planId;
+	if (!planId || !sessionId) return;
+	const db = openPlanDb({ agentDir });
+	try {
+		db.transaction((tx) => {
+			if (!tx.getPlan(planId)) return;
+			const existing = tx.getMember(planId, built.bot.id);
+			if (existing?.status !== "working" || existing.childSessionId === sessionId) return;
+			tx.putMember(planId, { ...existing, childSessionId: sessionId, updatedAt: new Date().toISOString() });
+		});
+	} finally {
+		db.close();
+	}
+}
+
+function shouldSkipEphemeralFinish(
+	existing: ResearchSwarmMemberSnapshot | undefined,
+	outcome: EphemeralOutcomeLike,
+): boolean {
+	if (!existing) return false;
+	if (isTerminalMemberStatus(existing.status)) return true;
+	return Boolean(
+		existing.childSessionId && outcome.sessionId && existing.childSessionId !== outcome.sessionId,
+	);
+}
+
 function syncEphemeralFinish(
 	built: BuiltEphemeralBot,
 	outcome: EphemeralOutcomeLike,
@@ -300,23 +327,17 @@ function syncEphemeralFinish(
 	if (!planId) return;
 	const db = openPlanDb({ agentDir });
 	try {
-		if (!db.getPlan(planId)) return;
 		const nowIso = new Date().toISOString();
-		const existing = db.getMember(planId, built.bot.id);
 		const nextStatus = statusFromEphemeralOutcome(outcome);
-		if (
-			existing &&
-			(isTerminalMemberStatus(existing.status) ||
-				(existing.childSessionId && outcome.sessionId && existing.childSessionId !== outcome.sessionId))
-		) {
-			return;
-		}
 		const terminal = isTerminalMemberStatus(nextStatus);
-		const { ticketId, isolated } = resolveEphemeralScope(db, planId, built);
-		const summaryText = isolated
-			? `@${built.bot.id} finished blind review step (${nextStatus}).`
-			: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
 		db.transaction((tx) => {
+			if (!tx.getPlan(planId)) return;
+			const existing = tx.getMember(planId, built.bot.id);
+			if (shouldSkipEphemeralFinish(existing, outcome)) return;
+			const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built);
+			const summaryText = isolated
+				? `@${built.bot.id} finished blind review step (${nextStatus}).`
+				: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
 			tx.putMember(planId, {
 				memberId: built.bot.id,
 				displayName: built.bot.name,
@@ -365,6 +386,7 @@ export function createEphemeralMemberSync(agentDir?: string): EphemeralMemberSyn
 			supersedeMemberFinish(`${built.planId}/${built.bot.id}`);
 			syncEphemeralStart(built, agentDir);
 		},
+		onSessionBound: (built, sessionId) => syncEphemeralSessionBound(built, sessionId, agentDir),
 		onFinish: (built, outcome) =>
 			runMemberFinish(`${built.planId}/${built.bot.id}`, () => syncEphemeralFinish(built, outcome, agentDir)),
 	};

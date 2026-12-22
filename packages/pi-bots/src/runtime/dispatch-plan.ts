@@ -35,6 +35,7 @@ export interface DispatchChildInput {
 	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 	budget?: Partial<RunBudget>;
 	planId?: string;
+	onSessionBound?: (sessionId: string) => void;
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
 	stallAfterMs?: number;
@@ -137,14 +138,10 @@ function reserveCounters(
 	state: ReturnType<typeof getRuntimeState>,
 	counters: RootRunCounters,
 	parentSessionId: string,
-	rootRunId: string,
 	pairKey: string,
 	round: number,
 	activeInParent: number,
-	planId?: string,
 ) {
-	trackSessionRootRun(parentSessionId, rootRunId);
-	if (planId) counters.planId = planId;
 	counters.totalRuns += 1;
 	counters.pairRounds.set(pairKey, round);
 	counters.activeByParent.set(parentSessionId, activeInParent + 1);
@@ -163,6 +160,8 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const depth = (parentRun?.depth ?? 0) + 1;
 	const callChain = parentRun ? [...parentRun.callChain] : [callerBotId];
 	const counters = getOrCreateRootCounters(rootRunId);
+	trackSessionRootRun(parentSessionId, rootRunId);
+	if (input.planId) counters.planId = input.planId;
 	const pairKey = `${callerBotId}->${input.targetBot.id}`;
 	const round = (counters.pairRounds.get(pairKey) ?? 0) + 1;
 	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
@@ -182,7 +181,7 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		budget,
 	});
 	if (guardError) throw new Error(guardError);
-	reserveCounters(state, counters, parentSessionId, rootRunId, pairKey, round, activeInParent, input.planId);
+	reserveCounters(state, counters, parentSessionId, pairKey, round, activeInParent);
 	const background = input.source === "channel" || input.source === "schedule";
 	const metadata = buildRunMetadata({
 		input,

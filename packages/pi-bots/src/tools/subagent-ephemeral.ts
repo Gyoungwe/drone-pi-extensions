@@ -218,6 +218,7 @@ export type EphemeralOutcomeLike =
 
 export interface EphemeralMemberSync {
 	onStart(built: BuiltEphemeralBot): void;
+	onSessionBound?(built: BuiltEphemeralBot, sessionId: string): void;
 	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike): void;
 }
 

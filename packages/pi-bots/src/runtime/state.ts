@@ -95,11 +95,13 @@ export function getOrCreateRootCounters(rootRunId: string): RootRunCounters {
 	const existing = state.rootCounters.get(rootRunId);
 	if (existing) return existing;
 	const runs = listRunRecords({ rootRunId });
+	const planId = runs.find((run) => run.planId)?.planId;
 	const created: RootRunCounters = {
 		totalRuns: runs.length,
 		activeByParent: new Map(),
 		pairRounds: new Map(),
 		totalTokens: runs.reduce((sum, run) => sum + (run.effectiveTokenUsage ?? run.tokenUsage), 0),
+		...(planId ? { planId } : {}),
 	};
 	for (const run of runs) {
 		const key = `${run.from}->${run.to}`;

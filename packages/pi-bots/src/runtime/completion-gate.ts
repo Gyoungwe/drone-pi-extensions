@@ -360,6 +360,8 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 			await live.handle.prompt(AUTO_NUDGE);
 		} catch (error) {
 			if (isDispatchCancelled(live)) return undefined;
+			const nudgeAbort = saveAbortReasonReceipt(live);
+			if (nudgeAbort) return nudgeAbort;
 			const name = error instanceof Error ? error.name : "Error";
 			return saveSystemReceipt(live, {
 				outcome: "failed",
@@ -371,6 +373,8 @@ async function promptAndCheck(live: LiveDispatch, prompt: string): Promise<Hando
 		if (isDispatchCancelled(live)) return undefined;
 		const nudgedReceipt = findNewReceipt(live, attempt);
 		if (nudgedReceipt) return nudgedReceipt;
+		const nudgeAbort = saveAbortReasonReceipt(live);
+		if (nudgeAbort) return nudgeAbort;
 	}
 	return saveSystemReceipt(live, {
 		outcome: "stopped_without_report",

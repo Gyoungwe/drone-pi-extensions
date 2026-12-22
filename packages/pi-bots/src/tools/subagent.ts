@@ -124,6 +124,11 @@ async function runSingleTask(options: {
 			waitMs: options.waitMs,
 			budget: options.budget,
 			planId: ephemeral?.planId,
+			onSessionBound: ephemeral
+				? (sessionId) => {
+						trySyncEphemeralMember(() => sync?.onSessionBound?.(ephemeral, sessionId));
+					}
+				: undefined,
 			onSettled: ephemeral
 				? (settled) => {
 						trySyncEphemeralMember(() => sync?.onFinish(ephemeral, settled));
