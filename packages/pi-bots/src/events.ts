@@ -29,16 +29,23 @@ export const BOT_EVENTS = Object.freeze({
 
 export const CHILD_WAKEUP_CUSTOM_TYPE = "drone:child-wakeup/v1" as const;
 
+export const BATCH_FLUSH_REASONS = ["all_settled", "needs_input", "blocked", "failed", "timeout"] as const;
+
+export type BatchFlushReason = (typeof BATCH_FLUSH_REASONS)[number];
+
 export interface ChildWakeupDetails {
 	readonly v: 1;
 	readonly key: string;
 	readonly kind: "single" | "batch";
 	readonly runId?: string;
 	readonly batchId?: string;
+	readonly reason?: BatchFlushReason;
 	readonly outcome?: string;
 	readonly botName?: string;
 	readonly settledCount?: number;
 	readonly expectedCount?: number;
+	readonly runningCount?: number;
+	readonly flushSeq?: number;
 }
 
 export const MEMORY_CONTEXT_TOPIC: "pi-core:memory.context" = RUNTIME_MEMORY_CONTEXT_TOPIC;
@@ -122,6 +129,8 @@ export interface BatchMemberSnapshot {
 	readonly outcome?: string;
 	readonly verdict?: string;
 	readonly handoffId?: string;
+	readonly reportPath?: string;
+	readonly blockingReason?: string;
 	readonly summary?: string;
 	readonly trustTier?: "internal" | "curated_api" | "untrusted";
 	readonly tainted?: boolean;
@@ -132,7 +141,9 @@ export interface BatchSettledEventPayload {
 	readonly v: 1;
 	readonly batchId: string;
 	readonly parentSessionId: string;
-	readonly reason: "all_settled" | "needs_input" | "failed";
+	readonly reason: BatchFlushReason;
+	readonly key: string;
+	readonly flushSeq: number;
 	readonly total: number;
 	readonly settledCount: number;
 	readonly runningCount: number;
