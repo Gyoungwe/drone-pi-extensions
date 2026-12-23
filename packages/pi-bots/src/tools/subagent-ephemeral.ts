@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
-import { sha256Text } from "../definition.js";
+import { botCapabilities, sha256Text } from "../definition.js";
 import { discoverBots, findBotInRoster } from "../discovery.js";
 import type { DispatchChildOutcome } from "../runtime/child-runner.js";
 import { caller } from "../runtime/dispatch-access.js";
@@ -55,6 +55,32 @@ export interface BuiltEphemeralBot {
 	readonly capabilities: ResearchSwarmMemberCapabilities;
 	readonly planId?: string;
 	readonly ticketId?: string;
+	readonly ephemeral?: boolean;
+	readonly presetBotId?: string;
+}
+
+export function buildStaticMemberSyncDescriptor(
+	bot: BotDefinition,
+	planId: string,
+	ticketId?: string,
+): BuiltEphemeralBot {
+	const roleSummary = sanitizeSwarmField(
+		bot.description || bot.name || bot.id,
+		MAX_MEMBER_ROLE_SUMMARY_CHARS,
+		true,
+	);
+	const brief = sanitizeSwarmField(bot.description || `Static bot @${bot.id}`, MAX_MEMBER_BRIEF_CHARS, false);
+	const caps = botCapabilities(bot.id, bot);
+	return {
+		bot,
+		roleSummary,
+		brief,
+		capabilities: { exec: caps.exec, egress: caps.egress },
+		planId,
+		...(ticketId ? { ticketId } : {}),
+		ephemeral: false,
+		presetBotId: bot.id,
+	};
 }
 
 const EPHEMERAL_BASE_TOOLS = ["read", "grep", "find", "ls", "research_plan", "bot_report"] as const;
@@ -286,6 +312,15 @@ export const SUBAGENT_PARAMETERS = {
 		attemptId: { type: "string" },
 		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
+		planId: {
+			type: "string",
+			description: "Optional research_plan planId to bind static bot budget & settlement.",
+		},
+		ticketId: {
+			type: "string",
+			description:
+				"Optional research_plan ticketId to auto-settle on static bot completion (requires planId).",
+		},
 		required_tools: { type: "array", items: { type: "string" } },
 		budget: {
 			type: "object",

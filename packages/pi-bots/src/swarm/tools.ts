@@ -5,7 +5,7 @@ import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { retryPendingMemberFinishes } from "./member-finish-retry.js";
 import { reconcileStaleWorkingMembers } from "./member-reconcile.js";
-import { formatUnboundRemainingHint, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
+import { buildPlanStatusOutcome, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -155,12 +155,12 @@ async function runLifecycleAction(
 		}
 		const viewerId =
 			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
-		const snapshot = scheduler.getPlanStatus(planId, viewerId);
-		const text = `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.${formatUnboundRemainingHint(unbound)}`;
-		return {
-			text,
-			details: { v: 1, action, snapshot, ...(unbound.length ? { unboundRemainingTicketIds: unbound } : {}) },
-		};
+		return buildPlanStatusOutcome(
+			planId,
+			scheduler.getPlanStatus(planId, viewerId),
+			unbound,
+			db.listMembers(planId),
+		);
 	}
 	const ticketId = requireString(params, "ticketId");
 	if (action === "claim") {

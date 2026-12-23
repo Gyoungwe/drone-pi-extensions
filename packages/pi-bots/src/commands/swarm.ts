@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
+import { DEFAULT_BUDGET_EXTENSION_TOKENS, extendRootBudget } from "../runtime/budget-guard.js";
 import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
 import { buildPlanSnapshot, type PlanSnapshot } from "../swarm/scheduler-ops.js";
 import { type RedactedBoardSnapshot, redactBoardSnapshot } from "../swarm/swarm-board-schema.js";
@@ -21,7 +22,7 @@ import {
 export const SWARM_COMMAND_NAME = "swarm";
 
 export const SWARM_COMMAND_DESCRIPTION =
-	"发起或管理多 Bot 科研协作（研究工单账本：/swarm <研究目标 | status | recover | handoff | help>）";
+	"发起或管理多 Bot 科研协作（研究工单账本：/swarm <研究目标 | status | budget +2m | recover | handoff | help>）";
 
 export interface SwarmCommandOptions {
 	readonly db?: PlanDb;
@@ -32,9 +33,27 @@ export interface SwarmCommandOptions {
 export type ParsedSwarmCommand =
 	| { readonly kind: "help" }
 	| { readonly kind: "status"; readonly planId?: string; readonly allProjects?: boolean }
+	| {
+			readonly kind: "budget";
+			readonly deltaTokens?: number;
+			readonly planId?: string;
+			readonly rawArg?: string;
+	  }
 	| { readonly kind: "recover"; readonly planId?: string }
 	| { readonly kind: "handoff"; readonly planId?: string }
 	| { readonly kind: "start"; readonly goal: string };
+
+function parseTokenDeltaArg(raw: string | undefined): number | undefined {
+	if (!raw) return DEFAULT_BUDGET_EXTENSION_TOKENS;
+	const match = /^\+?(\d+(?:\.\d+)?)([km])?$/iu.exec(raw.trim());
+	if (!match) return undefined;
+	const base = Number(match[1]);
+	if (!Number.isFinite(base) || base <= 0) return undefined;
+	const unit = match[2]?.toLowerCase();
+	const mult = unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1;
+	const value = Math.floor(base * mult);
+	return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
 
 export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 	const trimmed = args.trim();
@@ -48,6 +67,15 @@ export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {
 		const allProjects = words.some((w) => w === "--all" || w === "--all-projects");
 		const planId = words.filter((w) => w !== "--all" && w !== "--all-projects").join(" ") || undefined;
 		return { kind: "status", ...(planId ? { planId } : {}), ...(allProjects ? { allProjects } : {}) };
+	}
+	if (head === "budget") {
+		const [amountArg, planId] = tail?.split(/\s+/u) ?? [];
+		const deltaTokens = parseTokenDeltaArg(amountArg);
+		return {
+			kind: "budget",
+			...(deltaTokens !== undefined ? { deltaTokens } : { rawArg: amountArg }),
+			...(planId ? { planId } : {}),
+		};
 	}
 	if (head === "recover" || head === "resume") return { kind: "recover", planId: tail };
 	if (head === "handoff") return { kind: "handoff", planId: tail };
@@ -89,7 +117,7 @@ function resolveStatusViewer(ctx: ExtensionCommandContext): {
 
 function checkSwarmWriteAccess(
 	ctx: ExtensionCommandContext,
-	action: "start" | "recover" | "handoff",
+	action: "start" | "recover" | "handoff" | "budget",
 	readOnly?: boolean,
 ): string | undefined {
 	if (readOnly) {
@@ -249,6 +277,40 @@ function handleSwarmHandoff(
 	dispatchSwarmUserMessage(pi, ctx, buildSwarmHandoffPrompt(planId));
 }
 
+function handleSwarmBudget(
+	ctx: ExtensionCommandContext,
+	options: SwarmCommandOptions,
+	parsed: Extract<ParsedSwarmCommand, { kind: "budget" }>,
+): void {
+	const blocked = checkSwarmWriteAccess(ctx, "budget", options.readOnly);
+	if (blocked) {
+		notify(ctx, blocked, "error");
+		return;
+	}
+	if (parsed.deltaTokens === undefined) {
+		notify(
+			ctx,
+			`无效的预算增量 "${sanitizeSwarmText(parsed.rawArg ?? "", 64, true)}"：请使用如 /swarm budget +2m、+500k 或正整数 tokens。`,
+			"error",
+		);
+		return;
+	}
+	if (!validateOptionalPlanId(ctx, parsed.planId)) return;
+	const sessionId = ctx.sessionManager.getSessionId();
+	const res = extendRootBudget(sessionId, parsed.deltaTokens, {
+		agentDir: options.agentDir,
+		planId: parsed.planId,
+	});
+	const planNote = res.updatedPlanIds.length
+		? `（已同步扩展计划上限：${res.updatedPlanIds.join(", ")}）`
+		: "";
+	notify(
+		ctx,
+		`已追加子助手根预算 +${res.deltaTokens.toLocaleString("en-US")} tokens（累计追加 +${res.totalExtensionTokens.toLocaleString("en-US")} tokens），已立即恢复派发${planNote}。`,
+		"info",
+	);
+}
+
 function handleSwarmHelp(ctx: ExtensionCommandContext, options: SwarmCommandOptions): void {
 	const viewer = resolveStatusViewer(ctx);
 	const activeCount = readPlanStatusData(
@@ -272,6 +334,10 @@ export function registerSwarmCommand(pi: ExtensionAPI, options: SwarmCommandOpti
 			}
 			if (parsed.kind === "status") {
 				handleSwarmStatus(ctx, options, parsed.planId, parsed.allProjects);
+				return;
+			}
+			if (parsed.kind === "budget") {
+				handleSwarmBudget(ctx, options, parsed);
 				return;
 			}
 			if (parsed.kind === "recover") {

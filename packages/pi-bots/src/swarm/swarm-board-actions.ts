@@ -140,6 +140,33 @@ function runSpawnMember(
 	};
 }
 
+function formatUpdateMemberResponse(
+	memberId: string,
+	settle: ReturnType<typeof persistMemberUpdateWithSettle>,
+): { text: string; details: Record<string, unknown> } {
+	const needsReviewNote =
+		settle.member.status === "needs_review"
+			? ` Awaiting coordinator review to settle untainted ticket ${settle.member.currentTicketId ?? ""} (call update_member(status="done") or set allowTainted=true).`
+			: "";
+	const settleNote = settle.settledTicketIds.length
+		? ` Settled: ${settle.settledTicketIds.join(", ")}${settle.planCompleted ? " (plan completed)." : "."}`
+		: settle.planCompleted
+			? " Plan completed."
+			: needsReviewNote;
+	return {
+		text: `Updated swarm member @${memberId} status=${settle.member.status}.${settleNote}`,
+		details: {
+			v: 1,
+			action: "update_member",
+			member: settle.member,
+			...(settle.member.status === "needs_review" ? { needsReview: true } : {}),
+			...(settle.settledTicketIds.length ? { settledTicketIds: settle.settledTicketIds } : {}),
+			...(settle.advancedTicketIds.length ? { advancedTicketIds: settle.advancedTicketIds } : {}),
+			...(settle.planCompleted ? { planCompleted: true } : {}),
+		},
+	};
+}
+
 function runUpdateMember(
 	access: ResearchPlanCallerAccess,
 	db: PlanDb,
@@ -195,22 +222,7 @@ function runUpdateMember(
 		nowIso,
 		existing.currentTicketId,
 	);
-	const settleNote = settle.settledTicketIds.length
-		? ` Settled: ${settle.settledTicketIds.join(", ")}${settle.planCompleted ? " (plan completed)." : "."}`
-		: settle.planCompleted
-			? " Plan completed."
-			: "";
-	return {
-		text: `Updated swarm member @${memberId} status=${settle.member.status}.${settleNote}`,
-		details: {
-			v: 1,
-			action: "update_member",
-			member: settle.member,
-			...(settle.settledTicketIds.length ? { settledTicketIds: settle.settledTicketIds } : {}),
-			...(settle.advancedTicketIds.length ? { advancedTicketIds: settle.advancedTicketIds } : {}),
-			...(settle.planCompleted ? { planCompleted: true } : {}),
-		},
-	};
+	return formatUpdateMemberResponse(memberId, settle);
 }
 
 function runPostBoard(

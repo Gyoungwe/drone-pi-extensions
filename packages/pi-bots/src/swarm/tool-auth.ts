@@ -162,7 +162,7 @@ export function authorizeClaimInput(
 			);
 		}
 	}
-	if (access.isTainted && !existing.tainted) {
+	if (access.isTainted && !existing.tainted && !existing.allowTainted) {
 		throw new Error(
 			`Blocked: tainted session "${access.callerBotId}" cannot claim untainted ticket "${ticketId}".`,
 		);

@@ -78,7 +78,7 @@ export function probeSqliteWalSupport(dirPath: string): SqliteProbeResult {
 			try {
 				rmSync(`${probePath}${suffix}`, { force: true, maxRetries: 3, retryDelay: 20 });
 			} catch {
-				// Best-effort cleanup of probe file on Windows/locked filesystems.
+				/* best-effort cleanup */
 			}
 		}
 	}
@@ -98,7 +98,7 @@ const SCHEMA_SQL = [
 	`CREATE TABLE IF NOT EXISTS plans (
 		plan_id TEXT PRIMARY KEY, swarm_id TEXT NOT NULL, title TEXT NOT NULL, plan_hash TEXT NOT NULL,
 		status TEXT NOT NULL, root_budget_limit REAL NOT NULL, root_budget_used REAL NOT NULL,
-		project_dir TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		root_budget_reserved REAL NOT NULL DEFAULT 0, project_dir TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 	);`,
 	`CREATE TABLE IF NOT EXISTS tickets (
 		plan_id TEXT NOT NULL, ticket_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
@@ -119,11 +119,11 @@ const SCHEMA_SQL = [
 	);`,
 ].join("\n");
 
-const UPSERT_PLAN_SQL = `INSERT INTO plans (plan_id, swarm_id, title, plan_hash, status, root_budget_limit, root_budget_used, project_dir, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plan_id) DO UPDATE SET
+const UPSERT_PLAN_SQL = `INSERT INTO plans (plan_id, swarm_id, title, plan_hash, status, root_budget_limit, root_budget_used, root_budget_reserved, project_dir, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plan_id) DO UPDATE SET
 swarm_id=excluded.swarm_id, title=excluded.title, plan_hash=excluded.plan_hash, status=excluded.status,
 root_budget_limit=excluded.root_budget_limit, root_budget_used=excluded.root_budget_used,
-project_dir=COALESCE(excluded.project_dir, plans.project_dir), updated_at=excluded.updated_at`;
+root_budget_reserved=excluded.root_budget_reserved, project_dir=COALESCE(excluded.project_dir, plans.project_dir), updated_at=excluded.updated_at`;
 
 const UPSERT_TICKET_SQL = `INSERT INTO tickets (plan_id, ticket_id, kind, status, rework_round, max_rework_rounds, blind_visibility, tainted, payload_json, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plan_id, ticket_id) DO UPDATE SET
@@ -143,6 +143,7 @@ function rowToPlan(row: Record<string, unknown>): ResearchPlan {
 		status: row.status as ResearchPlan["status"],
 		rootBudgetLimit: Number(row.root_budget_limit),
 		rootBudgetUsed: Number(row.root_budget_used),
+		rootBudgetReserved: Number(row.root_budget_reserved ?? 0),
 		...(typeof row.project_dir === "string" && row.project_dir.trim()
 			? { projectDir: row.project_dir.trim() }
 			: {}),
@@ -188,6 +189,7 @@ function createPlanOps(db: DatabaseSync): Pick<PlanDbTx, "getPlan" | "listPlans"
 				p.status,
 				p.rootBudgetLimit,
 				p.rootBudgetUsed,
+				p.rootBudgetReserved ?? 0,
 				p.projectDir ?? null,
 				p.createdAt,
 				p.updatedAt,
@@ -275,10 +277,10 @@ function createSqliteLedgerDriver(dataDir: string): RawLedgerDriver {
 		"PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
 	);
 	db.exec(SCHEMA_SQL);
-	const planCols = db.prepare("PRAGMA table_info(plans)").all() as { name?: string }[];
-	if (!planCols.some((c) => c.name === "project_dir")) {
-		db.exec("ALTER TABLE plans ADD COLUMN project_dir TEXT;");
-	}
+	const cols = db.prepare("PRAGMA table_info(plans)").all() as { name?: string }[];
+	if (!cols.some((c) => c.name === "project_dir")) db.exec("ALTER TABLE plans ADD COLUMN project_dir TEXT;");
+	if (!cols.some((c) => c.name === "root_budget_reserved"))
+		db.exec("ALTER TABLE plans ADD COLUMN root_budget_reserved REAL NOT NULL DEFAULT 0;");
 	db.exec("CREATE INDEX IF NOT EXISTS idx_plans_project_dir ON plans(project_dir);");
 	db.exec(SWARM_BOARD_SCHEMA_SQL);
 	const tx = createSqliteTx(db);

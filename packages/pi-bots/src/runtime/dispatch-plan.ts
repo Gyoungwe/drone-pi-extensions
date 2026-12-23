@@ -10,7 +10,7 @@ import type {
 	RunRecord,
 	SubagentUpdateDetails,
 } from "../types.js";
-import { resolveEffectiveRunBudget, trackSessionRootRun } from "./budget-guard.js";
+import { resolveEffectiveMaxTokens, resolveEffectiveRunBudget, trackSessionRootRun } from "./budget-guard.js";
 import { acquireSlot, buildChildDispatchDetails } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
 import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
@@ -150,6 +150,16 @@ function reserveCounters(
 	state.activeByParent.set(parentSessionId, activeInParent + 1);
 }
 
+function resolveDispatchBudget(
+	inputBudget: Partial<RunBudget> | undefined,
+	parentBudget: RunBudget | undefined,
+	counters: RootRunCounters,
+	parentSessionId: string,
+): RunBudget {
+	const raw = resolveEffectiveRunBudget(inputBudget, parentBudget);
+	return { ...raw, maxTokens: resolveEffectiveMaxTokens(raw.maxTokens, counters, parentSessionId) };
+}
+
 export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const state = getRuntimeState();
 	const parentSessionId = input.ctx.sessionManager.getSessionId();
@@ -167,7 +177,7 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const pairKey = `${callerBotId}->${input.targetBot.id}`;
 	const round = (counters.pairRounds.get(pairKey) ?? 0) + 1;
 	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
-	const budget = resolveEffectiveRunBudget(input.budget, parentRun?.budget);
+	const budget = resolveDispatchBudget(input.budget, parentRun?.budget, counters, parentSessionId);
 	const effectiveBrief = resolveValidatedBrief(input);
 	const guardError = checkDispatchGuards({
 		callerBotId,

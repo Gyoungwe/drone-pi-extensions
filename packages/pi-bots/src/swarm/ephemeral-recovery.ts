@@ -1,3 +1,4 @@
+import { settleBudgetTx } from "./claims.js";
 import {
 	applySettleOutcome,
 	mergeSessionTaint,
@@ -58,15 +59,19 @@ export function releaseEphemeralMemberTicketsTx(
 ): string[] {
 	const held = tx.listTickets(input.planId).filter((t) => isHeldBy(t, input.memberId, input.scopeTicketId));
 	for (const ticket of held) {
+		if (ticket.budgetReserved && ticket.budgetReserved > 0) {
+			settleBudgetTx(tx, input.planId, ticket.budgetReserved, 0, input.now);
+		}
+		const { budgetReserved: _b, ...ticketClean } = ticket;
 		if (input.status === "failed") {
 			assertTicketTransition(ticket.status, "failed", ticket.ticketId);
 			const summary = input.failNote ? input.failNote.slice(0, 512) : ticket.summary;
-			putTicket(tx, ticket, { status: "failed", ...(summary ? { summary } : {}) }, input.now);
+			putTicket(tx, ticketClean, { status: "failed", ...(summary ? { summary } : {}) }, input.now);
 			continue;
 		}
 		if (ticket.status === "running") assertTicketTransition("running", "parked", ticket.ticketId);
 		assertTicketTransition(ticket.status === "running" ? "parked" : "claimed", "ready", ticket.ticketId);
-		const { claimedBy: _c, attemptId: _a, ...released } = ticket;
+		const { claimedBy: _c, attemptId: _a, ...released } = ticketClean;
 		putTicket(tx, released, { status: "ready" }, input.now);
 	}
 	return held.map((t) => t.ticketId);
@@ -95,7 +100,10 @@ export function assertChildMemberUpdateAllowed(
 	}
 	if (
 		(isTerminalMemberStatus(existing.status) && nextStatus !== existing.status) ||
-		(existing.autoSettleBlocked && !isTerminalMemberStatus(nextStatus))
+		(existing.autoSettleBlocked &&
+			nextStatus !== existing.status &&
+			nextStatus !== "failed" &&
+			nextStatus !== "stopped")
 	) {
 		throw new Error(
 			`Blocked: child session "${access.callerBotId}" cannot reset status "${existing.status}" to "${nextStatus}".`,
@@ -142,8 +150,8 @@ function canUpdateMemberSettleTicket(
 	if (access.isReadOnly) return false;
 	const ticket = tx.getTicket(planId, ticketId);
 	if (!ticket) return false;
-	if (!access.isChild) return !(access.isTainted && !ticket.tainted);
-	if ((access.isTainted || mergedTaint?.tainted) && !ticket.tainted) return false;
+	if (!access.isChild) return !(access.isTainted && !ticket.tainted && !ticket.allowTainted);
+	if ((access.isTainted || mergedTaint?.tainted) && !ticket.tainted && !ticket.allowTainted) return false;
 	const key = normalizeKey(access.callerBotId);
 	if (findActiveBlindTicketsFor(tx.listTickets(planId), access.callerBotId).length > 0) return false;
 	if (
@@ -156,6 +164,39 @@ function canUpdateMemberSettleTicket(
 	return !tx
 		.listMembers(planId)
 		.some((m) => m.currentTicketId === ticketId && normalizeKey(m.memberId) !== key);
+}
+
+function buildPersistedMemberSnapshot(
+	access: ResearchPlanCallerAccess,
+	existing: ResearchSwarmMemberSnapshot | undefined,
+	updated: ResearchSwarmMemberSnapshot,
+	canSettle: boolean,
+	mergedTaint: SessionTaintInput | undefined,
+	isCoord: boolean,
+): ResearchSwarmMemberSnapshot {
+	const tid = updated.currentTicketId;
+	const { autoSettleBlocked: prevBlocked, stoppedAt: prevStoppedAt, ...baseMember } = updated;
+	const taintedBlocked = Boolean(
+		!isCoord &&
+			!access.isReadOnly &&
+			updated.status === "done" &&
+			tid &&
+			!canSettle &&
+			(access.isTainted || mergedTaint?.tainted),
+	);
+	const autoSettleBlocked = isCoord
+		? undefined
+		: updated.status === "done" && tid && !canSettle
+			? true
+			: (prevBlocked ?? existing?.autoSettleBlocked);
+	const effectiveStatus: ResearchSwarmMemberStatus = taintedBlocked ? "needs_review" : updated.status;
+	return {
+		...baseMember,
+		status: effectiveStatus,
+		...(isTerminalMemberStatus(effectiveStatus) && prevStoppedAt ? { stoppedAt: prevStoppedAt } : {}),
+		...(mergedTaint ? { tainted: true, taintSources: mergedTaint.taintSources } : {}),
+		...(autoSettleBlocked ? { autoSettleBlocked: true } : {}),
+	};
 }
 
 export function persistMemberUpdateWithSettle(
@@ -177,17 +218,14 @@ export function persistMemberUpdateWithSettle(
 				tid &&
 				canUpdateMemberSettleTicket(access, tx, planId, tid, previousTicketId, mergedTaint),
 		);
-		const { autoSettleBlocked: prevBlocked, ...baseMember } = updated;
-		const autoSettleBlocked = isCoord
-			? undefined
-			: updated.status === "done" && tid && !canSettle
-				? true
-				: (prevBlocked ?? existing?.autoSettleBlocked);
-		const persisted: ResearchSwarmMemberSnapshot = {
-			...baseMember,
-			...(mergedTaint ? { tainted: true, taintSources: mergedTaint.taintSources } : {}),
-			...(autoSettleBlocked ? { autoSettleBlocked: true } : {}),
-		};
+		const persisted = buildPersistedMemberSnapshot(
+			access,
+			existing,
+			updated,
+			canSettle,
+			mergedTaint,
+			isCoord,
+		);
 		tx.putMember(planId, persisted);
 		const settled = new Set<string>();
 		const advanced = new Set<string>();

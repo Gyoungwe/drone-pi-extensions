@@ -1,5 +1,6 @@
 import { digestJson } from "@gyoungwe/node-runtime/digest";
 import { Check } from "@gyoungwe/node-runtime/schema";
+import { settleBudgetTx } from "./claims.js";
 import type { DeliveryTelemetry, FollowUpDeliveryPayload, TicketDeltaItem } from "./delivery.js";
 import type { DeliveryRecord, PlanDb, PlanDbTx } from "./plan-db.js";
 import type {
@@ -37,6 +38,7 @@ export type CreatePlanTicketInput = Pick<ResearchTicket, "ticketId" | "kind" | "
 			| "blindVisibility"
 			| "tainted"
 			| "taintSources"
+			| "allowTainted"
 			| "maxReworkRounds"
 			| "summary"
 			| "requiresVision"
@@ -141,6 +143,7 @@ export function buildTicket(
 		blindVisibility: i.blindVisibility ?? (i.kind === "blind_review" ? "isolated" : "revealed"),
 		tainted: Boolean(i.tainted),
 		taintSources: i.tainted ? [...(i.taintSources ?? [])] : [],
+		...(i.allowTainted ? { allowTainted: true } : {}),
 		...(i.botId ? { botId: i.botId } : {}),
 		...(i.summary ? { summary: i.summary.slice(0, 512) } : {}),
 		...(i.requiresVision ? { requiresVision: true } : {}),
@@ -200,7 +203,8 @@ export function completeTicketTx(
 	} else if (cur.status !== "done") {
 		s.assertTicketTransition(cur.status, "done", id);
 	}
-	return putTicket(tx, cur, { ...patch, status: "done" }, now);
+	const { budgetReserved: _b, ...clean } = cur;
+	return putTicket(tx, clean, { ...patch, status: "done" }, now);
 }
 
 export function buildPlanSnapshot(
@@ -324,7 +328,10 @@ export function recoverTicketsTx(tx: PlanDbTx, planId: string, now: string): str
 		.map((t) => {
 			if (t.status === "running") s.assertTicketTransition("running", "parked", t.ticketId);
 			s.assertTicketTransition(t.status === "running" ? "parked" : "claimed", "ready", t.ticketId);
-			const { claimedBy: _c, attemptId: _a, ...rest } = t;
+			if (t.budgetReserved && t.budgetReserved > 0) {
+				settleBudgetTx(tx, planId, t.budgetReserved, 0, now);
+			}
+			const { claimedBy: _c, attemptId: _a, budgetReserved: _b, ...rest } = t;
 			return putTicket(tx, rest, { status: "ready" }, now).ticketId;
 		});
 }
