@@ -22,6 +22,8 @@ export {
 	sanitizeSwarmText,
 } from "./commands/swarm-prompt.js";
 export type {
+	BatchMemberSnapshot,
+	BatchSettledEventPayload,
 	BudgetExtensionEventAck,
 	BudgetExtensionEventPayload,
 	BudgetExtensionRequestPayload,
@@ -44,6 +46,12 @@ export {
 	isReviewWriteBlocked,
 	validateBrief,
 } from "./runtime/guards.js";
+export {
+	DEFAULT_BOUNDED_WAIT_MS,
+	DEFAULT_SYNC_STALL_MS,
+	DEFAULT_SYNC_WAIT_CAP_MS,
+	MAX_BOUNDED_WAIT_MS,
+} from "./runtime/sync-wait.js";
 export * from "./store.js";
 export {
 	claimReadyTicket,

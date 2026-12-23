@@ -36,6 +36,8 @@ export interface DispatchChildInput {
 	budget?: Partial<RunBudget>;
 	planId?: string;
 	dispatchToken?: string;
+	batchId?: string;
+	batchSize?: number;
 	onSessionBound?: (sessionId: string) => void;
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
@@ -89,6 +91,8 @@ function buildRunMetadata(options: {
 		cwd,
 		budget: options.budget,
 		...(input.planId ? { planId: input.planId } : {}),
+		...(input.batchId ? { batchId: input.batchId } : {}),
+		...(input.batchSize !== undefined ? { batchSize: input.batchSize } : {}),
 	};
 	const identityFields = {
 		v: 1 as const,
@@ -97,6 +101,8 @@ function buildRunMetadata(options: {
 		sessionId,
 		...(parentRunId ? { parentRunId } : {}),
 		rootRunId,
+		...(input.batchId ? { batchId: input.batchId } : {}),
+		...(input.batchSize !== undefined ? { batchSize: input.batchSize } : {}),
 		from: callerBotId,
 		to: input.targetBot.id,
 		depth,

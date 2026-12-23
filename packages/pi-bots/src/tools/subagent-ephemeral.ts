@@ -318,6 +318,22 @@ export function withMemberSyncError(
 	};
 }
 
+export function resolveStaticMemberSyncTarget(
+	item: { planId?: string; ticketId?: string },
+	targetBot: BotDefinition,
+	ctx: ExtensionContext,
+	provenance?: Provenance,
+): BuiltEphemeralBot | undefined {
+	const planId = item.planId?.trim() || undefined;
+	const ticketId = item.ticketId?.trim() || undefined;
+	if (ticketId && !planId) {
+		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
+	}
+	return planId
+		? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId, { ctx, provenance })
+		: undefined;
+}
+
 export const SUBAGENT_PARAMETERS = {
 	type: "object",
 	properties: {
@@ -340,7 +356,7 @@ export const SUBAGENT_PARAMETERS = {
 		review_files: { type: "array", items: { type: "string" } },
 		mode: { type: "string", enum: ["single", "parallel", "chain"] },
 		waitMode: { type: "string", enum: ["async", "bounded", "sync"] },
-		waitMs: { type: "integer", minimum: 0, maximum: 120_000 },
+		waitMs: { type: "integer", minimum: 0, maximum: 300_000 },
 		tasks: { type: "array", items: { type: "object" } },
 		continue: { type: "string" },
 		sessionId: { type: "string", description: "Live or persisted child sessionId to continue." },
