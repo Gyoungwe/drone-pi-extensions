@@ -30,7 +30,7 @@ const COMPUTE_INTENT_ASCII_RE =
 	/\b(?:ssh|ssh_upload|ssh_download|ssh_probe|ssh_hosts|scp|rsync|sftp|slurm|sbatch|squeue|scancel|pbs|qsub|lsf|bsub|hpc|gpu|gpus|cuda|nvidia-smi|docker|singularity|apptainer|nextflow|snakemake|nf-core|conda|mamba|micromamba|venv|pip|uv|bash|shell|zsh|powershell|terminal|tmux|screen|nohup|fastq|fq\.gz|bam|cram|vcf|bcf|samtools|bcftools|vcftools|seqkit|fastqc|hisat2|salmon|kallisto|bowtie2|bwa|minimap2|deseq2|edger|seurat|scanpy|anndata|h5ad|samplesheet|python3?|rscript|script|scripts|pipeline|workflow|notebook|direct_job|compute_route|bio_environment|bio_env_registry|omics_fetch|run-on|cluster|server|workstation|upload|download)\b/iu;
 
 const COMPUTE_FILE_EXT_RE =
-	/(?:^|[\s'"`(/\\])[^\s'"`]+\.(?:py|r|sh|bash|zsh|nf|smk|fastq|fq|bam|cram|vcf|bcf|h5ad|csv|tsv)(?:\.gz)?(?:$|[\s'"`),;:])/iu;
+	/(?:^|[\s'"`(/\\])[^\s'"`(/\\]+\.(?:py|r|sh|bash|zsh|nf|smk|fastq|fq|bam|cram|vcf|bcf|h5ad|csv|tsv)(?:\.gz)?(?:$|[\s'"`),;:])/iu;
 
 const COMPUTE_INTENT_CJK_RE =
 	/(?:远程|服务器|集群|算力|计算节点|节点|显卡|终端|命令行|上传|下载|直传|传输文件|作业|队列|容器|环境配置|配置环境|安装工具|生信分析|分析流程|流水线|跑流程|跑一下|运行脚本|执行脚本|写脚本|写代码|运行代码|执行代码|调试代码|脚本|画图脚本|绘图脚本)/u;

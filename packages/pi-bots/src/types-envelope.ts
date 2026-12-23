@@ -59,8 +59,8 @@ const UNTRUSTED_TOOL_NAME_RE =
 const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i;
 const EXTERNAL_NAMESPACE_RE = /__|:|\//;
 const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
-const ZERO_WIDTH_OR_FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}]+/gu;
-const UNTRUSTED_MARKER_RE = /[[［]?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*[\]］]?/giu;
+const ZERO_WIDTH_OR_FORMAT_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+const UNTRUSTED_MARKER_RE = /(?:[[［]\s*)?UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?/giu;
 
 function hasAsciiControlChar(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
@@ -107,9 +107,8 @@ export function classifyToolProvenance(input: {
 
 function sanitizeUntrustedFenceMarkers(text: string): string {
 	const stripped = text.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
-	const candidate = UNTRUSTED_MARKER_RE.test(stripped.normalize("NFKC"))
-		? stripped.normalize("NFKC")
-		: stripped;
+	const normalized = stripped.normalize("NFKC");
+	const candidate = normalized.search(UNTRUSTED_MARKER_RE) !== -1 ? normalized : stripped;
 	return candidate.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
 }
 

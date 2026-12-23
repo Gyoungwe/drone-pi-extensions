@@ -304,7 +304,8 @@ async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContex
 		throw new Error(`Run ${target.record.runId} is not accepting messages in state ${target.record.state}.`);
 	}
 	const details = statusDetails(record);
-	return { content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }], details };
+	const output = formatChildOutputWithProvenance(JSON.stringify(details, null, 2), record);
+	return { content: [{ type: "text" as const, text: output }], details };
 }
 async function executeSubagent(options: {
 	pi: ExtensionAPI;

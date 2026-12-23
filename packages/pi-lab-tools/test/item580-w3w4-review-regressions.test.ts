@@ -1,4 +1,6 @@
+import { performance } from "node:perf_hooks";
 import { afterEach, expect, it, vi } from "vitest";
+import { shouldInjectLabToolsGuidance } from "../src/bio/prompt-guidance.js";
 import {
 	LAB_TOOLS_SSH_DOWNLOAD_TOPIC,
 	LAB_TOOLS_SSH_UPLOAD_TOPIC,
@@ -170,4 +172,25 @@ it("rejects multi-byte UTF-8 and workdir-prefixed ssh commands that exceed 128 K
 	expect(() => buildSshArgs({ host: "hpc-1", workdir: "/scratch/project", command: exact128k })).toThrow(
 		/workdir prefix.*131072 bytes \(128 KiB\).*ssh_upload/u,
 	);
+});
+
+it("F3-2: evaluates COMPUTE_FILE_EXT_RE in linear time on 100KB spaces/slashes/LaTeX and matches real paths", () => {
+	const adversarial = [" ".repeat(100_000), `${"/a".repeat(50_000)}.txt`, "\\alpha".repeat(15_000)];
+	for (const prompt of adversarial) {
+		const start = performance.now();
+		const matched = shouldInjectLabToolsGuidance({ runOn: "auto", prompt });
+		const elapsedMs = performance.now() - start;
+		expect(matched).toBe(false);
+		expect(elapsedMs).toBeLessThan(50);
+	}
+	const validPaths = [
+		"/scratch/run1/train.py",
+		"C:\\data\\reads.fastq.gz",
+		"(scripts/plot.R);",
+		"`pipeline.nf`",
+		"results.tsv,",
+	];
+	for (const prompt of validPaths) {
+		expect(shouldInjectLabToolsGuidance({ runOn: "auto", prompt })).toBe(true);
+	}
 });

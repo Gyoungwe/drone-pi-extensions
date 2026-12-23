@@ -10,6 +10,7 @@ import { DEFAULT_SYNC_STALL_MS, DEFAULT_SYNC_WAIT_CAP_MS } from "../runtime/sync
 import { listHandoffs } from "../store/handoffs.js";
 import { listRunRecords, readRunRecord } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
+import { formatChildOutputWithProvenance, mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 
 type Query = { attemptId?: string; runId?: string; dispatchId?: string; sessionId?: string };
@@ -79,8 +80,8 @@ export function statusDetails(record: RunRecord) {
 	};
 }
 
-function toolResult(value: unknown) {
-	const text = JSON.stringify(value, null, 2);
+function toolResult(value: unknown, provenance?: Provenance) {
+	const text = formatChildOutputWithProvenance(JSON.stringify(value, null, 2), provenance);
 	return { content: [{ type: "text" as const, text }], details: value };
 }
 
@@ -94,15 +95,16 @@ function requiredQuery(query: Query): Query {
 async function executeStatus(raw: unknown, ctx: ExtensionContext) {
 	const query = parseQuery(raw);
 	if (!query.runId && !query.dispatchId && !query.sessionId) {
+		const owned = listLiveDispatches().filter((live) => owns(ctx, live.record));
 		return toolResult(
-			listLiveDispatches()
-				.filter((live) => owns(ctx, live.record))
-				.map((live) => statusDetails(live.record)),
+			owned.map((live) => statusDetails(live.record)),
+			mergeTaint(...owned.map((live) => live.record)),
 		);
 	}
 	const record = resolveRecord(query);
 	if (!record) throw new Error("No subagent run matched that query.");
-	return toolResult(statusDetails(authorize(ctx, record, query)));
+	const authorized = authorize(ctx, record, query);
+	return toolResult(statusDetails(authorized), authorized);
 }
 
 async function executeWait(raw: unknown, ctx: ExtensionContext, signal?: AbortSignal) {
@@ -125,7 +127,8 @@ async function executeWait(raw: unknown, ctx: ExtensionContext, signal?: AbortSi
 			return authorize(ctx, await waitForDispatch(lookup, maxWaitMs, { signal, maxWaitMs, stallMs }), lookup);
 		}),
 	);
-	return toolResult(records.filter((record) => record !== undefined).map(statusDetails));
+	const settled = records.filter((record) => record !== undefined);
+	return toolResult(settled.map(statusDetails), mergeTaint(...settled));
 }
 
 async function executeStop(raw: unknown, ctx: ExtensionContext) {
@@ -134,7 +137,7 @@ async function executeStop(raw: unknown, ctx: ExtensionContext) {
 	if (!live) throw new Error("No live child session matched that run.");
 	authorize(ctx, live.record, query);
 	await stopDispatch(live);
-	return toolResult(statusDetails(live.record));
+	return toolResult(statusDetails(live.record), live.record);
 }
 
 async function executeControl(raw: unknown, ctx: ExtensionContext, signal?: AbortSignal) {
