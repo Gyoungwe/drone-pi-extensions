@@ -24,6 +24,12 @@ export {
 export type { ChildSessionSpawnResult } from "./events.js";
 export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
 export {
+	type BudgetExtensionResult,
+	DEFAULT_BUDGET_EXTENSION_TOKENS,
+	extendRootBudget,
+	refreshRootBudgetForSession,
+} from "./runtime/budget-guard.js";
+export {
 	checkDispatchGuards,
 	effectivePermission,
 	isAgentDirWriteBlocked,

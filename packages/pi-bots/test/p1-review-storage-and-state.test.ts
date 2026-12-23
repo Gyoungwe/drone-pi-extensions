@@ -86,9 +86,10 @@ it("rolls back SQLite BEGIN IMMEDIATE transactions cleanly on exception and keep
 		).toThrow(/simulated crash mid-tx/);
 		expect(db.getPlan("plan-rb")?.rootBudgetUsed).toBe(0);
 		expect(sch.claimTicket("plan-rb", "T1", "w1", "a1", 250).status).toBe("claimed");
-		expect(db.getPlan("plan-rb")?.rootBudgetUsed).toBe(250);
+		expect(db.getPlan("plan-rb")?.rootBudgetReserved).toBe(250);
+		expect(db.getPlan("plan-rb")?.rootBudgetUsed).toBe(0);
 		expect(() => sch.claimTicket("plan-rb", "T1", "w2", "a2", 300)).toThrow(/Unable to claim T1/);
-		expect(db.getPlan("plan-rb")?.rootBudgetUsed).toBe(250);
+		expect(db.getPlan("plan-rb")?.rootBudgetReserved).toBe(250);
 	} finally {
 		db.close();
 	}

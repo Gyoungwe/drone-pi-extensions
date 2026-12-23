@@ -65,7 +65,8 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string, dispatc
 				displayName: built.bot.name,
 				roleSummary: built.roleSummary,
 				brief: built.brief,
-				ephemeral: true,
+				ephemeral: built.ephemeral ?? true,
+				...(built.presetBotId ? { presetBotId: built.presetBotId } : {}),
 				status: "working",
 				capabilities: built.capabilities,
 				...(built.bot.model ? { model: built.bot.model } : {}),
@@ -119,6 +120,51 @@ function shouldSkipEphemeralFinish(
 	);
 }
 
+function buildFinishedMemberSnapshot(opts: {
+	built: BuiltEphemeralBot;
+	existing: ResearchSwarmMemberSnapshot | undefined;
+	nextStatus: ResearchSwarmMemberStatus;
+	ticketId?: string;
+	childSessionId?: string;
+	dispatchToken?: string;
+	sessionTaint?: ReturnType<typeof mergeSessionTaint>;
+	keepNeedsReview: boolean;
+	nowIso: string;
+}): ResearchSwarmMemberSnapshot {
+	const {
+		built,
+		existing,
+		nextStatus,
+		ticketId,
+		childSessionId,
+		dispatchToken,
+		sessionTaint,
+		keepNeedsReview,
+		nowIso,
+	} = opts;
+	const presetBotId = built.presetBotId ?? existing?.presetBotId;
+	const token = existing?.dispatchToken ?? dispatchToken;
+	return {
+		memberId: built.bot.id,
+		displayName: built.bot.name,
+		roleSummary: existing?.roleSummary ?? built.roleSummary,
+		brief: existing?.brief ?? built.brief,
+		ephemeral: built.ephemeral ?? existing?.ephemeral ?? true,
+		...(presetBotId ? { presetBotId } : {}),
+		status: nextStatus,
+		capabilities: existing?.capabilities ?? built.capabilities,
+		...(built.bot.model ? { model: built.bot.model } : {}),
+		...(ticketId ? { currentTicketId: ticketId } : {}),
+		...(childSessionId ? { childSessionId } : {}),
+		...(token ? { dispatchToken: token } : {}),
+		...(sessionTaint ? { tainted: true, taintSources: sessionTaint.taintSources } : {}),
+		...(keepNeedsReview ? { autoSettleBlocked: true } : {}),
+		spawnedAt: existing?.spawnedAt ?? nowIso,
+		updatedAt: nowIso,
+		...(isTerminalMemberStatus(nextStatus) ? { stoppedAt: nowIso } : {}),
+	};
+}
+
 function applyEphemeralFinishTx(
 	tx: PlanDbTx,
 	planId: string,
@@ -130,35 +176,37 @@ function applyEphemeralFinishTx(
 	if (!tx.getPlan(planId)) return;
 	const existing = tx.getMember(planId, built.bot.id);
 	if (shouldSkipEphemeralFinish(existing, outcome, dispatchToken)) return;
-	const nextStatus = statusFromEphemeralOutcome(outcome);
-	const terminal = isTerminalMemberStatus(nextStatus);
+	const rawNextStatus = statusFromEphemeralOutcome(outcome);
 	const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
 	const childSessionId = outcome.sessionId ?? existing?.childSessionId;
 	const sessionTaint = mergeSessionTaint(existing, outcome);
+	const linkedTicket = ticketId ? tx.getTicket(planId, ticketId) : undefined;
+	const keepNeedsReview = Boolean(
+		existing?.autoSettleBlocked &&
+			rawNextStatus === "done" &&
+			linkedTicket &&
+			!linkedTicket.tainted &&
+			!linkedTicket.allowTainted,
+	);
+	const nextStatus: ResearchSwarmMemberStatus = keepNeedsReview ? "needs_review" : rawNextStatus;
+	const terminal = isTerminalMemberStatus(nextStatus);
 	const summaryText = isolated
 		? `@${built.bot.id} finished blind review step (${nextStatus}).`
 		: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
-	tx.putMember(planId, {
-		memberId: built.bot.id,
-		displayName: built.bot.name,
-		roleSummary: existing?.roleSummary ?? built.roleSummary,
-		brief: existing?.brief ?? built.brief,
-		ephemeral: true,
-		status: nextStatus,
-		capabilities: existing?.capabilities ?? built.capabilities,
-		...(built.bot.model ? { model: built.bot.model } : {}),
-		...(ticketId ? { currentTicketId: ticketId } : {}),
-		...(childSessionId ? { childSessionId } : {}),
-		...(existing?.dispatchToken
-			? { dispatchToken: existing.dispatchToken }
-			: dispatchToken
-				? { dispatchToken }
-				: {}),
-		...(sessionTaint ? { tainted: true, taintSources: sessionTaint.taintSources } : {}),
-		spawnedAt: existing?.spawnedAt ?? nowIso,
-		updatedAt: nowIso,
-		...(terminal ? { stoppedAt: nowIso } : {}),
-	});
+	tx.putMember(
+		planId,
+		buildFinishedMemberSnapshot({
+			built,
+			existing,
+			nextStatus,
+			ticketId,
+			childSessionId,
+			dispatchToken,
+			sessionTaint,
+			keepNeedsReview,
+			nowIso,
+		}),
+	);
 	if (nextStatus === "failed" || nextStatus === "stopped") {
 		releaseEphemeralMemberTicketsTx(tx, {
 			planId,

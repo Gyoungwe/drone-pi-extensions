@@ -69,6 +69,7 @@ export class ResearchPlanScheduler {
 			status: "active",
 			rootBudgetLimit: i.rootBudgetLimit,
 			rootBudgetUsed: 0,
+			rootBudgetReserved: 0,
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -102,11 +103,13 @@ export class ResearchPlanScheduler {
 				const budget = claims.reserveBudgetTx(tx, planId, reserve, now);
 				if (!budget.ok) {
 					throw new Error(
-						budget.reason === "plan_not_found" ? `Plan not found: ${planId}` : "Budget exceeded",
+						budget.reason === "plan_not_found"
+							? `Plan not found: ${planId}`
+							: `Budget exceeded for plan ${planId}: requested=${budget.requested}, used=${budget.used ?? 0}, reserved=${budget.reserved ?? 0}, limit=${budget.limit ?? 0}, remaining=${budget.remaining}`,
 					);
 				}
 			}
-			const res = claims.claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, now);
+			const res = claims.claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, now, reserve);
 			if (!res.ok) throw new Error(`Unable to claim ${ticketId}: ${res.reason}`);
 			return { ticket: res.ticket, plan: tx.getPlan(planId) };
 		});
@@ -225,8 +228,9 @@ export class ResearchPlanScheduler {
 				},
 				now,
 			);
-			if (opts.budgetActual !== undefined) {
-				claims.settleBudgetTx(tx, planId, opts.budgetReserved ?? 0, opts.budgetActual, now);
+			const reservedToRelease = opts.budgetReserved ?? existing.budgetReserved ?? 0;
+			if (opts.budgetActual !== undefined || reservedToRelease > 0) {
+				claims.settleBudgetTx(tx, planId, reservedToRelease, opts.budgetActual ?? 0, now);
 			}
 			const review = maybeCreateBlindReviewTx(tx, planId, ticketId, done, opts, now);
 			return { ticket: done, invalidation: inv, blindReviewTicket: review };

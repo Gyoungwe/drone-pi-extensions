@@ -204,7 +204,9 @@ function formatSinglePlanSummary(
 	const lines = [
 		`• ${safePlanId} [${plan.status}] — ${safePlanTitle}`,
 		`  进度: done=${c.done} | in_progress=${c.inProgress} | ready=${c.ready} | parked=${c.parked} | blocked=${c.blocked} | total=${c.total}`,
-		`  预算: ${plan.rootBudgetUsed} / ${plan.rootBudgetLimit}`,
+		plan.rootBudgetReserved
+			? `  预算: ${plan.rootBudgetUsed} (已预留 ${plan.rootBudgetReserved}) / ${plan.rootBudgetLimit}`
+			: `  预算: ${plan.rootBudgetUsed} / ${plan.rootBudgetLimit}`,
 		...formatBoardSummaryLines(board),
 	];
 	if (c.activeClaimers.size > 0) {
@@ -268,6 +270,7 @@ export function formatSwarmHelpText(activePlanCount: number): string {
 		"  /swarm <研究目标>       发起研究协作（建 DAG 工单账本并调度专业 Bot）",
 		"  /swarm status [planId]  只读查看当前项目的计划与工单进度（零 LLM Token，别名 list）",
 		"  /swarm status --all     查看全部项目的计划；按 planId 查看其他项目的计划需加 --all",
+		"  /swarm budget [+2m]     为当前会话追加子助手根预算（默认 +2,000,000 tokens）并恢复派发",
 		"  /swarm recover [planId] 恢复中断/卡滞的研究工单并续跑（别名 resume）",
 		"  /swarm handoff [planId] 执行跨厂商换班制（遵守静默态、视觉硬锁与幂等键）",
 		"  /swarm help             显示此帮助信息",

@@ -1,10 +1,30 @@
 import { Check } from "@gyoungwe/node-runtime/schema";
 import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
 import { DEFAULT_RUN_BUDGET } from "../types.js";
+import {
+	RESEARCH_PLAN_ACTIONS,
+	RESEARCH_PLAN_PARAMETERS,
+	type ResearchPlanAction,
+	type ResearchSwarmBoardPostKind,
+	type ResearchSwarmMemberStatus,
+	SWARM_BOARD_ACTIONS,
+	SWARM_BOARD_POST_KINDS,
+	SWARM_MEMBER_STATUSES,
+	type SwarmBoardAction,
+} from "./research-plan-schema.js";
 import { type ArtifactDigest, ArtifactDigestSchema, type ResearchTicket } from "./ticket-schema.js";
 
-export const SWARM_MEMBER_STATUSES = ["working", "waiting", "idle", "done", "failed", "stopped"] as const;
-export type ResearchSwarmMemberStatus = (typeof SWARM_MEMBER_STATUSES)[number];
+export {
+	RESEARCH_PLAN_ACTIONS,
+	RESEARCH_PLAN_PARAMETERS,
+	type ResearchPlanAction,
+	type ResearchSwarmBoardPostKind,
+	type ResearchSwarmMemberStatus,
+	SWARM_BOARD_ACTIONS,
+	SWARM_BOARD_POST_KINDS,
+	SWARM_MEMBER_STATUSES,
+	type SwarmBoardAction,
+};
 
 export interface ResearchSwarmMemberCapabilities {
 	readonly exec: boolean;
@@ -31,17 +51,6 @@ export interface ResearchSwarmMemberSnapshot {
 	readonly updatedAt: string;
 	readonly stoppedAt?: string;
 }
-
-export const SWARM_BOARD_POST_KINDS = [
-	"brief",
-	"progress",
-	"handoff",
-	"review",
-	"question",
-	"decision",
-	"system",
-] as const;
-export type ResearchSwarmBoardPostKind = (typeof SWARM_BOARD_POST_KINDS)[number];
 
 export interface ResearchSwarmBoardPostRecord {
 	readonly seq: number;
@@ -290,89 +299,3 @@ export function parseBoardTargetIds(raw: unknown): string[] {
 		.filter(Boolean)
 		.slice(0, 32);
 }
-
-export const SWARM_BOARD_ACTIONS = ["spawn_member", "update_member", "post_board", "read_board"] as const;
-export type SwarmBoardAction = (typeof SWARM_BOARD_ACTIONS)[number];
-
-export const RESEARCH_PLAN_ACTIONS = [
-	"create",
-	"status",
-	"claim",
-	"submit_param_card",
-	"confirm_freeze",
-	"submit_artifact",
-	"ask_question",
-	"submit_review",
-	"resolve_blocker",
-	"recover",
-	"shift_handover",
-	...SWARM_BOARD_ACTIONS,
-] as const;
-export type ResearchPlanAction = (typeof RESEARCH_PLAN_ACTIONS)[number];
-
-export const RESEARCH_PLAN_PARAMETERS = {
-	type: "object",
-	properties: {
-		action: { type: "string", enum: [...RESEARCH_PLAN_ACTIONS] },
-		planId: { type: "string" },
-		swarmId: { type: "string" },
-		title: { type: "string" },
-		rootBudgetLimit: {
-			type: "number",
-			minimum: 0,
-			description:
-				"Token budget ceiling for the plan (0 = unlimited; typical 120000+). Do NOT pass abstract percentage/score like 100.",
-		},
-		tickets: { type: "array", items: { type: "object" } },
-		ticketId: { type: "string" },
-		viewerId: { type: "string" },
-		claimerId: { type: "string" },
-		attemptId: { type: "string" },
-		reserveBudget: {
-			type: "number",
-			minimum: 0,
-			description: "Estimated token reservation for this ticket claim (in tokens, 0 = none).",
-		},
-		budgetReserved: { type: "number", minimum: 0 },
-		budgetActual: { type: "number", minimum: 0 },
-		card: { type: "object" },
-		approvedBy: { type: "string" },
-		artifacts: { type: "array", items: { type: "object" } },
-		summary: { type: "string" },
-		autoCreateBlindReview: { type: "boolean" },
-		reviewerBotId: { type: "string" },
-		reviewerId: { type: "string" },
-		verdict: { type: "string", enum: ["approve", "request_changes"] },
-		decision: { type: "string", enum: ["resume", "cancel"] },
-		fromModel: { type: "object" },
-		toModel: { type: "object" },
-		sessionState: { type: "object" },
-		auditedSummary: { type: "string" },
-		requestedTainted: { type: "boolean" },
-		memberId: { type: "string" },
-		displayName: { type: "string" },
-		roleSummary: { type: "string" },
-		brief: { type: "string" },
-		ephemeral: { type: "boolean" },
-		presetBotId: { type: "string" },
-		status: { type: "string", enum: [...SWARM_MEMBER_STATUSES] },
-		capabilities: {
-			type: "object",
-			properties: { exec: { type: "boolean" }, egress: { type: "boolean" } },
-			additionalProperties: false,
-		},
-		model: { type: "string" },
-		currentTicketId: { type: "string" },
-		childSessionId: { type: "string" },
-		authorId: { type: "string" },
-		authorName: { type: "string" },
-		targetIds: { type: "array", items: { type: "string" } },
-		kind: { type: "string", enum: [...SWARM_BOARD_POST_KINDS] },
-		text: { type: "string" },
-		isolated: { type: "boolean" },
-		sinceSeq: { type: "integer", minimum: 0 },
-		limit: { type: "integer", minimum: 1, maximum: 500 },
-	},
-	required: ["action", "planId"],
-	additionalProperties: false,
-} as const;

@@ -4,13 +4,14 @@ import { registerItemsCommands } from "./commands/items.js";
 import { registerSwarmCommand } from "./commands/swarm.js";
 import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
+import { BOT_EVENTS } from "./events.js";
 import { isInternalSubagentPrompt, refreshRootBudgetForSession } from "./runtime/budget-guard.js";
 import { attachCapabilities } from "./runtime/dispatch-access.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
 import { getRuntimeState } from "./runtime/state.js";
 import { attachWaitEventListener } from "./runtime/waits.js";
-import { syncPlanBudgetUsed } from "./swarm/budget-sync.js";
+import { extendPlanBudgetLimit, syncPlanBudgetUsed } from "./swarm/budget-sync.js";
 import { createEphemeralMemberSync } from "./swarm/swarm-board-db.js";
 import { makeResearchPlanTool } from "./swarm/tools.js";
 import { makeBotReplyTool, makeBotReportTool, makeBotSendTool } from "./tools/bot-comm.js";
@@ -48,6 +49,23 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
 	});
 }
 
+function registerCompactionBudgetListeners(pi: ExtensionAPI): void {
+	pi.events.on(BOT_EVENTS.sessionCompacted, (raw) => {
+		if (!raw || typeof raw !== "object") return;
+		const payload = raw as { sessionId?: unknown; cwd?: unknown; agentDir?: unknown };
+		const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+		if (!sessionId) return;
+		const cwd = typeof payload.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
+		const agentDir =
+			typeof payload.agentDir === "string" && payload.agentDir.trim() ? payload.agentDir.trim() : undefined;
+		refreshRootBudgetForSession(sessionId, cwd, agentDir);
+	});
+	pi.on("session_compact", (_event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (sessionId) refreshRootBudgetForSession(sessionId, ctx.cwd);
+	});
+}
+
 /**
  * Full entry (`dist/index.mjs`): main session and standalone bot sessions.
  * Registers `subagent`, `handoff_candidates`, `/bot` command, agents/ write guard,
@@ -55,6 +73,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
  */
 export default function piBots(pi: ExtensionAPI) {
 	getRuntimeState().budgetSync = syncPlanBudgetUsed;
+	getRuntimeState().planBudgetExtend = extendPlanBudgetLimit;
 	pi.registerTool(makeSubagentTool(pi, { ephemeralMemberSync: createEphemeralMemberSync() }));
 	pi.registerTool(makeSubagentControlTool(pi));
 	pi.registerTool(makeHandoffCandidatesTool(pi));
@@ -116,5 +135,6 @@ export default function piBots(pi: ExtensionAPI) {
 		return undefined;
 	});
 
+	registerCompactionBudgetListeners(pi);
 	attachCapabilities(pi);
 }

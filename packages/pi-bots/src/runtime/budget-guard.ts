@@ -1,14 +1,31 @@
 import { getPiBotsPaths } from "../paths.js";
 import type { RunBudget } from "../types.js";
 import { DEFAULT_RUN_BUDGET } from "../types.js";
+import {
+	type BudgetExtensionResult,
+	DEFAULT_BUDGET_EXTENSION_TOKENS,
+	extendRootBudget,
+	maybeRequestBudgetExtension,
+	notifyBudgetSoftLimit,
+	resolveEffectiveMaxTokens,
+} from "./budget-soft-limit.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { listLiveDispatches } from "./dispatch-coordinator.js";
 import { getRuntimeState, type RootRunCounters } from "./state.js";
 
+export {
+	type BudgetExtensionResult,
+	DEFAULT_BUDGET_EXTENSION_TOKENS,
+	extendRootBudget,
+	maybeRequestBudgetExtension,
+	notifyBudgetSoftLimit,
+	resolveEffectiveMaxTokens,
+};
+
 const DEFAULT_STALL_WARN_THRESHOLD = 5;
 const DEFAULT_STALL_ABORT_THRESHOLD = 7;
 const MAX_ERROR_SIG_CHARS = 160;
-const BUDGET_WARN_RATIO = 0.8;
+const BUDGET_WARN_RATIO = 0.85;
 
 export interface TokenUsageLike {
 	totalTokens?: number;
@@ -129,14 +146,17 @@ export function accountAssistantUsage(options: {
 			counters,
 		});
 	}
-	if (shouldWarnBudget80(counters, maxTokens)) {
+	const effectiveLimit = resolveEffectiveMaxTokens(maxTokens, counters, live.record.parentSessionId);
+	if (shouldWarnBudget80(counters, effectiveLimit)) {
 		counters.warned80 = true;
-		notifyBudgetWarning80(live.record.rootRunId, counters.totalTokens, maxTokens);
+		notifyBudgetWarning80(live.record.rootRunId, counters.totalTokens, effectiveLimit);
 	}
-	if (!options.alreadyExhausted && isBudgetExceeded(counters.totalTokens, maxTokens)) {
+	if (!options.alreadyExhausted && isBudgetExceeded(counters.totalTokens, effectiveLimit)) {
 		counters.budgetExhausted = true;
-		live.budgetExhausted = true;
-		void live.handle.abort?.()?.catch(() => undefined);
+		if (!counters.warnedSoftLimit) {
+			counters.warnedSoftLimit = true;
+			notifyBudgetSoftLimit(live, counters, effectiveLimit, planId);
+		}
 		return { changed: true, exhausted: true };
 	}
 	return { changed: true, exhausted: options.alreadyExhausted };
@@ -193,10 +213,21 @@ export function refreshRootBudgetForSession(sessionId: string, cwd: string, agen
 	for (const rootRunId of rootIds) {
 		const counters = state.rootCounters.get(rootRunId);
 		if (!counters) continue;
-		const hadUsage = counters.totalTokens > 0 || counters.warned80 || counters.budgetExhausted;
+		const hadUsage =
+			counters.totalTokens > 0 ||
+			counters.totalRuns > 0 ||
+			counters.pairRounds.size > 0 ||
+			counters.warned80 ||
+			counters.warnedSoftLimit ||
+			counters.budgetExhausted;
 		if (!hadUsage) continue;
+		counters.lifetimeTokens = (counters.lifetimeTokens ?? 0) + counters.totalTokens;
+		counters.lifetimeRuns = (counters.lifetimeRuns ?? 0) + counters.totalRuns;
 		counters.totalTokens = 0;
+		counters.totalRuns = 0;
+		counters.pairRounds.clear();
 		counters.warned80 = false;
+		counters.warnedSoftLimit = false;
 		counters.budgetExhausted = false;
 		for (const live of listLiveDispatches()) {
 			if (live.record.rootRunId === rootRunId) live.budgetExhausted = false;
