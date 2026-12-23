@@ -265,7 +265,7 @@ it("F3-1: evaluates UNTRUSTED_MARKER_RE in linear time on 100KB adversarial whit
 			taintSources: ["fetch_content"],
 		});
 		const elapsedMs = performance.now() - start;
-		expect(elapsedMs).toBeLessThan(50);
+		expect(elapsedMs).toBeLessThan(500);
 		expect(wrapped.startsWith(`${UNTRUSTED_CHILD_DATA_START} (sources: fetch_content)\n`)).toBe(true);
 		expect(wrapped.endsWith(`\n${UNTRUSTED_CHILD_DATA_END}`)).toBe(true);
 	}

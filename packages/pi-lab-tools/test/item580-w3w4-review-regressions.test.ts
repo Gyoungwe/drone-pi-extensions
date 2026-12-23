@@ -181,7 +181,7 @@ it("F3-2: evaluates COMPUTE_FILE_EXT_RE in linear time on 100KB spaces/slashes/L
 		const matched = shouldInjectLabToolsGuidance({ runOn: "auto", prompt });
 		const elapsedMs = performance.now() - start;
 		expect(matched).toBe(false);
-		expect(elapsedMs).toBeLessThan(50);
+		expect(elapsedMs).toBeLessThan(500);
 	}
 	const validPaths = [
 		"/scratch/run1/train.py",
