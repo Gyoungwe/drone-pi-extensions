@@ -1,4 +1,5 @@
-import { persistMemberUpdateWithSettle } from "./ephemeral-recovery.js";
+import { assertChildMemberUpdateAllowed, persistMemberUpdateWithSettle } from "./ephemeral-recovery.js";
+import { mergeSessionTaint } from "./member-ticket-settle.js";
 import type { PlanDb } from "./plan-db.js";
 import {
 	assertValidSwarmMemberId,
@@ -10,7 +11,6 @@ import {
 	MAX_MEMBER_BRIEF_CHARS,
 	MAX_MEMBER_DISPLAY_NAME_CHARS,
 	MAX_MEMBER_ROLE_SUMMARY_CHARS,
-	normalizeKey,
 	parseBoardTargetIds,
 	parseValidatedArtifacts,
 	type ResearchSwarmBoardPostKind,
@@ -81,6 +81,7 @@ function buildSpawnedMember(
 	const childSessionId = optStr(params, "childSessionId");
 	const model = optStr(params, "model");
 	const presetBotId = optStr(params, "presetBotId");
+	const priorTaint = mergeSessionTaint(existing);
 	return {
 		memberId,
 		displayName,
@@ -93,6 +94,7 @@ function buildSpawnedMember(
 		...(model ? { model: sanitizeSwarmField(model, 128, true) } : {}),
 		...(currentTicketId ? { currentTicketId } : {}),
 		...(childSessionId ? { childSessionId } : {}),
+		...(priorTaint ? { tainted: true, taintSources: priorTaint.taintSources } : {}),
 		spawnedAt: existing?.spawnedAt ?? nowIso,
 		updatedAt: nowIso,
 		...(isTerminalMemberStatus(status) ? { stoppedAt: nowIso } : {}),
@@ -138,32 +140,6 @@ function runSpawnMember(
 	};
 }
 
-function assertChildTicketRebindAllowed(
-	access: ResearchPlanCallerAccess,
-	db: PlanDb,
-	planId: string,
-	existingTicketId: string | undefined,
-	nextTicketId: string,
-): void {
-	const nextTicket = requireTicket(db, planId, nextTicketId);
-	if (!access.isChild || nextTicketId === existingTicketId) return;
-	const callerKey = normalizeKey(access.callerBotId);
-	const ownedByOther =
-		(nextTicket.botId && normalizeKey(nextTicket.botId) !== callerKey) ||
-		(nextTicket.claimedBy && normalizeKey(nextTicket.claimedBy) !== callerKey) ||
-		db
-			.listMembers(planId)
-			.some((m) => m.currentTicketId === nextTicketId && normalizeKey(m.memberId) !== callerKey);
-	const blindDenied =
-		isTicketUnrevealedBlind(nextTicket) &&
-		normalizeKey(nextTicket.claimedBy ?? nextTicket.botId) !== callerKey;
-	if (existingTicketId || ownedByOther || blindDenied) {
-		throw new Error(
-			`Blocked: child session "${access.callerBotId}" cannot rebind currentTicketId to "${nextTicketId}".`,
-		);
-	}
-}
-
 function runUpdateMember(
 	access: ResearchPlanCallerAccess,
 	db: PlanDb,
@@ -191,6 +167,7 @@ function runUpdateMember(
 		params.currentTicketId === ""
 			? undefined
 			: (optStr(params, "currentTicketId") ?? existing.currentTicketId);
+	assertChildMemberUpdateAllowed(access, db, planId, existing, params, nextStatus, nextTicketId);
 	const nextChildSessionId =
 		params.childSessionId === "" ? undefined : (optStr(params, "childSessionId") ?? existing.childSessionId);
 	const nextRoleSummary = optStr(params, "roleSummary")
@@ -199,8 +176,6 @@ function runUpdateMember(
 	const nextModel = optStr(params, "model")
 		? sanitizeSwarmField(optStr(params, "model") ?? "", 128, true)
 		: existing.model;
-	if (nextTicketId)
-		assertChildTicketRebindAllowed(access, db, planId, existing.currentTicketId, nextTicketId);
 	const updated: ResearchSwarmMemberSnapshot = {
 		...existing,
 		status: nextStatus,

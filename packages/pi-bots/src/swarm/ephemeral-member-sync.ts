@@ -6,7 +6,7 @@ import type {
 import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
 import { runMemberFinish, supersedeMemberFinish } from "./member-finish-retry.js";
 import {
-	extractSessionTaint,
+	mergeSessionTaint,
 	reconcilePlanTerminalStateTx,
 	settleEphemeralTicketDoneTx,
 } from "./member-ticket-settle.js";
@@ -59,6 +59,7 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string, dispatc
 			const nowIso = new Date().toISOString();
 			const existing = tx.getMember(planId, built.bot.id);
 			const scope = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
+			const priorTaint = mergeSessionTaint(existing);
 			tx.putMember(planId, {
 				memberId: built.bot.id,
 				displayName: built.bot.name,
@@ -70,6 +71,7 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string, dispatc
 				...(built.bot.model ? { model: built.bot.model } : {}),
 				...(scope.ticketId ? { currentTicketId: scope.ticketId } : {}),
 				...(dispatchToken ? { dispatchToken } : {}),
+				...(priorTaint ? { tainted: true, taintSources: priorTaint.taintSources } : {}),
 				spawnedAt: existing?.spawnedAt ?? nowIso,
 				updatedAt: nowIso,
 			});
@@ -94,6 +96,7 @@ function syncEphemeralSessionBound(
 			const existing = tx.getMember(planId, built.bot.id);
 			if (existing?.status !== "working") return;
 			if (dispatchToken && existing.dispatchToken !== dispatchToken) return;
+			if (existing.dispatchToken && !dispatchToken) return;
 			if (existing.childSessionId === sessionId) return;
 			tx.putMember(planId, { ...existing, childSessionId: sessionId, updatedAt: new Date().toISOString() });
 		});
@@ -131,7 +134,7 @@ function applyEphemeralFinishTx(
 	const terminal = isTerminalMemberStatus(nextStatus);
 	const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
 	const childSessionId = outcome.sessionId ?? existing?.childSessionId;
-	const sessionTaint = extractSessionTaint(outcome);
+	const sessionTaint = mergeSessionTaint(existing, outcome);
 	const summaryText = isolated
 		? `@${built.bot.id} finished blind review step (${nextStatus}).`
 		: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;

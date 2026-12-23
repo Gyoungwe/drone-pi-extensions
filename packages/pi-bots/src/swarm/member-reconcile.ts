@@ -5,12 +5,16 @@ import { listRunRecords } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
 import { isMemberScopeIsolatedTx, releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
 import {
-	extractSessionTaint,
+	mergeSessionTaint,
 	reconcilePlanTerminalStateTx,
 	settleEphemeralTicketDoneTx,
 } from "./member-ticket-settle.js";
 import type { PlanDb, PlanDbTx } from "./plan-db.js";
-import type { ResearchSwarmMemberSnapshot, ResearchSwarmMemberStatus } from "./swarm-board-schema.js";
+import {
+	normalizeKey,
+	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
+} from "./swarm-board-schema.js";
 
 function terminalStatusFromRun(run: RunRecord): ResearchSwarmMemberStatus | undefined {
 	if (run.state === "cancelled" || run.status === "aborted") return "stopped";
@@ -37,13 +41,15 @@ function matchesPlanScope(run: RunRecord, planId: string, planWorkspaceId?: stri
 }
 
 function hasLiveRunningDispatch(member: ResearchSwarmMemberSnapshot, planId: string): boolean {
+	const memberKey = normalizeKey(member.memberId);
 	return listLiveDispatches().some((live) => {
 		if (live.record.state !== "running") return false;
+		if (normalizeKey(live.record.to) !== memberKey) return false;
 		if (member.dispatchToken && live.record.dispatchToken) {
 			return live.record.dispatchToken === member.dispatchToken;
 		}
 		if (member.childSessionId) return live.record.sessionId === member.childSessionId;
-		return live.record.to === member.memberId && (!live.record.planId || live.record.planId === planId);
+		return !live.record.planId || live.record.planId === planId;
 	});
 }
 
@@ -53,21 +59,20 @@ function findLatestMatchingRun(
 	planId: string,
 	planWorkspaceId?: string,
 ): RunRecord | undefined {
+	const memberKey = normalizeKey(member.memberId);
+	const matchesMember = (run: RunRecord) =>
+		normalizeKey(run.to) === memberKey && matchesPlanScope(run, planId, planWorkspaceId);
 	if (member.dispatchToken) {
-		return runs.find(
-			(run) => run.dispatchToken === member.dispatchToken && matchesPlanScope(run, planId, planWorkspaceId),
-		);
+		return runs.find((run) => run.dispatchToken === member.dispatchToken && matchesMember(run));
 	}
 	if (member.childSessionId) {
-		return runs.find(
-			(run) => run.sessionId === member.childSessionId && matchesPlanScope(run, planId, planWorkspaceId),
-		);
+		return runs.find((run) => run.sessionId === member.childSessionId && matchesMember(run));
 	}
 	const memberSpawnedMs = Date.parse(member.spawnedAt);
 	const memberUpdatedMs = Date.parse(member.updatedAt);
 	const floorMs = Number.isFinite(memberUpdatedMs) ? memberUpdatedMs : memberSpawnedMs;
 	return runs.find((run) => {
-		if (run.to !== member.memberId || !matchesPlanScope(run, planId, planWorkspaceId)) return false;
+		if (!matchesMember(run)) return false;
 		if (!Number.isFinite(floorMs)) return true;
 		const startedMs = Date.parse(run.startedAt);
 		return Number.isFinite(startedMs) && startedMs >= floorMs;
@@ -82,7 +87,7 @@ function applyReconciledMemberTx(
 	nextStatus: ResearchSwarmMemberStatus,
 	nowIso: string,
 ): void {
-	const sessionTaint = extractSessionTaint(matched);
+	const sessionTaint = mergeSessionTaint(current, matched);
 	tx.putMember(planId, {
 		...current,
 		status: nextStatus,
@@ -103,7 +108,7 @@ function applyReconciledMemberTx(
 		});
 		return;
 	}
-	if (nextStatus === "done" && !isolated && current.currentTicketId) {
+	if (nextStatus === "done" && !isolated && !current.autoSettleBlocked && current.currentTicketId) {
 		settleEphemeralTicketDoneTx(tx, {
 			planId,
 			memberId: current.memberId,
@@ -143,10 +148,9 @@ export function reconcileStaleWorkingMembers(db: PlanDb, planId: string, agentDi
 			if (!nextStatus) continue;
 			const current = tx.getMember(planId, snapshot.memberId);
 			if (current?.status !== "working") continue;
-			if (current.childSessionId && matched.sessionId && current.childSessionId !== matched.sessionId)
-				continue;
-			if (current.dispatchToken && matched.dispatchToken && current.dispatchToken !== matched.dispatchToken)
-				continue;
+			if (normalizeKey(matched.to) !== normalizeKey(current.memberId)) continue;
+			if (current.childSessionId && matched.sessionId !== current.childSessionId) continue;
+			if (current.dispatchToken && matched.dispatchToken !== current.dispatchToken) continue;
 			applyReconciledMemberTx(tx, planId, current, matched, nextStatus, nowIso);
 			reconciled.push(current.memberId);
 		}

@@ -1,18 +1,20 @@
 import {
 	applySettleOutcome,
+	mergeSessionTaint,
 	reconcilePlanTerminalStateTx,
 	type SettleTicketOutcome,
 	settleEphemeralTicketDoneTx,
 } from "./member-ticket-settle.js";
 import type { PlanDb } from "./plan-db.js";
 import type { PlanDbTx } from "./plan-db-jsonl.js";
-import { putTicket } from "./scheduler-ops.js";
+import { putTicket, type SessionTaintInput } from "./scheduler-ops.js";
 import {
 	findActiveBlindTicketsFor,
 	isTerminalMemberStatus,
 	isTicketUnrevealedBlind,
 	normalizeKey,
 	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
 } from "./swarm-board-schema.js";
 import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
 import { type ResearchPlanCallerAccess, toSessionTaint } from "./tool-auth.js";
@@ -70,17 +72,78 @@ export function releaseEphemeralMemberTicketsTx(
 	return held.map((t) => t.ticketId);
 }
 
+export function assertChildMemberUpdateAllowed(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	existing: ResearchSwarmMemberSnapshot,
+	params: Record<string, unknown>,
+	nextStatus: ResearchSwarmMemberStatus,
+	nextTicketId: string | undefined,
+): void {
+	if (!access.isChild) {
+		if (nextTicketId && !db.getTicket(planId, nextTicketId)) {
+			throw new Error(`Ticket not found: ${nextTicketId}`);
+		}
+		return;
+	}
+	if (params.childSessionId !== undefined) {
+		const raw = typeof params.childSessionId === "string" ? params.childSessionId.trim() : undefined;
+		if (!raw || raw !== existing.childSessionId) {
+			throw new Error(`Blocked: child session "${access.callerBotId}" cannot modify childSessionId.`);
+		}
+	}
+	if (
+		(isTerminalMemberStatus(existing.status) && nextStatus !== existing.status) ||
+		(existing.autoSettleBlocked && !isTerminalMemberStatus(nextStatus))
+	) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot reset status "${existing.status}" to "${nextStatus}".`,
+		);
+	}
+	const clearingTicket = typeof params.currentTicketId === "string" && params.currentTicketId.trim() === "";
+	if (clearingTicket && existing.currentTicketId) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot unbind currentTicketId "${existing.currentTicketId}".`,
+		);
+	}
+	if (!nextTicketId) return;
+	const nextTicket = db.getTicket(planId, nextTicketId);
+	if (!nextTicket) throw new Error(`Ticket not found: ${nextTicketId}`);
+	if (nextTicketId === existing.currentTicketId) return;
+	const callerKey = normalizeKey(access.callerBotId);
+	const isActiveBlind = findActiveBlindTicketsFor(db.listTickets(planId), access.callerBotId).length > 0;
+	const explicitlyOwned =
+		normalizeKey(nextTicket.claimedBy) === callerKey || normalizeKey(nextTicket.botId) === callerKey;
+	const ownedByOther =
+		(nextTicket.botId && normalizeKey(nextTicket.botId) !== callerKey) ||
+		(nextTicket.claimedBy && normalizeKey(nextTicket.claimedBy) !== callerKey) ||
+		db
+			.listMembers(planId)
+			.some((m) => m.currentTicketId === nextTicketId && normalizeKey(m.memberId) !== callerKey);
+	const blindDenied =
+		isTicketUnrevealedBlind(nextTicket) &&
+		normalizeKey(nextTicket.claimedBy ?? nextTicket.botId) !== callerKey;
+	if (existing.currentTicketId || isActiveBlind || !explicitlyOwned || ownedByOther || blindDenied) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot rebind currentTicketId to "${nextTicketId}".`,
+		);
+	}
+}
+
 function canUpdateMemberSettleTicket(
 	access: ResearchPlanCallerAccess,
 	tx: PlanDbTx,
 	planId: string,
 	ticketId: string,
 	previousTicketId?: string,
+	mergedTaint?: SessionTaintInput,
 ): boolean {
 	if (access.isReadOnly) return false;
 	const ticket = tx.getTicket(planId, ticketId);
-	if (!ticket || (access.isTainted && !ticket.tainted)) return false;
-	if (!access.isChild) return true;
+	if (!ticket) return false;
+	if (!access.isChild) return !(access.isTainted && !ticket.tainted);
+	if ((access.isTainted || mergedTaint?.tainted) && !ticket.tainted) return false;
 	const key = normalizeKey(access.callerBotId);
 	if (findActiveBlindTicketsFor(tx.listTickets(planId), access.callerBotId).length > 0) return false;
 	if (
@@ -105,23 +168,24 @@ export function persistMemberUpdateWithSettle(
 	previousTicketId?: string,
 ): SettleTicketOutcome & { readonly member: ResearchSwarmMemberSnapshot } {
 	return db.transaction((tx) => {
+		const existing = tx.getMember(planId, updated.memberId);
 		const tid = updated.currentTicketId;
-		const sessionTaint = toSessionTaint(access);
+		const mergedTaint = mergeSessionTaint(existing, updated, toSessionTaint(access));
 		const isCoord = !access.isReadOnly && !access.isChild && !access.isTainted;
 		const canSettle = Boolean(
 			updated.status === "done" &&
 				tid &&
-				canUpdateMemberSettleTicket(access, tx, planId, tid, previousTicketId),
+				canUpdateMemberSettleTicket(access, tx, planId, tid, previousTicketId, mergedTaint),
 		);
 		const { autoSettleBlocked: prevBlocked, ...baseMember } = updated;
 		const autoSettleBlocked = isCoord
 			? undefined
 			: updated.status === "done" && tid && !canSettle
 				? true
-				: prevBlocked;
+				: (prevBlocked ?? existing?.autoSettleBlocked);
 		const persisted: ResearchSwarmMemberSnapshot = {
 			...baseMember,
-			...(sessionTaint ? { tainted: true, taintSources: sessionTaint.taintSources } : {}),
+			...(mergedTaint ? { tainted: true, taintSources: mergedTaint.taintSources } : {}),
 			...(autoSettleBlocked ? { autoSettleBlocked: true } : {}),
 		};
 		tx.putMember(planId, persisted);
@@ -134,7 +198,7 @@ export function persistMemberUpdateWithSettle(
 				memberId: persisted.memberId,
 				ticketId: tid,
 				summary: summary ?? persisted.roleSummary,
-				sessionTaint,
+				...(mergedTaint ? { sessionTaint: mergedTaint } : {}),
 				now: nowIso,
 			});
 			planCompleted = applySettleOutcome(res, settled, advanced);

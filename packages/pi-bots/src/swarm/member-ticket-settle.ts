@@ -22,13 +22,25 @@ import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js"
 
 export { MIN_TOKEN_ROOT_BUDGET_LIMIT, normalizePlanRootBudgetLimit };
 
-export function extractSessionTaint(
-	source: { readonly tainted?: boolean; readonly taintSources?: readonly string[] } | undefined,
-): SessionTaintInput | undefined {
-	if (!source) return undefined;
-	const sources = source.taintSources?.filter((s) => typeof s === "string" && s.trim().length > 0) ?? [];
-	if (!source.tainted && sources.length === 0) return undefined;
-	return { tainted: true, taintSources: [...new Set(sources)].slice(0, 128) };
+type TaintLike = { readonly tainted?: boolean; readonly taintSources?: readonly string[] } | undefined;
+
+export function mergeSessionTaint(...sources: readonly TaintLike[]): SessionTaintInput | undefined {
+	let tainted = false;
+	const merged = new Set<string>();
+	for (const source of sources) {
+		if (!source) continue;
+		const clean = source.taintSources?.filter((s) => typeof s === "string" && s.trim().length > 0) ?? [];
+		if (source.tainted || clean.length > 0) {
+			tainted = true;
+			for (const s of clean) merged.add(s);
+		}
+	}
+	if (!tainted) return undefined;
+	return { tainted: true, taintSources: [...merged].slice(0, 128) };
+}
+
+export function extractSessionTaint(source: TaintLike): SessionTaintInput | undefined {
+	return mergeSessionTaint(source);
 }
 
 export interface SettleEphemeralTicketInput {
@@ -211,7 +223,10 @@ export function settleEphemeralTicketDoneTx(
 			if (ok) settledTicketIds.push(depId);
 		}
 	}
-	if (completeAutoTaskTx(tx, { ...input, ticketId: target.ticketId })) settledTicketIds.push(target.ticketId);
+	const memberTaint = mergeSessionTaint(tx.getMember(input.planId, input.memberId), input.sessionTaint);
+	if (completeAutoTaskTx(tx, { ...input, ticketId: target.ticketId, sessionTaint: memberTaint })) {
+		settledTicketIds.push(target.ticketId);
+	}
 	if (settledTicketIds.length === 0) return EMPTY_SETTLE;
 	const { advanced, plan } = advanceFrontierTx(tx, input.planId, input.now);
 	return {
