@@ -93,7 +93,7 @@ test("bundled versions and the public research library match the suite pins", as
 	}
 	const researchRoot = join(root, "node_modules/@gyoungwe/pi-research");
 	const research = JSON.parse(await readFile(join(researchRoot, "package.json"), "utf8"));
-	assert.equal(research.version, "1.2.2");
+	assert.equal(research.version, "1.2.3");
 	const library = await import(pathToFileURL(join(researchRoot, research.exports["."].import)).href);
 	assert.equal(typeof library.createResearchLoop, "function");
 	assert.equal(typeof library.registerResearchExtension, "function");
