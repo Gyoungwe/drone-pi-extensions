@@ -52,7 +52,7 @@
 	"dependencies": {
 		"@gyoungwe/pi-core": "1.5.0",
 		"@gyoungwe/pi-knowledge": "1.4.2",
-		"@gyoungwe/pi-research": "1.2.2"
+		"@gyoungwe/pi-research": "1.2.3"
 	},
 	"bundleDependencies": [
 		"@gyoungwe/pi-core",
