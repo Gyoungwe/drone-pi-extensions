@@ -4,8 +4,8 @@
 	"artifactSource": "source",
 	"inputsSha256": "8c2872024c352c85daa642d840928a0143ee2a8c9be7a41607b7cd9c755a5058",
 	"outputs": {
-		"dist/index.mjs": "e6dca2d0ff0b28445e6a322083a503eb01237ff46463f8a3777ad0978ec142b9",
-		"dist/index.readonly.mjs": "7962238bb4a57ec29fb152dd98208a96e53cb05a4f8b7dfb1de4c8663f0022da",
+		"dist/index.mjs": "0d67d7aa8e7178fdfe0808e427a7fb529fa7c92c6d1e0ac71ac23a9594ea0f16",
+		"dist/index.readonly.mjs": "91bb58ed7cd3263dc65ae047982032e3155ccbaa023c6804715cc6048950db3d",
 		"dist/lib.mjs": "e8b281c8b1381ad08060e39741d67a98ce080d4a51023ed84782b7996f23824b",
 		"lib/knowledge/runtime/worker.mjs": "85efd7ca09d66343ab3274925c927d7d54151c078ecda7736b02404c16c7e5ae",
 		"lib/knowledge/runtime/.knowledge-worker-manifest.json": "41e043df062c3c92534d21f270f8fcefaa9b1cb83e468651b1815ce40d3dcbdb"
