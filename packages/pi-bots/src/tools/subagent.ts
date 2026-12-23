@@ -3,20 +3,21 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
 import { ensureBotApproved } from "../runtime/approval.js";
+import { runParallelBatchWithBarrier } from "../runtime/batch-barrier.js";
 import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-runner.js";
 import { attachCapabilities, authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import { readHandoff } from "../store/handoffs.js";
 import type { HandoffBrief, RunBudget, SubagentUpdateDetails } from "../types.js";
-import { mergeTaint, type Provenance } from "../types-envelope.js";
+import { formatChildOutputWithProvenance, mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
 import { statusDetails } from "./subagent-control.js";
 import {
 	assertEphemeralItemShape,
 	buildEphemeralForDispatch,
-	buildStaticMemberSyncDescriptor,
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
+	resolveStaticMemberSyncTarget,
 	SUBAGENT_PARAMETERS,
 	trySyncEphemeralMember,
 	trySyncMemberStart,
@@ -79,20 +80,28 @@ async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionC
 	if (!approval.approved) throw new Error(approval.reason ?? `Bot "${verified.id}" was not approved.`);
 	return verified;
 }
-function resolveStaticMemberSyncTarget(
-	item: SubagentTaskItem,
-	targetBot: Awaited<ReturnType<typeof resolveAndApproveBot>>,
-	ctx: ExtensionContext,
-	provenance?: Provenance,
+
+function buildMemberCallbacks(
+	memberTarget: ReturnType<typeof resolveStaticMemberSyncTarget>,
+	sync: EphemeralMemberSync | undefined,
+	dispatchToken: string | undefined,
+	onBatchSettled: ((outcome: DispatchChildOutcome) => void) | undefined,
 ) {
-	const planId = item.planId?.trim() || undefined;
-	const ticketId = item.ticketId?.trim() || undefined;
-	if (ticketId && !planId) {
-		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
-	}
-	return planId
-		? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId, { ctx, provenance })
-		: undefined;
+	return {
+		onSessionBound: memberTarget
+			? (sessionId: string) => {
+					trySyncEphemeralMember(() => sync?.onSessionBound?.(memberTarget, sessionId, dispatchToken));
+				}
+			: undefined,
+		onSettled:
+			memberTarget || onBatchSettled
+				? (settled: DispatchChildOutcome) => {
+						if (memberTarget)
+							trySyncEphemeralMember(() => sync?.onFinish(memberTarget, settled, dispatchToken));
+						onBatchSettled?.(settled);
+					}
+				: undefined,
+	};
 }
 
 async function runSingleTask(options: {
@@ -107,6 +116,9 @@ async function runSingleTask(options: {
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
 	budget?: Partial<RunBudget>;
+	batchId?: string;
+	batchSize?: number;
+	onBatchSettled?: (outcome: DispatchChildOutcome) => void;
 	ephemeralMemberSync?: EphemeralMemberSync;
 }): Promise<DispatchChildOutcome> {
 	const { ephemeralRole } = options.item;
@@ -151,16 +163,9 @@ async function runSingleTask(options: {
 			budget: options.budget,
 			planId: memberTarget?.planId,
 			dispatchToken,
-			onSessionBound: memberTarget
-				? (sessionId) => {
-						trySyncEphemeralMember(() => sync?.onSessionBound?.(memberTarget, sessionId, dispatchToken));
-					}
-				: undefined,
-			onSettled: memberTarget
-				? (settled) => {
-						trySyncEphemeralMember(() => sync?.onFinish(memberTarget, settled, dispatchToken));
-					}
-				: undefined,
+			batchId: options.batchId,
+			batchSize: options.batchSize,
+			...buildMemberCallbacks(memberTarget, sync, dispatchToken, options.onBatchSettled),
 		});
 		const finishError =
 			memberTarget && outcome.state !== "running"
@@ -189,39 +194,29 @@ interface BatchOptions {
 }
 async function runParallelTasks(options: BatchOptions) {
 	const { emitProgress: onUpdate, tasks, ...shared } = options;
-	const results = await Promise.allSettled(tasks.map((item) => runSingleTask({ ...shared, item, onUpdate })));
-	const outcomes = results.map((result, index) =>
-		result.status === "fulfilled"
-			? result.value
-			: {
-					status: "failed" as const,
-					text: errorMessage(result.reason),
-					details: {
-						to:
-							options.tasks[index].bot ??
-							options.tasks[index].agent ??
-							options.tasks[index].ephemeralRole?.id,
-						status: "failed",
-						error: errorMessage(result.reason),
-					},
-				},
-	);
-	const allFailed = outcomes.length > 0 && outcomes.every((o) => o.status === "failed");
-	return {
-		content: [
-			{
-				type: "text" as const,
-				text: outcomes
-					.map(
-						(outcome) =>
-							`[${outcome.details.to}] ${"runId" in outcome ? formatOutcome(outcome) : outcome.text}`,
-					)
-					.join("\n\n"),
-			},
-		],
-		details: { v: 1, mode: "parallel", runs: outcomes.map((o) => o.details) },
-		...(allFailed ? { isError: true } : {}),
-	};
+	const botIds = tasks.map((item) => item.bot ?? item.agent ?? item.ephemeralRole?.id ?? "unknown");
+	return runParallelBatchWithBarrier({
+		batchId: tasks.length > 1 ? `batch-${randomUUID().slice(0, 8)}` : undefined,
+		parentSessionId: shared.ctx.sessionManager.getSessionId(),
+		pi: shared.pi,
+		tasks,
+		botIds,
+		runItem: (item, _index, batch) =>
+			runSingleTask({
+				...shared,
+				item,
+				onUpdate,
+				batchId: batch?.batchId,
+				batchSize: batch?.batchSize,
+				onBatchSettled: batch?.onSettled,
+			}),
+		formatError: (reason, botId) => ({
+			status: "failed" as const,
+			text: errorMessage(reason),
+			details: { to: botId, status: "failed", error: errorMessage(reason) },
+		}),
+		formatOutcome,
+	});
 }
 async function runChainTasks(options: BatchOptions) {
 	const { emitProgress: onUpdate, tasks, ...shared } = options;
@@ -278,10 +273,11 @@ function formatOutcome(outcome: DispatchChildOutcome): string {
 	if (outcome.state === "running") {
 		return `Child remains running in the background (${outcome.dispatchId}, run ${outcome.runId}, session ${outcome.sessionId}). It will report when finished or blocked; do not sleep-poll.`;
 	}
-	if (outcome.state === "needs_input") {
-		return `Child needs input (run ${outcome.runId}, session ${outcome.sessionId}): ${outcome.text}`;
-	}
-	return outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
+	const body =
+		outcome.state === "needs_input"
+			? `Child needs input (run ${outcome.runId}, session ${outcome.sessionId}): ${outcome.text}`
+			: outcome.text || `Run ${outcome.runId} finished (${outcome.status}).`;
+	return formatChildOutputWithProvenance(body, outcome);
 }
 async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContext) {
 	if (!params.sessionId && !params.runId && !params.dispatchId) return undefined;

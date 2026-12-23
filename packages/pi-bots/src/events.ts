@@ -21,6 +21,7 @@ export const BOT_EVENTS = Object.freeze({
 	waitTriggered: "pi-bots:wait.triggered/v1",
 	runState: "pi-bots:run.state/v1",
 	runSettled: "pi-bots:run.settled/v1",
+	batchSettled: "pi-bots:batch.settled/v1",
 	eventEmit: "pi-bots:event.emit/v1",
 	botMessage: "pi-bots:bot.message/v1",
 	botReceipt: "pi-bots:bot.receipt/v1",
@@ -95,6 +96,38 @@ export interface BudgetExtensionEventPayload {
 	readonly tainted?: boolean;
 	readonly taintSources?: readonly string[];
 	readonly reply?: (ack: BudgetExtensionEventAck) => void;
+}
+
+export interface BatchMemberSnapshot {
+	readonly runId: string;
+	readonly dispatchId?: string;
+	readonly sessionId?: string;
+	readonly botId: string;
+	readonly state: string;
+	readonly status: string;
+	readonly outcome?: string;
+	readonly verdict?: string;
+	readonly handoffId?: string;
+	readonly summary?: string;
+	readonly trustTier?: "internal" | "curated_api" | "untrusted";
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+}
+
+export interface BatchSettledEventPayload {
+	readonly v: 1;
+	readonly batchId: string;
+	readonly parentSessionId: string;
+	readonly reason: "all_settled" | "needs_input" | "failed";
+	readonly total: number;
+	readonly settledCount: number;
+	readonly runningCount: number;
+	readonly members: readonly BatchMemberSnapshot[];
+	readonly summary: string;
+	readonly trustTier?: "internal" | "curated_api" | "untrusted";
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+	readonly claim?: () => void;
 }
 
 /**

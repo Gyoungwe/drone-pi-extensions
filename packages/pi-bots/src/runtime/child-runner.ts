@@ -1,7 +1,7 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { SubagentUpdateDetails } from "../types.js";
-import { mergeTaint } from "../types-envelope.js";
+import { classifyToolProvenance, mergeTaint } from "../types-envelope.js";
 import {
 	accountAssistantUsage,
 	computeEffectiveTokens,
@@ -39,6 +39,7 @@ import {
 	rollbackDispatchReservation,
 } from "./dispatch-plan.js";
 import { getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
+import { createActivityNotifier, resolveWaitPolicy, waitForChildOutcome } from "./sync-wait.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
 export type { DispatchChildInput, DispatchChildOutcome };
@@ -46,6 +47,7 @@ export type { DispatchChildInput, DispatchChildOutcome };
 import {
 	buildOutcome,
 	createAttemptRunner,
+	createStopHandler,
 	type DispatchChildOutcome,
 	outcomeDetails,
 } from "./dispatch-attempt.js";
@@ -54,6 +56,7 @@ export interface ChildDispatchController {
 	live: LiveDispatch;
 	baseDetails: SubagentUpdateDetails;
 	settled: Promise<DispatchChildOutcome>;
+	subscribeActivity: (listener: () => void) => () => void;
 }
 
 function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
@@ -97,14 +100,6 @@ function updateUsage(live: LiveDispatch, prepared: PreparedDispatch) {
 	forwardChildUsageToParent(live.pi, live.handle, live.record.to);
 }
 
-function safeArgsString(args: unknown): string {
-	try {
-		return JSON.stringify(args ?? {});
-	} catch {
-		return "";
-	}
-}
-
 function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 	return (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
@@ -116,12 +111,12 @@ function observeBudget(live: LiveDispatch, prepared: PreparedDispatch) {
 		};
 		if (event.type === "tool_execution_start" && event.toolName) {
 			const name = event.toolName;
-			const external =
-				/web|fetch|literature|pdf|mcp|download/i.test(name) ||
-				/\.pdf|downloads\//i.test(safeArgsString(event.args)) ||
-				live.pi.getAllTools().some((tool) => tool.name === name && tool.annotations?.openWorldHint === true);
-			if (!external) return;
-			const taint = mergeTaint(live.record, { tainted: true, taintSources: [name] });
+			const openWorldHint = live.pi
+				.getAllTools()
+				.some((tool) => tool.name === name && tool.annotations?.openWorldHint === true);
+			const classified = classifyToolProvenance({ toolName: name, args: event.args, openWorldHint });
+			if (!classified) return;
+			const taint = mergeTaint(live.record, classified);
 			Object.assign(prepared.runCtx, taint);
 			const child = getRuntimeState().runContexts.get(live.record.sessionId);
 			if (child) Object.assign(child, taint);
@@ -167,6 +162,7 @@ async function prepareChildSession(
 	prepared: PreparedDispatch,
 	live: LiveDispatch,
 	onActivity: (snapshot: ChildActivitySnapshot) => void,
+	onHeartbeat: () => void,
 ): Promise<ReturnType<typeof observeChildSessionActivity>> {
 	const { runCtx, runRecord, baseDetails, agentDir } = prepared;
 	upsertRunRecord(runRecord, agentDir);
@@ -197,6 +193,7 @@ async function prepareChildSession(
 				const stall = createStallGuard(live);
 				return (
 					handle.subscribe?.((event) => {
+						onHeartbeat();
 						account(event);
 						stall(event);
 						listener(event);
@@ -290,6 +287,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 	const prepared = await prepareOwnedWithBudgetExtension(input);
 	const slot = await acquireSlotOrRollback(input, prepared);
 	const { live, placeholder } = createLiveDispatch(input, prepared);
+	const activityNotifier = createActivityNotifier();
 	let activity: ReturnType<typeof observeChildSessionActivity> | undefined;
 	let resolveSettled: (outcome: DispatchChildOutcome) => void = () => undefined;
 	const settled = new Promise<DispatchChildOutcome>((resolve) => {
@@ -298,13 +296,20 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 	const finish = createFinisher(live, prepared, () => activity, slot);
 	try {
 		if (input.signal?.aborted) throw new Error("Subagent dispatch aborted before spawn.");
-		activity = await prepareChildSession(input, prepared, live, (snapshot) => {
-			void recordDispatchActivity(live, {
-				lastActivityAt: new Date().toISOString(),
-				activeToolCall: snapshot.activeToolCall,
-				stepCount: snapshot.stepCount,
-			});
-		});
+		activity = await prepareChildSession(
+			input,
+			prepared,
+			live,
+			(snapshot) => {
+				activityNotifier.notify();
+				void recordDispatchActivity(live, {
+					lastActivityAt: new Date().toISOString(),
+					activeToolCall: snapshot.activeToolCall,
+					stepCount: snapshot.stepCount,
+				});
+			},
+			activityNotifier.notify,
+		);
 		if (input.signal?.aborted) {
 			await live.handle.abort?.();
 			throw new Error("Subagent dispatch aborted during child session spawn.");
@@ -312,32 +317,7 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 		input.onSessionBound?.(live.record.sessionId);
 		const runAttempt = createAttemptRunner({ input, prepared, live, finish, resolveSettled });
 		live.resume = async (text) => () => void runAttempt(text);
-		live.stop = async () => {
-			live.cancelRequested = true;
-			try {
-				const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
-				live.record = current;
-				if (current.state !== "finished" && current.state !== "cancelled") {
-					try {
-						await saveSystemReceipt(live, {
-							outcome: "cancelled",
-							summary: "Child run was explicitly cancelled.",
-						});
-					} catch (error) {
-						const latest = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
-						live.record = latest;
-						if (latest.state !== "finished" && latest.state !== "cancelled") throw error;
-					}
-				}
-			} finally {
-				try {
-					await live.handle.abort?.();
-				} finally {
-					await finish();
-					resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle, prepared.agentDir));
-				}
-			}
-		};
+		live.stop = createStopHandler(live, prepared, finish, resolveSettled);
 		void runAttempt(
 			buildChildPrompt({
 				bot: input.targetBot,
@@ -349,16 +329,16 @@ export async function launchChildBot(input: DispatchChildInput): Promise<ChildDi
 				source: input.source,
 			}),
 		);
-		return { live, baseDetails: prepared.baseDetails, settled };
+		return {
+			live,
+			baseDetails: prepared.baseDetails,
+			settled,
+			subscribeActivity: activityNotifier.subscribe,
+		};
 	} catch (error) {
 		await cleanupLaunchFailure(input, prepared, live, placeholder, activity, slot, error);
 		throw error;
 	}
-}
-
-function boundedWait(input: DispatchChildInput): number {
-	if (input.waitMode === "async" || input.waitMs === 0) return 0;
-	return Math.min(120_000, Math.max(0, input.waitMs ?? 90_000));
 }
 
 export type DispatchRunInput = DispatchChildInput & {
@@ -367,7 +347,7 @@ export type DispatchRunInput = DispatchChildInput & {
 
 export async function dispatchChildBot(input: DispatchRunInput): Promise<DispatchChildOutcome> {
 	const controller = await launchChildBot(input);
-	const waitMs = boundedWait(input);
+	const policy = resolveWaitPolicy(input);
 	const attachSettled = () => {
 		if (!input.onSettled) return;
 		const cb = input.onSettled;
@@ -375,23 +355,17 @@ export async function dispatchChildBot(input: DispatchRunInput): Promise<Dispatc
 			.then((outcome) => cb(outcome))
 			.catch((error) => console.warn(`[pi-bots] onSettled callback failed: ${errorMessage(error)}`));
 	};
-	if (waitMs === 0) {
-		const outcome = buildOutcome(
-			controller.live.record,
-			controller.baseDetails,
-			controller.live.handle,
-			controller.live.agentDir,
-		);
-		if (outcome.state === "running") attachSettled();
-		return outcome;
-	}
-	let timeout: ReturnType<typeof setTimeout> | number | undefined;
-	const timeoutResult = new Promise<undefined>((resolve) => {
-		timeout = setTimeout(resolve, waitMs);
+	const waited = await waitForChildOutcome({
+		settled: controller.settled,
+		policy,
+		signal: input.signal,
+		subscribeActivity: controller.subscribeActivity,
 	});
-	const settled = await Promise.race([controller.settled, timeoutResult]);
-	if (timeout) clearTimeout(timeout);
-	if (settled) return settled;
+	if (waited.reason === "settled" && waited.outcome) return waited.outcome;
+	if (waited.reason === "aborted") {
+		await controller.live.stop();
+		return controller.settled;
+	}
 	const run = readRunRecord(controller.live.record.runId, controller.live.agentDir) ?? controller.live.record;
 	controller.live.record = run;
 	const outcome = buildOutcome(run, controller.baseDetails, controller.live.handle, controller.live.agentDir);

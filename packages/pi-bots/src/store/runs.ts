@@ -55,16 +55,17 @@ function normalizeRunRecord(value: RunRecord): RunRecord {
 
 function preserveMonotonicTaint(current: RunRecord | undefined, next: RunRecord): RunRecord {
 	const merged = mergeTaint(current, next);
-	if (!merged.tainted) {
-		const { tainted: _tainted, taintSources: _taintSources, ...clean } = next;
+	if (!merged.tainted && merged.trustTier !== "curated_api") {
+		const { tainted: _tainted, taintSources: _taintSources, trustTier: _trustTier, ...clean } = next;
 		return clean;
 	}
 	return { ...next, ...merged };
 }
 
 function hasNewTaint(current: RunRecord, taint: ReturnType<typeof mergeTaint>): boolean {
-	if (!taint.tainted) return false;
-	if (!current.tainted) return true;
+	if (!taint.tainted && taint.trustTier !== "curated_api") return false;
+	if (taint.tainted && !current.tainted) return true;
+	if (taint.trustTier && taint.trustTier !== current.trustTier) return true;
 	const existing = new Set(current.taintSources ?? []);
 	return (taint.taintSources ?? []).some((source) => !existing.has(source));
 }

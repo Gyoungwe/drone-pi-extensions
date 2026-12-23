@@ -1,0 +1,311 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type BatchMemberSnapshot, type BatchSettledEventPayload, BOT_EVENTS } from "../events.js";
+import {
+	formatChildOutputWithProvenance,
+	mergeTaint,
+	normalizeSingleLineSummary,
+} from "../types-envelope.js";
+
+interface BatchBarrierState {
+	readonly batchId: string;
+	readonly parentSessionId: string;
+	readonly pi: ExtensionAPI;
+	readonly total: number;
+	armed: boolean;
+	earlyWakeSent: boolean;
+	finalSent: boolean;
+	readonly members: Map<number, BatchMemberSnapshot>;
+}
+
+const activeBatches = new Map<string, BatchBarrierState>();
+
+function isTerminalState(state: string): boolean {
+	return state !== "running" && state !== "queued";
+}
+
+function isNeedsInput(member: BatchMemberSnapshot): boolean {
+	return member.state === "needs_input" || member.outcome === "blocked";
+}
+
+function isFailed(member: BatchMemberSnapshot): boolean {
+	return (
+		member.status === "failed" || member.outcome === "failed" || member.outcome === "stopped_without_report"
+	);
+}
+
+function formatBatchSummary(
+	batchId: string,
+	reason: BatchSettledEventPayload["reason"],
+	members: readonly BatchMemberSnapshot[],
+	settledCount: number,
+	runningCount: number,
+): string {
+	const header = `[subagent-batch ${batchId}] ${reason} (${settledCount}/${members.length} settled, ${runningCount} running)`;
+	const lines = members.map((member) => {
+		const statusLabel = member.outcome ?? member.status;
+		const handoffPart = member.handoffId ? `, handoff=${member.handoffId}` : "";
+		const summaryPart = member.summary ? ` — ${normalizeSingleLineSummary(member.summary, 140)}` : "";
+		return `- ${member.botId} (${member.runId}): state=${member.state}, outcome=${statusLabel}${handoffPart}${summaryPart}`;
+	});
+	const mergedProvenance = mergeTaint(...members);
+	return formatChildOutputWithProvenance([header, ...lines].join("\n"), mergedProvenance);
+}
+
+function emitBatchSettled(
+	state: BatchBarrierState,
+	reason: BatchSettledEventPayload["reason"],
+	settledCount: number,
+	runningCount: number,
+): void {
+	const members = [...state.members.entries()].sort(([a], [b]) => a - b).map(([, snapshot]) => snapshot);
+	const mergedProvenance = mergeTaint(...members);
+	const summary = formatBatchSummary(state.batchId, reason, members, settledCount, runningCount);
+	let claimed = false;
+	const payload: BatchSettledEventPayload = {
+		v: 1,
+		batchId: state.batchId,
+		parentSessionId: state.parentSessionId,
+		reason,
+		total: state.total,
+		settledCount,
+		runningCount,
+		members,
+		summary,
+		...mergedProvenance,
+		claim: () => {
+			claimed = true;
+		},
+	};
+	state.pi.events.emit(BOT_EVENTS.batchSettled, payload);
+	if (!claimed) {
+		state.pi.sendUserMessage(summary, { deliverAs: "followUp" });
+	}
+}
+
+function maybeFlushBatch(state: BatchBarrierState): void {
+	if (!state.armed || state.finalSent) return;
+	const members = [...state.members.values()];
+	let settledCount = 0;
+	let runningCount = 0;
+	let hasNeedsInput = false;
+	let hasFailed = false;
+	for (const member of members) {
+		if (isTerminalState(member.state)) settledCount += 1;
+		else runningCount += 1;
+		if (isNeedsInput(member)) hasNeedsInput = true;
+		if (isFailed(member)) hasFailed = true;
+	}
+	if (runningCount === 0) {
+		state.finalSent = true;
+		activeBatches.delete(state.batchId);
+		const reason: BatchSettledEventPayload["reason"] = hasNeedsInput
+			? "needs_input"
+			: hasFailed
+				? "failed"
+				: "all_settled";
+		emitBatchSettled(state, reason, settledCount, runningCount);
+		return;
+	}
+	if (!state.earlyWakeSent && (hasNeedsInput || hasFailed)) {
+		state.earlyWakeSent = true;
+		const reason: BatchSettledEventPayload["reason"] = hasNeedsInput ? "needs_input" : "failed";
+		emitBatchSettled(state, reason, settledCount, runningCount);
+	}
+}
+
+export function createBatchBarrier(options: {
+	batchId: string;
+	parentSessionId: string;
+	pi: ExtensionAPI;
+	botIds: readonly string[];
+}): void {
+	const members = new Map<number, BatchMemberSnapshot>();
+	for (let index = 0; index < options.botIds.length; index += 1) {
+		members.set(index, {
+			runId: `pending-${index}`,
+			botId: options.botIds[index] ?? "unknown",
+			state: "queued",
+			status: "running",
+		});
+	}
+	activeBatches.set(options.batchId, {
+		batchId: options.batchId,
+		parentSessionId: options.parentSessionId,
+		pi: options.pi,
+		total: options.botIds.length,
+		armed: false,
+		earlyWakeSent: false,
+		finalSent: false,
+		members,
+	});
+}
+
+export function recordBatchMemberSnapshot(
+	batchId: string,
+	slotIndex: number,
+	snapshot: BatchMemberSnapshot,
+): void {
+	const state = activeBatches.get(batchId);
+	if (!state) return;
+	state.members.set(slotIndex, snapshot);
+	maybeFlushBatch(state);
+}
+
+export function armBatchBarrier(batchId: string): void {
+	const state = activeBatches.get(batchId);
+	if (!state) return;
+	state.armed = true;
+	maybeFlushBatch(state);
+}
+
+export function finalizeSyncBatch(batchId: string): void {
+	activeBatches.delete(batchId);
+}
+
+export function isBatchRunSettledSuppressed(batchId: string | undefined): boolean {
+	if (!batchId) return false;
+	const state = activeBatches.get(batchId);
+	return Boolean(state && !state.finalSent);
+}
+
+export function buildBatchMemberSnapshot(
+	outcome: {
+		runId?: string;
+		dispatchId?: string;
+		sessionId?: string;
+		state?: string;
+		status: string;
+		outcome?: string;
+		verdict?: string;
+		handoffId?: string;
+		text?: string;
+		trustTier?: "internal" | "curated_api" | "untrusted";
+		tainted?: boolean;
+		taintSources?: readonly string[];
+		details?: { to?: string };
+	},
+	fallbackBotId: string,
+	slotIndex: number,
+): BatchMemberSnapshot {
+	return {
+		runId: outcome.runId ?? `failed-${slotIndex}`,
+		...(outcome.dispatchId ? { dispatchId: outcome.dispatchId } : {}),
+		...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
+		botId: outcome.details?.to ?? fallbackBotId,
+		state: outcome.state ?? (outcome.status === "failed" ? "finished" : "running"),
+		status: outcome.status,
+		...(outcome.outcome ? { outcome: outcome.outcome } : {}),
+		...(outcome.verdict ? { verdict: outcome.verdict } : {}),
+		...(outcome.handoffId ? { handoffId: outcome.handoffId } : {}),
+		...(outcome.text ? { summary: outcome.text } : {}),
+		...mergeTaint(outcome),
+	};
+}
+
+export function startParallelBatch(options: {
+	batchId: string;
+	parentSessionId: string;
+	pi: ExtensionAPI;
+	botIds: readonly string[];
+}) {
+	createBatchBarrier(options);
+	return {
+		batchId: options.batchId,
+		onTaskSettled(index: number, outcome: Parameters<typeof buildBatchMemberSnapshot>[0]) {
+			recordBatchMemberSnapshot(
+				options.batchId,
+				index,
+				buildBatchMemberSnapshot(outcome, options.botIds[index] ?? "unknown", index),
+			);
+		},
+		finalize(outcomes: ReadonlyArray<Parameters<typeof buildBatchMemberSnapshot>[0]>) {
+			for (let i = 0; i < outcomes.length; i += 1) {
+				recordBatchMemberSnapshot(
+					options.batchId,
+					i,
+					buildBatchMemberSnapshot(outcomes[i], options.botIds[i] ?? "unknown", i),
+				);
+			}
+			if (outcomes.some((o) => o.state === "running")) armBatchBarrier(options.batchId);
+			else finalizeSyncBatch(options.batchId);
+		},
+	};
+}
+
+export async function runParallelBatchWithBarrier<
+	TItem,
+	TOutcome extends Parameters<typeof buildBatchMemberSnapshot>[0] & { details: { to?: string } },
+>(options: {
+	batchId?: string;
+	parentSessionId: string;
+	pi: ExtensionAPI;
+	tasks: readonly TItem[];
+	botIds: readonly string[];
+	runItem: (
+		item: TItem,
+		index: number,
+		batch?: { batchId: string; batchSize: number; onSettled: (settled: TOutcome) => void },
+	) => Promise<TOutcome>;
+	formatError: (
+		reason: unknown,
+		botId: string,
+	) =>
+		| TOutcome
+		| { status: "failed"; text: string; details: { to: string; status: "failed"; error: string } };
+	formatOutcome: (outcome: TOutcome) => string;
+}) {
+	const batch = options.batchId
+		? startParallelBatch({
+				batchId: options.batchId,
+				parentSessionId: options.parentSessionId,
+				pi: options.pi,
+				botIds: options.botIds,
+			})
+		: undefined;
+	const results = await Promise.allSettled(
+		options.tasks.map((item, index) =>
+			options.runItem(
+				item,
+				index,
+				batch
+					? {
+							batchId: batch.batchId,
+							batchSize: options.tasks.length,
+							onSettled: (settled) => batch.onTaskSettled(index, settled),
+						}
+					: undefined,
+			),
+		),
+	);
+	const outcomes = results.map((result, index) =>
+		result.status === "fulfilled"
+			? result.value
+			: options.formatError(result.reason, options.botIds[index] ?? "unknown"),
+	);
+	batch?.finalize(outcomes);
+	const allFailed = outcomes.length > 0 && outcomes.every((o) => o.status === "failed");
+	return {
+		content: [
+			{
+				type: "text" as const,
+				text: outcomes
+					.map(
+						(o) =>
+							`[${o.details.to}] ${"runId" in o && o.runId ? options.formatOutcome(o as TOutcome) : o.text}`,
+					)
+					.join("\n\n"),
+			},
+		],
+		details: {
+			v: 1,
+			mode: "parallel",
+			...(batch ? { batchId: batch.batchId } : {}),
+			runs: outcomes.map((o) => o.details),
+		},
+		...(allFailed ? { isError: true } : {}),
+	};
+}
+
+export function resetBatchBarriersForTests(): void {
+	activeBatches.clear();
+}

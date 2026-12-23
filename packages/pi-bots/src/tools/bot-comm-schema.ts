@@ -1,13 +1,73 @@
-import {
-	artifactSchema,
-	checkSchema,
-	evidencePointerSchema,
-	handoffCandidateSchema,
-	handoffFindingSchema,
-	handoffStepSchema,
-} from "./handoff-schema.js";
+const compactArtifactSchema = {
+	type: "object",
+	properties: {
+		path: { type: "string", minLength: 1 },
+		kind: { type: "string" },
+		summary: { type: "string" },
+	},
+	required: ["path"],
+	additionalProperties: false,
+} as const;
 
-const compactArtifactSchema = artifactSchema;
+const compactCheckSchema = {
+	type: "object",
+	properties: {
+		name: { type: "string", minLength: 1 },
+		status: { type: "string", enum: ["passed", "failed", "skipped"] },
+		summary: { type: "string" },
+	},
+	required: ["name", "status"],
+	additionalProperties: false,
+} as const;
+
+const compactEvidenceSchema = {
+	type: "object",
+	properties: {
+		path: { type: "string", minLength: 1 },
+		lineStart: { type: "integer", minimum: 1 },
+		lineEnd: { type: "integer", minimum: 1 },
+		quote: { type: "string" },
+		note: { type: "string" },
+	},
+	required: ["path"],
+	additionalProperties: true,
+} as const;
+
+const compactFindingSchema = {
+	type: "object",
+	properties: {
+		message: { type: "string", minLength: 1 },
+		severity: { type: "string", enum: ["info", "minor", "warning", "major", "error", "critical"] },
+		evidence: { type: "array", items: compactEvidenceSchema },
+	},
+	required: ["message"],
+	additionalProperties: true,
+} as const;
+
+const compactCandidateSchema = {
+	type: "object",
+	properties: {
+		id: { type: "string" },
+		kind: { type: "string" },
+		title: { type: "string", minLength: 1 },
+		summary: { type: "string", minLength: 1 },
+		payload: { type: "object" },
+		evidence: { type: "array", items: compactEvidenceSchema },
+	},
+	required: ["title", "summary"],
+	additionalProperties: true,
+} as const;
+
+const compactStepSchema = {
+	type: "object",
+	properties: {
+		n: { type: "integer", minimum: 1 },
+		status: { type: "string", enum: ["done", "skipped", "blocked"] },
+		note: { type: "string" },
+	},
+	required: ["n", "status"],
+	additionalProperties: true,
+} as const;
 
 export const botSendParameters = {
 	type: "object",
@@ -48,17 +108,17 @@ export const botReportParameters = {
 		body: { type: "string" },
 		verdict: { type: "string", enum: ["pass", "issue", "blocked"] },
 		to: { type: "string" },
-		artifacts: { type: "array", items: artifactSchema },
-		checksRun: { type: "array", items: checkSchema },
+		artifacts: { type: "array", items: compactArtifactSchema },
+		checksRun: { type: "array", items: compactCheckSchema },
 		reportPath: { type: "string" },
 		blockingReason: { type: "string" },
 		openQuestions: { type: "array", items: { type: "string" } },
 		nextAction: { type: "string" },
-		evidence: { type: "array", items: evidencePointerSchema },
-		findings: { type: "array", items: handoffFindingSchema },
-		candidates: { type: "array", items: handoffCandidateSchema },
+		evidence: { type: "array", items: compactEvidenceSchema },
+		findings: { type: "array", items: compactFindingSchema },
+		candidates: { type: "array", items: compactCandidateSchema },
 		reviewedFiles: { type: "array", items: { type: "string" } },
-		steps: { type: "array", items: handoffStepSchema },
+		steps: { type: "array", items: compactStepSchema },
 		expectedSteps: { type: "integer" },
 		itemId: { type: "string" },
 	},

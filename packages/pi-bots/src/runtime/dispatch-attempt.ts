@@ -10,7 +10,7 @@ import type {
 } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
 import type { ChildSessionHandle } from "./child-session.js";
-import { runCompletionGate } from "./completion-gate.js";
+import { runCompletionGate, saveSystemReceipt } from "./completion-gate.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { transitionDispatch } from "./dispatch-coordinator.js";
 import type { DispatchChildInput, PreparedDispatch } from "./dispatch-plan.js";
@@ -62,6 +62,8 @@ export function outcomeDetails(record: RunRecord, base: SubagentUpdateDetails): 
 		runId: record.runId,
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
+		...(record.batchId ? { batchId: record.batchId } : {}),
+		...(record.batchSize !== undefined ? { batchSize: record.batchSize } : {}),
 		...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
 		state: record.state,
 		outcome: record.outcome,
@@ -227,6 +229,40 @@ async function failAttempt(options: AttemptOptions, error: unknown): Promise<voi
 	live.record = latest;
 	reportProgress(options, message);
 	resolveSettled(buildOutcome(latest, prepared.baseDetails, live.handle, prepared.agentDir));
+}
+
+export function createStopHandler(
+	live: LiveDispatch,
+	prepared: PreparedDispatch,
+	finish: () => Promise<void>,
+	resolveSettled: (outcome: DispatchChildOutcome) => void,
+): () => Promise<void> {
+	return async () => {
+		live.cancelRequested = true;
+		try {
+			const current = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+			live.record = current;
+			if (current.state !== "finished" && current.state !== "cancelled") {
+				try {
+					await saveSystemReceipt(live, {
+						outcome: "cancelled",
+						summary: "Child run was explicitly cancelled.",
+					});
+				} catch (error) {
+					const latest = readRunRecord(live.record.runId, live.agentDir) ?? live.record;
+					live.record = latest;
+					if (latest.state !== "finished" && latest.state !== "cancelled") throw error;
+				}
+			}
+		} finally {
+			try {
+				await live.handle.abort?.();
+			} finally {
+				await finish();
+				resolveSettled(buildOutcome(live.record, prepared.baseDetails, live.handle, prepared.agentDir));
+			}
+		}
+	};
 }
 
 export function createAttemptRunner(options: AttemptOptions): (prompt: string) => Promise<void> {

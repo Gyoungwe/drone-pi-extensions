@@ -6,6 +6,7 @@ import {
 	stopDispatch,
 	waitForDispatch,
 } from "../runtime/dispatch-coordinator.js";
+import { DEFAULT_SYNC_STALL_MS, DEFAULT_SYNC_WAIT_CAP_MS } from "../runtime/sync-wait.js";
 import { listHandoffs } from "../store/handoffs.js";
 import { listRunRecords, readRunRecord } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
@@ -53,12 +54,14 @@ export function statusDetails(record: RunRecord) {
 		attemptId: record.attemptId,
 		generation: record.generation,
 		activitySeq: record.activitySeq,
+		...(record.trustTier ? { trustTier: record.trustTier } : {}),
 		tainted: record.tainted,
 		taintSources: record.taintSources,
 		runId: record.runId,
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
 		sessionFile: record.sessionFile,
+		...(record.batchId ? { batchId: record.batchId } : {}),
 		state: record.state,
 		status: record.status,
 		outcome: record.outcome,
@@ -101,7 +104,7 @@ async function executeStatus(raw: unknown, ctx: ExtensionContext) {
 	return toolResult(statusDetails(authorize(ctx, record, query)));
 }
 
-async function executeWait(raw: unknown, ctx: ExtensionContext) {
+async function executeWait(raw: unknown, ctx: ExtensionContext, signal?: AbortSignal) {
 	const params = (raw ?? {}) as Record<string, unknown>;
 	const ids = Array.isArray(params.runIds)
 		? params.runIds.filter((value): value is string => typeof value === "string")
@@ -109,14 +112,15 @@ async function executeWait(raw: unknown, ctx: ExtensionContext) {
 			? [params.runId]
 			: [];
 	if (ids.length === 0) throw new Error("Provide runId or a non-empty runIds array.");
-	const requested = typeof params.waitMs === "number" ? params.waitMs : 90_000;
-	const waitMs = Math.min(90_000, Math.max(0, requested));
+	const explicitWait = typeof params.waitMs === "number" ? params.waitMs : undefined;
+	const maxWaitMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, explicitWait ?? DEFAULT_SYNC_WAIT_CAP_MS));
+	const stallMs = Math.min(maxWaitMs, DEFAULT_SYNC_STALL_MS);
 	const query = parseQuery(raw);
 	const records = await Promise.all(
 		ids.map(async (runId) => {
 			const lookup = { ...query, runId };
 			authorize(ctx, resolveRecord(lookup), lookup);
-			return authorize(ctx, await waitForDispatch(lookup, waitMs), lookup);
+			return authorize(ctx, await waitForDispatch(lookup, maxWaitMs, { signal, maxWaitMs, stallMs }), lookup);
 		}),
 	);
 	return toolResult(records.filter((record) => record !== undefined).map(statusDetails));
@@ -131,11 +135,11 @@ async function executeStop(raw: unknown, ctx: ExtensionContext) {
 	return toolResult(statusDetails(live.record));
 }
 
-async function executeControl(raw: unknown, ctx: ExtensionContext) {
+async function executeControl(raw: unknown, ctx: ExtensionContext, signal?: AbortSignal) {
 	const params = (raw ?? {}) as Record<string, unknown>;
 	const action = params.action;
 	if (action === "status") return executeStatus(params, ctx);
-	if (action === "wait") return executeWait(params, ctx);
+	if (action === "wait") return executeWait(params, ctx, signal);
 	if (action === "stop") return executeStop(params, ctx);
 	throw new Error(`Unsupported subagent_control action: ${String(action)}`);
 }
@@ -144,7 +148,8 @@ export function makeSubagentControlTool(_pi: ExtensionAPI): ToolDefinition {
 	return {
 		name: "subagent_control",
 		label: "Bots · control",
-		description: "Inspect (status), wait (<=90s), or cancel (stop) child bot runs. Do not sleep-poll.",
+		description:
+			"Inspect (status), wait (up to 300s with heartbeat renewal), or cancel (stop) child bot runs. Do not sleep-poll.",
 		namespace: PI_BOTS_NAMESPACE,
 		exposure: "direct",
 		annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
@@ -157,12 +162,12 @@ export function makeSubagentControlTool(_pi: ExtensionAPI): ToolDefinition {
 				runIds: { type: "array", items: { type: "string" } },
 				dispatchId: { type: "string" },
 				sessionId: { type: "string" },
-				waitMs: { type: "integer", minimum: 0, maximum: 90_000 },
+				waitMs: { type: "integer", minimum: 0, maximum: 300_000 },
 			},
 			required: ["action"],
 			additionalProperties: false,
 		},
-		execute: async (_id, raw, _signal, _update, ctx) => executeControl(raw, ctx),
+		execute: async (_id, raw, signal, _update, ctx) => executeControl(raw, ctx, signal),
 	};
 }
 
