@@ -6,9 +6,16 @@
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1" as const;
 export const LAB_TOOLS_SSH_ACTIVITY_TOPIC = "pi-lab-tools:ssh-activity/v1" as const;
 export const LAB_TOOLS_REMOTE_POLICY_TOPIC = "pi-lab-tools:remote-policy/v1" as const;
+export const LAB_TOOLS_SSH_UPLOAD_TOPIC = "pi-lab-tools:ssh-upload/v1" as const;
+export const LAB_TOOLS_SSH_DOWNLOAD_TOPIC = "pi-lab-tools:ssh-download/v1" as const;
 export const LAB_TOOLS_TASK_UPDATED_TOPIC = "pi-lab-tools:task.updated/v1" as const;
 export const LAB_TOOLS_TASK_REMOTE_TOPIC = "pi-lab-tools:task.remote/v1" as const;
 export const RUN_ON_CUSTOM_TYPE = "drone-run-on-v1" as const;
+
+/** Hard ceiling for native SSH file transfers (50 MiB, matching host bridge). */
+export const MAX_SSH_TRANSFER_BYTES = 50 * 1024 * 1024;
+/** Hard ceiling for a single SSH command payload (128 KiB, matching host bridge). */
+export const MAX_SSH_COMMAND_BYTES = 128 * 1024;
 
 export const DATA_COMPUTE_NAMESPACE = {
 	name: "domain.data-compute",
@@ -105,6 +112,61 @@ export interface RemotePolicyRequest {
 	sessionId?: string;
 	claim: () => void;
 	reply: (verdict: RemoteCommandVerdict | Promise<RemoteCommandVerdict>) => void;
+}
+
+export type SshTransferDirection = "upload" | "download";
+
+export type SshTransferErrorCode =
+	| "invalid_request"
+	| "host_not_found"
+	| "host_not_allowed"
+	| "policy_denied"
+	| "tainted_session"
+	| "readonly_session"
+	| "unsafe_local_path"
+	| "unsafe_remote_path"
+	| "size_limit_exceeded"
+	| "transfer_failed";
+
+/** Host bridge response for `pi-lab-tools:ssh-upload/v1` and `pi-lab-tools:ssh-download/v1` (zero Base64). */
+export type SshTransferResult =
+	| {
+			ok: true;
+			direction: SshTransferDirection;
+			host: string;
+			localPath: string;
+			remotePath: string;
+			bytes: number;
+			sha256: string;
+	  }
+	| {
+			ok: false;
+			code: SshTransferErrorCode;
+			error: string;
+	  };
+
+/** Event payload emitted on `pi-lab-tools:ssh-upload/v1` and `pi-lab-tools:ssh-download/v1`. */
+export interface SshTransferRequest {
+	v: 1;
+	host: string;
+	localPath: string;
+	remotePath: string;
+	cwd?: string;
+	sessionId?: string;
+	maxBytes?: number;
+	claim: () => void;
+	reply: (result: SshTransferResult | Promise<SshTransferResult>) => void;
+}
+
+/** Structured details returned by `ssh_upload` and `ssh_download`. */
+export interface SshTransferToolDetails {
+	v: 1;
+	direction: SshTransferDirection;
+	host: string;
+	localPath: string;
+	remotePath: string;
+	bytes: number;
+	sha256: string;
 }
 
 /** Structured details returned by `show_image`. */

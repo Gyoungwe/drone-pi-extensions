@@ -122,6 +122,11 @@ export type {
 	SshHostEntry,
 	SshHostsRequest,
 	SshProbeSnapshot,
+	SshTransferDirection,
+	SshTransferErrorCode,
+	SshTransferRequest,
+	SshTransferResult,
+	SshTransferToolDetails,
 	TaskRemoteStartHandle,
 	TaskRemoteStartRequest,
 } from "./contracts.js";
@@ -132,9 +137,13 @@ export {
 	FIGURES_PRESENTATION_NAMESPACE,
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 	LAB_TOOLS_SSH_ACTIVITY_TOPIC,
+	LAB_TOOLS_SSH_DOWNLOAD_TOPIC,
 	LAB_TOOLS_SSH_HOSTS_TOPIC,
+	LAB_TOOLS_SSH_UPLOAD_TOPIC,
 	LAB_TOOLS_TASK_REMOTE_TOPIC,
 	LAB_TOOLS_TASK_UPDATED_TOPIC,
+	MAX_SSH_COMMAND_BYTES,
+	MAX_SSH_TRANSFER_BYTES,
 	RUN_ON_CUSTOM_TYPE,
 } from "./contracts.js";
 export { detectDangerousRemoteCommand } from "./remote-policy.js";
