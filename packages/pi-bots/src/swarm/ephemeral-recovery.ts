@@ -1,6 +1,23 @@
+import {
+	applySettleOutcome,
+	mergeSessionTaint,
+	reconcilePlanTerminalStateTx,
+	type SettleTicketOutcome,
+	settleEphemeralTicketDoneTx,
+} from "./member-ticket-settle.js";
+import type { PlanDb } from "./plan-db.js";
 import type { PlanDbTx } from "./plan-db-jsonl.js";
-import { putTicket } from "./scheduler-ops.js";
+import { putTicket, type SessionTaintInput } from "./scheduler-ops.js";
+import {
+	findActiveBlindTicketsFor,
+	isTerminalMemberStatus,
+	isTicketUnrevealedBlind,
+	normalizeKey,
+	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
+} from "./swarm-board-schema.js";
 import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
+import { type ResearchPlanCallerAccess, toSessionTaint } from "./tool-auth.js";
 
 export type EphemeralTerminalStatus = "failed" | "stopped";
 
@@ -8,6 +25,19 @@ function isHeldBy(ticket: ResearchTicket, memberId: string, scopeTicketId?: stri
 	if (ticket.status !== "claimed" && ticket.status !== "running") return false;
 	if (ticket.claimedBy) return ticket.claimedBy === memberId;
 	return ticket.ticketId === scopeTicketId;
+}
+
+/** Fail-closed isolation check: true if the member has an active blind ticket or an unresolved/unrevealed scope ticket. */
+export function isMemberScopeIsolatedTx(
+	tx: PlanDbTx,
+	planId: string,
+	memberId: string,
+	scopeTicketId?: string,
+): boolean {
+	if (findActiveBlindTicketsFor(tx.listTickets(planId), memberId).length > 0) return true;
+	if (!scopeTicketId) return false;
+	const linked = tx.getTicket(planId, scopeTicketId);
+	return !linked || isTicketUnrevealedBlind(linked);
 }
 
 /**
@@ -40,4 +70,159 @@ export function releaseEphemeralMemberTicketsTx(
 		putTicket(tx, released, { status: "ready" }, input.now);
 	}
 	return held.map((t) => t.ticketId);
+}
+
+export function assertChildMemberUpdateAllowed(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	existing: ResearchSwarmMemberSnapshot,
+	params: Record<string, unknown>,
+	nextStatus: ResearchSwarmMemberStatus,
+	nextTicketId: string | undefined,
+): void {
+	if (!access.isChild) {
+		if (nextTicketId && !db.getTicket(planId, nextTicketId)) {
+			throw new Error(`Ticket not found: ${nextTicketId}`);
+		}
+		return;
+	}
+	if (params.childSessionId !== undefined) {
+		const raw = typeof params.childSessionId === "string" ? params.childSessionId.trim() : undefined;
+		if (!raw || raw !== existing.childSessionId) {
+			throw new Error(`Blocked: child session "${access.callerBotId}" cannot modify childSessionId.`);
+		}
+	}
+	if (
+		(isTerminalMemberStatus(existing.status) && nextStatus !== existing.status) ||
+		(existing.autoSettleBlocked && !isTerminalMemberStatus(nextStatus))
+	) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot reset status "${existing.status}" to "${nextStatus}".`,
+		);
+	}
+	const clearingTicket = typeof params.currentTicketId === "string" && params.currentTicketId.trim() === "";
+	if (clearingTicket && existing.currentTicketId) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot unbind currentTicketId "${existing.currentTicketId}".`,
+		);
+	}
+	if (!nextTicketId) return;
+	const nextTicket = db.getTicket(planId, nextTicketId);
+	if (!nextTicket) throw new Error(`Ticket not found: ${nextTicketId}`);
+	if (nextTicketId === existing.currentTicketId) return;
+	const callerKey = normalizeKey(access.callerBotId);
+	const isActiveBlind = findActiveBlindTicketsFor(db.listTickets(planId), access.callerBotId).length > 0;
+	const explicitlyOwned =
+		normalizeKey(nextTicket.claimedBy) === callerKey || normalizeKey(nextTicket.botId) === callerKey;
+	const ownedByOther =
+		(nextTicket.botId && normalizeKey(nextTicket.botId) !== callerKey) ||
+		(nextTicket.claimedBy && normalizeKey(nextTicket.claimedBy) !== callerKey) ||
+		db
+			.listMembers(planId)
+			.some((m) => m.currentTicketId === nextTicketId && normalizeKey(m.memberId) !== callerKey);
+	const blindDenied =
+		isTicketUnrevealedBlind(nextTicket) &&
+		normalizeKey(nextTicket.claimedBy ?? nextTicket.botId) !== callerKey;
+	if (existing.currentTicketId || isActiveBlind || !explicitlyOwned || ownedByOther || blindDenied) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot rebind currentTicketId to "${nextTicketId}".`,
+		);
+	}
+}
+
+function canUpdateMemberSettleTicket(
+	access: ResearchPlanCallerAccess,
+	tx: PlanDbTx,
+	planId: string,
+	ticketId: string,
+	previousTicketId?: string,
+	mergedTaint?: SessionTaintInput,
+): boolean {
+	if (access.isReadOnly) return false;
+	const ticket = tx.getTicket(planId, ticketId);
+	if (!ticket) return false;
+	if (!access.isChild) return !(access.isTainted && !ticket.tainted);
+	if ((access.isTainted || mergedTaint?.tainted) && !ticket.tainted) return false;
+	const key = normalizeKey(access.callerBotId);
+	if (findActiveBlindTicketsFor(tx.listTickets(planId), access.callerBotId).length > 0) return false;
+	if (
+		(ticket.botId && normalizeKey(ticket.botId) !== key) ||
+		(ticket.claimedBy && normalizeKey(ticket.claimedBy) !== key)
+	)
+		return false;
+	if (normalizeKey(ticket.claimedBy) === key || normalizeKey(ticket.botId) === key) return true;
+	if (previousTicketId !== ticketId) return false;
+	return !tx
+		.listMembers(planId)
+		.some((m) => m.currentTicketId === ticketId && normalizeKey(m.memberId) !== key);
+}
+
+export function persistMemberUpdateWithSettle(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	updated: ResearchSwarmMemberSnapshot,
+	summary: string | undefined,
+	nowIso: string,
+	previousTicketId?: string,
+): SettleTicketOutcome & { readonly member: ResearchSwarmMemberSnapshot } {
+	return db.transaction((tx) => {
+		const existing = tx.getMember(planId, updated.memberId);
+		const tid = updated.currentTicketId;
+		const mergedTaint = mergeSessionTaint(existing, updated, toSessionTaint(access));
+		const isCoord = !access.isReadOnly && !access.isChild && !access.isTainted;
+		const canSettle = Boolean(
+			updated.status === "done" &&
+				tid &&
+				canUpdateMemberSettleTicket(access, tx, planId, tid, previousTicketId, mergedTaint),
+		);
+		const { autoSettleBlocked: prevBlocked, ...baseMember } = updated;
+		const autoSettleBlocked = isCoord
+			? undefined
+			: updated.status === "done" && tid && !canSettle
+				? true
+				: (prevBlocked ?? existing?.autoSettleBlocked);
+		const persisted: ResearchSwarmMemberSnapshot = {
+			...baseMember,
+			...(mergedTaint ? { tainted: true, taintSources: mergedTaint.taintSources } : {}),
+			...(autoSettleBlocked ? { autoSettleBlocked: true } : {}),
+		};
+		tx.putMember(planId, persisted);
+		const settled = new Set<string>();
+		const advanced = new Set<string>();
+		let planCompleted = false;
+		if (canSettle && tid) {
+			const res = settleEphemeralTicketDoneTx(tx, {
+				planId,
+				memberId: persisted.memberId,
+				ticketId: tid,
+				summary: summary ?? persisted.roleSummary,
+				...(mergedTaint ? { sessionTaint: mergedTaint } : {}),
+				now: nowIso,
+			});
+			planCompleted = applySettleOutcome(res, settled, advanced);
+		} else if ((persisted.status === "failed" || persisted.status === "stopped") && !access.isReadOnly) {
+			const isolated = isMemberScopeIsolatedTx(tx, planId, persisted.memberId, tid);
+			releaseEphemeralMemberTicketsTx(tx, {
+				planId,
+				memberId: persisted.memberId,
+				...(tid ? { scopeTicketId: tid } : {}),
+				status: persisted.status,
+				...(!isolated && summary ? { failNote: summary } : {}),
+				now: nowIso,
+			});
+		}
+		if (isTerminalMemberStatus(persisted.status) && isCoord) {
+			planCompleted =
+				applySettleOutcome(reconcilePlanTerminalStateTx(tx, planId, nowIso), settled, advanced) ||
+				planCompleted;
+		}
+		return {
+			member: persisted,
+			settledTicketIds: [...settled],
+			advancedTicketIds: [...advanced],
+			planCompleted,
+		};
+	});
 }

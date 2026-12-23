@@ -226,7 +226,7 @@ async function seedSecPlanWithWorker(tool: ToolDefinition, host: FakeHost): Prom
 		action: "create",
 		planId: "plan-sec",
 		title: "Sec",
-		tickets: [{ ticketId: "t1", kind: "task", title: "QC" }],
+		tickets: [{ ticketId: "t1", kind: "task", title: "QC", botId: "busco-qc" }],
 	});
 	await execTool(tool, host, "c2", {
 		action: "spawn_member",

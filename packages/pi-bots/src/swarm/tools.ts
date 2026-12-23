@@ -5,6 +5,7 @@ import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { retryPendingMemberFinishes } from "./member-finish-retry.js";
 import { reconcileStaleWorkingMembers } from "./member-reconcile.js";
+import { formatUnboundRemainingHint, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -19,6 +20,8 @@ import {
 	type SwarmBoardAction,
 } from "./swarm-board-actions.js";
 import {
+	normalizePlanRootBudgetLimit,
+	parseOptionalNonNegativeNumber,
 	RESEARCH_PLAN_ACTIONS,
 	RESEARCH_PLAN_PARAMETERS,
 	type ResearchPlanAction,
@@ -123,36 +126,47 @@ async function runLifecycleAction(
 ): Promise<{ text: string; details: Record<string, unknown> }> {
 	if (action === "create") {
 		const tickets = Array.isArray(params.tickets) ? (params.tickets as CreatePlanTicketInput[]) : [];
+		const budget = normalizePlanRootBudgetLimit(
+			params.rootBudgetLimit,
+			resolveEffectiveRunBudget().maxTokens,
+		);
 		const snapshot = scheduler.createPlan({
 			planId,
 			swarmId: optionalString(params, "swarmId") ?? planId,
 			title: requireString(params, "title"),
-			rootBudgetLimit: optionalNumber(params, "rootBudgetLimit") ?? resolveEffectiveRunBudget().maxTokens,
+			rootBudgetLimit: budget.limit,
 			tickets,
 		});
-		const text = `Created research plan ${planId} (${snapshot.tickets.length} tickets, ready=${snapshot.readyTicketIds.length}).`;
-		return { text, details: { v: 1, action, snapshot } };
+		const adjusted =
+			budget.adjustedFrom !== undefined
+				? { rootBudgetLimitAdjusted: { requested: budget.adjustedFrom, effective: budget.limit } }
+				: {};
+		const text = `Created research plan ${planId} (${snapshot.tickets.length} tickets, ready=${snapshot.readyTicketIds.length}).${budget.note}`;
+		return { text, details: { v: 1, action, snapshot, ...adjusted } };
 	}
 	if (action === "status") {
-		reconcileStaleWorkingMembers(db, planId, options.agentDir);
+		let unbound: string[] = [];
+		if (!access.isReadOnly && !access.isChild && !access.isTainted) {
+			reconcileStaleWorkingMembers(db, planId, options.agentDir);
+			const nowIso = new Date((options.now ?? Date.now)()).toISOString();
+			unbound = db.transaction((tx) =>
+				reconcilePlanTerminalStateTx(tx, planId, nowIso),
+			).unboundRemainingTicketIds;
+		}
 		const viewerId =
 			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
 		const snapshot = scheduler.getPlanStatus(planId, viewerId);
+		const text = `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.${formatUnboundRemainingHint(unbound)}`;
 		return {
-			text: `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.`,
-			details: { v: 1, action, snapshot },
+			text,
+			details: { v: 1, action, snapshot, ...(unbound.length ? { unboundRemainingTicketIds: unbound } : {}) },
 		};
 	}
 	const ticketId = requireString(params, "ticketId");
 	if (action === "claim") {
 		const { claimerId, attemptId } = authorizeClaimInput(access, db, planId, ticketId, params);
-		const ticket = scheduler.claimTicket(
-			planId,
-			ticketId,
-			claimerId,
-			attemptId,
-			optionalNumber(params, "reserveBudget") ?? 0,
-		);
+		const reserve = parseOptionalNonNegativeNumber(params.reserveBudget, "reserveBudget") ?? 0;
+		const ticket = scheduler.claimTicket(planId, ticketId, claimerId, attemptId, reserve);
 		return {
 			text: `Claimed ticket ${ticket.ticketId} by ${ticket.claimedBy}.`,
 			details: { v: 1, action, ticket },
