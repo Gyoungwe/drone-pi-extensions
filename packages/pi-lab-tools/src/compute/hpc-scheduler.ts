@@ -1,4 +1,5 @@
 import type { ResourceRequest } from "../contracts.js";
+import { shellQuote } from "../shell-quote.js";
 
 export type HpcSchedulerKind = "slurm" | "pbs" | "none";
 export type ContainerRuntimeKind = "apptainer" | "singularity" | "docker" | "none";
@@ -38,10 +39,6 @@ export interface HpcJobTemplates {
 	readonly accountingCommand?: string;
 	readonly cancelCommand?: string;
 	readonly scriptTemplate?: string;
-}
-
-function shellQuote(value: string): string {
-	return /^[A-Za-z0-9._\-/:=@+]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 function positiveInt(value: number | undefined, fallback: number): number {

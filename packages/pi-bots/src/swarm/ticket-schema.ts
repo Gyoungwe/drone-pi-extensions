@@ -1,5 +1,6 @@
 import { digestJson, isSha256, sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { Check, type Static, Type } from "@gyoungwe/node-runtime/schema";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 
 export const DEFAULT_MAX_REWORK_ROUNDS = 2;
 
@@ -12,14 +13,6 @@ const RESERVED_PARAM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const idStr = Type.String({ minLength: 1, maxLength: 128 });
 const shaStr = Type.String({ pattern: SHA256_RE });
 const tsStr = Type.String({ minLength: 1, maxLength: 64 });
-
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 32 || code === 127) return true;
-	}
-	return false;
-}
 
 function isSafeSlugId(value: string): boolean {
 	return value !== "." && value !== ".." && !value.endsWith(".");
@@ -301,7 +294,7 @@ export function validateParameterCard(
 	if (!isSafeSlugId(input.cardId) || !isSafeSlugId(input.studyId)) {
 		return { ok: false, error: "ParameterCard cardId/studyId must not be relative path segments" };
 	}
-	if (input.approvedBy && hasControlChars(input.approvedBy)) {
+	if (input.approvedBy && hasControlChar(input.approvedBy)) {
 		return { ok: false, error: "ParameterCard approvedBy contains control characters" };
 	}
 	const names = new Set<string>();
@@ -318,10 +311,10 @@ export function validateParameterCard(
 		) {
 			return { ok: false, error: `Non-finite numeric parameter value: ${entry.name}` };
 		}
-		if (entry.diffRationale && hasControlChars(entry.diffRationale)) {
+		if (entry.diffRationale && hasControlChar(entry.diffRationale)) {
 			return { ok: false, error: `Parameter diffRationale contains control characters: ${entry.name}` };
 		}
-		if (hasControlChars(entry.excerpt.sourcePath)) {
+		if (hasControlChar(entry.excerpt.sourcePath)) {
 			return { ok: false, error: `Parameter excerpt sourcePath contains control characters: ${entry.name}` };
 		}
 		if (
@@ -343,7 +336,7 @@ export function buildUntaintedFrozenCarrier(
 	if (!validated.ok) throw new Error(validated.error);
 	const planId = (freezeResult.planId ?? freezeResult.plan?.studyId ?? "").trim();
 	const planPath = freezeResult.planPath.trim();
-	if (!planId || !planPath || hasControlChars(planId) || hasControlChars(planPath)) {
+	if (!planId || !planPath || hasControlChar(planId) || hasControlChar(planPath)) {
 		throw new Error("Valid single-line planId and planPath are required");
 	}
 	if (!isSha256(freezeResult.planSha256)) throw new Error("planSha256 must be a valid sha256 digest");

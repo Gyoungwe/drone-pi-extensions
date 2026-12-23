@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import type { HandoffArtifact, HandoffOutcome, HandoffVerdict } from "./types-receipt.js";
 
 export type BotMessageKind = "handoff" | "question" | "reply" | "status" | "done";
@@ -93,14 +94,6 @@ const ZERO_WIDTH_OR_FORMAT_RE =
 const UNTRUSTED_MARKER_RE =
 	/(?:[[［]\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?|UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?)/giu;
 
-function hasAsciiControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function serializeToolArgs(args: unknown): { ok: true; text: string } | { ok: false } {
 	try {
 		return { ok: true, text: JSON.stringify(args ?? {}) };
@@ -115,7 +108,7 @@ export function classifyToolProvenance(input: {
 	openWorldHint?: boolean;
 }): Provenance | undefined {
 	const name = typeof input.toolName === "string" ? input.toolName : "";
-	if (!name.trim() || hasAsciiControlChar(name)) {
+	if (!name.trim() || hasControlChar(name)) {
 		return { trustTier: "untrusted", tainted: true, taintSources: [name || "unknown"] };
 	}
 	const serialized = serializeToolArgs(input.args);

@@ -2,6 +2,7 @@ import { access, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import type { EnvRecord } from "../contracts.js";
 import type { RemoteContextLike } from "../remote-policy.js";
 import { loadRegistry, saveRegistry, upsertEnv } from "./env-registry.js";
@@ -52,18 +53,10 @@ export interface ProvisionEnvResult {
 	readonly created: boolean;
 }
 
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 /** Validate and sanitize an isolated environment name (no traversal or flag-like names). */
 export function sanitizeEnvName(raw: string): string {
 	const name = raw.trim();
-	if (!ENV_NAME_RE.test(name) || name.includes("..") || hasControlChars(name)) {
+	if (!ENV_NAME_RE.test(name) || name.includes("..") || hasControlChar(name)) {
 		throw new Error(`Invalid environment name: ${raw}`);
 	}
 	return name;
@@ -90,7 +83,7 @@ function validatePackages(packages: readonly string[]): string[] {
 			!trimmed ||
 			trimmed.startsWith("-") ||
 			trimmed.includes("..") ||
-			hasControlChars(trimmed) ||
+			hasControlChar(trimmed) ||
 			!PACKAGE_SPEC_RE.test(trimmed)
 		) {
 			throw new Error(`Invalid package specification: ${pkg}`);
@@ -103,7 +96,7 @@ function validateChannels(channels: readonly string[] | undefined): string[] {
 	const list = channels?.length ? channels : ["conda-forge", "bioconda"];
 	return list.map((channel) => {
 		const trimmed = channel.trim();
-		if (!CHANNEL_RE.test(trimmed) || hasControlChars(trimmed)) {
+		if (!CHANNEL_RE.test(trimmed) || hasControlChar(trimmed)) {
 			throw new Error(`Invalid conda channel: ${channel}`);
 		}
 		return trimmed;

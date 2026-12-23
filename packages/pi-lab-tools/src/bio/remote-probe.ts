@@ -1,3 +1,5 @@
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
+import { shellQuote } from "../shell-quote.js";
 import { type PlatformInfo, parseNvidiaSmi, parseUname } from "./platform.js";
 
 export interface DiscoveredEnv {
@@ -55,10 +57,6 @@ export const PYTHON_BIO_PACKAGES: readonly string[] = [
 	.join(" ")
 	.split(" ");
 
-function shellQuote(value: string): string {
-	return `'${value.replaceAll("'", `'\\''`)}'`;
-}
-
 function round(value: number): number {
 	return Math.round(value * 10) / 10;
 }
@@ -73,14 +71,6 @@ function normalizePackageName(pkg: string): string {
 	return pkg;
 }
 
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function stripTrailingSlashes(value: string): string {
 	let end = value.length;
 	while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
@@ -91,7 +81,7 @@ function sanitizePrefix(raw: string | undefined): string | undefined {
 	const rawTrimmed = (raw ?? "").trim();
 	if (!rawTrimmed || rawTrimmed.length > 1024) return undefined;
 	const trimmed = stripTrailingSlashes(rawTrimmed);
-	if (!trimmed || trimmed.length > 500 || trimmed.startsWith("-") || hasControlChars(trimmed)) {
+	if (!trimmed || trimmed.length > 500 || trimmed.startsWith("-") || hasControlChar(trimmed)) {
 		return undefined;
 	}
 	return trimmed.split(/[\\/]/u).includes("..") ? undefined : trimmed;
@@ -150,7 +140,7 @@ export function buildRemoteProbeScript(
 
 function parseDiscoveredEnvLine(parts: string[]): DiscoveredEnv | null {
 	const name = normalizeEnvName(parts[1] ?? "");
-	if (!name || hasControlChars(name)) return null;
+	if (!name || hasControlChar(name)) return null;
 	const manager = (parts[2] ?? "").trim() || "conda";
 	const prefix = sanitizePrefix(parts[3]);
 	const tools: Record<string, string> = {};

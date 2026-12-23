@@ -13,6 +13,7 @@ import {
 	type RemoteContextLike,
 	type RemotePolicyFn,
 } from "./remote-policy.js";
+import { shellQuote } from "./shell-quote.js";
 import { recordSshActivity } from "./ssh-activity.js";
 import { type EventBusLike, resolveRegisteredHost, resolveSshHosts } from "./ssh-hosts.js";
 import { sanitizeCommandPreview } from "./ssh-probe-parse.js";
@@ -132,10 +133,6 @@ function validatePort(port: number | undefined): void {
 	if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535)) {
 		throw new Error("ssh: invalid port");
 	}
-}
-
-function shellQuote(value: string): string {
-	return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /** Build argv without a shell; command is intentionally one trailing argument. */

@@ -6,6 +6,7 @@
 	"license": "MIT",
 	"type": "module",
 	"exports": {
+		".": "./src/index.ts",
 		"./sensitive-path": "./src/sensitive-path.ts",
 		"./text-safety": "./src/text-safety.ts",
 		"./utf8": "./src/utf8.ts",
