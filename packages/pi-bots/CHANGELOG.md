@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 (2026-12-23)
+
+- Added transactional Swarm ticket auto-settlement (`settleEphemeralTicketDoneTx`, `reconcilePlanTerminalStateTx`, `persistMemberUpdateWithSettle`) on ephemeral member `done` transitions, advancing dependent tickets, releasing tickets on `failed`/`stopped` via `releaseEphemeralMemberTicketsTx`, and reporting remaining unbound ticket IDs (#573, #196).
+- Guarded `rootBudgetLimit` units with `normalizePlanRootBudgetLimit` (`MIN_TOKEN_ROOT_BUDGET_LIMIT = 1000`, `0` = unlimited) and clarified token-unit descriptions for `rootBudgetLimit` and `reserveBudget` in `RESEARCH_PLAN_PARAMETERS` (#573, #196).
+- Hardened ephemeral child session security and taint tracking: persisted `tainted`/`taintSources`/`autoSettleBlocked` on swarm member snapshots (`mergeSessionTaint`, `extractSessionTaint`) to prevent taint laundering across respawns, blocked child sessions from modifying `childSessionId` or rebinding tickets via `assertChildMemberUpdateAllowed`, and enforced scope isolation during member reconciliation (#573, #196).
+
 ## 0.4.4 (2026-12-22)
 
 - Switched swarm runtime token accounting to effective billable tokens (`input + output + cacheWrite`, excluding `cacheRead`, falling back to `totalTokens` only when all three are absent or non-finite), raised `DEFAULT_RUN_BUDGET` to `maxTokens: 2_000_000`, `maxParallelPerParent: 6`, `maxTotalRuns: 24`, added `DRONE_SWARM_MAX_TOKENS` (`0` = unlimited) and monotonic parent-clamped `budget` overrides, 80% convergence reminders, user-turn budget refresh, `StallDetected` repeated-failure guard, and per-`(planId, rootRunId)` `plans.sqlite`/JSONL `root_budget_used` delta sync (#563, #194).
