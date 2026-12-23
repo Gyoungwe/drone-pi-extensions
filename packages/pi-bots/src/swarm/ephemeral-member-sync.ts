@@ -5,7 +5,8 @@ import type {
 } from "../tools/subagent-ephemeral.js";
 import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
 import { runMemberFinish, supersedeMemberFinish } from "./member-finish-retry.js";
-import { openPlanDb } from "./plan-db.js";
+import { reconcilePlanTerminalStateTx, settleEphemeralTicketDoneTx } from "./member-ticket-settle.js";
+import { openPlanDb, type PlanDbTx } from "./plan-db.js";
 import {
 	findActiveBlindTicketsFor,
 	isTerminalMemberStatus,
@@ -32,13 +33,15 @@ function resolveEphemeralScope(
 	},
 	planId: string,
 	built: BuiltEphemeralBot,
+	fallbackTicketId?: string,
 ): { ticketId?: string; isolated: boolean } {
 	const active = findActiveBlindTicketsFor(db.listTickets(planId), built.bot.id);
-	const ticketId = built.ticketId || active[0]?.ticketId;
-	const linked = built.ticketId ? db.getTicket(planId, built.ticketId) : undefined;
+	const requestedTicketId = built.ticketId || fallbackTicketId;
+	const ticketId = requestedTicketId || active[0]?.ticketId;
+	const linked = requestedTicketId ? db.getTicket(planId, requestedTicketId) : undefined;
 	// An unresolved explicit ticketId may be a case/whitespace variant of a blind ticket.
 	const isolated =
-		active.length > 0 || (Boolean(built.ticketId) && (!linked || isTicketUnrevealedBlind(linked)));
+		active.length > 0 || (Boolean(requestedTicketId) && (!linked || isTicketUnrevealedBlind(linked)));
 	return { ...(ticketId ? { ticketId } : {}), isolated };
 }
 
@@ -51,7 +54,7 @@ function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string, dispatc
 			if (!tx.getPlan(planId)) return;
 			const nowIso = new Date().toISOString();
 			const existing = tx.getMember(planId, built.bot.id);
-			const scope = resolveEphemeralScope(tx, planId, built);
+			const scope = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
 			tx.putMember(planId, {
 				memberId: built.bot.id,
 				displayName: built.bot.name,
@@ -108,6 +111,75 @@ function shouldSkipEphemeralFinish(
 	);
 }
 
+function applyEphemeralFinishTx(
+	tx: PlanDbTx,
+	planId: string,
+	built: BuiltEphemeralBot,
+	outcome: EphemeralOutcomeLike,
+	nowIso: string,
+	dispatchToken?: string,
+): void {
+	if (!tx.getPlan(planId)) return;
+	const existing = tx.getMember(planId, built.bot.id);
+	if (shouldSkipEphemeralFinish(existing, outcome, dispatchToken)) return;
+	const nextStatus = statusFromEphemeralOutcome(outcome);
+	const terminal = isTerminalMemberStatus(nextStatus);
+	const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
+	const summaryText = isolated
+		? `@${built.bot.id} finished blind review step (${nextStatus}).`
+		: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
+	tx.putMember(planId, {
+		memberId: built.bot.id,
+		displayName: built.bot.name,
+		roleSummary: existing?.roleSummary ?? built.roleSummary,
+		brief: existing?.brief ?? built.brief,
+		ephemeral: true,
+		status: nextStatus,
+		capabilities: existing?.capabilities ?? built.capabilities,
+		...(built.bot.model ? { model: built.bot.model } : {}),
+		...(ticketId ? { currentTicketId: ticketId } : {}),
+		...(outcome.sessionId ? { childSessionId: outcome.sessionId } : {}),
+		...(existing?.dispatchToken
+			? { dispatchToken: existing.dispatchToken }
+			: dispatchToken
+				? { dispatchToken }
+				: {}),
+		spawnedAt: existing?.spawnedAt ?? nowIso,
+		updatedAt: nowIso,
+		...(terminal ? { stoppedAt: nowIso } : {}),
+	});
+	if (nextStatus === "failed" || nextStatus === "stopped") {
+		releaseEphemeralMemberTicketsTx(tx, {
+			planId,
+			memberId: built.bot.id,
+			...(ticketId ? { scopeTicketId: ticketId } : {}),
+			status: nextStatus,
+			...(!isolated && outcome.text ? { failNote: outcome.text } : {}),
+			now: nowIso,
+		});
+	} else if (nextStatus === "done" && !isolated && ticketId) {
+		settleEphemeralTicketDoneTx(tx, {
+			planId,
+			memberId: built.bot.id,
+			ticketId,
+			summary: outcome.text,
+			now: nowIso,
+		});
+	}
+	if (terminal && !isolated) reconcilePlanTerminalStateTx(tx, planId, nowIso);
+	tx.appendBoardPost(planId, {
+		planId,
+		authorId: built.bot.id,
+		authorName: built.bot.name,
+		targetIds: ["coordinator"],
+		kind: terminal ? "handoff" : "progress",
+		...(ticketId ? { ticketId } : {}),
+		text: sanitizeSwarmField(summaryText, MAX_BOARD_POST_TEXT_CHARS, false),
+		...(isolated ? { isolated: true } : {}),
+		createdAt: nowIso,
+	});
+}
+
 function syncEphemeralFinish(
 	built: BuiltEphemeralBot,
 	outcome: EphemeralOutcomeLike,
@@ -119,58 +191,7 @@ function syncEphemeralFinish(
 	const db = openPlanDb({ agentDir });
 	try {
 		const nowIso = new Date().toISOString();
-		const nextStatus = statusFromEphemeralOutcome(outcome);
-		const terminal = isTerminalMemberStatus(nextStatus);
-		db.transaction((tx) => {
-			if (!tx.getPlan(planId)) return;
-			const existing = tx.getMember(planId, built.bot.id);
-			if (shouldSkipEphemeralFinish(existing, outcome, dispatchToken)) return;
-			const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built);
-			const summaryText = isolated
-				? `@${built.bot.id} finished blind review step (${nextStatus}).`
-				: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
-			tx.putMember(planId, {
-				memberId: built.bot.id,
-				displayName: built.bot.name,
-				roleSummary: existing?.roleSummary ?? built.roleSummary,
-				brief: existing?.brief ?? built.brief,
-				ephemeral: true,
-				status: nextStatus,
-				capabilities: existing?.capabilities ?? built.capabilities,
-				...(built.bot.model ? { model: built.bot.model } : {}),
-				...(ticketId ? { currentTicketId: ticketId } : {}),
-				...(outcome.sessionId ? { childSessionId: outcome.sessionId } : {}),
-				...(existing?.dispatchToken
-					? { dispatchToken: existing.dispatchToken }
-					: dispatchToken
-						? { dispatchToken }
-						: {}),
-				spawnedAt: existing?.spawnedAt ?? nowIso,
-				updatedAt: nowIso,
-				...(terminal ? { stoppedAt: nowIso } : {}),
-			});
-			if (nextStatus === "failed" || nextStatus === "stopped") {
-				releaseEphemeralMemberTicketsTx(tx, {
-					planId,
-					memberId: built.bot.id,
-					...(ticketId ? { scopeTicketId: ticketId } : {}),
-					status: nextStatus,
-					...(!isolated && outcome.text ? { failNote: outcome.text } : {}),
-					now: nowIso,
-				});
-			}
-			tx.appendBoardPost(planId, {
-				planId,
-				authorId: built.bot.id,
-				authorName: built.bot.name,
-				targetIds: ["coordinator"],
-				kind: terminal ? "handoff" : "progress",
-				...(ticketId ? { ticketId } : {}),
-				text: sanitizeSwarmField(summaryText, MAX_BOARD_POST_TEXT_CHARS, false),
-				...(isolated ? { isolated: true } : {}),
-				createdAt: nowIso,
-			});
-		});
+		db.transaction((tx) => applyEphemeralFinishTx(tx, planId, built, outcome, nowIso, dispatchToken));
 	} finally {
 		db.close();
 	}

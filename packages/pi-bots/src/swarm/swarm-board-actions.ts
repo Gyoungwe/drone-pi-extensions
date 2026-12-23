@@ -1,3 +1,4 @@
+import { persistMemberUpdateWithSettle } from "./member-ticket-settle.js";
 import type { PlanDb } from "./plan-db.js";
 import {
 	assertValidSwarmMemberId,
@@ -182,10 +183,29 @@ function runUpdateMember(
 		updatedAt: nowIso,
 		...(isTerminalMemberStatus(nextStatus) ? { stoppedAt: existing.stoppedAt ?? nowIso } : {}),
 	};
-	db.putMember(planId, updated);
+	const settle = persistMemberUpdateWithSettle(
+		access,
+		db,
+		planId,
+		updated,
+		optStr(params, "summary"),
+		nowIso,
+	);
+	const settleNote = settle.settledTicketIds.length
+		? ` Settled: ${settle.settledTicketIds.join(", ")}${settle.planCompleted ? " (plan completed)." : "."}`
+		: settle.planCompleted
+			? " Plan completed."
+			: "";
 	return {
-		text: `Updated swarm member @${memberId} status=${updated.status}.`,
-		details: { v: 1, action: "update_member", member: updated },
+		text: `Updated swarm member @${memberId} status=${updated.status}.${settleNote}`,
+		details: {
+			v: 1,
+			action: "update_member",
+			member: updated,
+			...(settle.settledTicketIds.length ? { settledTicketIds: settle.settledTicketIds } : {}),
+			...(settle.advancedTicketIds.length ? { advancedTicketIds: settle.advancedTicketIds } : {}),
+			...(settle.planCompleted ? { planCompleted: true } : {}),
+		},
 	};
 }
 

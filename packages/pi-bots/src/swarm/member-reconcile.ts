@@ -4,7 +4,8 @@ import { getRuntimeState } from "../runtime/state.js";
 import { listRunRecords } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
 import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
-import type { PlanDb } from "./plan-db.js";
+import { reconcilePlanTerminalStateTx, settleEphemeralTicketDoneTx } from "./member-ticket-settle.js";
+import type { PlanDb, PlanDbTx } from "./plan-db.js";
 import {
 	findActiveBlindTicketsFor,
 	type ResearchSwarmMemberSnapshot,
@@ -73,6 +74,45 @@ function findLatestMatchingRun(
 	});
 }
 
+function applyReconciledMemberTx(
+	tx: PlanDbTx,
+	planId: string,
+	current: ResearchSwarmMemberSnapshot,
+	matched: RunRecord,
+	nextStatus: ResearchSwarmMemberStatus,
+	nowIso: string,
+): void {
+	tx.putMember(planId, {
+		...current,
+		status: nextStatus,
+		childSessionId: current.childSessionId ?? matched.sessionId,
+		updatedAt: nowIso,
+		stoppedAt: matched.finishedAt ?? nowIso,
+	});
+	const activeBlind = findActiveBlindTicketsFor(tx.listTickets(planId), current.memberId);
+	const isolated = activeBlind.length > 0;
+	if (nextStatus === "failed" || nextStatus === "stopped") {
+		releaseEphemeralMemberTicketsTx(tx, {
+			planId,
+			memberId: current.memberId,
+			...(current.currentTicketId ? { scopeTicketId: current.currentTicketId } : {}),
+			status: nextStatus,
+			...(!isolated && matched.summary ? { failNote: matched.summary } : {}),
+			now: nowIso,
+		});
+		return;
+	}
+	if (nextStatus === "done" && !isolated && current.currentTicketId) {
+		settleEphemeralTicketDoneTx(tx, {
+			planId,
+			memberId: current.memberId,
+			ticketId: current.currentTicketId,
+			summary: matched.summary,
+			now: nowIso,
+		});
+	}
+}
+
 /**
  * Reconciles `swarm_members` still marked `working` when `runs.json` already records a terminal
  * status for their latest matching run (fallback for async/timeout or crash gaps).
@@ -94,7 +134,6 @@ export function reconcileStaleWorkingMembers(db: PlanDb, planId: string, agentDi
 	const reconciled: string[] = [];
 	const nowIso = new Date().toISOString();
 	db.transaction((tx) => {
-		const tickets = tx.listTickets(planId);
 		for (const snapshot of working) {
 			const matched = findLatestMatchingRun(snapshot, runs, planId, planWorkspaceId);
 			if (!matched) continue;
@@ -106,27 +145,10 @@ export function reconcileStaleWorkingMembers(db: PlanDb, planId: string, agentDi
 				continue;
 			if (current.dispatchToken && matched.dispatchToken && current.dispatchToken !== matched.dispatchToken)
 				continue;
-			tx.putMember(planId, {
-				...current,
-				status: nextStatus,
-				childSessionId: current.childSessionId ?? matched.sessionId,
-				updatedAt: nowIso,
-				stoppedAt: matched.finishedAt ?? nowIso,
-			});
-			if (nextStatus === "failed" || nextStatus === "stopped") {
-				const activeBlind = findActiveBlindTicketsFor(tickets, current.memberId);
-				const isolated = activeBlind.length > 0;
-				releaseEphemeralMemberTicketsTx(tx, {
-					planId,
-					memberId: current.memberId,
-					...(current.currentTicketId ? { scopeTicketId: current.currentTicketId } : {}),
-					status: nextStatus,
-					...(!isolated && matched.summary ? { failNote: matched.summary } : {}),
-					now: nowIso,
-				});
-			}
+			applyReconciledMemberTx(tx, planId, current, matched, nextStatus, nowIso);
 			reconciled.push(current.memberId);
 		}
+		if (reconciled.length > 0) reconcilePlanTerminalStateTx(tx, planId, nowIso);
 	});
 	return reconciled;
 }
