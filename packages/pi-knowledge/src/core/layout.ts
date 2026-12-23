@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, realpath, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { readNoteFile } from "./files.js";
@@ -103,18 +103,15 @@ export async function replaceVaultFile(
 		const observed = await hashRegularFile(path);
 		if (observed !== options.expectedHash) throw new VaultFileConflictError(path);
 	}
-	const temporary = `${path}.${randomUUID()}.tmp`;
-	await writeFile(temporary, content, { encoding: "utf8", flag: "wx" });
-	try {
-		await options.beforeCommit?.();
-		if (options.expectedHash !== undefined) {
-			const observed = await hashRegularFile(path);
-			if (observed !== options.expectedHash) throw new VaultFileConflictError(path);
-		}
-		await rename(temporary, path);
-	} finally {
-		await unlink(temporary).catch(() => undefined);
-	}
+	await writeFileAtomic(path, content, {
+		beforeCommit: async () => {
+			await options.beforeCommit?.();
+			if (options.expectedHash !== undefined) {
+				const observed = await hashRegularFile(path);
+				if (observed !== options.expectedHash) throw new VaultFileConflictError(path);
+			}
+		},
+	});
 }
 
 function navigationBase(heading: string): string {

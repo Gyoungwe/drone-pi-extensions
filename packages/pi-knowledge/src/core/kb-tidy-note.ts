@@ -1,3 +1,4 @@
+import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 import { analyse } from "chardet";
 import type { TidyCategory, TidyEdit, TidyNotice } from "./kb-tidy-catalog.js";
 import { tidyFormat } from "./kb-tidy-format.js";
@@ -135,9 +136,9 @@ export function tidyNote(
 			skipped: skip(path, "encoding", "encoding-uncertain", decoded.detail),
 		};
 	const before = decoded.text;
-	const bom = before.startsWith("\uFEFF");
+	let text = stripBom(before);
+	const bom = text.length !== before.length;
 	const encoding = selected.has("encoding");
-	let text = bom ? before.slice(1) : before;
 	const categories: TidyCategory[] = [];
 	if (encoding) {
 		const unified = unifyMixedLineEndings(text);

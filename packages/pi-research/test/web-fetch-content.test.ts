@@ -1,8 +1,14 @@
 import dns from "node:dns";
+import {
+	assertPublicUrl,
+	FAKE_IP_CIDR,
+	ipInCidr,
+	isPublicIp,
+	parseCidr,
+} from "@gyoungwe/node-runtime/url-guard";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fetchContent } from "../src/web/fetch-content.js";
 import { htmlToText } from "../src/web/html-to-text.js";
-import { assertPublicUrl, FAKE_IP_CIDR, ipInCidr, isPublicIp, parseCidr } from "../src/web/ip-guard.js";
 import { loopback } from "./loopback.js";
 
 /**

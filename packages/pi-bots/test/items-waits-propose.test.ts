@@ -4,16 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import piBotsReadOnly from "../src/index.readonly.js";
-import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
-import {
-	listArmedWaits,
-	parseBotMarkdown,
-	readItem,
-	readItems,
-	readWaits,
-	VersionConflictError,
-} from "../src/store.js";
-import { makeContactSupervisorTool } from "../src/tools/child-tools.js";
+import { resetRuntimeStateForTests } from "../src/runtime/state.js";
+import { listArmedWaits, readItem, readItems, readWaits, VersionConflictError } from "../src/store.js";
 import type { BotProposalDetails, ItemRecord, WaitRecord } from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
@@ -180,53 +172,6 @@ describe("B3 Items lifecycle and read-only guard", () => {
 		expect(roHost.tools.has("item_update")).toBe(false);
 		expect(roHost.tools.has("item_close")).toBe(false);
 		expect(roHost.tools.has("bot_propose")).toBe(false);
-	});
-});
-
-describe("B3 Headless supervisor degradation", () => {
-	it("degrades headless contact_supervisor need_decision into an Item needs_you ask", async () => {
-		const childHost = createFakeHost({ cwd: envState.cwd, sessionId: "sess-child-headless", hasUI: false });
-		getRuntimeState().runContexts.set("sess-child-headless", {
-			runId: "run-headless-1",
-			rootRunId: "run-headless-1",
-			sessionId: "sess-child-headless",
-			parentSessionId: "sess-parent",
-			botId: "analysis",
-			bot: parseBotMarkdown("---\nname: Analysis\nid: analysis\n---\nRun analysis.\n", {
-				sourcePath: join(envState.agentDir, "agents", "analysis.md"),
-				sourceKind: "bundled",
-			}),
-			callChain: ["main", "analysis"],
-			depth: 1,
-			round: 1,
-			effectivePermission: "ask",
-			parentHasUser: false,
-			cwd: envState.cwd,
-			budget: {
-				maxDepth: 3,
-				maxTotalRuns: 12,
-				maxParallelPerParent: 3,
-				maxPairRounds: 2,
-				maxTokens: 500_000,
-			},
-		});
-		piBotsReadOnly(childHost.pi);
-		await childHost.emitHook("session_start", {});
-
-		const contact = makeContactSupervisorTool(childHost.pi);
-		const res = await contact.execute(
-			"call-cs-1",
-			{ kind: "need_decision", message: "Approve batch correction?", options: ["Yes", "No"] },
-			undefined,
-			undefined,
-			childHost.ctx,
-		);
-		const details = res.details as { blocked: boolean; itemId: string };
-		expect(details.blocked).toBe(true);
-		const saved = must(readItem(details.itemId, envState.agentDir), "headless item");
-		expect(saved.status).toBe("needs_you");
-		expect(saved.asks[0].question).toBe("Approve batch correction?");
-		expect(saved.asks[0].options).toEqual(["Yes", "No"]);
 	});
 });
 

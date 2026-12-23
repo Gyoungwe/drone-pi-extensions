@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import { buildOutcome } from "../src/runtime/dispatch-attempt.js";
@@ -14,8 +14,6 @@ import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state
 import { readHandoff } from "../src/store/handoffs.js";
 import { listBotMessages, readBotMessage } from "../src/store/messages.js";
 import { readRunRecord, upsertRunRecord } from "../src/store/runs.js";
-import { makeBotAskParentTool, makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
-import { makeContactSupervisorTool, makeHandoffReportTool } from "../src/tools/child-tools.js";
 import type { BotMessageEnvelope, RunRecord } from "../src/types.js";
 import { MAX_BOT_SUMMARY_LENGTH, normalizeSingleLineSummary } from "../src/types-envelope.js";
 import { createFakeHost } from "./fake-host.js";
@@ -277,49 +275,6 @@ it("validates bot_report outcome and keeps legacy aliases compatible", async () 
 	expect(reported.details.summary).not.toContain("\n");
 	expect(reported.details.envelope.kind).toBe("done");
 	expect(receipts).toHaveLength(1);
-
-	const doneRes = (await makeBotReportDoneTool(host.pi).execute(
-		"c2",
-		{ outcome: "succeeded", summary: "Legacy done" },
-		undefined,
-		undefined,
-		host.ctx,
-	)) as { details: { v: number; outcome: string } };
-	expect(doneRes.details).toMatchObject({ v: 2, outcome: "succeeded" });
-
-	const askRes = (await makeBotAskParentTool(host.pi).execute(
-		"c3",
-		{ blockingReason: "Need genome", openQuestions: ["GRCh38?"], summary: "Blocked" },
-		undefined,
-		undefined,
-		host.ctx,
-	)) as { details: { outcome: string } };
-	expect(askRes.details.outcome).toBe("blocked");
-
-	const hoRes = (await makeHandoffReportTool(host.pi).execute(
-		"c4",
-		{ verdict: "pass", summary: "Legacy handoff", evidence: [{ path: "README.md", lineStart: 1 }] },
-		undefined,
-		undefined,
-		host.ctx,
-	)) as { details: { v: number; verdict: string } };
-	expect(hoRes.details).toMatchObject({ v: 1, verdict: "pass" });
-
-	const steerSpy = vi.fn();
-	getRuntimeState().parentBridges.set("worker-1", {
-		parentSessionId: "main-1",
-		hasUI: false,
-		sendSteer: steerSpy,
-	});
-	const supRes = (await makeContactSupervisorTool(host.pi).execute(
-		"c5",
-		{ kind: "progress_update", message: "Halfway done" },
-		undefined,
-		undefined,
-		host.ctx,
-	)) as { details: { kind: string; delivered: boolean } };
-	expect(supRes.details).toMatchObject({ kind: "progress_update", delivered: true });
-	expect(steerSpy).toHaveBeenCalledWith("Halfway done");
 });
 
 it("preserves full 300+ char multi-field bot_report receipt in handoff and parent outcome text while keeping envelope compact", async () => {

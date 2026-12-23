@@ -9,7 +9,7 @@ import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state
 import { openPlanDb } from "../src/swarm/plan-db.js";
 import { createEphemeralMemberSync } from "../src/swarm/swarm-board-db.js";
 import { computePlanHash } from "../src/swarm/ticket-schema.js";
-import { makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
+import { makeBotReportTool } from "../src/tools/bot-comm.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
 import { buildEphemeralBotDefinition } from "../src/tools/subagent-ephemeral.js";
 import type { BotDefinition, RunContext } from "../src/types.js";
@@ -25,7 +25,7 @@ function makeTempDir(): string {
 }
 
 function wireMockChildHost(host: FakeHost, dir: string, approvalCalls: string[]): void {
-	const reportDoneTool = makeBotReportDoneTool(host.pi);
+	const reportDoneTool = makeBotReportTool(host.pi);
 	host.pi.events.on(BOT_EVENTS.approvalConfirm, (raw) => {
 		const ev = raw as { botId?: string; reply?: (v: unknown) => void };
 		approvalCalls.push(ev.botId ?? "");
@@ -41,7 +41,7 @@ function wireMockChildHost(host: FakeHost, dir: string, approvalCalls: string[])
 					const childHost = createFakeHost({ cwd: dir, sessionId: childSessionId });
 					await reportDoneTool.execute(
 						"rep-1",
-						{ outcome: "done", summary: "BUSCO completed: C:98.4%" },
+						{ outcome: "succeeded", summary: "BUSCO completed: C:98.4%" },
 						undefined,
 						undefined,
 						childHost.ctx,

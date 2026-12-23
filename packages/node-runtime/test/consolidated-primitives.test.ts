@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseYamlFrontmatter } from "../src/frontmatter-yaml.js";
 import { assertSafeHttpsUrl, followRedirects, parseHttpsUrl } from "../src/https-download.js";
@@ -83,6 +84,37 @@ describe("scrub-secrets", () => {
 		const benign =
 			'{"passwordPolicy":"strict","tokenCount":42,"maxTokens":4096,"secretCount":0,"hasPassword":true,"publicKey":"ssh-rsa-pub"}';
 		expect(redactSecrets(benign, undefined, REDACTED, { highEntropy: false })).toBe(benign);
+	});
+});
+
+describe("scrub-secrets synced Drone rules", () => {
+	it("redacts escaped JSON, Google tokens, PASS_KEY_NAME, PEM tails, and runs linearly on 100KB input", () => {
+		const payload = [
+			'{\\"api_key\\":\\"escaped_secret_123\\\\\\"tail\\"}',
+			"google_oauth=ya29.a0AfH6SMC_token_value_1234567890 refresh=1//0g_refresh_token_secret_999",
+			"pk-liveSecretToken12345 rk-restrictedSecret12345",
+			"smtp_pass: mySmtpSecret99",
+			"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\n-----END PRIVATE KEY-----",
+		].join("\n");
+		const scrubbed = redactSecrets(payload, undefined, REDACTED, { highEntropy: false });
+		for (const leaked of [
+			"escaped_secret_123",
+			"a0AfH6SMC_token_value_1234567890",
+			"0g_refresh_token_secret_999",
+			"liveSecretToken12345",
+			"restrictedSecret12345",
+			"mySmtpSecret99",
+			"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=",
+		]) {
+			expect(scrubbed).not.toContain(leaked);
+		}
+		expect(scrubbed).toContain("smtp_pass: [REDACTED]");
+
+		const large = `${"A".repeat(100_000)}\n-----END PRIVATE KEY-----`;
+		const start = performance.now();
+		const largeOut = redactSecrets(large, undefined, REDACTED, { highEntropy: false });
+		expect(performance.now() - start).toBeLessThan(500);
+		expect(largeOut).toBe(REDACTED);
 	});
 });
 

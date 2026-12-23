@@ -13,8 +13,7 @@ import {
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { listHandoffs } from "../src/store/handoffs.js";
 import { readRunRecord } from "../src/store/runs.js";
-import { makeBotAskParentTool, makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
-import { makeHandoffReportTool } from "../src/tools/child-tools.js";
+import { makeBotReportTool } from "../src/tools/bot-comm.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
 import { makeSubagentControlTool } from "../src/tools/subagent-control.js";
 import type { BotDefinition } from "../src/types.js";
@@ -260,11 +259,12 @@ it("keeps a blocked child session and resumes it in place via subagent sessionId
 						...host.ctx,
 						sessionManager: { getSessionId: () => childSessionId },
 					};
-					const reportTool =
-						promptCount === 1 ? makeBotAskParentTool(host.pi) : makeBotReportDoneTool(host.pi);
+					const reportTool = makeBotReportTool(host.pi);
 					const params =
 						promptCount === 1
 							? {
+									outcome: "blocked",
+									verdict: "blocked",
 									blockingReason: "Credentials are unavailable",
 									openQuestions: ["Can I use the mirror?"],
 									summary: "Need source access",
@@ -348,9 +348,10 @@ it("supports blocked structured receipts through the read-only child handoff too
 						...host.ctx,
 						sessionManager: { getSessionId: () => "child-readonly" },
 					};
-					await makeHandoffReportTool(host.pi).execute(
+					await makeBotReportTool(host.pi).execute(
 						"handoff",
 						{
+							outcome: "blocked",
 							verdict: "blocked",
 							summary: "Waiting for a decision",
 							blockingReason: "Source access is unavailable",

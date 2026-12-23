@@ -1,7 +1,7 @@
 {
 	"version": 1,
 	"generator": "packages/pi-discovery/scripts/build.mjs",
-	"inputsSha256": "5430646e8775445cff074fa528c61b8d00159534bd482fc7ef287b0f1e6d8a9d",
+	"inputsSha256": "d08a899585898c6b629737794a541547ec09dac87cf59f1f12abc358ea4a468e",
 	"outputs": {
 		"dist/chunks/chunk-TAEUVZEM.mjs": "9710434dae1c1990cfff076dba022fddc99a60b220022d5b5321e3374c1fd81f",
 		"dist/index.mjs": "5a24b0f7101be9cc1095e52a42819e857d8801cb1ef97dc64ed40af22e9e59aa",

@@ -1,4 +1,5 @@
 /** 知识入库标准的 frontmatter 规范（schema `drone-note/1`）：受限 YAML 解析、校验与确定性序列化，纯函数。 */
+import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 import { normalizeFrontmatterCategory } from "./category-registry.js";
 import {
 	contentHash,
@@ -6,7 +7,6 @@ import {
 	type KnowledgeIdentity,
 	normalizeIdentity,
 } from "./ingest-identity.js";
-
 export const NOTE_SCHEMA = "drone-note/1";
 
 /** 知识类（K）笔记类型。 */
@@ -144,7 +144,7 @@ export interface FrontmatterSplit {
 
 /** 拆出开头的 frontmatter 块。第一行必须是 `---`，以 `---` 或 `...` 结束。 */
 export function splitFrontmatter(text: string): FrontmatterSplit {
-	const source = String(text ?? "").replace(/^\uFEFF/, "");
+	const source = stripBom(String(text ?? ""));
 	const open = source.match(/^---[ \t]*\r?\n/);
 	if (!open) return { raw: null, body: source };
 	const start = open[0].length;

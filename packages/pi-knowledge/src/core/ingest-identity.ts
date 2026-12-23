@@ -2,6 +2,7 @@
  * 知识入库标准（docs/knowledge-ingest-standard.md）的标识符规范化：DOI / PMID / PMCID / arXiv / ISBN /
  * Zotero key / URL，以及去重键、内容哈希与结论（claim）哈希。纯函数，不读写文件、不联网。
  */
+import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 /** 去重用的外部标识。字段名与 frontmatter `identity` 一致（snake_case）。 */
 export interface KnowledgeIdentity {
 	doi?: string;
@@ -261,7 +262,7 @@ const sha256 = sha256Hex;
 
 /** 去掉开头 frontmatter 块（`---` … `---`/`...`），返回正文。 */
 export function stripFrontmatter(text: string): string {
-	const source = String(text ?? "").replace(/^\uFEFF/, "");
+	const source = stripBom(String(text ?? ""));
 	const open = source.match(/^---[ \t]*\r?\n/);
 	if (!open) return source;
 	const start = open[0].length;
