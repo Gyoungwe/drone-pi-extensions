@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { MEMORY_TYPES, type MemoryType } from "./entries.js";
 import { atomicWrite } from "./files.js";
 import type { MemoryLayer } from "./locations.js";
@@ -97,13 +98,11 @@ function isResolvedRecord(value: unknown): value is ResolvedProposalRecord {
 }
 
 export function cleanObservationText(text: string): string {
-	return text
-		.replaceAll(/<private>[\s\S]*?(?:<\/private>|$)/giu, " ")
-		.replaceAll(
-			/(?:Bearer\s+|(?:pass(?:word|wd)|token|secret|api[_-]?key)\s*[:=]\s*|sk-|gh[pousr]_)[^\s]+/giu,
-			"[redacted]",
-		)
-		.trim();
+	const stripped = text.replaceAll(/<private>[\s\S]*?(?:<\/private>|$)/giu, " ");
+	return redactSecrets(stripped, undefined, "[redacted]", {
+		highEntropy: false,
+		keepPrefix: false,
+	}).trim();
 }
 
 export interface ParsedProposalDraft {

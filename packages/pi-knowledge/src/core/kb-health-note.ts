@@ -1,3 +1,4 @@
+import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 import { detect } from "chardet";
 import { parseDocument } from "yaml";
 import { parseFrontmatter } from "./ingest-frontmatter.js";
@@ -91,7 +92,7 @@ export function analyseNote(path: string, bytes: Uint8Array): NoteHealth {
 	const findings: HealthFinding[] = [];
 	const { text: decoded, encoding } = decodeNote(bytes);
 	if (encoding) findings.push(finding(path, "non-utf8", { detail: encoding }));
-	const text = decoded.replace(/^\uFEFF/u, "");
+	const text = stripBom(decoded);
 	if (text !== decoded) findings.push(finding(path, "bom", { line: 1 }));
 	const crlf = text.indexOf("\r\n");
 	if (crlf >= 0) findings.push(finding(path, "crlf", { line: lineAt(text, crlf) }));

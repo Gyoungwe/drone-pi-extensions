@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readFile } from "node:fs/promises";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { rewriteMergedNotes } from "./category-note-rewrite.js";
 import {
 	BUILTIN_CATEGORY_SET,
@@ -144,15 +143,8 @@ async function writeAndVerifyRegistry(
 		categories: entriesToPersist(next.categories),
 	};
 	await mkdir(dirPath, { recursive: true, mode: 0o700 });
-	const tmpPath = join(dirPath, `knowledge-categories.${randomUUID()}.tmp`);
 	const payload = `${JSON.stringify(persisted, null, "\t")}\n`;
-	try {
-		await writeFile(tmpPath, payload, { encoding: "utf8", flag: "wx", mode: 0o600 });
-		await rename(tmpPath, filePath);
-	} catch (error) {
-		await unlink(tmpPath).catch(() => undefined);
-		throw error;
-	}
+	await writeFileAtomic(filePath, payload, { mode: 0o600 });
 	const verified = parseRegistryJson(await readFile(filePath, "utf8"));
 	if (verified.revision !== next.revision || verified.categories.length !== next.categories.length)
 		throw new Error("Category registry read-back verification failed");

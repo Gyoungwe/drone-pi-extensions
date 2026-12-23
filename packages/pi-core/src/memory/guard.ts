@@ -1,6 +1,12 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
+	REDACTED,
+	redactSecrets,
+	type SecretKind,
+	type TokenKind,
+} from "@gyoungwe/node-runtime/scrub-secrets";
+import {
 	type MemoryClaim,
 	type MemorySource,
 	type MemorySourceKind,
@@ -14,21 +20,15 @@ const SECTION_TAG_TEST_RE = /<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>
 const DURABLE_MARKER_REPLACE_RE = /<!--[^>]*drone:durable-memory[^>]*-->/giu;
 const SECTION_TAG_REPLACE_RE = /<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>/gu;
 
-const CREDENTIAL_RULES: ReadonlyArray<{ readonly label: string; readonly pattern: RegExp }> = [
-	{ label: "Bearer token", pattern: /\bBearer\s+\S+/iu },
-	{ label: "sk- API key", pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/u },
-	{
-		label: "GitHub token",
-		pattern: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,})/u,
-	},
-	{ label: "AWS access key", pattern: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/u },
-	{ label: "private key block", pattern: /-----BEGIN\s+(?:[A-Z0-9]{1,32}\s+){0,4}PRIVATE KEY-----/iu },
-	{
-		label: "explicit credential assignment",
-		pattern:
-			/(?<![A-Za-z0-9])(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[:=]\s*["']?[^\s"'`]+/iu,
-	},
-];
+const SECRET_KIND_LABELS: Record<SecretKind | TokenKind, string> = {
+	privateKey: "private key block",
+	authHeader: "authorization header or Bearer token",
+	secretFlag: "credential flag",
+	secretAssignment: "explicit credential assignment",
+	urlCredential: "URL credential",
+	knownToken: "known API token",
+	highEntropy: "high-entropy secret",
+};
 
 const FACT_SOURCE_KINDS: ReadonlySet<MemorySourceKind> = new Set([
 	"artifact",
@@ -80,19 +80,31 @@ function detectInvisibleUnicode(text: string): string | null {
 	return null;
 }
 
+function detectCredentialLabel(text: string): string | null {
+	let matchedKind: SecretKind | TokenKind | undefined;
+	redactSecrets(
+		text,
+		(kind) => {
+			matchedKind ??= kind;
+		},
+		REDACTED,
+		{ highEntropy: false },
+	);
+	return matchedKind ? SECRET_KIND_LABELS[matchedKind] : null;
+}
+
 export function containsCredential(text: string): boolean {
-	return CREDENTIAL_RULES.some((rule) => rule.pattern.test(text));
+	return detectCredentialLabel(text) !== null;
 }
 
 function checkField(fieldName: string, text: string): MemoryWriteValidationResult {
-	for (const rule of CREDENTIAL_RULES) {
-		if (rule.pattern.test(text)) {
-			return {
-				ok: false,
-				category: "credential",
-				reason: `memory write rejected (credential): ${fieldName} contains a ${rule.label}`,
-			};
-		}
+	const credentialLabel = detectCredentialLabel(text);
+	if (credentialLabel) {
+		return {
+			ok: false,
+			category: "credential",
+			reason: `memory write rejected (credential): ${fieldName} contains a ${credentialLabel}`,
+		};
 	}
 	const unicodeIssue = detectInvisibleUnicode(text);
 	if (unicodeIssue) {

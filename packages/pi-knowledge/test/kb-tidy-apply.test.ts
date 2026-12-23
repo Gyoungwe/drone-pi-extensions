@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { tidyPlanTool } from "../src/extension/tidy-tool.js";
 import { KNOWLEDGE_MAINTAIN_SPEC, WRITE_TOOL_SPECS } from "../src/extension/write-tool-specs.js";
 import { fakeHost, NOW, OLD, text, tidyFor, writes } from "./helpers/tidy-host.js";
 
@@ -180,6 +179,5 @@ describe("tidy model surface", () => {
 			"limit",
 			"categories",
 		]);
-		expect(tidyPlanTool(async () => ({})).name).toBe("knowledge_maintain");
 	});
 });

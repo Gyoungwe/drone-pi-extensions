@@ -9,7 +9,7 @@ import { resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { openPlanDb } from "../src/swarm/plan-db.js";
 import { ResearchPlanScheduler } from "../src/swarm/scheduler.js";
 import { createEphemeralMemberSync } from "../src/swarm/swarm-board-db.js";
-import { makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
+import { makeBotReportTool } from "../src/tools/bot-comm.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
 import { buildEphemeralBotDefinition } from "../src/tools/subagent-ephemeral.js";
 import { createFakeHost, must } from "./fake-host.js";
@@ -128,7 +128,7 @@ it("rolls back member status and step recovery together when the transaction fai
 
 it("keeps dispatching when ephemeralMemberSync hooks throw", async () => {
 	const host = createFakeHost({ cwd: env.root, sessionId: "sess-main-1", hasUI: false });
-	const reportDone = makeBotReportDoneTool(host.pi);
+	const reportDone = makeBotReportTool(host.pi);
 	host.pi.events.on(BOT_EVENTS.sessionSpawn, (raw) => {
 		const ev = raw as { reply?: (v: unknown) => void };
 		ev.reply?.({
@@ -138,7 +138,7 @@ it("keeps dispatching when ephemeralMemberSync hooks throw", async () => {
 					const child = createFakeHost({ cwd: env.root, sessionId: "child-sess-1" });
 					await reportDone.execute(
 						"rep-1",
-						{ outcome: "done", summary: "BUSCO done" },
+						{ outcome: "succeeded", summary: "BUSCO done" },
 						undefined,
 						undefined,
 						child.ctx,
