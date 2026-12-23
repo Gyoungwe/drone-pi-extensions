@@ -29,6 +29,10 @@ export function createActivityNotifier(): ActivityNotifier {
 	};
 }
 
+function finiteMs(value: number | undefined, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 export function resolveWaitPolicy(input: {
 	waitMode?: "async" | "bounded" | "sync";
 	waitMs?: number;
@@ -38,13 +42,16 @@ export function resolveWaitPolicy(input: {
 		return { mode: "async", capMs: 0, idleMs: 0 };
 	}
 	if (input.waitMode === "sync") {
-		const requestedCap = input.waitMs ?? DEFAULT_SYNC_WAIT_CAP_MS;
+		const requestedCap = finiteMs(input.waitMs, DEFAULT_SYNC_WAIT_CAP_MS);
 		const capMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, requestedCap));
-		const requestedIdle = Math.min(input.stallAfterMs ?? DEFAULT_SYNC_STALL_MS, DEFAULT_SYNC_STALL_MS);
+		const requestedIdle = Math.min(
+			finiteMs(input.stallAfterMs, DEFAULT_SYNC_STALL_MS),
+			DEFAULT_SYNC_STALL_MS,
+		);
 		const idleMs = Math.min(capMs, Math.max(1, requestedIdle));
 		return { mode: "sync", capMs, idleMs };
 	}
-	const capMs = Math.min(MAX_BOUNDED_WAIT_MS, Math.max(0, input.waitMs ?? DEFAULT_BOUNDED_WAIT_MS));
+	const capMs = Math.min(MAX_BOUNDED_WAIT_MS, Math.max(0, finiteMs(input.waitMs, DEFAULT_BOUNDED_WAIT_MS)));
 	return { mode: "bounded", capMs, idleMs: capMs };
 }
 
@@ -68,7 +75,7 @@ export async function waitForChildOutcome<T>(options: {
 		onAbort?.();
 		return { reason: "aborted" };
 	}
-	return new Promise<WaitOutcomeResult<T>>((resolve) => {
+	return new Promise<WaitOutcomeResult<T>>((resolve, reject) => {
 		let done = false;
 		let capTimer: ReturnType<typeof setTimeout> | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -89,8 +96,15 @@ export async function waitForChildOutcome<T>(options: {
 		};
 
 		const handleAbort = () => {
-			onAbort?.();
-			finish({ reason: "aborted" });
+			if (done) return;
+			done = true;
+			cleanup();
+			try {
+				onAbort?.();
+				resolve({ reason: "aborted" });
+			} catch (error) {
+				reject(error);
+			}
 		};
 
 		const resetIdleTimer = () => {

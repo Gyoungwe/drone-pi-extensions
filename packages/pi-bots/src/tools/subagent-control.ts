@@ -62,6 +62,7 @@ export function statusDetails(record: RunRecord) {
 		sessionId: record.sessionId,
 		sessionFile: record.sessionFile,
 		...(record.batchId ? { batchId: record.batchId } : {}),
+		...(record.batchSize !== undefined ? { batchSize: record.batchSize } : {}),
 		state: record.state,
 		status: record.status,
 		outcome: record.outcome,
@@ -112,7 +113,8 @@ async function executeWait(raw: unknown, ctx: ExtensionContext, signal?: AbortSi
 			? [params.runId]
 			: [];
 	if (ids.length === 0) throw new Error("Provide runId or a non-empty runIds array.");
-	const explicitWait = typeof params.waitMs === "number" ? params.waitMs : undefined;
+	const explicitWait =
+		typeof params.waitMs === "number" && Number.isFinite(params.waitMs) ? params.waitMs : undefined;
 	const maxWaitMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, explicitWait ?? DEFAULT_SYNC_WAIT_CAP_MS));
 	const stallMs = Math.min(maxWaitMs, DEFAULT_SYNC_STALL_MS);
 	const query = parseQuery(raw);

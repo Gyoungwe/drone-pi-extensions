@@ -54,14 +54,27 @@ export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
 	return {};
 }
 
-const UNTRUSTED_TOOL_NAME_RE = /web|fetch|literature|pdf|mcp|download|ssh/i;
-const UNTRUSTED_ARGS_RE = /\.pdf|downloads\//i;
+const UNTRUSTED_TOOL_NAME_RE =
+	/web|fetch|literature|pdf|mcp|download|ssh|http|url|browser|scrape|curl|wget|zotero/i;
+const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i;
+const EXTERNAL_NAMESPACE_RE = /__|:|\//;
+const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
+const ZERO_WIDTH_OR_FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}]+/gu;
+const UNTRUSTED_MARKER_RE = /[[［]?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*[\]］]?/giu;
 
-function safeToolArgsString(args: unknown): string {
+function hasAsciiControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function serializeToolArgs(args: unknown): { ok: true; text: string } | { ok: false } {
 	try {
-		return JSON.stringify(args ?? {});
+		return { ok: true, text: JSON.stringify(args ?? {}) };
 	} catch {
-		return "";
+		return { ok: false };
 	}
 }
 
@@ -70,17 +83,34 @@ export function classifyToolProvenance(input: {
 	args?: unknown;
 	openWorldHint?: boolean;
 }): Provenance | undefined {
-	const name = input.toolName;
-	if (UNTRUSTED_ARGS_RE.test(safeToolArgsString(input.args))) {
+	const name = typeof input.toolName === "string" ? input.toolName : "";
+	if (!name.trim() || hasAsciiControlChar(name)) {
+		return { trustTier: "untrusted", tainted: true, taintSources: [name || "unknown"] };
+	}
+	const serialized = serializeToolArgs(input.args);
+	if (!serialized.ok || UNTRUSTED_ARGS_RE.test(serialized.text)) {
 		return { trustTier: "untrusted", tainted: true, taintSources: [name] };
 	}
 	if (CURATED_API_TOOL_NAMES.has(name)) {
 		return { trustTier: "curated_api", taintSources: [name] };
 	}
-	if (UNTRUSTED_TOOL_NAME_RE.test(name) || input.openWorldHint === true) {
+	if (
+		input.openWorldHint === true ||
+		CURATED_SPOOF_RE.test(name) ||
+		EXTERNAL_NAMESPACE_RE.test(name) ||
+		UNTRUSTED_TOOL_NAME_RE.test(name)
+	) {
 		return { trustTier: "untrusted", tainted: true, taintSources: [name] };
 	}
 	return undefined;
+}
+
+function sanitizeUntrustedFenceMarkers(text: string): string {
+	const stripped = text.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
+	const candidate = UNTRUSTED_MARKER_RE.test(stripped.normalize("NFKC"))
+		? stripped.normalize("NFKC")
+		: stripped;
+	return candidate.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
 }
 
 export function formatChildOutputWithProvenance(text: string, provenance?: Provenance): string {
@@ -89,11 +119,11 @@ export function formatChildOutputWithProvenance(text: string, provenance?: Prove
 	const sources = provenance?.taintSources?.length ? provenance.taintSources.join(", ") : "";
 	if (tier === "curated_api") {
 		const meta = sources ? `[provenance: curated_api; sources: ${sources}]` : "[provenance: curated_api]";
-		return text.startsWith("[provenance: curated_api") ? text : `${meta}\n${text}`;
+		return `${meta}\n${text}`;
 	}
-	if (text.includes(UNTRUSTED_CHILD_DATA_START)) return text;
+	const safeBody = sanitizeUntrustedFenceMarkers(text);
 	const header = sources ? `${UNTRUSTED_CHILD_DATA_START} (sources: ${sources})` : UNTRUSTED_CHILD_DATA_START;
-	return `${header}\n${text}\n${UNTRUSTED_CHILD_DATA_END}`;
+	return `${header}\n${safeBody}\n${UNTRUSTED_CHILD_DATA_END}`;
 }
 
 export interface BotMessageEnvelope extends Provenance {

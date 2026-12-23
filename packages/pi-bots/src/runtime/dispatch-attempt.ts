@@ -24,6 +24,7 @@ export interface DispatchChildOutcome extends Provenance {
 	parentRunId?: string;
 	sessionId: string;
 	sessionFile?: string;
+	hostManaged?: boolean;
 	status: RunStatus;
 	state: RunRecord["state"];
 	outcome?: RunRecord["outcome"];
@@ -151,6 +152,7 @@ export function buildOutcome(
 		...(record.parentRunId ? { parentRunId: record.parentRunId } : {}),
 		sessionId: record.sessionId,
 		...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
+		...(handle.hostManaged ? { hostManaged: true } : {}),
 		status: legacyStatus(record),
 		state: record.state,
 		...(record.outcome ? { outcome: record.outcome } : {}),

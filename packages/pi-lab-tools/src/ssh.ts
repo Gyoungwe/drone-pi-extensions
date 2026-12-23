@@ -163,6 +163,11 @@ export function buildSshArgs(
 	const remoteCommand = params.workdir
 		? `cd ${shellQuote(params.workdir)} && ${params.command}`
 		: params.command;
+	if (Buffer.byteLength(remoteCommand, "utf8") > MAX_SSH_COMMAND_BYTES) {
+		throw new Error(
+			`ssh: command (including workdir prefix) exceeds ${MAX_SSH_COMMAND_BYTES} bytes (128 KiB); use ssh_upload for larger scripts or files`,
+		);
+	}
 	const args = [
 		"-n",
 		"-o",

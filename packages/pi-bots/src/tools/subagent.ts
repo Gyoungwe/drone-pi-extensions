@@ -263,8 +263,11 @@ async function runChainTasks(options: BatchOptions) {
 					? `Chain step ${last.runId} is still running; remaining steps were not dispatched.`
 					: "Chain completed.";
 	const pending = last?.state === "running" || last?.state === "needs_input";
+	const finalText = pending
+		? fallbackText
+		: formatChildOutputWithProvenance(last?.text || fallbackText, mergeTaint(provenance, last));
 	return {
-		content: [{ type: "text" as const, text: pending ? fallbackText : last?.text || fallbackText }],
+		content: [{ type: "text" as const, text: finalText }],
 		details: { v: 1, mode: "chain", runs: chainOutcomes.map((o) => o.details) },
 		...(chainFailed ? { isError: true } : {}),
 	};

@@ -4,7 +4,7 @@ import { BOT_EVENTS } from "../events.js";
 import { compareAndSetRunRecord, listRunRecords, readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { ActiveToolCall, HandoffOutcome, HandoffVerdict, RunRecord, RunState } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
-import { isBatchRunSettledSuppressed, resetBatchBarriersForTests } from "./batch-barrier.js";
+import { resetBatchBarriersForTests } from "./batch-barrier.js";
 import type { ChildSessionHandle } from "./child-session.js";
 import { getRuntimeState } from "./state.js";
 import { DEFAULT_SYNC_STALL_MS, DEFAULT_SYNC_WAIT_CAP_MS } from "./sync-wait.js";
@@ -86,7 +86,7 @@ function emitState(live: LiveDispatch, settled = false): void {
 		stepCount: record.stepCount,
 	};
 	live.pi.events.emit(BOT_EVENTS.runState, payload);
-	if (settled && !isBatchRunSettledSuppressed(record.batchId)) {
+	if (settled) {
 		live.pi.events.emit(BOT_EVENTS.runSettled, payload);
 	}
 }
@@ -317,8 +317,15 @@ export async function waitForDispatch(
 	waitMs: number,
 	options?: { signal?: AbortSignal; maxWaitMs?: number; stallMs?: number },
 ): Promise<RunRecord | undefined> {
-	const capMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, options?.maxWaitMs ?? waitMs));
-	const idleMs = Math.min(capMs, Math.max(0, options?.stallMs ?? Math.min(capMs, DEFAULT_SYNC_STALL_MS)));
+	const rawCap = options?.maxWaitMs ?? waitMs;
+	const safeCap = typeof rawCap === "number" && Number.isFinite(rawCap) ? rawCap : DEFAULT_SYNC_WAIT_CAP_MS;
+	const capMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, safeCap));
+	const rawIdle = options?.stallMs;
+	const safeIdle =
+		typeof rawIdle === "number" && Number.isFinite(rawIdle)
+			? rawIdle
+			: Math.min(capMs, DEFAULT_SYNC_STALL_MS);
+	const idleMs = Math.min(capMs, Math.max(0, safeIdle));
 	const startedAt = Date.now();
 	const hardDeadline = startedAt + capMs;
 	let idleDeadline = startedAt + idleMs;

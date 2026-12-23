@@ -242,8 +242,12 @@ it("coalesces 4 parallel background bots into 1 batch wake-up and keeps single t
 	await must(sessions.get("b4")).finish("succeeded");
 	await vi.waitFor(() => expect(batchEvents).toHaveLength(1));
 	expect(batchEvents[0]).toMatchObject({ reason: "all_settled", total: 4, settledCount: 4, runningCount: 0 });
-	expect(host.userMessages).toHaveLength(1);
-	expect(runSettledEvents).toHaveLength(0);
+	expect(host.userMessages).toHaveLength(0);
+	expect(runSettledEvents).toHaveLength(4);
+	for (const ev of runSettledEvents as Array<{ batchId?: string; batchSize?: number }>) {
+		expect(ev.batchId).toBe(parallelRes.details.batchId);
+		expect(ev.batchSize).toBe(4);
+	}
 
 	const singleRes = (await subagent.execute(
 		"solo-1",
@@ -254,7 +258,7 @@ it("coalesces 4 parallel background bots into 1 batch wake-up and keeps single t
 	)) as { details: { batchId?: string } };
 	expect(singleRes.details.batchId).toBeUndefined();
 	await must(sessions.get("solo")).finish("succeeded");
-	await vi.waitFor(() => expect(runSettledEvents).toHaveLength(1));
+	await vi.waitFor(() => expect(runSettledEvents).toHaveLength(5));
 });
 
 it("wakes parent immediately when any member in a 4-bot batch hits needs_input", async () => {
@@ -281,7 +285,7 @@ it("wakes parent immediately when any member in a 4-bot batch hits needs_input",
 	await must(sessions.get("m2")).finish("blocked");
 	await vi.waitFor(() => expect(batchEvents).toHaveLength(1));
 	expect(batchEvents[0]).toMatchObject({ reason: "needs_input", total: 4, settledCount: 2, runningCount: 2 });
-	expect(host.userMessages).toHaveLength(1);
+	expect(host.userMessages).toHaveLength(0);
 });
 
 it("classifies curated bio APIs as curated_api and upgrades untrusted/mixed monotonically", () => {

@@ -11,9 +11,12 @@ interface BatchBarrierState {
 	readonly parentSessionId: string;
 	readonly pi: ExtensionAPI;
 	readonly total: number;
+	hostManaged: boolean;
 	armed: boolean;
-	earlyWakeSent: boolean;
+	earlyNeedsInputSent: boolean;
+	earlyFailedSent: boolean;
 	finalSent: boolean;
+	readonly reportedEarlySlots: Set<number>;
 	readonly members: Map<number, BatchMemberSnapshot>;
 }
 
@@ -77,23 +80,30 @@ function emitBatchSettled(
 		},
 	};
 	state.pi.events.emit(BOT_EVENTS.batchSettled, payload);
-	if (!claimed) {
+	if (!claimed && !state.hostManaged) {
 		state.pi.sendUserMessage(summary, { deliverAs: "followUp" });
 	}
 }
 
 function maybeFlushBatch(state: BatchBarrierState): void {
 	if (!state.armed || state.finalSent) return;
-	const members = [...state.members.values()];
 	let settledCount = 0;
 	let runningCount = 0;
 	let hasNeedsInput = false;
 	let hasFailed = false;
-	for (const member of members) {
+	let hasNewNeedsInput = false;
+	let hasNewFailed = false;
+	for (const [slotIndex, member] of state.members.entries()) {
 		if (isTerminalState(member.state)) settledCount += 1;
 		else runningCount += 1;
-		if (isNeedsInput(member)) hasNeedsInput = true;
-		if (isFailed(member)) hasFailed = true;
+		const needsInput = isNeedsInput(member);
+		const failed = isFailed(member);
+		if (needsInput) hasNeedsInput = true;
+		if (failed) hasFailed = true;
+		if (!state.reportedEarlySlots.has(slotIndex)) {
+			if (needsInput) hasNewNeedsInput = true;
+			if (failed) hasNewFailed = true;
+		}
 	}
 	if (runningCount === 0) {
 		state.finalSent = true;
@@ -106,10 +116,14 @@ function maybeFlushBatch(state: BatchBarrierState): void {
 		emitBatchSettled(state, reason, settledCount, runningCount);
 		return;
 	}
-	if (!state.earlyWakeSent && (hasNeedsInput || hasFailed)) {
-		state.earlyWakeSent = true;
-		const reason: BatchSettledEventPayload["reason"] = hasNeedsInput ? "needs_input" : "failed";
-		emitBatchSettled(state, reason, settledCount, runningCount);
+	if (hasNewNeedsInput && !state.earlyNeedsInputSent) {
+		state.earlyNeedsInputSent = true;
+		emitBatchSettled(state, "needs_input", settledCount, runningCount);
+		return;
+	}
+	if (hasNewFailed && !state.earlyFailedSent && !state.earlyNeedsInputSent) {
+		state.earlyFailedSent = true;
+		emitBatchSettled(state, "failed", settledCount, runningCount);
 	}
 }
 
@@ -118,6 +132,7 @@ export function createBatchBarrier(options: {
 	parentSessionId: string;
 	pi: ExtensionAPI;
 	botIds: readonly string[];
+	hostManaged?: boolean;
 }): void {
 	const members = new Map<number, BatchMemberSnapshot>();
 	for (let index = 0; index < options.botIds.length; index += 1) {
@@ -133,9 +148,12 @@ export function createBatchBarrier(options: {
 		parentSessionId: options.parentSessionId,
 		pi: options.pi,
 		total: options.botIds.length,
+		hostManaged: Boolean(options.hostManaged),
 		armed: false,
-		earlyWakeSent: false,
+		earlyNeedsInputSent: false,
+		earlyFailedSent: false,
 		finalSent: false,
+		reportedEarlySlots: new Set<number>(),
 		members,
 	});
 }
@@ -144,9 +162,22 @@ export function recordBatchMemberSnapshot(
 	batchId: string,
 	slotIndex: number,
 	snapshot: BatchMemberSnapshot,
+	options?: { hostManaged?: boolean; fromFinalize?: boolean },
 ): void {
 	const state = activeBatches.get(batchId);
 	if (!state) return;
+	if (options?.hostManaged) state.hostManaged = true;
+	const existing = state.members.get(slotIndex);
+	if (existing && isTerminalState(existing.state) && !isTerminalState(snapshot.state)) {
+		return;
+	}
+	if (
+		options?.fromFinalize &&
+		(!existing || !isTerminalState(existing.state)) &&
+		(isNeedsInput(snapshot) || isFailed(snapshot))
+	) {
+		state.reportedEarlySlots.add(slotIndex);
+	}
 	state.members.set(slotIndex, snapshot);
 	maybeFlushBatch(state);
 }
@@ -173,6 +204,7 @@ export function buildBatchMemberSnapshot(
 		runId?: string;
 		dispatchId?: string;
 		sessionId?: string;
+		hostManaged?: boolean;
 		state?: string;
 		status: string;
 		outcome?: string;
@@ -216,6 +248,7 @@ export function startParallelBatch(options: {
 				options.batchId,
 				index,
 				buildBatchMemberSnapshot(outcome, options.botIds[index] ?? "unknown", index),
+				{ hostManaged: outcome.hostManaged },
 			);
 		},
 		finalize(outcomes: ReadonlyArray<Parameters<typeof buildBatchMemberSnapshot>[0]>) {
@@ -224,6 +257,7 @@ export function startParallelBatch(options: {
 					options.batchId,
 					i,
 					buildBatchMemberSnapshot(outcomes[i], options.botIds[i] ?? "unknown", i),
+					{ hostManaged: outcomes[i]?.hostManaged, fromFinalize: true },
 				);
 			}
 			if (outcomes.some((o) => o.state === "running")) armBatchBarrier(options.batchId);

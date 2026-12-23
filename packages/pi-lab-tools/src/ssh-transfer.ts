@@ -71,34 +71,52 @@ interface ValidatedTransferParams {
 	maxBytes?: number;
 }
 
-/** Front-end defensive validation before dispatching an SSH file transfer request to the host bridge. */
-export function validateSshTransferParams(
-	toolName: "ssh_upload" | "ssh_download",
-	params: SshTransferParams,
-): ValidatedTransferParams {
-	const host = typeof params.host === "string" ? params.host.trim() : "";
+const MAX_HOST_CHARS = 255;
+const MAX_PATH_CHARS = 4096;
+
+function validateHostField(toolName: "ssh_upload" | "ssh_download", raw: unknown): string {
+	if (typeof raw !== "string") throw new Error(`${toolName}: host must not be empty`);
+	if (hasControlChar(raw)) throw new Error(`${toolName}: host contains control characters`);
+	const host = raw.trim();
 	if (!host) throw new Error(`${toolName}: host must not be empty`);
-	if (hasControlChar(host)) throw new Error(`${toolName}: host contains control characters`);
+	if (host.length > MAX_HOST_CHARS) {
+		throw new Error(`${toolName}: host exceeds maximum length of ${MAX_HOST_CHARS} characters`);
+	}
 	if (host.toLowerCase() === "local") {
 		throw new Error(`${toolName}: host "local" is not allowed; specify a registered remote SSH host`);
 	}
 	if (host.startsWith("-") || !HOST_NAME_RE.test(host)) {
 		throw new Error(`${toolName}: invalid host (use a registered host alias, hostname, or IP literal)`);
 	}
+	return host;
+}
 
-	const localPath = typeof params.localPath === "string" ? params.localPath.trim() : "";
-	if (!localPath) throw new Error(`${toolName}: localPath must not be empty`);
-	if (hasControlChar(localPath)) {
+function validatePaths(
+	toolName: "ssh_upload" | "ssh_download",
+	rawLocal: unknown,
+	rawRemote: unknown,
+): { localPath: string; remotePath: string } {
+	if (typeof rawLocal !== "string") throw new Error(`${toolName}: localPath must not be empty`);
+	if (hasControlChar(rawLocal)) {
 		throw new Error(`${toolName}: localPath contains control characters`);
+	}
+	const localPath = rawLocal.trim();
+	if (!localPath) throw new Error(`${toolName}: localPath must not be empty`);
+	if (localPath.length > MAX_PATH_CHARS) {
+		throw new Error(`${toolName}: localPath exceeds maximum length of ${MAX_PATH_CHARS} characters`);
 	}
 	if (LOCAL_TRAVERSAL_RE.test(localPath)) {
 		throw new Error(`${toolName}: localPath must not contain '..' path traversal segments`);
 	}
 
-	const remotePath = typeof params.remotePath === "string" ? params.remotePath.trim() : "";
-	if (!remotePath) throw new Error(`${toolName}: remotePath must not be empty`);
-	if (hasControlChar(remotePath)) {
+	if (typeof rawRemote !== "string") throw new Error(`${toolName}: remotePath must not be empty`);
+	if (hasControlChar(rawRemote)) {
 		throw new Error(`${toolName}: remotePath contains control characters`);
+	}
+	const remotePath = rawRemote.trim();
+	if (!remotePath) throw new Error(`${toolName}: remotePath must not be empty`);
+	if (remotePath.length > MAX_PATH_CHARS) {
+		throw new Error(`${toolName}: remotePath exceeds maximum length of ${MAX_PATH_CHARS} characters`);
 	}
 	if (!remotePath.startsWith("/") && !remotePath.startsWith("~/")) {
 		throw new Error(`${toolName}: remotePath must start with '/' or '~/'`);
@@ -109,7 +127,19 @@ export function validateSshTransferParams(
 	if (REMOTE_SHELL_META_RE.test(remotePath)) {
 		throw new Error(`${toolName}: remotePath contains forbidden shell metacharacters`);
 	}
+	return { localPath, remotePath };
+}
 
+/** Front-end defensive validation before dispatching an SSH file transfer request to the host bridge. */
+export function validateSshTransferParams(
+	toolName: "ssh_upload" | "ssh_download",
+	params: SshTransferParams,
+): ValidatedTransferParams {
+	if (!params || typeof params !== "object") {
+		throw new Error(`${toolName}: parameters must be an object`);
+	}
+	const host = validateHostField(toolName, params.host);
+	const { localPath, remotePath } = validatePaths(toolName, params.localPath, params.remotePath);
 	if (params.maxBytes !== undefined) {
 		if (!Number.isInteger(params.maxBytes) || params.maxBytes < 1) {
 			throw new Error(`${toolName}: maxBytes must be a positive integer`);
@@ -120,7 +150,6 @@ export function validateSshTransferParams(
 			);
 		}
 	}
-
 	return {
 		host,
 		localPath,
@@ -164,16 +193,21 @@ function requestHostTransfer(
 		}
 		options.signal?.addEventListener("abort", onAbort, { once: true });
 
+		const timeoutMs =
+			Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+				? options.timeoutMs
+				: DEFAULT_SSH_TRANSFER_TIMEOUT_MS;
 		const request: SshTransferRequest = {
 			...payload,
 			claim: () => {
-				if (claimed) return;
+				if (claimed || settled) return;
 				claimed = true;
 				timer = setTimeout(() => {
-					finishReject(new Error(`${toolName}: host transfer timed out after ${options.timeoutMs} ms`));
-				}, options.timeoutMs);
+					finishReject(new Error(`${toolName}: host transfer timed out after ${timeoutMs} ms`));
+				}, timeoutMs);
 			},
 			reply: (result) => {
+				if (settled) return;
 				claimed = true;
 				Promise.resolve(result).then(finishResolve, (err: unknown) => {
 					finishReject(err instanceof Error ? err : new Error(`${toolName}: ${String(err)}`));
@@ -181,7 +215,12 @@ function requestHostTransfer(
 			},
 		};
 
-		events.emit(topic, request);
+		try {
+			events.emit(topic, request);
+		} catch (err) {
+			finishReject(err instanceof Error ? err : new Error(`${toolName}: ${String(err)}`));
+			return;
+		}
 		if (!claimed && !settled) {
 			finishReject(
 				new Error(
@@ -227,6 +266,9 @@ async function executeSshTransfer(
 		{ signal, timeoutMs: options.timeoutMs ?? DEFAULT_SSH_TRANSFER_TIMEOUT_MS },
 	);
 
+	if (!result || typeof result !== "object") {
+		throw new Error(`${toolName}: host responder returned an invalid transfer result`);
+	}
 	if (!result.ok) {
 		throw new Error(`${toolName} [${result.code}]: ${result.error}`);
 	}
