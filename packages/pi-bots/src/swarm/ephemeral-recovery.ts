@@ -40,8 +40,17 @@ export function isMemberScopeIsolatedTx(
 	planId: string,
 	memberId: string,
 	scopeTicketId?: string,
+	presetBotId?: string,
 ): boolean {
-	if (findActiveBlindTicketsFor(tx.listTickets(planId), memberId).length > 0) return true;
+	const allTickets = tx.listTickets(planId);
+	if (findActiveBlindTicketsFor(allTickets, memberId).length > 0) return true;
+	if (
+		presetBotId &&
+		presetBotId !== memberId &&
+		findActiveBlindTicketsFor(allTickets, presetBotId).length > 0
+	) {
+		return true;
+	}
 	if (!scopeTicketId) return false;
 	const linked = tx.getTicket(planId, scopeTicketId);
 	return !linked || isTicketUnrevealedBlind(linked);
@@ -248,7 +257,7 @@ export function persistMemberUpdateWithSettle(
 			});
 			planCompleted = applySettleOutcome(res, settled, advanced);
 		} else if ((persisted.status === "failed" || persisted.status === "stopped") && !access.isReadOnly) {
-			const isolated = isMemberScopeIsolatedTx(tx, planId, persisted.memberId, tid);
+			const isolated = isMemberScopeIsolatedTx(tx, planId, persisted.memberId, tid, persisted.presetBotId);
 			releaseEphemeralMemberTicketsTx(tx, {
 				planId,
 				memberId: persisted.memberId,

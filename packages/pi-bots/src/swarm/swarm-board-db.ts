@@ -104,7 +104,7 @@ status=excluded.status, ephemeral=excluded.ephemeral, payload_json=excluded.payl
 const INSERT_BOARD_POST_SQL = `INSERT INTO swarm_board_posts (plan_id, seq, author_id, kind, ticket_id, isolated, payload_json, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
 
-const memberKey = (planId: string, memberId: string): string => `${planId}:${memberId}`;
+const memberKey = (planId: string, memberId: string): string => `${planId}\u0000${memberId}`;
 const boardPostKey = (planId: string, seq: number): string => `${planId}:${seq}`;
 
 function stripPlanIdFromMember(record: StoredJsonlMemberRecord): ResearchSwarmMemberSnapshot {

@@ -20,6 +20,12 @@ function hasControlChars(value: string): boolean {
 	return false;
 }
 
+function stripTrailingSlashes(value: string): string {
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+	return end === value.length ? value : value.slice(0, end);
+}
+
 function isValidEnvPrefix(prefix: string): boolean {
 	if (!prefix || prefix.length > 500 || prefix.startsWith("-") || hasControlChars(prefix)) return false;
 	return !prefix.split(/[\\/]/u).includes("..");
@@ -200,11 +206,11 @@ export function verifyArgv(record: Pick<EnvRecord, "manager" | "name" | "prefix"
 	const args = versionArgs(tool);
 	if (record.manager === "system") return [tool, ...args];
 	if (record.manager === "venv") {
-		return record.prefix ? [`${record.prefix.replace(/\/+$/u, "")}/bin/${tool}`, ...args] : [tool, ...args];
+		return record.prefix ? [`${stripTrailingSlashes(record.prefix)}/bin/${tool}`, ...args] : [tool, ...args];
 	}
 	if (record.manager === "uv") {
 		return record.prefix
-			? [`${record.prefix.replace(/\/+$/u, "")}/bin/${tool}`, ...args]
+			? [`${stripTrailingSlashes(record.prefix)}/bin/${tool}`, ...args]
 			: ["uv", "run", tool, ...args];
 	}
 	const target = record.prefix ? ["-p", record.prefix] : ["-n", record.name];

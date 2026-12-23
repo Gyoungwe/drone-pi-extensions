@@ -81,8 +81,16 @@ function hasControlChars(value: string): boolean {
 	return false;
 }
 
+function stripTrailingSlashes(value: string): string {
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+	return end === value.length ? value : value.slice(0, end);
+}
+
 function sanitizePrefix(raw: string | undefined): string | undefined {
-	const trimmed = (raw ?? "").trim().replace(/\/+$/u, "");
+	const rawTrimmed = (raw ?? "").trim();
+	if (!rawTrimmed || rawTrimmed.length > 1024) return undefined;
+	const trimmed = stripTrailingSlashes(rawTrimmed);
 	if (!trimmed || trimmed.length > 500 || trimmed.startsWith("-") || hasControlChars(trimmed)) {
 		return undefined;
 	}

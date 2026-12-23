@@ -3,11 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadRegistry, saveRegistry, upsertEnv } from "../src/bio/env-registry.js";
+import { loadRegistry, saveRegistry, upsertEnv, verifyArgv } from "../src/bio/env-registry.js";
 import { parseRemoteProbe, remoteProbeScript } from "../src/bio/environment.js";
 import { makeBioEnvironmentTool, PROBE_CACHE_TTL_MS } from "../src/bio/environment-tool.js";
 import { makeEnvRegistryTool } from "../src/bio/registry-tool.js";
-import { buildRemoteProbeScript } from "../src/bio/remote-probe.js";
+import { buildRemoteProbeScript, parseRemoteProbeOutput } from "../src/bio/remote-probe.js";
 import type { SshHostEntry } from "../src/contracts.js";
 
 const tempDirs: string[] = [];
@@ -367,5 +367,25 @@ describe("bio_environment cache resilience (T-R4)", () => {
 		expect(hitA.details.cpus).toBe(32);
 		expect(hitB.details.cpus).toBe(64);
 		expect(run).toHaveBeenCalledTimes(3);
+	});
+
+	it("F3: handles 128 KiB slash-heavy envinfo prefix linearly without ReDoS", () => {
+		const slashBomb = `${"/".repeat(131_072)}x`;
+		const t0 = Date.now();
+		const parsed = parseRemoteProbeOutput(
+			"hpc-bio",
+			`envinfo\ta\tconda\t${slashBomb}\tsamtools\t\n`,
+			{ samtools: ["--version"] },
+			(v) => v,
+			() => [],
+		);
+		expect(Date.now() - t0).toBeLessThan(500);
+		expect(parsed.discoveredEnvs?.[0]?.prefix).toBeUndefined();
+		expect(verifyArgv({ manager: "venv", name: "v1", prefix: "/opt/venv///" }, "python3")[0]).toBe(
+			"/opt/venv/bin/python3",
+		);
+		expect(verifyArgv({ manager: "uv", name: "u1", prefix: "/opt/uv///" }, "python3")[0]).toBe(
+			"/opt/uv/bin/python3",
+		);
 	});
 });

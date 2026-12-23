@@ -172,7 +172,7 @@ describe("JSONL ledger format & legacy compatibility", () => {
 			members?: Record<string, unknown>;
 			boardPosts?: Record<string, unknown>;
 		};
-		expect(raw.members?.["legacy-1:hic-scaffold"]).toBeDefined();
+		expect(raw.members?.["legacy-1\u0000hic-scaffold"]).toBeDefined();
 		expect(raw.boardPosts?.["legacy-1:1"]).toBeDefined();
 	});
 });

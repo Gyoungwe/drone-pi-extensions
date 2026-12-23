@@ -104,7 +104,13 @@ function applyReconciledMemberTx(
 		updatedAt: nowIso,
 		stoppedAt: matched.finishedAt ?? nowIso,
 	});
-	const isolated = isMemberScopeIsolatedTx(tx, planId, current.memberId, current.currentTicketId);
+	const isolated = isMemberScopeIsolatedTx(
+		tx,
+		planId,
+		current.memberId,
+		current.currentTicketId,
+		current.presetBotId,
+	);
 	if (nextStatus === "failed" || nextStatus === "stopped") {
 		releaseEphemeralMemberTicketsTx(tx, {
 			planId,

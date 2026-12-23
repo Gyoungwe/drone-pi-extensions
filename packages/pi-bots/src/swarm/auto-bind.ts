@@ -1,6 +1,11 @@
 import { canonicalizePathSync } from "@gyoungwe/node-runtime/path-safety";
 import type { PlanDb } from "./plan-db.js";
-import { isTerminalMemberStatus, isTicketUnrevealedBlind, normalizeKey } from "./swarm-board-schema.js";
+import {
+	isTerminalMemberStatus,
+	isTicketUnrevealedBlind,
+	normalizeKey,
+	type ResearchSwarmMemberSnapshot,
+} from "./swarm-board-schema.js";
 import type { ResearchTicket } from "./ticket-schema.js";
 
 export interface AutoBindTarget {
@@ -29,6 +34,101 @@ export const resolveBuiltMemberId = (built: {
 	readonly memberId?: string;
 	readonly bot: { readonly id: string };
 }): string => built.memberId ?? built.bot.id;
+
+export interface ChildMemberAccessLike {
+	readonly isChild: boolean;
+	readonly isTainted: boolean;
+	readonly isReadOnly: boolean;
+	readonly callerBotId: string;
+	readonly runCtx?: { readonly sessionId?: string; readonly attemptId?: string };
+}
+
+export function findChildBoundMember(
+	db: Pick<PlanDb, "listMembers">,
+	planId: string,
+	access: ChildMemberAccessLike,
+	options: { readonly ticketId?: string; readonly memberId?: string } = {},
+): ResearchSwarmMemberSnapshot | undefined {
+	if (!access.isChild) return undefined;
+	const sid = access.runCtx?.sessionId;
+	if (!sid) return undefined;
+	const callerKey = normalizeKey(access.callerBotId);
+	return db.listMembers(planId).find((m) => {
+		if (m.childSessionId !== sid) return false;
+		const selfMatch =
+			normalizeKey(m.memberId) === callerKey ||
+			Boolean(m.presetBotId && normalizeKey(m.presetBotId) === callerKey);
+		if (!selfMatch) return false;
+		if (options.memberId && normalizeKey(m.memberId) !== normalizeKey(options.memberId)) return false;
+		if (options.ticketId && m.currentTicketId !== options.ticketId) return false;
+		return true;
+	});
+}
+
+export function resolveChildUpdateMemberId(
+	db: Pick<PlanDb, "listMembers">,
+	planId: string,
+	access: ChildMemberAccessLike,
+	requestedId: string | undefined,
+): string {
+	const isPlainCaller = !requestedId || requestedId === access.callerBotId;
+	const bound = findChildBoundMember(db, planId, access, isPlainCaller ? {} : { memberId: requestedId });
+	if (bound) return bound.memberId;
+	if (!isPlainCaller) {
+		throw new Error(`Blocked: child session "${access.callerBotId}" cannot update member "${requestedId}".`);
+	}
+	return access.callerBotId;
+}
+
+export function assertTicketMutationAuthorized(
+	access: ChildMemberAccessLike,
+	db: Pick<PlanDb, "listMembers">,
+	planId: string,
+	existing: ResearchTicket,
+	action: "submit_artifact" | "submit_param_card",
+): void {
+	if (access.isChild) {
+		const ownsDirect = existing.claimedBy === access.callerBotId;
+		const boundMember =
+			!ownsDirect && existing.claimedBy
+				? findChildBoundMember(db, planId, access, {
+						ticketId: existing.ticketId,
+						memberId: existing.claimedBy,
+					})
+				: undefined;
+		if (!ownsDirect && !boundMember) {
+			throw new Error(
+				`Blocked: child session "${access.callerBotId}" cannot ${action} for ticket "${existing.ticketId}" claimed by "${existing.claimedBy ?? "unclaimed"}".`,
+			);
+		}
+		if (access.runCtx?.attemptId && existing.attemptId && existing.attemptId !== access.runCtx.attemptId) {
+			throw new Error(
+				`Blocked: child session attempt "${access.runCtx.attemptId}" does not match ticket "${existing.ticketId}" attempt "${existing.attemptId}".`,
+			);
+		}
+	}
+	const isCleanCoord = !access.isChild && !access.isTainted && !access.isReadOnly;
+	if (
+		!isCleanCoord &&
+		db
+			.listMembers(planId)
+			.some(
+				(m) =>
+					m.currentTicketId === existing.ticketId &&
+					m.autoSettleBlocked === true &&
+					!isTerminalMemberStatus(m.status),
+			)
+	) {
+		throw new Error(
+			`Blocked: session "${access.callerBotId}" cannot ${action} for review-blocked ticket "${existing.ticketId}".`,
+		);
+	}
+	if (!access.isChild && access.isTainted && !existing.tainted && !existing.allowTainted) {
+		throw new Error(
+			`Blocked: tainted session "${access.callerBotId}" cannot ${action} for untainted ticket "${existing.ticketId}".`,
+		);
+	}
+}
 
 export function formatCompositeMemberId(botId: string, ticketId?: string): string | undefined {
 	const clean = ticketId?.trim();
