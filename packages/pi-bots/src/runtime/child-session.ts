@@ -23,6 +23,7 @@ export interface ChildSessionHandle {
 	sessionId: string;
 	sessionFile?: string;
 	resumeSessionFile?: string;
+	hostManaged?: boolean;
 	prompt: (text: string) => Promise<void>;
 	steer?: (text: string) => Promise<void>;
 	followUp?: (text: string) => Promise<void>;
@@ -375,6 +376,7 @@ export async function spawnChildSession(options: {
 	if (hostSpawn.claimed && hostSpawn.value?.session) {
 		return {
 			...hostSpawn.value.session,
+			hostManaged: true,
 			sessionFile: hostSpawn.value.session.sessionFile ?? hostSpawn.value.sessionFile,
 			resumeSessionFile: validatedResume ?? hostSpawn.value.session.resumeSessionFile,
 		};

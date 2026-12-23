@@ -4,8 +4,10 @@ import { BOT_EVENTS } from "../events.js";
 import { compareAndSetRunRecord, listRunRecords, readRunRecord, upsertRunRecord } from "../store/runs.js";
 import type { ActiveToolCall, HandoffOutcome, HandoffVerdict, RunRecord, RunState } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
+import { resetBatchBarriersForTests } from "./batch-barrier.js";
 import type { ChildSessionHandle } from "./child-session.js";
 import { getRuntimeState } from "./state.js";
+import { DEFAULT_SYNC_STALL_MS, DEFAULT_SYNC_WAIT_CAP_MS } from "./sync-wait.js";
 
 export interface LiveDispatch {
 	pi: ExtensionAPI;
@@ -69,6 +71,8 @@ function emitState(live: LiveDispatch, settled = false): void {
 		dispatchId: record.dispatchId,
 		sessionId: record.sessionId,
 		sessionFile: record.sessionFile,
+		...(record.batchId ? { batchId: record.batchId } : {}),
+		...(record.batchSize !== undefined ? { batchSize: record.batchSize } : {}),
 		state: record.state,
 		outcome: record.outcome,
 		verdict: record.verdict,
@@ -82,7 +86,9 @@ function emitState(live: LiveDispatch, settled = false): void {
 		stepCount: record.stepCount,
 	};
 	live.pi.events.emit(BOT_EVENTS.runState, payload);
-	if (settled) live.pi.events.emit(BOT_EVENTS.runSettled, payload);
+	if (settled) {
+		live.pi.events.emit(BOT_EVENTS.runSettled, payload);
+	}
 }
 
 function reindexSession(live: LiveDispatch, sessionId: string): void {
@@ -291,24 +297,64 @@ export async function stopDispatch(live: LiveDispatch): Promise<void> {
 	await live.stop();
 }
 
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+	if (ms <= 0 || signal?.aborted) return Promise.resolve();
+	return new Promise<void>((resolve) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
 export async function waitForDispatch(
 	lookup: DispatchLookup,
 	waitMs: number,
+	options?: { signal?: AbortSignal; maxWaitMs?: number; stallMs?: number },
 ): Promise<RunRecord | undefined> {
-	const deadline = Date.now() + waitMs;
+	const rawCap = options?.maxWaitMs ?? waitMs;
+	const safeCap = typeof rawCap === "number" && Number.isFinite(rawCap) ? rawCap : DEFAULT_SYNC_WAIT_CAP_MS;
+	const capMs = Math.min(DEFAULT_SYNC_WAIT_CAP_MS, Math.max(0, safeCap));
+	const rawIdle = options?.stallMs;
+	const safeIdle =
+		typeof rawIdle === "number" && Number.isFinite(rawIdle)
+			? rawIdle
+			: Math.min(capMs, DEFAULT_SYNC_STALL_MS);
+	const idleMs = Math.min(capMs, Math.max(0, safeIdle));
+	const startedAt = Date.now();
+	const hardDeadline = startedAt + capMs;
+	let idleDeadline = startedAt + idleMs;
 	let current = resolveRun(lookup);
-	while (current && Date.now() < deadline) {
+	let lastSeq = current?.activitySeq ?? 0;
+	let lastActivityAt = current?.lastActivityAt ?? "";
+	while (current && !options?.signal?.aborted) {
 		if (
 			current.state === "parked" ||
 			current.state === "finished" ||
 			current.state === "needs_input" ||
 			current.state === "cancelled"
-		)
+		) {
 			return current;
-		await new Promise<void>((resolve) =>
-			setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))),
-		);
-		current = readRunRecord(current.runId);
+		}
+		const now = Date.now();
+		const effectiveDeadline = Math.min(hardDeadline, idleDeadline);
+		if (now >= effectiveDeadline) break;
+		await sleepAbortable(Math.min(100, Math.max(1, effectiveDeadline - now)), options?.signal);
+		if (options?.signal?.aborted) break;
+		current = resolveRun(lookup) ?? readRunRecord(current.runId);
+		if (!current) break;
+		const nextSeq = current.activitySeq ?? 0;
+		const nextActivityAt = current.lastActivityAt ?? "";
+		if (nextSeq > lastSeq || (nextActivityAt && nextActivityAt !== lastActivityAt)) {
+			lastSeq = nextSeq;
+			lastActivityAt = nextActivityAt;
+			idleDeadline = Math.min(hardDeadline, Date.now() + idleMs);
+		}
 	}
 	return current;
 }
@@ -332,4 +378,5 @@ export function rebindDispatchSession(live: LiveDispatch, sessionId: string, ses
 export function resetDispatchesForTests(): void {
 	for (const runId of byRun.keys()) unregisterLiveDispatch(runId);
 	locks.clear();
+	resetBatchBarriersForTests();
 }

@@ -126,6 +126,7 @@ export type {
 	MemoryAccess,
 	MemoryLayer,
 	PiBotsStorePaths,
+	Provenance,
 	ReviewedFileDigest,
 	RunBudget,
 	RunContext,
@@ -134,12 +135,23 @@ export type {
 	RunStatus,
 	SubagentActivityEvent,
 	SubagentUpdateDetails,
+	TrustTier,
 	WaitEventTopic,
 	WaitRecord,
 	WaitStatus,
 } from "./types.js";
 export { BOT_PROPOSAL_CUSTOM_TYPE, DEFAULT_RUN_BUDGET } from "./types.js";
-export { MAX_BOT_SUMMARY_LENGTH, normalizeSingleLineSummary } from "./types-envelope.js";
+export {
+	CURATED_API_TOOL_NAMES,
+	classifyToolProvenance,
+	formatChildOutputWithProvenance,
+	MAX_BOT_SUMMARY_LENGTH,
+	mergeTaint,
+	normalizeSingleLineSummary,
+	resolveTrustTier,
+	UNTRUSTED_CHILD_DATA_END,
+	UNTRUSTED_CHILD_DATA_START,
+} from "./types-envelope.js";
 
 import type { DeliveryRecord } from "./swarm/plan-db.js";
 import { openPlanDb, type PlanDbOptions } from "./swarm/plan-db.js";

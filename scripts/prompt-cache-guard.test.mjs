@@ -116,7 +116,22 @@ async function seedWorkspaceContext(workDir) {
 	);
 }
 
-function assertTurnsPreserveCache(order, turns, renderedPrompts) {
+function assertLabToolsSection(order, label, turn, expectLabTools) {
+	if (expectLabTools) {
+		assert.ok(
+			turn.systemPromptOptions.sections["pi-lab-tools"],
+			`[${order}] ${label} expected pi-lab-tools section for compute session`,
+		);
+		return;
+	}
+	assert.equal(
+		turn.systemPromptOptions.sections["pi-lab-tools"],
+		undefined,
+		`[${order}] ${label} expected pi-lab-tools omitted for pure literature/Q&A session`,
+	);
+}
+
+function assertTurnsPreserveCache(order, turns, renderedPrompts, expectLabTools) {
 	const [turn1, turn2, turnCustom] = turns;
 	for (const [label, turn] of [
 		["Turn 1", turn1],
@@ -134,7 +149,7 @@ function assertTurnsPreserveCache(order, turns, renderedPrompts) {
 			turn.systemPromptOptions.sections["drone-project-space"],
 			`[${order}] missing drone-project-space section`,
 		);
-		assert.ok(turn.systemPromptOptions.sections["pi-lab-tools"], `[${order}] missing pi-lab-tools section`);
+		assertLabToolsSection(order, label, turn, expectLabTools);
 		assert.ok(turn.systemPromptOptions.sections["pi-research"], `[${order}] missing pi-research section`);
 	}
 	assert.deepEqual(turn1.systemPromptOptions.sections, turn2.systemPromptOptions.sections);
@@ -174,7 +189,7 @@ function assertTurnsPreserveCache(order, turns, renderedPrompts) {
 	);
 }
 
-async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
+async function verifyLoadOrder(allExtPaths, order, workDir, agentDir, options) {
 	const extPaths = order === "harness-first" ? allExtPaths : [...allExtPaths].reverse();
 	const { harnessContractFactory, dynamicRouteFactory, renderedPromptProbeFactory, renderedPrompts } =
 		makeSyntheticFactories();
@@ -216,14 +231,8 @@ async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
 		const runner = session.extensionRunner;
 		assert.ok(runner, "expected session.extensionRunner");
 		const base = () => ({ cwd: workDir, selectedTools: ["read", "bash", "edit", "write"], sections: {} });
-		const turn1 = await runner.emitBeforeAgentStart(
-			{ messageType: "user", prompt: "Search literature on RNA-seq" },
-			base(),
-		);
-		const turn2 = await runner.emitBeforeAgentStart(
-			{ messageType: "user", prompt: "Run differential expression analysis" },
-			base(),
-		);
+		const turn1 = await runner.emitBeforeAgentStart({ messageType: "user", prompt: options.prompt1 }, base());
+		const turn2 = await runner.emitBeforeAgentStart({ messageType: "user", prompt: options.prompt2 }, base());
 		const turnCustom = await runner.emitBeforeAgentStart(
 			{
 				messageType: "custom",
@@ -231,7 +240,7 @@ async function verifyLoadOrder(allExtPaths, order, workDir, agentDir) {
 			},
 			base(),
 		);
-		assertTurnsPreserveCache(order, [turn1, turn2, turnCustom], renderedPrompts);
+		assertTurnsPreserveCache(order, [turn1, turn2, turnCustom], renderedPrompts, options.expectLabTools);
 	} finally {
 		session.dispose();
 	}
@@ -279,7 +288,16 @@ test("all extensions preserve Prompt Cache prefix (forceSystemPrompt===undefined
 	try {
 		await seedWorkspaceContext(workDir);
 		for (const order of ["harness-first", "harness-last"]) {
-			await verifyLoadOrder(allExtPaths, order, workDir, agentDir);
+			await verifyLoadOrder(allExtPaths, order, workDir, agentDir, {
+				expectLabTools: false,
+				prompt1: "Search literature on RNA-seq",
+				prompt2: "Run differential expression analysis",
+			});
+			await verifyLoadOrder(allExtPaths, order, workDir, agentDir, {
+				expectLabTools: true,
+				prompt1: "Run analysis script train.py over ssh",
+				prompt2: "Summarize those findings",
+			});
 		}
 	} finally {
 		await rm(workDir, { recursive: true, force: true });

@@ -47,7 +47,7 @@ export interface HandoffBrief {
 	report: string;
 }
 
-export type { BotMessageEnvelope, BotMessageKind } from "./types-envelope.js";
+export type { BotMessageEnvelope, BotMessageKind, Provenance, TrustTier } from "./types-envelope.js";
 export type {
 	CandidateStatus,
 	EvidencePointer,
@@ -128,6 +128,8 @@ export interface RunRecord extends Provenance {
 	cacheReadTokens?: number;
 	planId?: string;
 	dispatchToken?: string;
+	batchId?: string;
+	batchSize?: number;
 	startedAt: string;
 	parkedAt?: string;
 	finishedAt?: string;
@@ -162,6 +164,8 @@ export interface RunContext extends Provenance {
 	cwd: string;
 	budget: RunBudget;
 	planId?: string;
+	batchId?: string;
+	batchSize?: number;
 }
 
 export interface SubagentActivityEvent {
@@ -199,6 +203,8 @@ export interface SubagentUpdateDetails extends Provenance {
 	verdict?: HandoffVerdict;
 	status: RunStatus;
 	handoffId?: string;
+	batchId?: string;
+	batchSize?: number;
 	source?: "interactive" | "channel" | "schedule";
 	stepCount?: number;
 	currentAction?: string;

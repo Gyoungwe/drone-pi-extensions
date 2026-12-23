@@ -6,7 +6,7 @@ import { canonicalizePathSync, isPathWithin } from "@gyoungwe/node-runtime/path-
 import { expandHome } from "@gyoungwe/node-runtime/pi-settings";
 import { type Static, Type } from "@gyoungwe/node-runtime/schema";
 import { boundedUtf8 } from "@gyoungwe/node-runtime/utf8";
-import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "./contracts.js";
+import { DATA_COMPUTE_NAMESPACE, MAX_SSH_COMMAND_BYTES, type SshHostEntry } from "./contracts.js";
 import {
 	approveRemoteCommand,
 	type RemoteConfirmFn,
@@ -42,6 +42,7 @@ export interface SshToolOptions {
 	home?: string;
 }
 
+export { MAX_SSH_COMMAND_BYTES };
 export const MAX_SSH_OUTPUT_BYTES = 128 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
@@ -62,8 +63,8 @@ const sshParams = Type.Object({
 	port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535, description: "SSH port (default 22)" })),
 	command: Type.String({
 		minLength: 1,
-		maxLength: 32_000,
-		description: "Command to execute remotely; passed as one argument to ssh",
+		maxLength: MAX_SSH_COMMAND_BYTES,
+		description: "Command to execute remotely (up to 128 KiB); passed as one argument to ssh",
 	}),
 	workdir: Type.Optional(
 		Type.String({
@@ -147,6 +148,11 @@ export function buildSshArgs(
 	validatePort(params.port);
 	if (!params.command.trim()) throw new Error("ssh: command must not be empty");
 	if (params.command.includes("\0")) throw new Error("ssh: command contains an invalid null byte");
+	if (Buffer.byteLength(params.command, "utf8") > MAX_SSH_COMMAND_BYTES) {
+		throw new Error(
+			`ssh: command exceeds ${MAX_SSH_COMMAND_BYTES} bytes (128 KiB); use ssh_upload for larger scripts or files`,
+		);
+	}
 	if (params.workdir !== undefined) {
 		if (!params.workdir.trim() || params.workdir.includes("\0")) {
 			throw new Error("ssh: invalid workdir");
@@ -157,6 +163,11 @@ export function buildSshArgs(
 	const remoteCommand = params.workdir
 		? `cd ${shellQuote(params.workdir)} && ${params.command}`
 		: params.command;
+	if (Buffer.byteLength(remoteCommand, "utf8") > MAX_SSH_COMMAND_BYTES) {
+		throw new Error(
+			`ssh: command (including workdir prefix) exceeds ${MAX_SSH_COMMAND_BYTES} bytes (128 KiB); use ssh_upload for larger scripts or files`,
+		);
+	}
 	const args = [
 		"-n",
 		"-o",

@@ -1,3 +1,5 @@
+import type { TrustTier } from "./types-envelope.js";
+
 export type HandoffOutcome = "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
 
 export type HandoffReportSource = "child" | "system";
@@ -30,6 +32,7 @@ export interface HandoffReceiptFields {
 	dispatchId?: string;
 	attemptId?: string;
 	generation?: number;
+	trustTier?: TrustTier;
 	tainted?: boolean;
 	taintSources?: readonly string[];
 	lastOutput?: string;
@@ -213,6 +216,14 @@ function validOptionalFields(record: Record<string, unknown>): boolean {
 		) {
 			return false;
 		}
+	}
+	if (
+		record.trustTier !== undefined &&
+		record.trustTier !== "internal" &&
+		record.trustTier !== "curated_api" &&
+		record.trustTier !== "untrusted"
+	) {
+		return false;
 	}
 	return true;
 }

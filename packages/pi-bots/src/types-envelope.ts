@@ -5,14 +5,124 @@ import type { HandoffArtifact, HandoffOutcome, HandoffVerdict } from "./types-re
 
 export type BotMessageKind = "handoff" | "question" | "reply" | "status" | "done";
 
+export type TrustTier = "internal" | "curated_api" | "untrusted";
+
+export const CURATED_API_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"bio_db",
+	"omics_fetch",
+	"literature_search",
+	"citation_verify",
+]);
+
+export const UNTRUSTED_CHILD_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
+export const UNTRUSTED_CHILD_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
+
 export interface Provenance {
+	trustTier?: TrustTier;
 	tainted?: boolean;
 	taintSources?: readonly string[];
 }
 
+export function resolveTrustTier(provenance?: Provenance): TrustTier {
+	if (!provenance) return "internal";
+	if (provenance.trustTier === "untrusted" || provenance.tainted) return "untrusted";
+	if (provenance.trustTier === "curated_api") return "curated_api";
+	if ((provenance.taintSources?.length ?? 0) > 0) return "untrusted";
+	return "internal";
+}
+
 export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
 	const taintSources = [...new Set(inputs.flatMap((input) => input?.taintSources ?? []))];
-	return taintSources.length || inputs.some((input) => input?.tainted) ? { tainted: true, taintSources } : {};
+	const hasTier = inputs.some((input) => input?.trustTier !== undefined);
+	const isUntrusted = inputs.some(
+		(input) =>
+			input?.trustTier === "untrusted" ||
+			input?.tainted === true ||
+			((input?.taintSources?.length ?? 0) > 0 && input?.trustTier !== "curated_api"),
+	);
+	if (isUntrusted) {
+		return {
+			...(hasTier ? { trustTier: "untrusted" as const } : {}),
+			tainted: true,
+			taintSources,
+		};
+	}
+	const isCurated = inputs.some((input) => input?.trustTier === "curated_api");
+	if (isCurated) {
+		return { trustTier: "curated_api" as const, taintSources };
+	}
+	return {};
+}
+
+const UNTRUSTED_TOOL_NAME_RE =
+	/web|fetch|literature|pdf|mcp|download|ssh|http|url|browser|scrape|curl|wget|zotero/i;
+const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i;
+const EXTERNAL_NAMESPACE_RE = /__|:|\//;
+const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
+const ZERO_WIDTH_OR_FORMAT_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+const UNTRUSTED_MARKER_RE = /(?:[[［]\s*)?UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?/giu;
+
+function hasAsciiControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function serializeToolArgs(args: unknown): { ok: true; text: string } | { ok: false } {
+	try {
+		return { ok: true, text: JSON.stringify(args ?? {}) };
+	} catch {
+		return { ok: false };
+	}
+}
+
+export function classifyToolProvenance(input: {
+	toolName: string;
+	args?: unknown;
+	openWorldHint?: boolean;
+}): Provenance | undefined {
+	const name = typeof input.toolName === "string" ? input.toolName : "";
+	if (!name.trim() || hasAsciiControlChar(name)) {
+		return { trustTier: "untrusted", tainted: true, taintSources: [name || "unknown"] };
+	}
+	const serialized = serializeToolArgs(input.args);
+	if (!serialized.ok || UNTRUSTED_ARGS_RE.test(serialized.text)) {
+		return { trustTier: "untrusted", tainted: true, taintSources: [name] };
+	}
+	if (CURATED_API_TOOL_NAMES.has(name)) {
+		return { trustTier: "curated_api", taintSources: [name] };
+	}
+	if (
+		input.openWorldHint === true ||
+		CURATED_SPOOF_RE.test(name) ||
+		EXTERNAL_NAMESPACE_RE.test(name) ||
+		UNTRUSTED_TOOL_NAME_RE.test(name)
+	) {
+		return { trustTier: "untrusted", tainted: true, taintSources: [name] };
+	}
+	return undefined;
+}
+
+function sanitizeUntrustedFenceMarkers(text: string): string {
+	const stripped = text.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
+	const normalized = stripped.normalize("NFKC");
+	const candidate = normalized.search(UNTRUSTED_MARKER_RE) !== -1 ? normalized : stripped;
+	return candidate.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
+}
+
+export function formatChildOutputWithProvenance(text: string, provenance?: Provenance): string {
+	const tier = resolveTrustTier(provenance);
+	if (tier === "internal") return text;
+	const sources = provenance?.taintSources?.length ? provenance.taintSources.join(", ") : "";
+	if (tier === "curated_api") {
+		const meta = sources ? `[provenance: curated_api; sources: ${sources}]` : "[provenance: curated_api]";
+		return `${meta}\n${text}`;
+	}
+	const safeBody = sanitizeUntrustedFenceMarkers(text);
+	const header = sources ? `${UNTRUSTED_CHILD_DATA_START} (sources: ${sources})` : UNTRUSTED_CHILD_DATA_START;
+	return `${header}\n${safeBody}\n${UNTRUSTED_CHILD_DATA_END}`;
 }
 
 export interface BotMessageEnvelope extends Provenance {
