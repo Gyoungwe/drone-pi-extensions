@@ -1,11 +1,11 @@
 {
   "version": 1,
   "generator": "packages/pi-research/scripts/build.mjs",
-  "inputsSha256": "5592ed19ead6b68fc20cb63a785e60cbbd412b49650919efcff6c70df4e8ee2a",
+  "inputsSha256": "b47e83517ab78460af1aea4fa493e15213abeaaec454add64bf54224d6884bdd",
   "outputs": {
     "dist/chunks/chunk-B3INKQYM.mjs": "c8ddfe95407dd57d451f6b273697f9c64c6226ceae7bd8e853b9abc63c326654",
     "dist/index.mjs": "e411f2672375f16626bc305c6e9f79dcd9d56dc78077089722a5a125137109f9",
-    "dist/index.readonly.mjs": "9bb2b199dfd217111e87895e67f552e80e514385a3a752a90dc94e829feb2d67",
+    "dist/index.readonly.mjs": "068a57cb4c797fe64319d8950b4b17ffd74df50f522c83b944b4e1563fee0bbf",
     "dist/lib.mjs": "b4fd5ece806d602ed3bd14cdfb856f0fe9eaae7436cd059180de70c5120148fe",
     "dist/types/config.d.ts": "f98b96d83ac4f085d546e9141dc9eb4359317923a43746641eb70a4e347a3b8f",
     "dist/types/connectors/contracts.d.ts": "4629fabe9600eb68a4526b7283cd54ca058cb9e3e3d90c45c5d7ab1b1ca13887",
@@ -68,7 +68,6 @@
     "dist/types/web/citation-verify.d.ts": "d4822149b4d67ef95b06d8e794f4f42b5a58229eab897dfba0b6af8dda136025",
     "dist/types/web/fetch-content.d.ts": "c78ebd930778e34ef9a656d547282db15ed933dec4a7e7d375b4af181e3dd4d1",
     "dist/types/web/html-to-text.d.ts": "9a363bcedd9d7f611ea34f7f61b0c73a93160d09a1bad6dae2769d5ac50f57e2",
-    "dist/types/web/ip-guard.d.ts": "b6927c5740b4ab164f1752792129d4ea386358b9220d57eead85f39977d8bc76",
     "dist/types/web/jats-xml.d.ts": "1cf1a67331e70a8e44cce0eb495b7d8fc379d394073908ec1fa9df1f47bd2bc4",
     "dist/types/web/literature-extra-providers.d.ts": "b5bde7aa2d479ce29fc127ac6f03db51ca192942bee3c3a388bb82b972a1aec9",
     "dist/types/web/literature-fulltext.d.ts": "b52501fc5be1b24122366cc5c7168408407bdd27c12fab88cb628c39ed85c3cd",
