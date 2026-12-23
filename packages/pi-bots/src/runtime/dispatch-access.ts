@@ -55,6 +55,17 @@ export function authorize(ctx: ExtensionContext, record: RunRecord | undefined, 
 
 export type DispatchInput = DispatchChildInput & Provenance & { parkAfterMs?: number };
 
+const hasTaint = (src?: { readonly tainted?: boolean; readonly taintSources?: readonly string[] }): boolean =>
+	Boolean(src?.tainted || (src?.taintSources?.length ?? 0) > 0);
+
+const toProvenanceTaint = (src?: {
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+}): Provenance | undefined =>
+	src && hasTaint(src)
+		? { tainted: true, ...(src.taintSources?.length ? { taintSources: [...src.taintSources] } : {}) }
+		: undefined;
+
 export function prepareOwned(input: DispatchInput) {
 	const workspace = canonicalizePathSync(input.ctx.cwd);
 	const cwd = canonicalizePathSync(resolve(workspace, input.cwd ?? "."));
@@ -63,6 +74,9 @@ export function prepareOwned(input: DispatchInput) {
 	}
 	const parent = input.ctx.sessionManager.getSessionId();
 	const { id, run } = caller(parent);
+	const parentIdentity = getRuntimeState().sessionIdentities.get(parent);
+	const parentTaint = toProvenanceTaint(parentIdentity);
+	const parentTainted = hasTaint(input) || hasTaint(run) || hasTaint(parentIdentity);
 	const prior =
 		input.continueRunId || input.sessionId || input.resumeSessionFile
 			? authorize(
@@ -96,11 +110,12 @@ export function prepareOwned(input: DispatchInput) {
 		workspace,
 		attemptId: randomUUID(),
 		generation: 1,
-		...mergeTaint(input, run, prior),
+		...mergeTaint(input, run, parentTaint, prior),
 	};
 	for (const target of [prepared.runRecord, prepared.runCtx, prepared.baseDetails]) {
 		Object.assign(target, metadata);
 	}
+	if (parentTainted) prepared.runCtx.parentTainted = true;
 	return prepared;
 }
 
@@ -112,12 +127,7 @@ export async function prepareOwnedWithBudgetExtension(input: DispatchInput) {
 		const sessionId = input.ctx.sessionManager.getSessionId();
 		const { id, run, exec, egress } = caller(sessionId);
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
-		const isTainted = Boolean(
-			input.tainted ||
-				(input.taintSources?.length ?? 0) > 0 ||
-				run?.tainted ||
-				(run?.taintSources?.length ?? 0) > 0,
-		);
+		const isTainted = hasTaint(input) || hasTaint(run) || hasTaint(identity);
 		if (!sessionId || run || identity?.isChild || !exec || !egress || isTainted) throw error;
 		const workspace = canonicalizePathSync(input.ctx.cwd);
 		const rootRunId =

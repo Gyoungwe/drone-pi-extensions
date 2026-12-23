@@ -40,7 +40,11 @@ export interface ChildMemberAccessLike {
 	readonly isTainted: boolean;
 	readonly isReadOnly: boolean;
 	readonly callerBotId: string;
-	readonly runCtx?: { readonly sessionId?: string; readonly attemptId?: string };
+	readonly runCtx?: {
+		readonly sessionId?: string;
+		readonly attemptId?: string;
+		readonly parentTainted?: boolean;
+	};
 }
 
 export function findChildBoundMember(
@@ -123,7 +127,11 @@ export function assertTicketMutationAuthorized(
 			`Blocked: session "${access.callerBotId}" cannot ${action} for review-blocked ticket "${existing.ticketId}".`,
 		);
 	}
-	if (!access.isChild && access.isTainted && !existing.tainted && !existing.allowTainted) {
+	if (
+		((!access.isChild && access.isTainted) || Boolean(access.runCtx?.parentTainted)) &&
+		!existing.tainted &&
+		!existing.allowTainted
+	) {
 		throw new Error(
 			`Blocked: tainted session "${access.callerBotId}" cannot ${action} for untainted ticket "${existing.ticketId}".`,
 		);

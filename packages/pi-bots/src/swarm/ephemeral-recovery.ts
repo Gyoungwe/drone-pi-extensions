@@ -42,25 +42,18 @@ export function isMemberScopeIsolatedTx(
 	scopeTicketId?: string,
 	presetBotId?: string,
 ): boolean {
-	const allTickets = tx.listTickets(planId);
-	if (findActiveBlindTicketsFor(allTickets, memberId).length > 0) return true;
+	const all = tx.listTickets(planId);
 	if (
-		presetBotId &&
-		presetBotId !== memberId &&
-		findActiveBlindTicketsFor(allTickets, presetBotId).length > 0
-	) {
+		findActiveBlindTicketsFor(all, memberId).length > 0 ||
+		(presetBotId && presetBotId !== memberId && findActiveBlindTicketsFor(all, presetBotId).length > 0)
+	)
 		return true;
-	}
 	if (!scopeTicketId) return false;
 	const linked = tx.getTicket(planId, scopeTicketId);
 	return !linked || isTicketUnrevealedBlind(linked);
 }
 
-/**
- * Must run inside the same transaction as the member status write, so a crashed or aborted
- * ephemeral member never leaves its claimed/running steps stuck. Aborted members release the step
- * back to `ready` (via `parked`, as recoverTicketsTx does); failed members mark it `failed`.
- */
+/** Runs inside the member status transaction so crashed/aborted members never leave tickets stuck. */
 export function releaseEphemeralMemberTicketsTx(
 	tx: PlanDbTx,
 	input: {
@@ -101,16 +94,17 @@ export function assertChildMemberUpdateAllowed(
 	nextStatus: ResearchSwarmMemberStatus,
 	nextTicketId: string | undefined,
 ): void {
-	if (!access.isChild) {
+	if (!access.isChild && !access.isTainted && !access.isReadOnly) {
 		if (nextTicketId && !db.getTicket(planId, nextTicketId)) {
 			throw new Error(`Ticket not found: ${nextTicketId}`);
 		}
 		return;
 	}
+	const who = access.isChild ? "child session" : "session";
 	if (params.childSessionId !== undefined) {
 		const raw = typeof params.childSessionId === "string" ? params.childSessionId.trim() : undefined;
 		if (!raw || raw !== existing.childSessionId) {
-			throw new Error(`Blocked: child session "${access.callerBotId}" cannot modify childSessionId.`);
+			throw new Error(`Blocked: ${who} "${access.callerBotId}" cannot modify childSessionId.`);
 		}
 	}
 	if (
@@ -121,13 +115,13 @@ export function assertChildMemberUpdateAllowed(
 			nextStatus !== "stopped")
 	) {
 		throw new Error(
-			`Blocked: child session "${access.callerBotId}" cannot reset status "${existing.status}" to "${nextStatus}".`,
+			`Blocked: ${who} "${access.callerBotId}" cannot reset status "${existing.status}" to "${nextStatus}".`,
 		);
 	}
 	const clearingTicket = typeof params.currentTicketId === "string" && params.currentTicketId.trim() === "";
 	if (clearingTicket && existing.currentTicketId) {
 		throw new Error(
-			`Blocked: child session "${access.callerBotId}" cannot unbind currentTicketId "${existing.currentTicketId}".`,
+			`Blocked: ${who} "${access.callerBotId}" cannot unbind currentTicketId "${existing.currentTicketId}".`,
 		);
 	}
 	if (!nextTicketId) return;
@@ -157,28 +151,42 @@ export function assertChildMemberUpdateAllowed(
 function canUpdateMemberSettleTicket(
 	access: ResearchPlanCallerAccess,
 	tx: PlanDbTx,
-	planId: string,
-	ticketId: string,
-	previousTicketId?: string,
-	mergedTaint?: SessionTaintInput,
+	opts: {
+		planId: string;
+		ticketId: string;
+		previousTicketId?: string;
+		mergedTaint?: SessionTaintInput;
+		existing?: ResearchSwarmMemberSnapshot;
+		updated?: ResearchSwarmMemberSnapshot;
+	},
 ): boolean {
 	if (access.isReadOnly) return false;
+	const { planId, ticketId, previousTicketId, mergedTaint, existing, updated } = opts;
 	const ticket = tx.getTicket(planId, ticketId);
 	if (!ticket) return false;
 	if (!access.isChild) return !(access.isTainted && !ticket.tainted && !ticket.allowTainted);
 	if ((access.isTainted || mergedTaint?.tainted) && !ticket.tainted && !ticket.allowTainted) return false;
 	const key = normalizeKey(access.callerBotId);
-	if (findActiveBlindTicketsFor(tx.listTickets(planId), access.callerBotId).length > 0) return false;
+	const boundId =
+		existing?.childSessionId && existing.childSessionId === access.runCtx?.sessionId
+			? updated?.memberId
+			: undefined;
+	const boundKey = boundId ? normalizeKey(boundId) : undefined;
+	const isOwner = (v: string | undefined) =>
+		normalizeKey(v) === key || (!!boundKey && normalizeKey(v) === boundKey);
+	const all = tx.listTickets(planId);
 	if (
-		(ticket.botId && normalizeKey(ticket.botId) !== key) ||
-		(ticket.claimedBy && normalizeKey(ticket.claimedBy) !== key)
+		findActiveBlindTicketsFor(all, access.callerBotId).length > 0 ||
+		(boundId && findActiveBlindTicketsFor(all, boundId).length > 0)
 	)
 		return false;
-	if (normalizeKey(ticket.claimedBy) === key || normalizeKey(ticket.botId) === key) return true;
-	if (previousTicketId !== ticketId) return false;
-	return !tx
-		.listMembers(planId)
-		.some((m) => m.currentTicketId === ticketId && normalizeKey(m.memberId) !== key);
+	if ((ticket.botId && !isOwner(ticket.botId)) || (ticket.claimedBy && !isOwner(ticket.claimedBy)))
+		return false;
+	if (isOwner(ticket.claimedBy) || isOwner(ticket.botId)) return true;
+	return (
+		previousTicketId === ticketId &&
+		!tx.listMembers(planId).some((m) => m.currentTicketId === ticketId && !isOwner(m.memberId))
+	);
 }
 
 function buildPersistedMemberSnapshot(
@@ -231,7 +239,14 @@ export function persistMemberUpdateWithSettle(
 		const canSettle = Boolean(
 			updated.status === "done" &&
 				tid &&
-				canUpdateMemberSettleTicket(access, tx, planId, tid, previousTicketId, mergedTaint),
+				canUpdateMemberSettleTicket(access, tx, {
+					planId,
+					ticketId: tid,
+					previousTicketId,
+					mergedTaint,
+					existing,
+					updated,
+				}),
 		);
 		const persisted = buildPersistedMemberSnapshot(
 			access,
@@ -339,23 +354,19 @@ export function advanceTicketToRunningTx(
 	nowIso: string,
 ): void {
 	const ticket = tx.getTicket(planId, ticketId);
+	const hasBlocker = tx
+		.listTickets(planId)
+		.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === ticketId);
 	if (
 		ticket?.kind !== "task" ||
 		isTicketUnrevealedBlind(ticket) ||
 		(ticket.status !== "ready" && ticket.status !== "claimed") ||
 		!matchesTicketOwner(ticket, memberId, built.presetBotId) ||
-		tx
-			.listTickets(planId)
-			.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === ticket.ticketId)
-	) {
+		hasBlocker
+	)
 		return;
-	}
-	if (ticket.status === "ready") {
-		assertTicketTransition("ready", "claimed", ticket.ticketId);
-		assertTicketTransition("claimed", "running", ticket.ticketId);
-	} else {
-		assertTicketTransition("claimed", "running", ticket.ticketId);
-	}
+	if (ticket.status === "ready") assertTicketTransition("ready", "claimed", ticket.ticketId);
+	assertTicketTransition("claimed", "running", ticket.ticketId);
 	const taintPatch =
 		priorTaint && (ticket.tainted || ticket.allowTainted) ? mergeTicketTaint(ticket, priorTaint) : {};
 	putTicket(tx, ticket, { ...taintPatch, status: "running", claimedBy: memberId }, nowIso);

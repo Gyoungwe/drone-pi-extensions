@@ -200,13 +200,15 @@ it("T-R6: tainted root session cannot self-approve needs_review; clean coordinat
 		undefined,
 		taintedHost.ctx,
 	);
-	await planTool.execute(
-		"self-approve",
-		{ action: "update_member", planId: "p-rev-taint", memberId: "analysis:S1", status: "done" },
-		undefined,
-		undefined,
-		taintedHost.ctx,
-	);
+	await expect(
+		planTool.execute(
+			"self-approve",
+			{ action: "update_member", planId: "p-rev-taint", memberId: "analysis:S1", status: "done" },
+			undefined,
+			undefined,
+			taintedHost.ctx,
+		),
+	).rejects.toThrow(/Blocked: session .* cannot reset status "needs_review" to "done"/i);
 	withDb((db) => {
 		expect(db.getMember("p-rev-taint", "analysis:S1")?.status).toBe("needs_review");
 		expect(db.getTicket("p-rev-taint", "S1")?.status).toBe("running");
