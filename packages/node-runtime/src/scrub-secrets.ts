@@ -23,7 +23,10 @@ const SECRET_FLAGS =
 const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
+const AUTH_HEADER_SCHEMES =
+	"Bearer|Basic|Digest|Token|ApiKey|API-Key|OAuth|HOBA|Mutual|Negotiate|NTLM|AWS4-HMAC-SHA256|DPoP|SCRAM-SHA-256";
+const KNOWN_AUTH_SCHEME_RE = new RegExp(`^(?:${AUTH_HEADER_SCHEMES})$`, "i");
 const AUTH_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?auth";
 const PASS_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?pass";
 const PRIVATE_KEY_RE =
@@ -47,7 +50,10 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["authHeader", /\b((?:bearer|basic)\s+)[^\s,;"']+/gi],
 	[
 		"authHeader",
-		/\b(Authorization\s*:\s*(?!(?:Bearer|Basic)\s)(?:[A-Za-z][A-Za-z0-9-]{0,19}\s+)?)[^\s"']+/gi,
+		new RegExp(
+			`\\b(Authorization[ \\t]*:[ \\t]*(?!(?:Bearer|Basic)[ \\t])(?:(?:${AUTH_HEADER_SCHEMES})[ \\t]+)?)[^\\s"']+`,
+			"gi",
+		),
 	],
 	["authHeader", new RegExp(`\\b(${SECRET_HEADER}\\s*:\\s*)[^\\s"']+`, "gi")],
 	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
@@ -154,6 +160,19 @@ function redactPrivateKeyTails(
 	return cursor === 0 ? text : `${out}${text.slice(cursor)}`;
 }
 
+function isRedactedAuthScheme(val: string, afterMatch: string, token: string, authToken: string): boolean {
+	if (!KNOWN_AUTH_SCHEME_RE.test(val)) return false;
+	const ws = afterMatch.match(/^[ \t]+/);
+	if (!ws) return false;
+	const rest = afterMatch.slice(ws[0].length);
+	return (
+		rest.startsWith(token) ||
+		rest.startsWith(authToken) ||
+		rest.startsWith(REDACTED) ||
+		/^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__/.test(rest)
+	);
+}
+
 /** Replace secrets with `REDACTED` (or a per-kind placeholder), keeping flag and header names. */
 export function redactSecrets(
 	text: string,
@@ -165,10 +184,11 @@ export function redactSecrets(
 	const keepPrefix = options?.keepPrefix !== false;
 	const marker = (kind: SecretKind | TokenKind) =>
 		typeof placeholder === "function" ? placeholder(kind) : placeholder;
+	const authToken = marker("authHeader");
 	for (const [kind, pattern] of SECRET_RULES) {
 		const token = marker(kind);
-		out = out.replace(pattern, (match: string, keep: unknown) => {
-			const kept = typeof keep === "string" ? keep : "";
+		out = out.replace(pattern, (match: string, ...args: unknown[]) => {
+			const kept = typeof args[0] === "string" ? args[0] : "";
 			const val = match.slice(kept.length);
 			if (
 				val === token ||
@@ -178,6 +198,11 @@ export function redactSecrets(
 				RECALL_SENTINEL_RE.test(val)
 			)
 				return match;
+			if (kind === "secretAssignment") {
+				const offset = args.at(-2) as number;
+				const source = args.at(-1) as string;
+				if (isRedactedAuthScheme(val, source.slice(offset + match.length), token, authToken)) return match;
+			}
 			count?.(kind);
 			return keepPrefix ? `${kept}${token}` : token;
 		});
