@@ -3,9 +3,14 @@ import { researchConfig } from "../config.js";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import {
 	captureBodies,
+	isUnsupportedSearchError,
+	SEARCH_ALTERNATIVES,
+	type SearchAdapter,
 	type SearchSource,
 	SUPPORTED_SEARCH_PROVIDERS,
+	sanitizeSearchError,
 	searchAdapter,
+	validateSearchBaseUrl,
 } from "./search-model.js";
 
 /**
@@ -18,6 +23,8 @@ import {
 const MAX_QUERIES = 4;
 const DEFAULT_RESULTS = 5;
 const RECENCY = ["day", "week", "month", "year"] as const;
+const SWITCH_FIX =
+	'set "pi-research": { "searchModel": "deepseek/deepseek-flash" } in Pi settings or PI_RESEARCH_SEARCH_MODEL to a search-capable model (deepseek, openai-completions, or openai-responses) with a valid baseUrl and credentials. For academic papers use literature_search; for a known URL use fetch_content.';
 
 export interface WebSearchParams {
 	query?: string;
@@ -59,9 +66,11 @@ export function searchPrompt(query: string, params: WebSearchParams): string {
 	return lines.join("\n");
 }
 
-type Resolved =
-	| { ok: true; model: Model<Api>; adapter: NonNullable<ReturnType<typeof searchAdapter>> }
-	| { ok: false; reason: string };
+type Resolved = { ok: true; model: Model<Api>; adapter: SearchAdapter } | { ok: false; reason: string };
+
+type SingleOutcome =
+	| { ok: true; search: { query: string; answer: string; results: SearchSource[] } }
+	| { ok: false; status: "unsupported" | "unavailable"; reason: string };
 
 function resolveSearchModel(reference: string, ctx: SearchModelContext): Resolved {
 	const slash = reference.indexOf("/");
@@ -72,15 +81,37 @@ function resolveSearchModel(reference: string, ctx: SearchModelContext): Resolve
 	if (!ctx.modelRegistry.hasConfiguredAuth(model))
 		return {
 			ok: false,
-			reason: `provider ${model.provider} has no credentials in Pi (/login or its API key variable)`,
+			reason: `provider ${model.provider} (${reference}) has no credentials in Pi (/login or its API key variable)`,
 		};
 	const adapter = searchAdapter(model);
 	if (!adapter)
 		return {
 			ok: false,
-			reason: `${model.provider} (${model.api}) has no web search adapter; supported: ${SUPPORTED_SEARCH_PROVIDERS.join(", ")}`,
+			reason: `${model.provider} (${model.api}) for "${reference}" has no web search adapter; supported: ${SUPPORTED_SEARCH_PROVIDERS.join(", ")}`,
 		};
+	const baseUrl = validateSearchBaseUrl(model.baseUrl, reference);
+	if (!baseUrl.ok) return { ok: false, reason: baseUrl.reason };
 	return { ok: true, model, adapter };
+}
+
+function classifyFailure(
+	reference: string,
+	adapter: SearchAdapter,
+	rawMessage: string,
+): Extract<SingleOutcome, { ok: false }> {
+	const safe = sanitizeSearchError(rawMessage);
+	if (isUnsupportedSearchError(safe)) {
+		return {
+			ok: false,
+			status: "unsupported",
+			reason: `Model "${reference}" (${adapter.label}) does not support web search: ${safe}`,
+		};
+	}
+	return {
+		ok: false,
+		status: "unavailable",
+		reason: `web_search request to "${reference}" (${adapter.label}) failed: ${safe}`,
+	};
 }
 
 async function searchOnce(
@@ -89,31 +120,77 @@ async function searchOnce(
 	resolved: Extract<Resolved, { ok: true }>,
 	ctx: SearchModelContext,
 	signal: AbortSignal | undefined,
-) {
+): Promise<SingleOutcome> {
+	const reference = `${resolved.model.provider}/${resolved.model.id}`;
 	const capture = captureBodies(fetch);
-	const reply = await ctx.modelRegistry.complete(
-		resolved.model,
-		{
-			systemPrompt: SYSTEM_PROMPT,
-			messages: [{ role: "user", content: searchPrompt(query, params), timestamp: Date.now() }],
-		},
-		{
-			signal,
-			fetch: capture.fetch,
-			onPayload: (payload) => resolved.adapter.payload(payload as Record<string, unknown>),
-		},
-	);
-	if (reply.stopReason === "error" || reply.stopReason === "aborted")
-		throw new Error(
-			`web_search: ${resolved.model.provider}/${resolved.model.id} failed: ${reply.errorMessage ?? reply.stopReason}`,
+	let reply: AssistantMessage;
+	try {
+		reply = await ctx.modelRegistry.complete(
+			resolved.model,
+			{
+				systemPrompt: SYSTEM_PROMPT,
+				messages: [{ role: "user", content: searchPrompt(query, params), timestamp: Date.now() }],
+			},
+			{
+				signal,
+				fetch: capture.fetch,
+				onPayload: (payload) => resolved.adapter.payload(payload as Record<string, unknown>),
+			},
 		);
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return classifyFailure(
+			reference,
+			resolved.adapter,
+			error instanceof Error ? error.message : String(error),
+		);
+	}
+	if (reply.stopReason === "aborted" || signal?.aborted) {
+		throw new Error(`web_search: ${reference} aborted`);
+	}
+	if (reply.stopReason === "error") {
+		return classifyFailure(reference, resolved.adapter, reply.errorMessage ?? reply.stopReason);
+	}
 	const answer = reply.content
 		.flatMap((block) => (block.type === "text" ? [block.text] : []))
 		.join("")
 		.trim();
-	const sources: SearchSource[] = resolved.adapter.sources(await capture.last());
-	const results = sources.slice(0, params.numResults ?? DEFAULT_RESULTS);
-	return { query, answer, results };
+	const rawBody = await capture.last().catch((error: unknown) => {
+		if (signal?.aborted) throw error;
+		return "";
+	});
+	const sources = resolved.adapter.sources(rawBody);
+	if (resolved.adapter.id !== "deepseek" && sources.length === 0) {
+		return {
+			ok: false,
+			status: "unsupported",
+			reason: `Model "${reference}" (${resolved.adapter.label}) replied without web search sources or citations, so it does not appear to have built-in web search enabled.`,
+		};
+	}
+	return {
+		ok: true,
+		search: { query, answer, results: sources.slice(0, params.numResults ?? DEFAULT_RESULTS) },
+	};
+}
+
+function degradedResult(
+	status: "not-configured" | "unsupported" | "unavailable",
+	searchModel: string,
+	reason: string,
+	adapter?: SearchAdapter,
+) {
+	const fix =
+		status === "unavailable"
+			? `Verify "${searchModel}" is reachable and has valid credentials, or ${SWITCH_FIX}`
+			: `${SWITCH_FIX[0].toUpperCase()}${SWITCH_FIX.slice(1)}`;
+	return versionedResult({
+		status,
+		searchModel,
+		...(adapter ? { adapter: adapter.label } : {}),
+		reason,
+		fix,
+		alternatives: [...SEARCH_ALTERNATIVES],
+	});
 }
 
 function queriesOf(params: WebSearchParams): string[] {
@@ -130,15 +207,26 @@ export async function webSearch(
 	const queries = queriesOf(params);
 	if (!queries.length) throw new Error("web_search: give query or queries");
 	const resolved = resolveSearchModel(searchModel, ctx);
-	if (!resolved.ok)
+	if (!resolved.ok) return degradedResult("not-configured", searchModel, resolved.reason);
+	const outcomes = await Promise.all(
+		queries.map((query) => searchOnce(query, params, resolved, ctx, signal)),
+	);
+	const succeeded = outcomes.flatMap((outcome) => (outcome.ok ? [outcome.search] : []));
+	const failed = outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome]));
+	if (!succeeded.length) {
+		const status = failed.some((item) => item.status === "unsupported") ? "unsupported" : "unavailable";
+		const reason = [...new Set(failed.map((item) => item.reason))].join("; ");
+		return degradedResult(status, searchModel, reason, resolved.adapter);
+	}
+	if (failed.length) {
 		return versionedResult({
-			status: "not-configured",
+			status: "ok",
 			searchModel,
-			reason: resolved.reason,
-			fix: 'Set "pi-research": { "searchModel": "<provider>/<model>" } in Pi settings or PI_RESEARCH_SEARCH_MODEL, with credentials for that provider.',
+			searches: succeeded,
+			warnings: [...new Set(failed.map((item) => item.reason))],
 		});
-	const answers = await Promise.all(queries.map((query) => searchOnce(query, params, resolved, ctx, signal)));
-	return versionedResult({ status: "ok", searchModel, searches: answers });
+	}
+	return versionedResult({ status: "ok", searchModel, searches: succeeded });
 }
 
 const parameters = {
@@ -172,7 +260,7 @@ export function registerWebSearchTool(pi: { registerTool(tool: object): void; ge
 		label: "Web Search",
 		...WEB_READ,
 		description:
-			"Search the web through the configured search model (pi-research.searchModel, default deepseek/deepseek-flash) and return a short answer with source links ({title, url, snippet}) per query. Only the query and filters are sent. Reports status not-configured when the model or its credentials are missing.（联网搜索网页与最新科研资讯）",
+			"Search the web through the configured search model (pi-research.searchModel, default deepseek/deepseek-flash; supports deepseek, openai-completions, and openai-responses models) and return a short answer with source links ({title, url, snippet}) per query. Only the query and filters are sent. Degrades with actionable guidance (status not-configured, unsupported, or unavailable) when the model cannot search or lacks credentials.（联网搜索网页与最新科研资讯）",
 		promptSnippet: "web_search({query}) or web_search({queries:[...]})",
 		parameters,
 		execute: (

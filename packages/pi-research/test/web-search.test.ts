@@ -184,6 +184,7 @@ it("reports not-configured when Pi has no DeepSeek credentials", async () => {
 		expect(result.details).toMatchObject({
 			status: "not-configured",
 			reason: expect.stringContaining("no credentials"),
+			alternatives: ["literature_search", "fetch_content"],
 		});
 	} finally {
 		if (previous !== undefined) process.env.DEEPSEEK_API_KEY = previous;
@@ -192,34 +193,61 @@ it("reports not-configured when Pi has no DeepSeek credentials", async () => {
 });
 
 describe("web_search without a usable search model", () => {
-	const model = (provider: string, api: string) => ({ provider, api, id: "m" }) as Model<Api>;
-	const ctx = (found: Model<Api> | undefined, auth = true): SearchModelContext => ({
+	const model = (provider: string, api: string, baseUrl?: string) =>
+		({ provider, api, id: "m", baseUrl }) as Model<Api>;
+	const ctx = (
+		found: Model<Api> | undefined,
+		auth = true,
+		complete: SearchModelContext["modelRegistry"]["complete"] = () => {
+			throw new Error("must not call a model");
+		},
+	): SearchModelContext => ({
 		modelRegistry: {
 			find: () => found,
 			hasConfiguredAuth: () => auth,
-			complete: () => {
-				throw new Error("must not call a model");
-			},
+			complete,
 		},
 	});
 
 	it.each([
 		["openai/gpt", ctx(undefined), "Pi has no model openai/gpt"],
-		["no-slash", ctx(model("deepseek", "openai-completions")), "not a provider/model reference"],
+		[
+			"no-slash",
+			ctx(model("deepseek", "openai-completions", "https://api.deepseek.com")),
+			"not a provider/model reference",
+		],
 		[
 			"anthropic/m",
-			ctx(model("anthropic", "anthropic-messages")),
-			"no web search adapter; supported: deepseek",
+			ctx(model("anthropic", "anthropic-messages", "https://api.anthropic.com")),
+			"no web search adapter; supported: deepseek, openai-completions, openai-responses",
 		],
-		["deepseek/m", ctx(model("deepseek", "openai-completions"), false), "no credentials"],
+		[
+			"deepseek/m",
+			ctx(model("deepseek", "openai-completions", "https://api.deepseek.com"), false),
+			"no credentials",
+		],
+		["strata/qwen4-35b-a3b-biosci", ctx(model("strata", "openai-completions", "")), "no baseUrl configured"],
+		[
+			"strata/qwen4-35b-a3b-biosci",
+			ctx(model("strata", "openai-completions", "https://user:pw-leak@proxy.example/v1")),
+			"embedded credentials",
+		],
+		[
+			"strata/qwen4-35b-a3b-biosci",
+			ctx(model("strata", "openai-completions", "https://proxy.example/v1?api_key=sk-1234567890")),
+			"secret query parameters",
+		],
 	])("%s → not-configured", async (reference, context, reason) => {
 		const result = await webSearch({ query: "q" }, reference, context);
 		expect(result.details).toMatchObject({
 			status: "not-configured",
 			searchModel: reference,
 			reason: expect.stringContaining(reason),
+			alternatives: ["literature_search", "fetch_content"],
 		});
 		expect(result.content[0].text).toContain("not-configured");
+		expect(result.content[0].text).not.toContain("pw-leak");
+		expect(result.content[0].text).not.toContain("sk-1234567890");
 	});
 
 	it("rejects a call without any query", async () => {
@@ -229,7 +257,7 @@ describe("web_search without a usable search model", () => {
 	});
 });
 
-describe("search model settings and adapter", () => {
+describe("search model settings and deepseek parser", () => {
 	it("takes PI_RESEARCH_SEARCH_MODEL over settings over the deepseek default", () => {
 		expect(researchConfig({}, {}).searchModel).toBe("deepseek/deepseek-flash");
 		const settings = { "pi-research": { searchModel: "openai/gpt-5" } };
