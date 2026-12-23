@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { botCapabilities } from "../definition.js";
 import { requestSingle } from "../events.js";
 import { getRuntimeState } from "../runtime/state.js";
+import { assertTicketMutationAuthorized } from "./auto-bind.js";
 import type { PlanDb } from "./plan-db.js";
 import type { FreezePlanBridge, SessionTaintInput } from "./scheduler-ops.js";
 import type { QuiescenceState, ShiftHandoverRequest } from "./shift-handover.js";
@@ -92,9 +93,10 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 		egress: baseCaps.egress,
 	};
 	const callerBotId = runCtx?.botId?.trim() || caps.id;
-	const rawSources =
-		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
-	const isTainted = Boolean(runCtx?.tainted || rawSources.length > 0);
+	const rawSources = [...(runCtx?.taintSources ?? []), ...(identity?.taintSources ?? [])].filter(
+		(src) => typeof src === "string" && src.trim().length > 0,
+	);
+	const isTainted = Boolean(runCtx?.tainted || identity?.tainted || rawSources.length > 0);
 	const taintSources = isTainted
 		? rawSources.length > 0
 			? [...new Set(rawSources)]
@@ -182,19 +184,9 @@ export function authorizeOwnedTicketMutation(
 	ticketId: string,
 	action: "submit_artifact" | "submit_param_card",
 ): void {
-	if (!access.isChild) return;
 	const existing = db.getTicket(planId, ticketId);
 	if (!existing) throw new Error(`Ticket not found: ${planId}/${ticketId}`);
-	if (existing.claimedBy !== access.callerBotId) {
-		throw new Error(
-			`Blocked: child session "${access.callerBotId}" cannot ${action} for ticket "${ticketId}" claimed by "${existing.claimedBy ?? "unclaimed"}".`,
-		);
-	}
-	if (access.runCtx?.attemptId && existing.attemptId && existing.attemptId !== access.runCtx.attemptId) {
-		throw new Error(
-			`Blocked: child session attempt "${access.runCtx.attemptId}" does not match ticket "${ticketId}" attempt "${existing.attemptId}".`,
-		);
-	}
+	assertTicketMutationAuthorized(access, db, planId, existing, action);
 }
 
 export function authorizeReviewInput(

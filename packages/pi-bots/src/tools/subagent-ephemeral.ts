@@ -18,6 +18,9 @@ import {
 
 export { isStaticBotConflictError, STATIC_BOT_CONFLICT_CODE };
 
+import { type AutoBindResolver, formatCompositeMemberId } from "../swarm/auto-bind.js";
+import { mergeSessionTaint } from "../swarm/member-ticket-settle.js";
+import type { SessionTaintInput } from "../swarm/scheduler-ops.js";
 import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
 import type { BotDefinition } from "../types.js";
 import type { Provenance } from "../types-envelope.js";
@@ -52,9 +55,9 @@ export const EPHEMERAL_ROLE_SCHEMA = {
 	},
 	additionalProperties: false,
 } as const;
-
 export interface BuiltEphemeralBot {
 	readonly bot: BotDefinition;
+	readonly memberId?: string;
 	readonly roleSummary: string;
 	readonly brief: string;
 	readonly capabilities: ResearchSwarmMemberCapabilities;
@@ -62,31 +65,43 @@ export interface BuiltEphemeralBot {
 	readonly ticketId?: string;
 	readonly ephemeral?: boolean;
 	readonly presetBotId?: string;
+	readonly sessionTaint?: SessionTaintInput;
+	readonly parentTainted?: boolean;
+}
+
+export function isChildCallerSession(ctx: ExtensionContext): boolean {
+	const sid = ctx.sessionManager.getSessionId();
+	return Boolean(caller(sid).run || getRuntimeState().sessionIdentities.get(sid)?.isChild);
 }
 
 export function buildStaticMemberSyncDescriptor(
 	bot: BotDefinition,
 	planId: string,
 	ticketId?: string,
-	guard?: { ctx: ExtensionContext; provenance?: Provenance },
+	guard?: { ctx: ExtensionContext; provenance?: Provenance; useCompositeMemberId?: boolean },
 ): BuiltEphemeralBot {
+	let sessionTaint: SessionTaintInput | undefined;
 	if (guard) {
 		const sessionId = guard.ctx.sessionManager.getSessionId();
 		const callerInfo = caller(sessionId);
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
 		const access = resolveResearchPlanCallerAccess(guard.ctx);
-		if (callerInfo.run || identity?.isChild || access.isChild) {
+		if (callerInfo.run || identity?.isChild || access.isChild)
 			throw new Error(
 				`Blocked: child/subagent session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
 			);
-		}
-		if (access.isTainted || guard.provenance?.tainted || (guard.provenance?.taintSources?.length ?? 0) > 0) {
+		if (access.isReadOnly)
 			throw new Error(
-				`Blocked: tainted session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
+				`Blocked: read-only session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
 			);
-		}
+		sessionTaint = mergeSessionTaint(
+			access.isTainted ? { tainted: true, taintSources: access.taintSources } : undefined,
+			identity,
+			guard.provenance,
+		);
 	}
 	assertValidSwarmMemberId(bot.id);
+	const memberId = guard?.useCompositeMemberId ? formatCompositeMemberId(bot.id, ticketId) : undefined;
 	const roleSummary = sanitizeSwarmField(
 		bot.description || bot.name || bot.id,
 		MAX_MEMBER_ROLE_SUMMARY_CHARS,
@@ -96,6 +111,7 @@ export function buildStaticMemberSyncDescriptor(
 	const caps = botCapabilities(bot.id, bot);
 	return {
 		bot,
+		...(memberId ? { memberId } : {}),
 		roleSummary,
 		brief,
 		capabilities: { exec: caps.exec, egress: caps.egress },
@@ -103,6 +119,7 @@ export function buildStaticMemberSyncDescriptor(
 		...(ticketId ? { ticketId } : {}),
 		ephemeral: false,
 		presetBotId: bot.id,
+		...(sessionTaint ? { sessionTaint, parentTainted: true } : {}),
 	};
 }
 
@@ -118,32 +135,30 @@ function buildMinimalTools(capabilities: ResearchSwarmMemberCapabilities): strin
 }
 
 function parseEphemeralRoleFields(raw: EphemeralRoleInput) {
+	const trimOpt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 	const id = assertValidSwarmMemberId(typeof raw.id === "string" ? raw.id : "");
-	const name = sanitizeSwarmField(
-		typeof raw.name === "string" ? raw.name : "",
-		MAX_MEMBER_DISPLAY_NAME_CHARS,
-		true,
-	);
+	const name = sanitizeSwarmField(trimOpt(raw.name) ?? "", MAX_MEMBER_DISPLAY_NAME_CHARS, true);
 	if (!name) throw new Error('ephemeralRole requires a non-empty "name".');
-	const brief = sanitizeSwarmField(
-		typeof raw.brief === "string" ? raw.brief : "",
-		MAX_MEMBER_BRIEF_CHARS,
-		false,
-	);
+	const brief = sanitizeSwarmField(trimOpt(raw.brief) ?? "", MAX_MEMBER_BRIEF_CHARS, false);
 	if (!brief) throw new Error('ephemeralRole requires a non-empty "brief".');
 	const roleSummary = sanitizeSwarmField(
-		typeof raw.roleSummary === "string" && raw.roleSummary.trim() ? raw.roleSummary : name,
+		trimOpt(raw.roleSummary) ?? name,
 		MAX_MEMBER_ROLE_SUMMARY_CHARS,
 		true,
 	);
-	const model =
-		typeof raw.model === "string" && raw.model.trim() ? sanitizeSwarmField(raw.model, 128, true) : undefined;
-	const planId = typeof raw.planId === "string" && raw.planId.trim() ? raw.planId.trim() : undefined;
-	const ticketId = typeof raw.ticketId === "string" && raw.ticketId.trim() ? raw.ticketId.trim() : undefined;
-	return { id, name, brief, roleSummary, model, planId, ticketId };
+	const rawModel = trimOpt(raw.model);
+	const model = rawModel ? sanitizeSwarmField(rawModel, 128, true) : undefined;
+	return {
+		id,
+		name,
+		brief,
+		roleSummary,
+		model,
+		planId: trimOpt(raw.planId),
+		ticketId: trimOpt(raw.ticketId),
+	};
 }
 
-/** Target/resume fields that would let a one-shot ephemeral role re-target an existing bot or child. */
 const EPHEMERAL_CONFLICTING_FIELDS = [
 	"bot",
 	"agent",
@@ -154,18 +169,13 @@ const EPHEMERAL_CONFLICTING_FIELDS = [
 	"dispatchId",
 	"attemptId",
 ] as const;
-
 type EphemeralConflictFields = Partial<Record<(typeof EPHEMERAL_CONFLICTING_FIELDS)[number], unknown>>;
-
 export function assertEphemeralItemShape(item: EphemeralConflictFields): void {
 	const conflict = EPHEMERAL_CONFLICTING_FIELDS.find((key) => {
 		const value = item[key];
-		// Any non-undefined value (wrong type included) is a conflict; never rely on downstream TypeErrors.
 		return value !== undefined && !(typeof value === "string" && value.trim().length === 0);
 	});
-	if (conflict) {
-		throw new Error(`ephemeralRole is one-shot and cannot be combined with "${conflict}".`);
-	}
+	if (conflict) throw new Error(`ephemeralRole is one-shot and cannot be combined with "${conflict}".`);
 }
 
 export function buildEphemeralBotDefinition(options: {
@@ -231,10 +241,6 @@ export function buildEphemeralBotDefinition(options: {
 	return { bot, roleSummary, brief, capabilities, planId, ticketId };
 }
 
-/**
- * Full gate used by `subagent`: shape check, the in-memory build, and a roster check so an
- * ephemeral id can never shadow (and inherit the identity of) an approval-gated static bot.
- */
 export async function buildEphemeralForDispatch(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -260,9 +266,11 @@ export async function buildEphemeralForDispatch(options: {
 	}
 	return built;
 }
-
 export type EphemeralOutcomeLike =
-	| Pick<DispatchChildOutcome, "status" | "state" | "sessionId" | "text" | "tainted" | "taintSources">
+	| Pick<
+			DispatchChildOutcome,
+			"status" | "state" | "sessionId" | "text" | "tainted" | "taintSources" | "handoffId"
+	  >
 	| {
 			status: "failed";
 			text: string;
@@ -270,40 +278,27 @@ export type EphemeralOutcomeLike =
 			state?: string;
 			tainted?: boolean;
 			taintSources?: string[];
+			handoffId?: string;
 	  };
-
 export interface EphemeralMemberSync {
+	resolveAutoBind?: AutoBindResolver;
 	onStart(built: BuiltEphemeralBot, dispatchToken?: string): void;
 	onSessionBound?(built: BuiltEphemeralBot, sessionId: string, dispatchToken?: string): void;
 	onFinish(built: BuiltEphemeralBot, outcome: EphemeralOutcomeLike, dispatchToken?: string): void;
 }
 
-/**
- * Ledger sync must not abort or discard the child run, so its failure is returned for the caller to
- * surface; a failed finish is kept and replayed by the next research_plan call (member-finish-retry).
- */
-export function trySyncEphemeralMember(run: () => void): string | undefined {
+/** Ledger sync must not abort the child run; failed finishes replay on the next research_plan call. */
+export function trySyncEphemeralMember(run: () => void, rethrowStaticConflict = false): string | undefined {
 	try {
 		run();
 		return undefined;
 	} catch (error) {
+		if (rethrowStaticConflict && isStaticBotConflictError(error)) throw error;
 		return errorMessage(error);
 	}
 }
 
-/**
- * Like `trySyncEphemeralMember`, but fails closed on static-bot concurrent ticket conflicts so the
- * conflicting child session is never spawned and never overwrites an active dispatchToken.
- */
-export function trySyncMemberStart(run: () => void): string | undefined {
-	try {
-		run();
-		return undefined;
-	} catch (error) {
-		if (isStaticBotConflictError(error)) throw error;
-		return errorMessage(error);
-	}
-}
+export const trySyncMemberStart = (run: () => void): string | undefined => trySyncEphemeralMember(run, true);
 
 export function withMemberSyncError(
 	outcome: DispatchChildOutcome,
@@ -319,18 +314,33 @@ export function withMemberSyncError(
 }
 
 export function resolveStaticMemberSyncTarget(
-	item: { planId?: string; ticketId?: string },
+	item: { planId?: string; ticketId?: string; useCompositeMemberId?: boolean },
 	targetBot: BotDefinition,
 	ctx: ExtensionContext,
 	provenance?: Provenance,
+	resolveAutoBind?: AutoBindResolver,
 ): BuiltEphemeralBot | undefined {
-	const planId = item.planId?.trim() || undefined;
-	const ticketId = item.ticketId?.trim() || undefined;
-	if (ticketId && !planId) {
+	const [rawPlanId, rawTicketId] = [item.planId?.trim() || undefined, item.ticketId?.trim() || undefined];
+	if (rawTicketId && !rawPlanId) {
 		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
 	}
-	return planId
-		? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId, { ctx, provenance })
+	const isChild = isChildCallerSession(ctx);
+	const bound =
+		rawPlanId && rawTicketId
+			? { planId: rawPlanId, ticketId: rawTicketId }
+			: (resolveAutoBind?.({
+					planId: rawPlanId,
+					ticketId: rawTicketId,
+					botId: targetBot.id,
+					cwd: ctx.cwd,
+					isChild,
+				}) ?? (rawPlanId ? { planId: rawPlanId } : undefined));
+	return bound?.planId
+		? buildStaticMemberSyncDescriptor(targetBot, bound.planId, bound.ticketId, {
+				ctx,
+				provenance,
+				useCompositeMemberId: item.useCompositeMemberId,
+			})
 		: undefined;
 }
 
@@ -365,15 +375,8 @@ export const SUBAGENT_PARAMETERS = {
 		attemptId: { type: "string" },
 		resumeSessionFile: { type: "string" },
 		cwd: { type: "string" },
-		planId: {
-			type: "string",
-			description: "Optional research_plan planId to bind static bot budget & settlement.",
-		},
-		ticketId: {
-			type: "string",
-			description:
-				"Optional research_plan ticketId to auto-settle on static bot completion (requires planId).",
-		},
+		planId: { type: "string", description: "Optional research_plan planId for static bot binding." },
+		ticketId: { type: "string", description: "Optional research_plan ticketId (requires planId)." },
 		required_tools: { type: "array", items: { type: "string" } },
 		budget: {
 			type: "object",

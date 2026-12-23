@@ -8,6 +8,7 @@ import { type DispatchChildOutcome, dispatchChildBot } from "../runtime/child-ru
 import { attachCapabilities, authorize, caller } from "../runtime/dispatch-access.js";
 import { findLiveDispatch, sendToDispatch } from "../runtime/dispatch-coordinator.js";
 import { readHandoff } from "../store/handoffs.js";
+import { inheritPlanIdOnTasks, prepareParallelPlanBindings } from "../swarm/auto-bind.js";
 import type { HandoffBrief, RunBudget, SubagentUpdateDetails } from "../types.js";
 import { formatChildOutputWithProvenance, mergeTaint, type Provenance } from "../types-envelope.js";
 import { PI_BOTS_NAMESPACE } from "./meta.js";
@@ -17,6 +18,7 @@ import {
 	buildEphemeralForDispatch,
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
+	isChildCallerSession,
 	resolveStaticMemberSyncTarget,
 	SUBAGENT_PARAMETERS,
 	trySyncEphemeralMember,
@@ -41,6 +43,7 @@ export interface SubagentTaskItem {
 	cwd?: string;
 	planId?: string;
 	ticketId?: string;
+	useCompositeMemberId?: boolean;
 	required_tools?: string[];
 	ephemeralRole?: EphemeralRoleInput;
 }
@@ -80,7 +83,6 @@ async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionC
 	if (!approval.approved) throw new Error(approval.reason ?? `Bot "${verified.id}" was not approved.`);
 	return verified;
 }
-
 function buildMemberCallbacks(
 	memberTarget: ReturnType<typeof resolveStaticMemberSyncTarget>,
 	sync: EphemeralMemberSync | undefined,
@@ -89,9 +91,8 @@ function buildMemberCallbacks(
 ) {
 	return {
 		onSessionBound: memberTarget
-			? (sessionId: string) => {
-					trySyncEphemeralMember(() => sync?.onSessionBound?.(memberTarget, sessionId, dispatchToken));
-				}
+			? (sid: string) =>
+					void trySyncEphemeralMember(() => sync?.onSessionBound?.(memberTarget, sid, dispatchToken))
 			: undefined,
 		onSettled:
 			memberTarget || onBatchSettled
@@ -103,37 +104,52 @@ function buildMemberCallbacks(
 				: undefined,
 	};
 }
-
-async function runSingleTask(options: {
+interface SharedDispatchOptions {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
-	item: SubagentTaskItem;
-	displayTask?: string;
-	provenance?: Provenance;
-	rootRunId?: string;
 	signal?: AbortSignal;
-	onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
 	waitMode?: SubagentParams["waitMode"];
 	waitMs?: number;
 	budget?: Partial<RunBudget>;
-	batchId?: string;
-	batchSize?: number;
-	onBatchSettled?: (outcome: DispatchChildOutcome) => void;
 	ephemeralMemberSync?: EphemeralMemberSync;
-}): Promise<DispatchChildOutcome> {
+}
+async function resolveTaskTarget(
+	options: SharedDispatchOptions & { item: SubagentTaskItem; provenance?: Provenance },
+) {
 	const { ephemeralRole } = options.item;
 	const ephemeral = ephemeralRole
 		? await buildEphemeralForDispatch({ ...options, item: { ...options.item, ephemeralRole } })
 		: undefined;
 	const botQuery = (options.item.bot ?? options.item.agent ?? ephemeral?.bot.id ?? "").trim();
 	if (!botQuery) throw new Error('subagent requires a "bot" (or "agent") identifier or "ephemeralRole".');
-	if (!options.item.task || options.item.task.trim().length === 0) {
-		throw new Error('subagent requires a non-empty "task".');
-	}
+	const task = options.item.task?.trim();
+	if (!task) throw new Error('subagent requires a non-empty "task".');
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
 	const memberTarget =
-		ephemeral ?? resolveStaticMemberSyncTarget(options.item, targetBot, options.ctx, options.provenance);
+		ephemeral ??
+		resolveStaticMemberSyncTarget(
+			options.item,
+			targetBot,
+			options.ctx,
+			options.provenance,
+			options.ephemeralMemberSync?.resolveAutoBind,
+		);
+	return { targetBot, memberTarget, task };
+}
+async function runSingleTask(
+	options: SharedDispatchOptions & {
+		item: SubagentTaskItem;
+		displayTask?: string;
+		provenance?: Provenance;
+		rootRunId?: string;
+		onUpdate?: (details: SubagentUpdateDetails, text: string) => void;
+		batchId?: string;
+		batchSize?: number;
+		onBatchSettled?: (outcome: DispatchChildOutcome) => void;
+	},
+): Promise<DispatchChildOutcome> {
+	const { targetBot, memberTarget, task } = await resolveTaskTarget(options);
 	const sync = options.ephemeralMemberSync;
 	const dispatchToken = memberTarget ? randomUUID() : undefined;
 	const startError = memberTarget
@@ -141,11 +157,11 @@ async function runSingleTask(options: {
 		: undefined;
 	try {
 		const outcome = await dispatchChildBot({
-			...mergeTaint(options.provenance),
+			...mergeTaint(options.provenance, memberTarget?.sessionTaint),
 			pi: options.pi,
 			ctx: options.ctx,
 			targetBot,
-			task: options.item.task.trim(),
+			task,
 			displayTask: options.displayTask,
 			brief: options.item.brief,
 			playbook: options.item.playbook,
@@ -181,19 +197,20 @@ async function runSingleTask(options: {
 		throw new Error(`${failed.text} (swarm member sync failed: ${finishError})`, { cause: error });
 	}
 }
-interface BatchOptions {
-	pi: ExtensionAPI;
-	ctx: ExtensionContext;
+interface BatchOptions extends SharedDispatchOptions {
 	tasks: SubagentTaskItem[];
-	signal?: AbortSignal;
+	topPlanId?: string;
 	emitProgress: (details: SubagentUpdateDetails, text: string) => void;
-	waitMode?: SubagentParams["waitMode"];
-	waitMs?: number;
-	budget?: Partial<RunBudget>;
-	ephemeralMemberSync?: EphemeralMemberSync;
 }
 async function runParallelTasks(options: BatchOptions) {
-	const { emitProgress: onUpdate, tasks, ...shared } = options;
+	const { emitProgress: onUpdate, tasks: rawTasks, topPlanId, ...shared } = options;
+	const tasks = prepareParallelPlanBindings({
+		tasks: rawTasks,
+		topPlanId,
+		cwd: shared.ctx.cwd,
+		isChild: isChildCallerSession(shared.ctx),
+		resolveAutoBind: shared.ephemeralMemberSync?.resolveAutoBind,
+	});
 	const botIds = tasks.map((item) => item.bot ?? item.agent ?? item.ephemeralRole?.id ?? "unknown");
 	return runParallelBatchWithBarrier({
 		batchId: tasks.length > 1 ? `batch-${randomUUID().slice(0, 8)}` : undefined,
@@ -219,7 +236,8 @@ async function runParallelTasks(options: BatchOptions) {
 	});
 }
 async function runChainTasks(options: BatchOptions) {
-	const { emitProgress: onUpdate, tasks, ...shared } = options;
+	const { emitProgress: onUpdate, tasks: rawTasks, topPlanId, ...shared } = options;
+	const tasks = inheritPlanIdOnTasks(rawTasks, topPlanId);
 	const chainOutcomes: DispatchChildOutcome[] = [];
 	let previousOutput = "";
 	let provenance: Provenance = {};
@@ -240,14 +258,12 @@ async function runChainTasks(options: BatchOptions) {
 			chainFailed = true;
 			break;
 		}
-		if (outcome.status !== "completed") {
-			break;
-		}
+		if (outcome.status !== "completed") break;
 		const receipt = outcome.handoffId ? readHandoff(outcome.handoffId) : undefined;
 		provenance = mergeTaint(provenance, outcome, outcome.details, receipt);
 		previousOutput = JSON.stringify({
 			handoffId: outcome.handoffId,
-			paths: receipt?.artifacts?.map((item) => item.path),
+			paths: receipt?.artifacts?.map((a) => a.path),
 			reportPath: receipt?.reportPath,
 			...provenance,
 		});
@@ -291,21 +307,19 @@ async function followUpLiveDispatch(params: SubagentParams, ctx: ExtensionContex
 	});
 	if (!target) {
 		const hasBotTarget = Boolean((params.bot ?? params.agent ?? "").trim());
-		if (params.runId || params.dispatchId || (!hasBotTarget && !params.resumeSessionFile)) {
+		if (params.runId || params.dispatchId || (!hasBotTarget && !params.resumeSessionFile))
 			throw new Error("No live child session matched that run.");
-		}
 		return undefined;
 	}
 	const text = (params.task ?? params.message ?? "").trim();
 	if (!text) throw new Error('subagent follow-up requires a non-empty "task".');
 	authorize(ctx, target.record, params);
 	const record = await sendToDispatch(target, text, "parent", caller(ctx.sessionManager.getSessionId()).run);
-	if (!record) {
+	if (!record)
 		throw new Error(`Run ${target.record.runId} is not accepting messages in state ${target.record.state}.`);
-	}
 	const details = statusDetails(record);
-	const output = formatChildOutputWithProvenance(JSON.stringify(details, null, 2), record);
-	return { content: [{ type: "text" as const, text: output }], details };
+	const textOut = formatChildOutputWithProvenance(JSON.stringify(details, null, 2), record);
+	return { content: [{ type: "text" as const, text: textOut }], details };
 }
 async function executeSubagent(options: {
 	pi: ExtensionAPI;
@@ -321,34 +335,29 @@ async function executeSubagent(options: {
 	const conflict = detectSubagentConflict(options.pi);
 	if (conflict) throw new Error(conflict);
 	const params = (options.rawParams ?? {}) as SubagentParams;
-	const hasForgedIdentity = (value: unknown) =>
-		Boolean(value && typeof value === "object" && ("sender" in value || "from" in value));
-	if (
-		hasForgedIdentity(params) ||
-		(Array.isArray(params.tasks) && params.tasks.some((item) => hasForgedIdentity(item)))
-	)
+	const hasForged = (v: unknown) => Boolean(v && typeof v === "object" && ("sender" in v || "from" in v));
+	if (hasForged(params) || (Array.isArray(params.tasks) && params.tasks.some(hasForged)))
 		throw new Error("Cannot forge sender identity.");
 	const caps = caller(options.ctx.sessionManager.getSessionId());
 	if (!caps.exec || !caps.egress) throw new Error("Read-only bot cannot dispatch.");
 	const mode = params.mode ?? "single";
-	const emitProgress = (details: SubagentUpdateDetails, text: string) => {
+	const emitProgress = (details: SubagentUpdateDetails, text: string) =>
 		options.onUpdate?.({ content: [{ type: "text", text }], details });
+	const shared = {
+		pi: options.pi,
+		ctx: options.ctx,
+		signal: options.signal,
+		waitMode: params.waitMode,
+		waitMs: params.waitMs,
+		budget: params.budget,
+		ephemeralMemberSync: options.ephemeralMemberSync,
 	};
 	if (mode === "single") {
 		if (params.ephemeralRole) assertEphemeralItemShape(params);
 		const followUp = await followUpLiveDispatch(params, options.ctx);
 		if (followUp) return followUp;
-		const outcome = await runSingleTask({
-			pi: options.pi,
-			ctx: options.ctx,
-			item: params,
-			signal: options.signal,
-			onUpdate: emitProgress,
-			waitMode: params.waitMode,
-			waitMs: params.waitMs,
-			budget: params.budget,
-			ephemeralMemberSync: options.ephemeralMemberSync,
-		});
+		const { useCompositeMemberId: _ignored, ...singleItem } = params;
+		const outcome = await runSingleTask({ ...shared, item: singleItem, onUpdate: emitProgress });
 		return {
 			content: [{ type: "text" as const, text: formatOutcome(outcome) }],
 			details: outcome.details,
@@ -357,17 +366,7 @@ async function executeSubagent(options: {
 	}
 	const tasks = Array.isArray(params.tasks) ? params.tasks : [];
 	if (tasks.length === 0) throw new Error(`subagent mode "${mode}" requires a non-empty "tasks" array.`);
-	const batch: BatchOptions = {
-		pi: options.pi,
-		ctx: options.ctx,
-		tasks,
-		signal: options.signal,
-		emitProgress,
-		waitMode: params.waitMode,
-		waitMs: params.waitMs,
-		budget: params.budget,
-		ephemeralMemberSync: options.ephemeralMemberSync,
-	};
+	const batch: BatchOptions = { ...shared, tasks, topPlanId: params.planId, emitProgress };
 	return mode === "parallel" ? runParallelTasks(batch) : runChainTasks(batch);
 }
 export function makeSubagentTool(

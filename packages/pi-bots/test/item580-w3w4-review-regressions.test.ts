@@ -212,7 +212,13 @@ it("falls back to sendUserMessage in standalone native mode and never clobbers e
 	});
 	expect(batchEvents).toHaveLength(1);
 	expect(batchEvents[0]).toMatchObject({ reason: "all_settled", total: 2, settledCount: 2, runningCount: 0 });
-	expect(host.userMessages).toHaveLength(1);
+	expect(host.userMessages).toHaveLength(0);
+	expect(host.customMessages).toEqual([
+		expect.objectContaining({
+			message: expect.objectContaining({ customType: "drone:child-wakeup/v1", display: false }),
+			options: { triggerTurn: true, deliverAs: "followUp" },
+		}),
+	]);
 });
 
 it("does not fire spurious early wake for launch failures and still wakes on later needs_input", () => {

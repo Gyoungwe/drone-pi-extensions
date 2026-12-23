@@ -58,6 +58,10 @@ export function resolveShowImagePath(rawPath: string, cwd: string, home: string 
 	return isAbsolute(normalized) ? normalized : resolve(cwd, normalized);
 }
 
+export interface ShowImageResultDetails extends ShowImageDetails {
+	attachedPaths: string[];
+}
+
 interface LoadedImage {
 	readonly rawPath: string;
 	readonly data: string;
@@ -179,7 +183,7 @@ function buildShowImageContent(
 	loaded: readonly LoadedImage[],
 	includeInContext: boolean | undefined,
 	model: { readonly input?: readonly string[] } | undefined,
-): AgentToolResult<ShowImageDetails>["content"] {
+): { content: AgentToolResult<ShowImageResultDetails>["content"]; attachedPaths: string[] } {
 	const count = loaded.length;
 	const paths = loaded.map((item) => item.rawPath);
 	const summaryLines = [
@@ -189,6 +193,7 @@ function buildShowImageContent(
 	];
 	const modelSupportsImage = Array.isArray(model?.input) && model.input.includes("image");
 	const contentImages: { type: "image"; data: string; mimeType: string }[] = [];
+	const attachedPaths: string[] = [];
 
 	if (includeInContext !== false) {
 		if (modelSupportsImage) {
@@ -202,6 +207,7 @@ function buildShowImageContent(
 					skipped.push(`${item.rawPath} (${(item.size / (1024 * 1024)).toFixed(1)}MB)`);
 				} else {
 					attachedBytes += item.size;
+					attachedPaths.push(item.rawPath);
 					contentImages.push({ type: "image", data: item.data, mimeType: item.mimeType });
 				}
 			}
@@ -215,10 +221,13 @@ function buildShowImageContent(
 		}
 	}
 
-	return [{ type: "text", text: summaryLines.join("\n") }, ...contentImages];
+	return {
+		content: [{ type: "text", text: summaryLines.join("\n") }, ...contentImages],
+		attachedPaths,
+	};
 }
 
-export function makeShowImageTool(): ToolDefinition<typeof showImageParams, ShowImageDetails> {
+export function makeShowImageTool(): ToolDefinition<typeof showImageParams, ShowImageResultDetails> {
 	return {
 		name: "show_image",
 		label: "Show Image",
@@ -226,7 +235,7 @@ export function makeShowImageTool(): ToolDefinition<typeof showImageParams, Show
 		exposure: "direct",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
-			"Display image files to the user in the chat UI and, when the active model supports image input (and include_in_context is not false), attach images (<= 4MB each) into model context for visual inspection. Pass multiple related images in one paths array.",
+			"Display image files to the user in the chat UI and, when the active model supports image input (and include_in_context is not false), attach images (<= 4MB each, <= 12MB per call; turn visual context quota: up to 9 original images / 16 MiB, derived crops capped separately at 3) into model context for visual inspection. Pass multiple related images in one paths array.",
 		promptSnippet: "show_image({paths, include_in_context?})",
 		parameters: showImageParams,
 		execute: async (
@@ -235,13 +244,13 @@ export function makeShowImageTool(): ToolDefinition<typeof showImageParams, Show
 			_signal,
 			_onUpdate,
 			ctx,
-		): Promise<AgentToolResult<ShowImageDetails>> => {
+		): Promise<AgentToolResult<ShowImageResultDetails>> => {
 			const loaded = await loadImageFiles(params.paths, ctx.cwd);
 			const images: ShowImageDetails["images"] = loaded.map(({ data, mimeType }) => ({ data, mimeType }));
-			const content = buildShowImageContent(loaded, params.include_in_context, ctx.model);
+			const { content, attachedPaths } = buildShowImageContent(loaded, params.include_in_context, ctx.model);
 			return {
 				content,
-				details: { v: 1, paths: [...params.paths], images },
+				details: { v: 1, paths: [...params.paths], attachedPaths, images },
 			};
 		},
 	};

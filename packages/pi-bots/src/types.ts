@@ -161,6 +161,7 @@ export interface RunContext extends Provenance {
 	round: number;
 	effectivePermission: BotPermission;
 	parentHasUser: boolean;
+	parentTainted?: boolean;
 	cwd: string;
 	budget: RunBudget;
 	planId?: string;

@@ -122,7 +122,7 @@ it("rolls back member status and step recovery together when the transaction fai
 	expect(() => sync.onFinish(built, { status: "aborted" })).toThrow(/board write failed/);
 	const state = readState();
 	expect(state.member).toBe("working");
-	expect(state.claimed).toMatchObject({ status: "claimed", claimedBy: MEMBER, attemptId: "att-1" });
+	expect(state.claimed).toMatchObject({ status: "running", claimedBy: MEMBER, attemptId: "att-1" });
 	expect(state.running).toMatchObject({ status: "running", claimedBy: MEMBER, attemptId: "att-2" });
 });
 

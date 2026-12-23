@@ -1,10 +1,18 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type BatchMemberSnapshot, type BatchSettledEventPayload, BOT_EVENTS } from "../events.js";
+import {
+	type BatchMemberSnapshot,
+	type BatchSettledEventPayload,
+	BOT_EVENTS,
+	CHILD_WAKEUP_CUSTOM_TYPE,
+	type ChildWakeupDetails,
+} from "../events.js";
 import {
 	formatChildOutputWithProvenance,
 	mergeTaint,
 	normalizeSingleLineSummary,
 } from "../types-envelope.js";
+
+export { CHILD_WAKEUP_CUSTOM_TYPE, type ChildWakeupDetails };
 
 interface BatchBarrierState {
 	readonly batchId: string;
@@ -81,7 +89,24 @@ function emitBatchSettled(
 	};
 	state.pi.events.emit(BOT_EVENTS.batchSettled, payload);
 	if (!claimed && !state.hostManaged) {
-		state.pi.sendUserMessage(summary, { deliverAs: "followUp" });
+		const details: ChildWakeupDetails = {
+			v: 1,
+			key: `batch:${state.batchId}:${reason}:${settledCount}/${state.total}`,
+			kind: "batch",
+			batchId: state.batchId,
+			outcome: reason,
+			settledCount,
+			expectedCount: state.total,
+		};
+		state.pi.sendMessage(
+			{
+				customType: CHILD_WAKEUP_CUSTOM_TYPE,
+				display: false,
+				content: summary,
+				details,
+			},
+			{ triggerTurn: true, deliverAs: "followUp" },
+		);
 	}
 }
 

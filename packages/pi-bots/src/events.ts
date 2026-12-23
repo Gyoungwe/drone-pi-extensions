@@ -27,6 +27,20 @@ export const BOT_EVENTS = Object.freeze({
 	botReceipt: "pi-bots:bot.receipt/v1",
 });
 
+export const CHILD_WAKEUP_CUSTOM_TYPE = "drone:child-wakeup/v1" as const;
+
+export interface ChildWakeupDetails {
+	readonly v: 1;
+	readonly key: string;
+	readonly kind: "single" | "batch";
+	readonly runId?: string;
+	readonly batchId?: string;
+	readonly outcome?: string;
+	readonly botName?: string;
+	readonly settledCount?: number;
+	readonly expectedCount?: number;
+}
+
 export const MEMORY_CONTEXT_TOPIC: "pi-core:memory.context" = RUNTIME_MEMORY_CONTEXT_TOPIC;
 export const MEMORY_CONTEXT_BRAND: symbol = RUNTIME_MEMORY_CONTEXT_BRAND;
 

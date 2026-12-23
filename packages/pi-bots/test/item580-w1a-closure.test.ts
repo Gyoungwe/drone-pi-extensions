@@ -324,7 +324,7 @@ it.each(BACKENDS)(
 	},
 );
 
-it("Closure 2 (tool): parallel subagent dispatch of same static bot on different tickets rejects the second before spawn", async () => {
+it("Closure 2 (tool): parallel subagent dispatch of same static bot isolates distinct tickets and rejects same-ticket collision", async () => {
 	writeStaticBot("analyst");
 	seedPlan("p-par", [
 		{ ticketId: "T1", kind: "task", title: "Task 1" },
@@ -342,9 +342,9 @@ it("Closure 2 (tool): parallel subagent dispatch of same static bot on different
 				subscribe: () => () => undefined,
 				prompt: async () => {
 					await new Promise((resolve) => setTimeout(resolve, 25));
-					await reportSuccess(host.pi, req.runContext.sessionId, "T1 complete");
+					await reportSuccess(host.pi, req.runContext.sessionId, "Task complete");
 				},
-				getLastAssistantText: () => "T1 complete",
+				getLastAssistantText: () => "Task complete",
 			},
 		});
 	});
@@ -365,15 +365,23 @@ it("Closure 2 (tool): parallel subagent dispatch of same static bot on different
 		undefined,
 		host.ctx,
 	);
-	expect(spawns).toBe(1);
+	expect(spawns).toBe(2);
 	const runs = (res.details as { runs: Array<{ status: string; error?: string }> }).runs;
-	expect(runs.map((r) => r.status).sort()).toEqual(["completed", "failed"]);
-	const failed = runs.find((r) => r.status === "failed");
-	expect(failed?.error).toMatch(/already has active ticket.*ephemeralRole\.id/i);
+	expect(runs.map((r) => r.status)).toEqual(["completed", "completed"]);
 	const db = openPlanDb({ agentDir: env.agentDir });
 	try {
-		expect(db.getMember("p-par", "analyst")?.status).toBe("done");
-		expect(db.getMember("p-par", "analyst")?.currentTicketId).toBe("T1");
+		expect(db.getMember("p-par", "analyst:T1")).toMatchObject({
+			status: "done",
+			currentTicketId: "T1",
+			presetBotId: "analyst",
+		});
+		expect(db.getMember("p-par", "analyst:T2")).toMatchObject({
+			status: "done",
+			currentTicketId: "T2",
+			presetBotId: "analyst",
+		});
+		expect(db.getTicket("p-par", "T1")?.status).toBe("done");
+		expect(db.getTicket("p-par", "T2")?.status).toBe("done");
 	} finally {
 		db.close();
 	}

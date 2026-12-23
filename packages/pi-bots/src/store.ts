@@ -5,6 +5,7 @@
 
 export { parseBotMarkdown, sha256Text } from "./definition.js";
 export { discoverBotsSync as readBotRoster, findBotInRoster } from "./discovery.js";
+export { CHILD_WAKEUP_CUSTOM_TYPE, type ChildWakeupDetails } from "./events.js";
 export { getPiBotsPaths, projectAgentsDir, resolveAgentDir } from "./paths.js";
 export {
 	findLatestReviewHandoff,

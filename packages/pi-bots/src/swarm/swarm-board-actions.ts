@@ -1,3 +1,4 @@
+import { resolveChildUpdateMemberId } from "./auto-bind.js";
 import { assertChildMemberUpdateAllowed, persistMemberUpdateWithSettle } from "./ephemeral-recovery.js";
 import { mergeSessionTaint } from "./member-ticket-settle.js";
 import type { PlanDb } from "./plan-db.js";
@@ -176,10 +177,7 @@ function runUpdateMember(
 ): { text: string; details: Record<string, unknown> } {
 	if (!db.getPlan(planId)) throw new Error(`Plan not found: ${planId}`);
 	const requestedId = optStr(params, "memberId");
-	if (access.isChild && requestedId && requestedId !== access.callerBotId) {
-		throw new Error(`Blocked: child session "${access.callerBotId}" cannot update member "${requestedId}".`);
-	}
-	const memberId = access.isChild ? access.callerBotId : requestedId;
+	const memberId = access.isChild ? resolveChildUpdateMemberId(db, planId, access, requestedId) : requestedId;
 	if (!memberId) throw new Error('update_member requires non-empty "memberId".');
 	const existing = db.getMember(planId, memberId);
 	if (!existing) throw new Error(`Swarm member not found: ${planId}/${memberId}`);

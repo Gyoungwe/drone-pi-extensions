@@ -6,6 +6,8 @@ export interface SessionIdentityState {
 	botId: string;
 	bot?: BotDefinition;
 	isChild: boolean;
+	tainted?: boolean;
+	taintSources?: readonly string[];
 }
 
 export interface RootRunCounters {
