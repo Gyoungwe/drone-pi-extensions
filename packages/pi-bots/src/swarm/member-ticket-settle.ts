@@ -1,34 +1,34 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
-import type { PlanDb, PlanDbTx } from "./plan-db.js";
+import type { PlanDbTx } from "./plan-db.js";
 import {
 	advanceFrontierTx,
 	computeMonotonicTaint,
 	mergeTicketTaint,
 	putTicket,
 	type SessionTaintInput,
+	validArtifacts,
 } from "./scheduler-ops.js";
 import {
 	findActiveBlindTicketsFor,
 	isTerminalMemberStatus,
 	isTicketUnrevealedBlind,
+	MIN_TOKEN_ROOT_BUDGET_LIMIT,
 	normalizeKey,
+	normalizePlanRootBudgetLimit,
 	type ResearchSwarmMemberSnapshot,
 	sanitizeSwarmField,
 } from "./swarm-board-schema.js";
 import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
-import { type ResearchPlanCallerAccess, toSessionTaint } from "./tool-auth.js";
 
-export const MIN_TOKEN_ROOT_BUDGET_LIMIT = 1000;
+export { MIN_TOKEN_ROOT_BUDGET_LIMIT, normalizePlanRootBudgetLimit };
 
-export function normalizePlanRootBudgetLimit(
-	requested: number | undefined,
-	defaultMaxTokens: number,
-): { readonly limit: number; readonly adjustedFrom?: number; readonly note: string } {
-	if (requested === undefined || requested <= 0 || requested >= MIN_TOKEN_ROOT_BUDGET_LIMIT) {
-		return { limit: requested ?? defaultMaxTokens, note: "" };
-	}
-	const note = ` Adjusted rootBudgetLimit from ${requested} (<${MIN_TOKEN_ROOT_BUDGET_LIMIT}) to ${defaultMaxTokens} tokens (unit is tokens; 0 = unlimited).`;
-	return { limit: defaultMaxTokens, adjustedFrom: requested, note };
+export function extractSessionTaint(
+	source: { readonly tainted?: boolean; readonly taintSources?: readonly string[] } | undefined,
+): SessionTaintInput | undefined {
+	if (!source) return undefined;
+	const sources = source.taintSources?.filter((s) => typeof s === "string" && s.trim().length > 0) ?? [];
+	if (!source.tainted && sources.length === 0) return undefined;
+	return { tainted: true, taintSources: [...new Set(sources)].slice(0, 128) };
 }
 
 export interface SettleEphemeralTicketInput {
@@ -64,27 +64,28 @@ const NOT_APPLICABLE: PlanTerminalReconcileResult = {
 const SETTLEABLE_STATUSES = new Set(["ready", "claimed", "running", "pending"]);
 const BLOCKING_STATUSES = new Set(["claimed", "running", "parked", "blocked"]);
 
+const hasActiveBlocker = (ticketId: string, all: readonly ResearchTicket[]): boolean =>
+	all.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === ticketId);
+
 function isAutoSettleableTask(t: ResearchTicket, memberId: string, all: readonly ResearchTicket[]): boolean {
 	if (t.kind !== "task" || isTicketUnrevealedBlind(t) || !SETTLEABLE_STATUSES.has(t.status)) return false;
-	if (all.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === t.ticketId))
-		return false;
-	const held = t.status === "claimed" || t.status === "running";
-	return !(held && t.claimedBy && normalizeKey(t.claimedBy) !== normalizeKey(memberId));
+	if (findActiveBlindTicketsFor(all, memberId).length > 0 || hasActiveBlocker(t.ticketId, all)) return false;
+	const key = normalizeKey(memberId);
+	return !(t.botId && normalizeKey(t.botId) !== key) && !(t.claimedBy && normalizeKey(t.claimedBy) !== key);
 }
 
-function findDoneMember(
+const findDoneMember = (
 	members: readonly ResearchSwarmMemberSnapshot[],
 	t: ResearchTicket,
 	all: readonly ResearchTicket[],
-): ResearchSwarmMemberSnapshot | undefined {
-	return members.find(
+): ResearchSwarmMemberSnapshot | undefined =>
+	members.find(
 		(m) =>
 			m.status === "done" &&
+			!m.autoSettleBlocked &&
 			m.currentTicketId === t.ticketId &&
-			!findActiveBlindTicketsFor(all, m.memberId).length &&
-			(!t.claimedBy || normalizeKey(t.claimedBy) === normalizeKey(m.memberId)),
+			isAutoSettleableTask(t, m.memberId, all),
 	);
-}
 
 type DepPlanCtx = {
 	readonly byId: ReadonlyMap<string, ResearchTicket>;
@@ -102,14 +103,14 @@ function planPendingDeps(ticket: ResearchTicket, ctx: DepPlanCtx): boolean {
 		const dep = ctx.byId.get(depId);
 		if (!dep) return false;
 		if (dep.status === "done") {
+			if (!validArtifacts(dep.artifactDigests) || hasActiveBlocker(dep.ticketId, ctx.all)) return false;
 			if (dep.kind === "param_card" && !dep.frozenPlanRef) return false;
 			if (dep.kind === "blind_review" && dep.blindVisibility !== "revealed") return false;
 			continue;
 		}
 		if (ctx.planned.has(dep.ticketId)) continue;
 		const owner = findDoneMember(ctx.members, dep, ctx.all);
-		if (!owner || !isAutoSettleableTask(dep, owner.memberId, ctx.all)) return false;
-		if (dep.status === "pending" && !planPendingDeps(dep, ctx)) return false;
+		if (!owner || (dep.status === "pending" && !planPendingDeps(dep, ctx))) return false;
 		ctx.planned.set(dep.ticketId, owner);
 	}
 	ctx.visiting.delete(ticket.ticketId);
@@ -122,8 +123,7 @@ function findMemberTicketSummary(
 	member: Pick<ResearchSwarmMemberSnapshot, "memberId" | "roleSummary">,
 	ticketId: string,
 ): string {
-	const posts = tx.listBoardPosts(planId, { includeIsolated: false });
-	const match = [...posts]
+	const match = [...tx.listBoardPosts(planId, { includeIsolated: false })]
 		.reverse()
 		.find((p) => p.authorId === member.memberId && p.ticketId === ticketId && p.text.trim());
 	return match?.text ?? (member.roleSummary || `Completed by @${member.memberId}`);
@@ -137,8 +137,7 @@ function assertPathToDone(status: ResearchTicket["status"], ticketId: string): v
 				? ["claimed", "running", "done"]
 				: [status, "done"];
 	for (let i = 0; i < steps.length - 1; i += 1) {
-		const from = steps[i];
-		const to = steps[i + 1];
+		const [from, to] = [steps[i], steps[i + 1]];
 		if (from && to) assertTicketTransition(from, to, ticketId);
 	}
 }
@@ -185,10 +184,8 @@ export function settleEphemeralTicketDoneTx(
 	const ticketId = input.ticketId?.trim();
 	if (!ticketId || !tx.getPlan(input.planId)) return EMPTY_SETTLE;
 	const target = tx.getTicket(input.planId, ticketId);
-	if (!target) return EMPTY_SETTLE;
-	const all = tx.listTickets(input.planId);
-	if (!isAutoSettleableTask(target, input.memberId, all)) return EMPTY_SETTLE;
-
+	const all = target ? tx.listTickets(input.planId) : [];
+	if (!target || !isAutoSettleableTask(target, input.memberId, all)) return EMPTY_SETTLE;
 	const settledTicketIds: string[] = [];
 	if (target.status === "pending") {
 		const planned = new Map<string, ResearchSwarmMemberSnapshot>();
@@ -202,14 +199,16 @@ export function settleEphemeralTicketDoneTx(
 		if (!planPendingDeps(target, ctx)) return EMPTY_SETTLE;
 		for (const [depId, owner] of planned) {
 			const summary = findMemberTicketSummary(tx, input.planId, owner, depId);
-			const depArgs = {
+			const sessionTaint = extractSessionTaint(owner);
+			const ok = completeAutoTaskTx(tx, {
 				planId: input.planId,
 				ticketId: depId,
 				memberId: owner.memberId,
 				summary,
+				...(sessionTaint ? { sessionTaint } : {}),
 				now: input.now,
-			};
-			if (completeAutoTaskTx(tx, depArgs)) settledTicketIds.push(depId);
+			});
+			if (ok) settledTicketIds.push(depId);
 		}
 	}
 	if (completeAutoTaskTx(tx, { ...input, ticketId: target.ticketId })) settledTicketIds.push(target.ticketId);
@@ -229,7 +228,11 @@ function findUnboundOpenTicketIds(
 ): string[] {
 	const bound = new Set(members.map((m) => m.currentTicketId).filter((id): id is string => Boolean(id)));
 	const open = (t: ResearchTicket) =>
-		(t.status === "ready" || t.status === "pending") && !isTicketUnrevealedBlind(t) && !bound.has(t.ticketId);
+		t.kind !== "question" &&
+		t.kind !== "blocker" &&
+		(t.status === "ready" || t.status === "pending") &&
+		!isTicketUnrevealedBlind(t) &&
+		!bound.has(t.ticketId);
 	return tx
 		.listTickets(planId)
 		.filter(open)
@@ -242,14 +245,21 @@ export function reconcilePlanTerminalStateTx(
 	planId: string,
 	now: string,
 ): PlanTerminalReconcileResult {
-	const plan = tx.getPlan(planId);
-	if (plan?.status !== "active") return NOT_APPLICABLE;
+	if (tx.getPlan(planId)?.status !== "active") return NOT_APPLICABLE;
 	const members = tx.listMembers(planId);
 	if (!members.length || !members.every((m) => isTerminalMemberStatus(m.status))) return NOT_APPLICABLE;
-	if (tx.listTickets(planId).some((t) => BLOCKING_STATUSES.has(t.status))) return NOT_APPLICABLE;
+	const initial = tx.listTickets(planId);
+	const blocked = initial.some(
+		(t) =>
+			BLOCKING_STATUSES.has(t.status) &&
+			(t.status === "parked" || t.status === "blocked" || !findDoneMember(members, t, initial)),
+	);
+	if (blocked) return NOT_APPLICABLE;
 	const settled = new Set<string>();
 	const advanced = new Set<string>();
-	const doneMembers = members.filter((m) => m.status === "done" && Boolean(m.currentTicketId));
+	const doneMembers = members.filter(
+		(m) => m.status === "done" && !m.autoSettleBlocked && Boolean(m.currentTicketId),
+	);
 	for (let pass = 0; pass <= doneMembers.length; pass += 1) {
 		const before = settled.size;
 		for (const m of doneMembers) {
@@ -260,11 +270,16 @@ export function reconcilePlanTerminalStateTx(
 			if (!ticket || ticket.status === "done" || findActiveBlindTicketsFor(tickets, m.memberId).length)
 				continue;
 			const summary = findMemberTicketSummary(tx, planId, m, ticketId);
-			applyOutcome(
-				settleEphemeralTicketDoneTx(tx, { planId, memberId: m.memberId, ticketId, summary, now }),
-				settled,
-				advanced,
-			);
+			const sessionTaint = extractSessionTaint(m);
+			const out = settleEphemeralTicketDoneTx(tx, {
+				planId,
+				memberId: m.memberId,
+				ticketId,
+				summary,
+				...(sessionTaint ? { sessionTaint } : {}),
+				now,
+			});
+			applySettleOutcome(out, settled, advanced);
 		}
 		if (settled.size === before) break;
 	}
@@ -281,65 +296,14 @@ export function reconcilePlanTerminalStateTx(
 	};
 }
 
-function canUpdateMemberSettleTicket(
-	access: ResearchPlanCallerAccess,
-	tx: PlanDbTx,
-	planId: string,
-	ticketId: string,
+export function applySettleOutcome(
+	res: SettleTicketOutcome,
+	settled: Set<string>,
+	advanced: Set<string>,
 ): boolean {
-	if (access.isReadOnly) return false;
-	if (!access.isChild && !access.isTainted) return true;
-	const ticket = tx.getTicket(planId, ticketId);
-	if (!ticket) return false;
-	if (access.isChild) {
-		if (ticket.botId && ticket.botId !== access.callerBotId) return false;
-		if (ticket.claimedBy && ticket.claimedBy !== access.callerBotId) return false;
-	}
-	return !(access.isTainted && !ticket.tainted);
-}
-
-function applyOutcome(res: SettleTicketOutcome, settled: Set<string>, advanced: Set<string>): boolean {
 	for (const id of res.settledTicketIds) settled.add(id);
 	for (const id of res.advancedTicketIds) advanced.add(id);
 	return res.planCompleted;
-}
-
-export function persistMemberUpdateWithSettle(
-	access: ResearchPlanCallerAccess,
-	db: PlanDb,
-	planId: string,
-	updated: ResearchSwarmMemberSnapshot,
-	summary: string | undefined,
-	nowIso: string,
-): SettleTicketOutcome {
-	return db.transaction((tx) => {
-		tx.putMember(planId, updated);
-		const settled = new Set<string>();
-		const advanced = new Set<string>();
-		let planCompleted = false;
-		const tid = updated.currentTicketId;
-		if (updated.status === "done" && tid && canUpdateMemberSettleTicket(access, tx, planId, tid)) {
-			const res = settleEphemeralTicketDoneTx(tx, {
-				planId,
-				memberId: updated.memberId,
-				ticketId: tid,
-				summary: summary ?? updated.roleSummary,
-				sessionTaint: toSessionTaint(access),
-				now: nowIso,
-			});
-			planCompleted = applyOutcome(res, settled, advanced);
-		}
-		if (
-			isTerminalMemberStatus(updated.status) &&
-			!access.isReadOnly &&
-			!access.isChild &&
-			!access.isTainted
-		) {
-			const rec = reconcilePlanTerminalStateTx(tx, planId, nowIso);
-			planCompleted = applyOutcome(rec, settled, advanced) || planCompleted;
-		}
-		return { settledTicketIds: [...settled], advancedTicketIds: [...advanced], planCompleted };
-	});
 }
 
 export function formatUnboundRemainingHint(unboundTicketIds: readonly string[]): string {

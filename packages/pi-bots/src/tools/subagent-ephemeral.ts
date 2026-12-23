@@ -213,8 +213,15 @@ export async function buildEphemeralForDispatch(options: {
 }
 
 export type EphemeralOutcomeLike =
-	| Pick<DispatchChildOutcome, "status" | "state" | "sessionId" | "text">
-	| { status: "failed"; text: string; sessionId?: string; state?: string };
+	| Pick<DispatchChildOutcome, "status" | "state" | "sessionId" | "text" | "tainted" | "taintSources">
+	| {
+			status: "failed";
+			text: string;
+			sessionId?: string;
+			state?: string;
+			tainted?: boolean;
+			taintSources?: string[];
+	  };
 
 export interface EphemeralMemberSync {
 	onStart(built: BuiltEphemeralBot, dispatchToken?: string): void;

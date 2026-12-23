@@ -5,11 +5,7 @@ import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { retryPendingMemberFinishes } from "./member-finish-retry.js";
 import { reconcileStaleWorkingMembers } from "./member-reconcile.js";
-import {
-	formatUnboundRemainingHint,
-	normalizePlanRootBudgetLimit,
-	reconcilePlanTerminalStateTx,
-} from "./member-ticket-settle.js";
+import { formatUnboundRemainingHint, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -24,6 +20,8 @@ import {
 	type SwarmBoardAction,
 } from "./swarm-board-actions.js";
 import {
+	normalizePlanRootBudgetLimit,
+	parseOptionalNonNegativeNumber,
 	RESEARCH_PLAN_ACTIONS,
 	RESEARCH_PLAN_PARAMETERS,
 	type ResearchPlanAction,
@@ -129,7 +127,7 @@ async function runLifecycleAction(
 	if (action === "create") {
 		const tickets = Array.isArray(params.tickets) ? (params.tickets as CreatePlanTicketInput[]) : [];
 		const budget = normalizePlanRootBudgetLimit(
-			optionalNumber(params, "rootBudgetLimit"),
+			params.rootBudgetLimit,
 			resolveEffectiveRunBudget().maxTokens,
 		);
 		const snapshot = scheduler.createPlan({
@@ -147,13 +145,17 @@ async function runLifecycleAction(
 		return { text, details: { v: 1, action, snapshot, ...adjusted } };
 	}
 	if (action === "status") {
-		reconcileStaleWorkingMembers(db, planId, options.agentDir);
-		const nowIso = new Date((options.now ?? Date.now)()).toISOString();
-		const terminal = db.transaction((tx) => reconcilePlanTerminalStateTx(tx, planId, nowIso));
+		let unbound: string[] = [];
+		if (!access.isReadOnly && !access.isChild && !access.isTainted) {
+			reconcileStaleWorkingMembers(db, planId, options.agentDir);
+			const nowIso = new Date((options.now ?? Date.now)()).toISOString();
+			unbound = db.transaction((tx) =>
+				reconcilePlanTerminalStateTx(tx, planId, nowIso),
+			).unboundRemainingTicketIds;
+		}
 		const viewerId =
 			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
 		const snapshot = scheduler.getPlanStatus(planId, viewerId);
-		const unbound = terminal.unboundRemainingTicketIds;
 		const text = `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.${formatUnboundRemainingHint(unbound)}`;
 		return {
 			text,
@@ -163,13 +165,8 @@ async function runLifecycleAction(
 	const ticketId = requireString(params, "ticketId");
 	if (action === "claim") {
 		const { claimerId, attemptId } = authorizeClaimInput(access, db, planId, ticketId, params);
-		const ticket = scheduler.claimTicket(
-			planId,
-			ticketId,
-			claimerId,
-			attemptId,
-			optionalNumber(params, "reserveBudget") ?? 0,
-		);
+		const reserve = parseOptionalNonNegativeNumber(params.reserveBudget, "reserveBudget") ?? 0;
+		const ticket = scheduler.claimTicket(planId, ticketId, claimerId, attemptId, reserve);
 		return {
 			text: `Claimed ticket ${ticket.ticketId} by ${ticket.claimedBy}.`,
 			details: { v: 1, action, ticket },

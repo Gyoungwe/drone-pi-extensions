@@ -1,5 +1,6 @@
 import { Check } from "@gyoungwe/node-runtime/schema";
 import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
+import { DEFAULT_RUN_BUDGET } from "../types.js";
 import { type ArtifactDigest, ArtifactDigestSchema, type ResearchTicket } from "./ticket-schema.js";
 
 export const SWARM_MEMBER_STATUSES = ["working", "waiting", "idle", "done", "failed", "stopped"] as const;
@@ -23,6 +24,9 @@ export interface ResearchSwarmMemberSnapshot {
 	readonly currentTicketId?: string;
 	readonly childSessionId?: string;
 	readonly dispatchToken?: string;
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+	readonly autoSettleBlocked?: boolean;
 	readonly spawnedAt: string;
 	readonly updatedAt: string;
 	readonly stoppedAt?: string;
@@ -247,6 +251,35 @@ export function redactBoardSnapshot(
 
 export function isTerminalMemberStatus(status: ResearchSwarmMemberStatus): boolean {
 	return status === "done" || status === "failed" || status === "stopped";
+}
+
+export const MIN_TOKEN_ROOT_BUDGET_LIMIT = 1000;
+
+export function parseOptionalNonNegativeNumber(raw: unknown, label: string): number | undefined {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+		throw new Error(`${label} must be a finite non-negative number.`);
+	}
+	return raw === 0 ? 0 : raw;
+}
+
+export function normalizePlanRootBudgetLimit(
+	requested: unknown,
+	defaultMaxTokens: number,
+): { readonly limit: number; readonly adjustedFrom?: number; readonly note: string } {
+	const parsed = parseOptionalNonNegativeNumber(requested, "rootBudgetLimit");
+	const validDefault =
+		typeof defaultMaxTokens === "number" && Number.isFinite(defaultMaxTokens) && defaultMaxTokens >= 0;
+	const fallback = validDefault
+		? defaultMaxTokens === 0
+			? 0
+			: defaultMaxTokens
+		: DEFAULT_RUN_BUDGET.maxTokens;
+	if (parsed === undefined) return { limit: fallback, note: "" };
+	if (parsed === 0 || parsed >= MIN_TOKEN_ROOT_BUDGET_LIMIT) return { limit: parsed, note: "" };
+	const lifted = fallback >= MIN_TOKEN_ROOT_BUDGET_LIMIT ? fallback : DEFAULT_RUN_BUDGET.maxTokens;
+	const note = ` Adjusted rootBudgetLimit from ${parsed} (<${MIN_TOKEN_ROOT_BUDGET_LIMIT}) to ${lifted} tokens (unit is tokens; 0 = unlimited).`;
+	return { limit: lifted, adjustedFrom: parsed, note };
 }
 
 export function parseBoardTargetIds(raw: unknown): string[] {

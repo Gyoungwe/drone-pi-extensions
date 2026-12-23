@@ -1,4 +1,4 @@
-import { persistMemberUpdateWithSettle } from "./member-ticket-settle.js";
+import { persistMemberUpdateWithSettle } from "./ephemeral-recovery.js";
 import type { PlanDb } from "./plan-db.js";
 import {
 	assertValidSwarmMemberId,
@@ -10,6 +10,7 @@ import {
 	MAX_MEMBER_BRIEF_CHARS,
 	MAX_MEMBER_DISPLAY_NAME_CHARS,
 	MAX_MEMBER_ROLE_SUMMARY_CHARS,
+	normalizeKey,
 	parseBoardTargetIds,
 	parseValidatedArtifacts,
 	type ResearchSwarmBoardPostKind,
@@ -137,6 +138,32 @@ function runSpawnMember(
 	};
 }
 
+function assertChildTicketRebindAllowed(
+	access: ResearchPlanCallerAccess,
+	db: PlanDb,
+	planId: string,
+	existingTicketId: string | undefined,
+	nextTicketId: string,
+): void {
+	const nextTicket = requireTicket(db, planId, nextTicketId);
+	if (!access.isChild || nextTicketId === existingTicketId) return;
+	const callerKey = normalizeKey(access.callerBotId);
+	const ownedByOther =
+		(nextTicket.botId && normalizeKey(nextTicket.botId) !== callerKey) ||
+		(nextTicket.claimedBy && normalizeKey(nextTicket.claimedBy) !== callerKey) ||
+		db
+			.listMembers(planId)
+			.some((m) => m.currentTicketId === nextTicketId && normalizeKey(m.memberId) !== callerKey);
+	const blindDenied =
+		isTicketUnrevealedBlind(nextTicket) &&
+		normalizeKey(nextTicket.claimedBy ?? nextTicket.botId) !== callerKey;
+	if (existingTicketId || ownedByOther || blindDenied) {
+		throw new Error(
+			`Blocked: child session "${access.callerBotId}" cannot rebind currentTicketId to "${nextTicketId}".`,
+		);
+	}
+}
+
 function runUpdateMember(
 	access: ResearchPlanCallerAccess,
 	db: PlanDb,
@@ -172,7 +199,8 @@ function runUpdateMember(
 	const nextModel = optStr(params, "model")
 		? sanitizeSwarmField(optStr(params, "model") ?? "", 128, true)
 		: existing.model;
-	if (nextTicketId) requireTicket(db, planId, nextTicketId);
+	if (nextTicketId)
+		assertChildTicketRebindAllowed(access, db, planId, existing.currentTicketId, nextTicketId);
 	const updated: ResearchSwarmMemberSnapshot = {
 		...existing,
 		status: nextStatus,
@@ -190,6 +218,7 @@ function runUpdateMember(
 		updated,
 		optStr(params, "summary"),
 		nowIso,
+		existing.currentTicketId,
 	);
 	const settleNote = settle.settledTicketIds.length
 		? ` Settled: ${settle.settledTicketIds.join(", ")}${settle.planCompleted ? " (plan completed)." : "."}`
@@ -197,11 +226,11 @@ function runUpdateMember(
 			? " Plan completed."
 			: "";
 	return {
-		text: `Updated swarm member @${memberId} status=${updated.status}.${settleNote}`,
+		text: `Updated swarm member @${memberId} status=${settle.member.status}.${settleNote}`,
 		details: {
 			v: 1,
 			action: "update_member",
-			member: updated,
+			member: settle.member,
 			...(settle.settledTicketIds.length ? { settledTicketIds: settle.settledTicketIds } : {}),
 			...(settle.advancedTicketIds.length ? { advancedTicketIds: settle.advancedTicketIds } : {}),
 			...(settle.planCompleted ? { planCompleted: true } : {}),

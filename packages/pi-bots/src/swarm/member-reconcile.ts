@@ -3,14 +3,14 @@ import { listLiveDispatches } from "../runtime/dispatch-coordinator.js";
 import { getRuntimeState } from "../runtime/state.js";
 import { listRunRecords } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
-import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
-import { reconcilePlanTerminalStateTx, settleEphemeralTicketDoneTx } from "./member-ticket-settle.js";
-import type { PlanDb, PlanDbTx } from "./plan-db.js";
+import { isMemberScopeIsolatedTx, releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
 import {
-	findActiveBlindTicketsFor,
-	type ResearchSwarmMemberSnapshot,
-	type ResearchSwarmMemberStatus,
-} from "./swarm-board-schema.js";
+	extractSessionTaint,
+	reconcilePlanTerminalStateTx,
+	settleEphemeralTicketDoneTx,
+} from "./member-ticket-settle.js";
+import type { PlanDb, PlanDbTx } from "./plan-db.js";
+import type { ResearchSwarmMemberSnapshot, ResearchSwarmMemberStatus } from "./swarm-board-schema.js";
 
 function terminalStatusFromRun(run: RunRecord): ResearchSwarmMemberStatus | undefined {
 	if (run.state === "cancelled" || run.status === "aborted") return "stopped";
@@ -82,15 +82,16 @@ function applyReconciledMemberTx(
 	nextStatus: ResearchSwarmMemberStatus,
 	nowIso: string,
 ): void {
+	const sessionTaint = extractSessionTaint(matched);
 	tx.putMember(planId, {
 		...current,
 		status: nextStatus,
 		childSessionId: current.childSessionId ?? matched.sessionId,
+		...(sessionTaint ? { tainted: true, taintSources: sessionTaint.taintSources } : {}),
 		updatedAt: nowIso,
 		stoppedAt: matched.finishedAt ?? nowIso,
 	});
-	const activeBlind = findActiveBlindTicketsFor(tx.listTickets(planId), current.memberId);
-	const isolated = activeBlind.length > 0;
+	const isolated = isMemberScopeIsolatedTx(tx, planId, current.memberId, current.currentTicketId);
 	if (nextStatus === "failed" || nextStatus === "stopped") {
 		releaseEphemeralMemberTicketsTx(tx, {
 			planId,
@@ -108,6 +109,7 @@ function applyReconciledMemberTx(
 			memberId: current.memberId,
 			ticketId: current.currentTicketId,
 			summary: matched.summary,
+			...(sessionTaint ? { sessionTaint } : {}),
 			now: nowIso,
 		});
 	}

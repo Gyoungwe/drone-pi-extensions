@@ -5,7 +5,11 @@ import type {
 } from "../tools/subagent-ephemeral.js";
 import { releaseEphemeralMemberTicketsTx } from "./ephemeral-recovery.js";
 import { runMemberFinish, supersedeMemberFinish } from "./member-finish-retry.js";
-import { reconcilePlanTerminalStateTx, settleEphemeralTicketDoneTx } from "./member-ticket-settle.js";
+import {
+	extractSessionTaint,
+	reconcilePlanTerminalStateTx,
+	settleEphemeralTicketDoneTx,
+} from "./member-ticket-settle.js";
 import { openPlanDb, type PlanDbTx } from "./plan-db.js";
 import {
 	findActiveBlindTicketsFor,
@@ -105,6 +109,7 @@ function shouldSkipEphemeralFinish(
 ): boolean {
 	if (!existing) return false;
 	if (dispatchToken && existing.dispatchToken !== dispatchToken) return true;
+	if (existing.dispatchToken && !dispatchToken) return true;
 	if (isTerminalMemberStatus(existing.status)) return true;
 	return Boolean(
 		existing.childSessionId && outcome.sessionId && existing.childSessionId !== outcome.sessionId,
@@ -125,6 +130,8 @@ function applyEphemeralFinishTx(
 	const nextStatus = statusFromEphemeralOutcome(outcome);
 	const terminal = isTerminalMemberStatus(nextStatus);
 	const { ticketId, isolated } = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
+	const childSessionId = outcome.sessionId ?? existing?.childSessionId;
+	const sessionTaint = extractSessionTaint(outcome);
 	const summaryText = isolated
 		? `@${built.bot.id} finished blind review step (${nextStatus}).`
 		: `@${built.bot.id} ${nextStatus}: ${outcome.text || "completed"}`;
@@ -138,12 +145,13 @@ function applyEphemeralFinishTx(
 		capabilities: existing?.capabilities ?? built.capabilities,
 		...(built.bot.model ? { model: built.bot.model } : {}),
 		...(ticketId ? { currentTicketId: ticketId } : {}),
-		...(outcome.sessionId ? { childSessionId: outcome.sessionId } : {}),
+		...(childSessionId ? { childSessionId } : {}),
 		...(existing?.dispatchToken
 			? { dispatchToken: existing.dispatchToken }
 			: dispatchToken
 				? { dispatchToken }
 				: {}),
+		...(sessionTaint ? { tainted: true, taintSources: sessionTaint.taintSources } : {}),
 		spawnedAt: existing?.spawnedAt ?? nowIso,
 		updatedAt: nowIso,
 		...(terminal ? { stoppedAt: nowIso } : {}),
@@ -163,6 +171,7 @@ function applyEphemeralFinishTx(
 			memberId: built.bot.id,
 			ticketId,
 			summary: outcome.text,
+			...(sessionTaint ? { sessionTaint } : {}),
 			now: nowIso,
 		});
 	}
