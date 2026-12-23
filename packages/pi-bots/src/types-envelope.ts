@@ -61,12 +61,16 @@ export function resolveTrustTier(provenance?: Provenance): TrustTier {
 }
 
 export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
-	const taintSources = [...new Set(inputs.flatMap((input) => input?.taintSources ?? []))];
+	const taintSources = [
+		...new Set(inputs.flatMap((input) => (Array.isArray(input?.taintSources) ? input.taintSources : []))),
+	];
 	const hasTier = inputs.some((input) => input?.trustTier !== undefined);
 	const isUntrusted = inputs.some((input) => resolveTrustTier(input) === "untrusted");
 	if (isUntrusted) {
+		const needsExplicitUntrusted =
+			hasTier || resolveTrustTier({ tainted: true, taintSources }) !== "untrusted";
 		return {
-			...(hasTier ? { trustTier: "untrusted" as const } : {}),
+			...(needsExplicitUntrusted ? { trustTier: "untrusted" as const } : {}),
 			tainted: true,
 			taintSources,
 		};
@@ -83,6 +87,7 @@ const UNTRUSTED_TOOL_NAME_RE =
 const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i;
 const EXTERNAL_NAMESPACE_RE = /__|:|\//;
 const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
+const LONE_SURROGATE_RE = /\p{Surrogate}+/gu;
 const ZERO_WIDTH_OR_FORMAT_RE =
 	/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 const UNTRUSTED_MARKER_RE =
@@ -132,7 +137,7 @@ export function classifyToolProvenance(input: {
 }
 
 function sanitizeUntrustedFenceMarkers(text: string): string {
-	const stripped = text.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
+	const stripped = text.replaceAll(LONE_SURROGATE_RE, "").replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
 	const normalized = stripped.normalize("NFKC");
 	const candidate = normalized.search(UNTRUSTED_MARKER_RE) !== -1 ? normalized : stripped;
 	return candidate.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
