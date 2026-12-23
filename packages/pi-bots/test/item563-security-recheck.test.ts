@@ -202,7 +202,7 @@ it("Item #563 sec-2: rejects stale round finish even before round B binds childS
 	try {
 		expect(dbMid.getMember("plan-tok", "worker")?.status).toBe("working");
 		expect(dbMid.getMember("plan-tok", "worker")?.dispatchToken).toBe("tok-b");
-		expect(dbMid.getTicket("plan-tok", "t1")?.status).toBe("claimed");
+		expect(dbMid.getTicket("plan-tok", "t1")?.status).toBe("running");
 	} finally {
 		dbMid.close();
 	}
