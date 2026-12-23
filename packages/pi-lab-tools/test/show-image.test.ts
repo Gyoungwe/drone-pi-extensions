@@ -51,6 +51,7 @@ describe("show_image multimodal context support (P0-3)", () => {
 		);
 
 		expect(res.details?.images).toHaveLength(1);
+		expect(res.details?.attachedPaths).toEqual(["fig1.png"]);
 		expect(res.details?.images[0]?.mimeType).toBe("image/png");
 		expect(res.details?.images[0]?.data).toBe(TINY_PNG.toString("base64"));
 
@@ -80,6 +81,7 @@ describe("show_image multimodal context support (P0-3)", () => {
 		);
 
 		expect(res.details?.images).toHaveLength(1);
+		expect(res.details?.attachedPaths).toEqual([]);
 		expect(res.content).toHaveLength(1);
 		const first = res.content[0];
 		expect(first?.type).toBe("text");
@@ -102,6 +104,7 @@ describe("show_image multimodal context support (P0-3)", () => {
 		);
 
 		expect(res.details?.images).toHaveLength(1);
+		expect(res.details?.attachedPaths).toEqual([]);
 		expect(res.content).toHaveLength(1);
 		expect(res.content[0]).toEqual({
 			type: "text",
@@ -199,6 +202,7 @@ describe("show_image security and aggregate context cap (P0-3)", () => {
 		);
 		expect(MAX_TOTAL_CONTEXT_IMAGE_BYTES).toBe(12 * 1024 * 1024);
 		expect(res.details?.images).toHaveLength(4);
+		expect(res.details?.attachedPaths).toEqual(["a.png", "b.png", "c.png"]);
 		expect(res.content).toHaveLength(4);
 		const textBlock = res.content[0];
 		expect(textBlock?.type).toBe("text");
@@ -268,5 +272,36 @@ describe("show_image T891 magic bytes, sensitive paths, and 16MB details cap", (
 		expect(isSensitiveImagePath(`${fakeHome}/.pi/agent/auth.json`, fakeHome)).toBe(true);
 		expect(isSensitiveImagePath("C:\\Windows\\System32\\secret.png", fakeHome)).toBe(true);
 		expect(isSensitiveImagePath(`${fakeHome}/Desktop/figure1.png`, fakeHome)).toBe(false);
+	});
+});
+
+describe("show_image attachedPaths alignment and visual quota (T-R3)", () => {
+	it("keeps details.attachedPaths 1:1 aligned with image content blocks when oversized middle image is skipped", async () => {
+		const dir = createTempDir();
+		const bigBuf = Buffer.alloc(MAX_CONTEXT_IMAGE_BYTES + 1024, 0x41);
+		TINY_PNG.copy(bigBuf);
+		writeFileSync(join(dir, "fig1.png"), TINY_PNG);
+		writeFileSync(join(dir, "huge.png"), bigBuf);
+		writeFileSync(join(dir, "fig3.png"), TINY_PNG);
+
+		const tool = makeShowImageTool();
+		expect(tool.description).toContain("9 original images");
+		expect(tool.description).toContain("16 MiB");
+		expect(tool.description).toContain("3");
+
+		const res = await tool.execute(
+			"call-align",
+			{ paths: ["fig1.png", "huge.png", "fig3.png"] },
+			undefined,
+			undefined,
+			makeCtx(dir, { input: ["text", "image"] }),
+		);
+
+		const imageBlocks = res.content.filter((block) => block.type === "image");
+		expect(res.details?.paths).toEqual(["fig1.png", "huge.png", "fig3.png"]);
+		expect(res.details?.images).toHaveLength(3);
+		expect(imageBlocks).toHaveLength(2);
+		expect(res.details?.attachedPaths).toEqual(["fig1.png", "fig3.png"]);
+		expect(res.details?.attachedPaths).toHaveLength(imageBlocks.length);
 	});
 });
