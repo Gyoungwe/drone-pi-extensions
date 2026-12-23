@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import type { ExecutionRoute, ResourceRequest } from "../contracts.js";
 import {
 	buildComputeBindingAndJob,
@@ -36,22 +37,8 @@ function safeBoundedToken(value: string, label: string, maxLength: number): stri
 	return value;
 }
 
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function safePath(value: string, label: string): string {
-	if (
-		!value ||
-		value.length > 1024 ||
-		hasControlChars(value) ||
-		value.startsWith("-") ||
-		value.includes("..")
-	)
+	if (!value || value.length > 1024 || hasControlChar(value) || value.startsWith("-") || value.includes(".."))
 		throw new Error(`${label} must be a bounded path`);
 	return value;
 }

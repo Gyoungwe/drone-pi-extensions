@@ -4,6 +4,7 @@
  */
 
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import { isPrivateOrReservedIp, normalizeHostname } from "@gyoungwe/node-runtime/url-guard";
 
 export interface SearchSource {
@@ -59,14 +60,6 @@ function isBlockedSearchHost(host: string): boolean {
 		host.endsWith(".localhost") ||
 		isPrivateOrReservedIp(host)
 	);
-}
-
-function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
 }
 
 function hasUnsafeSearchPath(rawValue: string): boolean {

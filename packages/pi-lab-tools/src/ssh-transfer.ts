@@ -1,5 +1,6 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "@gyoungwe/node-runtime/schema";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import {
 	DATA_COMPUTE_NAMESPACE,
 	type EventBusLike,
@@ -14,14 +15,6 @@ import {
 import type { RemoteContextLike } from "./remote-policy.js";
 
 export const DEFAULT_SSH_TRANSFER_TIMEOUT_MS = 120_000;
-
-function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
 
 const HOST_NAME_RE = /^[A-Za-z0-9._:%\-[\]]+$/u;
 const LOCAL_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/u;
