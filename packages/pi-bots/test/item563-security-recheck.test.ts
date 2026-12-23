@@ -150,10 +150,11 @@ it("Item #563 sec-1: tracks per-root budget deltas without overwriting other roo
 	try {
 		expect(reserveBudget(db, "plan-multi-root", 10).ok).toBe(true);
 		expect(reserveBudget(db, "plan-multi-root", 1).ok).toBe(false);
+		expect(db.getPlan("plan-multi-root")?.rootBudgetReserved).toBe(10);
 	} finally {
 		db.close();
 	}
-	expect(readPlanUsed("plan-multi-root")).toBe(100);
+	expect(readPlanUsed("plan-multi-root")).toBe(90);
 	syncPlanBudgetUsed({
 		agentDir: env.agentDir,
 		cwd: env.root,
@@ -162,7 +163,7 @@ it("Item #563 sec-1: tracks per-root budget deltas without overwriting other roo
 		usedTokens: 85,
 		counters: cA,
 	});
-	expect(readPlanUsed("plan-multi-root")).toBe(105);
+	expect(readPlanUsed("plan-multi-root")).toBe(95);
 	syncPlanBudgetUsed({
 		agentDir: env.agentDir,
 		cwd: env.root,
@@ -172,7 +173,7 @@ it("Item #563 sec-1: tracks per-root budget deltas without overwriting other roo
 		reset: true,
 		counters: cA,
 	});
-	expect(readPlanUsed("plan-multi-root")).toBe(20);
+	expect(readPlanUsed("plan-multi-root")).toBe(10);
 });
 
 it("Item #563 sec-2: rejects stale round finish even before round B binds childSessionId", () => {
@@ -328,12 +329,14 @@ it("Item #563 sec-5: DRONE_SWARM_MAX_TOKENS=0 plan allows positive reserveBudget
 	);
 	const db = openPlanDb({ agentDir: env.agentDir });
 	try {
-		expect(db.getPlan("plan-unlim")?.rootBudgetLimit).toBe(0);
-		expect(db.getPlan("plan-unlim")?.rootBudgetUsed).toBe(500);
+		expect(db.getPlan("plan-unlim")).toMatchObject({
+			rootBudgetLimit: 0,
+			rootBudgetUsed: 0,
+			rootBudgetReserved: 500,
+		});
 		const settled = settleBudget(db, "plan-unlim", 500, 1200);
-		expect(settled.ok).toBe(true);
-		expect(settled.exceeded).toBe(false);
-		expect(settled.plan.rootBudgetUsed).toBe(1200);
+		expect(settled).toMatchObject({ ok: true, exceeded: false });
+		expect(settled.plan).toMatchObject({ rootBudgetUsed: 1200, rootBudgetReserved: 0 });
 	} finally {
 		db.close();
 	}
@@ -384,9 +387,9 @@ it("Item #563 sec-1 (JSONL): preserves budgetShares across JSONL transactions an
 			expect(reserveBudget(db, "plan-jsonl", 10).ok).toBe(true);
 			applyShare("root-a", 85);
 			applyShare("root-a", 85);
-			expect(db.getPlan("plan-jsonl")?.rootBudgetUsed).toBe(105);
+			expect(db.getPlan("plan-jsonl")).toMatchObject({ rootBudgetUsed: 95, rootBudgetReserved: 10 });
 			applyShare("root-a", 0, true);
-			expect(db.getPlan("plan-jsonl")?.rootBudgetUsed).toBe(20);
+			expect(db.getPlan("plan-jsonl")).toMatchObject({ rootBudgetUsed: 10, rootBudgetReserved: 10 });
 		} finally {
 			db.close();
 		}

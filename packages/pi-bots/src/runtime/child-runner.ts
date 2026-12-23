@@ -21,7 +21,10 @@ import {
 	spawnChildSession,
 } from "./child-session.js";
 import { saveSystemReceipt } from "./completion-gate.js";
-import { type DispatchInput as DispatchChildInput, prepareOwned } from "./dispatch-access.js";
+import {
+	type DispatchInput as DispatchChildInput,
+	prepareOwnedWithBudgetExtension,
+} from "./dispatch-access.js";
 import {
 	type LiveDispatch,
 	rebindDispatchSession,
@@ -38,8 +41,7 @@ import {
 import { getRuntimeState, rekeyChildRuntimeContext } from "./state.js";
 
 export type { ChildSessionHandle } from "./child-session.js";
-export type { DispatchChildOutcome } from "./dispatch-attempt.js";
-export type { DispatchChildInput };
+export type { DispatchChildInput, DispatchChildOutcome };
 
 import {
 	buildOutcome,
@@ -285,7 +287,7 @@ async function cleanupLaunchFailure(
 }
 
 export async function launchChildBot(input: DispatchChildInput): Promise<ChildDispatchController> {
-	const prepared = prepareOwned(input);
+	const prepared = await prepareOwnedWithBudgetExtension(input);
 	const slot = await acquireSlotOrRollback(input, prepared);
 	const { live, placeholder } = createLiveDispatch(input, prepared);
 	let activity: ReturnType<typeof observeChildSessionActivity> | undefined;

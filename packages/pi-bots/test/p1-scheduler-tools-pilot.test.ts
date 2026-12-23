@@ -306,7 +306,8 @@ it("recovers cleanly after abrupt crash/reopen without losing tickets or resetti
 		expect(recovered.recoveredTicketIds).toEqual(["T2"]);
 		expect(recovered.doneTicketIds).toEqual(["T1"]);
 		expect(recovered.readyTicketIds).toEqual(["T2"]);
-		expect(recovered.plan.rootBudgetUsed).toBe(12500);
+		expect(recovered.plan.rootBudgetUsed).toBe(4500);
+		expect(recovered.plan.rootBudgetReserved).toBe(0);
 	} finally {
 		db.close();
 	}

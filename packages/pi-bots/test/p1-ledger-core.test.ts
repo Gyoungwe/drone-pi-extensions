@@ -146,6 +146,9 @@ function runPersistenceAndClaimsParity(backend: PlanDbBackendKind): void {
 		reason: "budget_exceeded",
 		remaining: 20,
 		requested: 25,
+		used: 0,
+		reserved: 30,
+		limit: 50,
 	});
 	expect(settleBudget(db1, "plan-1", 30, 22).plan.rootBudgetUsed).toBe(22);
 	expect(recordDeliveryIntent(db1, "plan-1", "T3", "deliv-1", DIGEST_A).acquired).toBe(true);

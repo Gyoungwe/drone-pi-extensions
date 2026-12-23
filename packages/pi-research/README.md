@@ -97,12 +97,19 @@ connector and Zotero status tools.
 pi-web-access's `web_search` (without its provider, curator and proxy options), so either package
 can serve the same calls. It does not call a search API itself: it asks the search model, through
 `ctx.modelRegistry.complete`, to search with its provider's built-in web search. Only the query,
-the recency filter and the domain filter are sent, never the conversation. Supported providers:
-DeepSeek (`deepseek_web_search` server tool, Chat Completions, thinking off). The sources come
-from the provider's own search results, not from the answer text; cited ones come first.
-`details` is `{v, status: "ok", searchModel, searches: [{query, answer, results}]}`. A missing
-model, missing credentials or an unsupported provider return `status: "not-configured"` with
-`reason` and `fix`, without any request.
+the recency filter and the domain filter are sent, never the conversation. Supported adapters:
+DeepSeek (`deepseek_web_search` server tool, Chat Completions, thinking off), generic
+OpenAI-compatible Chat Completions (`openai-completions`, e.g. custom proxies such as `strata`),
+and OpenAI Responses (`openai-responses` / `azure-openai-responses` / `openai-codex-responses` via
+`web_search_preview`). Sources come from the provider's own citation/search result fields
+(`server_tool_calls`, `annotations[].url_citation`, `search_results`, `citations`, or Responses
+`output[]`), not from ungrounded answer text; cited ones come first. `details` is
+`{v, status: "ok", searchModel, searches: [{query, answer, results}]}`. Missing model, credentials,
+invalid/credential-bearing `baseUrl`, or unsupported API return `status: "not-configured"`;
+OpenAI-compatible models that reject web search or reply without citations return
+`status: "unsupported"`; upstream/network failures return `status: "unavailable"` with redacted
+diagnostics, all with actionable `reason`, `fix`, and `alternatives` (`literature_search`,
+`fetch_content`).
 
 `fetch_content{url, maxChars?}` (moved from Drone's `webfetch`) fetches one http(s) page, follows
 up to five redirects and checks every hop: the host must resolve only to public addresses

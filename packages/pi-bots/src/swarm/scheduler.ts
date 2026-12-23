@@ -69,6 +69,7 @@ export class ResearchPlanScheduler {
 			status: "active",
 			rootBudgetLimit: i.rootBudgetLimit,
 			rootBudgetUsed: 0,
+			rootBudgetReserved: 0,
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -102,11 +103,13 @@ export class ResearchPlanScheduler {
 				const budget = claims.reserveBudgetTx(tx, planId, reserve, now);
 				if (!budget.ok) {
 					throw new Error(
-						budget.reason === "plan_not_found" ? `Plan not found: ${planId}` : "Budget exceeded",
+						budget.reason === "plan_not_found"
+							? `Plan not found: ${planId}`
+							: `Budget exceeded for plan ${planId}: requested=${budget.requested}, used=${budget.used ?? 0}, reserved=${budget.reserved ?? 0}, limit=${budget.limit ?? 0}, remaining=${budget.remaining}`,
 					);
 				}
 			}
-			const res = claims.claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, now);
+			const res = claims.claimReadyTicketTx(tx, planId, ticketId, claimerId, attemptId, now, reserve);
 			if (!res.ok) throw new Error(`Unable to claim ${ticketId}: ${res.reason}`);
 			return { ticket: res.ticket, plan: tx.getPlan(planId) };
 		});
@@ -224,10 +227,8 @@ export class ResearchPlanScheduler {
 					...(opts.summary ? { summary: opts.summary.slice(0, 512) } : {}),
 				},
 				now,
+				opts.budgetActual,
 			);
-			if (opts.budgetActual !== undefined) {
-				claims.settleBudgetTx(tx, planId, opts.budgetReserved ?? 0, opts.budgetActual, now);
-			}
 			const review = maybeCreateBlindReviewTx(tx, planId, ticketId, done, opts, now);
 			return { ticket: done, invalidation: inv, blindReviewTicket: review };
 		});
@@ -301,7 +302,9 @@ export class ResearchPlanScheduler {
 		if (!targetId) throw new Error(`Blind review ${reviewTicketId} has no target`);
 		const rework = await this.askQuestion(planId, targetId, reviewerId, summary, sessionTaint);
 		const reviewTicket = this.#o.db.transaction((tx) => {
-			const cur = mustTicket(tx, planId, reviewTicketId);
+			const now = this.#iso();
+			const raw = mustTicket(tx, planId, reviewTicketId);
+			const cur = claims.releaseTicketReservationTx(tx, planId, raw, now);
 			const nextStatus = rework.escalatedToBlocker ? "blocked" : "invalidated";
 			s.assertTicketTransition(cur.status, nextStatus, reviewTicketId);
 			const { claimedBy: _c, attemptId: _a, ...rest } = cur;
@@ -310,7 +313,7 @@ export class ResearchPlanScheduler {
 				tx,
 				rest,
 				{ ...taint, status: nextStatus, blindVisibility: "revealed", summary: summary.slice(0, 512) },
-				this.#iso(),
+				now,
 			);
 		});
 		return { reviewTicket, rework, dispatch: rework.dispatch };

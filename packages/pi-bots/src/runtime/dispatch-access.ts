@@ -6,10 +6,15 @@ import { botCapabilities } from "../definition.js";
 import { listRunRecords, readRunRecord } from "../store/runs.js";
 import type { RunRecord } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
+import {
+	maybeRequestBudgetExtension,
+	resolveEffectiveMaxTokens,
+	resolveEffectiveRunBudget,
+} from "./budget-guard.js";
 import type { DispatchLookup } from "./dispatch-coordinator.js";
 import { type DispatchChildInput, prepareDispatch } from "./dispatch-plan.js";
 import { isAgentDirWriteBlocked, isReviewWriteBlocked } from "./guards.js";
-import { getRuntimeState } from "./state.js";
+import { getOrCreateRootCounters, getRuntimeState } from "./state.js";
 
 const attachedExtensions = new WeakSet<ExtensionAPI>();
 
@@ -97,6 +102,43 @@ export function prepareOwned(input: DispatchInput) {
 		Object.assign(target, metadata);
 	}
 	return prepared;
+}
+
+export async function prepareOwnedWithBudgetExtension(input: DispatchInput) {
+	try {
+		return prepareOwned(input);
+	} catch (error) {
+		if (!(error instanceof Error) || !/Token budget exceeded/i.test(error.message)) throw error;
+		const sessionId = input.ctx.sessionManager.getSessionId();
+		const { id, run, exec, egress } = caller(sessionId);
+		const identity = getRuntimeState().sessionIdentities.get(sessionId);
+		const isTainted = Boolean(
+			input.tainted ||
+				(input.taintSources?.length ?? 0) > 0 ||
+				run?.tainted ||
+				(run?.taintSources?.length ?? 0) > 0,
+		);
+		if (!sessionId || run || identity?.isChild || !exec || !egress || isTainted) throw error;
+		const workspace = canonicalizePathSync(input.ctx.cwd);
+		const rootRunId =
+			input.rootRunId ??
+			`root-${createHash("sha256")
+				.update(JSON.stringify([workspace, sessionId, id]))
+				.digest("hex")}`;
+		const counters = getOrCreateRootCounters(rootRunId);
+		const baseBudget = resolveEffectiveRunBudget(input.budget, undefined);
+		const limitTokens = resolveEffectiveMaxTokens(baseBudget.maxTokens, counters, sessionId);
+		const extended = await maybeRequestBudgetExtension({
+			pi: input.pi,
+			sessionId,
+			rootRunId,
+			planId: input.planId ?? counters.planId,
+			usedTokens: counters.totalTokens,
+			limitTokens,
+		});
+		if (!extended) throw error;
+		return prepareOwned(input);
+	}
 }
 
 export function attachCapabilities(pi: ExtensionAPI) {

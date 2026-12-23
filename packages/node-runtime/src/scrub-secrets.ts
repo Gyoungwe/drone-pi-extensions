@@ -11,6 +11,8 @@ export const REDACTED = "[REDACTED]";
 
 const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"?`;
 const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'?`;
+const ESC_DQ_VALUE = `(?:\\\\){1,2}"[^"\\\\]*(?:\\\\(?!\\\\*")[^"\\\\]*)*(?:(?:\\\\){1,2}")?`;
+const ESC_SQ_VALUE = `(?:\\\\){1,2}'[^'\\\\]*(?:\\\\(?!\\\\*')[^'\\\\]*)*(?:(?:\\\\){1,2}')?`;
 const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|secret[_-]?key|access[_-]?key";
@@ -72,6 +74,13 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	[
 		"secretAssignment",
 		new RegExp(`(["']${JSON_SECRET}["']\\s*[:=]\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),
+	],
+	[
+		"secretAssignment",
+		new RegExp(
+			`((?:\\\\){1,2}["']${JSON_SECRET}(?:\\\\){1,2}["']\\s*[:=]\\s*)(${ESC_DQ_VALUE}|${ESC_SQ_VALUE})`,
+			"gi",
+		),
 	],
 	["secretAssignment", new RegExp(`(["']${JSON_SECRET}["']\\s*=\\s*)[^\\s"';&|]+`, "gi")],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],

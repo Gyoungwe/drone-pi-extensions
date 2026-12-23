@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
-import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { getPiBotsPaths } from "../paths.js";
 import type { RootRunCounters } from "../runtime/state.js";
 import { openPlanDb } from "./plan-db.js";
@@ -9,26 +8,6 @@ import { openPlanDb } from "./plan-db.js";
 function hasPlanLedgerFile(agentDir: string): boolean {
 	const { dataDir } = getPiBotsPaths(agentDir);
 	return existsSync(join(dataDir, "plans.sqlite")) || existsSync(join(dataDir, "plans-ledger.json"));
-}
-
-function findActivePlanIdForCwd(agentDir: string, cwd: string): string | undefined {
-	if (!hasPlanLedgerFile(agentDir)) return undefined;
-	const targetWorkspace = canonicalWorkspaceId(canonicalizePathSync(cwd));
-	const db = openPlanDb({ agentDir });
-	try {
-		const matches = db
-			.listPlans()
-			.filter(
-				(plan) =>
-					plan.status === "active" &&
-					Boolean(plan.projectDir) &&
-					canonicalWorkspaceId(plan.projectDir as string) === targetWorkspace,
-			)
-			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-		return matches[0]?.planId;
-	} finally {
-		db.close();
-	}
 }
 
 export function syncPlanBudgetUsed(options: {
@@ -40,13 +19,14 @@ export function syncPlanBudgetUsed(options: {
 	reset?: boolean;
 	counters: RootRunCounters;
 }): void {
-	const { agentDir, cwd, usedTokens, counters } = options;
+	const { agentDir, usedTokens, counters } = options;
 	const rootRunId = options.rootRunId ?? counters.rootRunId ?? "__default_root__";
 	if (!hasPlanLedgerFile(agentDir)) return;
 	if (!Number.isFinite(usedTokens) || usedTokens < 0) return;
+	// Never fall back by cwd: only attribute token usage when an explicit planId is bound.
+	const targetPlanId = options.planId?.trim() || counters.planId?.trim();
+	if (!targetPlanId) return;
 	try {
-		const targetPlanId = options.planId ?? counters.planId ?? findActivePlanIdForCwd(agentDir, cwd);
-		if (!targetPlanId) return;
 		const db = openPlanDb({ agentDir });
 		try {
 			db.transaction((tx) => {
@@ -78,5 +58,36 @@ export function syncPlanBudgetUsed(options: {
 		}
 	} catch (error) {
 		console.warn(`[pi-bots] Failed to sync root_budget_used: ${errorMessage(error)}`);
+	}
+}
+
+export function extendPlanBudgetLimit(options: {
+	agentDir: string;
+	planId: string;
+	deltaTokens: number;
+}): boolean {
+	const { agentDir, planId, deltaTokens } = options;
+	if (!hasPlanLedgerFile(agentDir) || !planId.trim() || !Number.isFinite(deltaTokens) || deltaTokens <= 0) {
+		return false;
+	}
+	try {
+		const db = openPlanDb({ agentDir });
+		try {
+			return db.transaction((tx) => {
+				const plan = tx.getPlan(planId);
+				if (!plan || plan.rootBudgetLimit === 0) return false;
+				tx.putPlan({
+					...plan,
+					rootBudgetLimit: plan.rootBudgetLimit + deltaTokens,
+					updatedAt: new Date().toISOString(),
+				});
+				return true;
+			});
+		} finally {
+			db.close();
+		}
+	} catch (error) {
+		console.warn(`[pi-bots] Failed to extend plan root_budget_limit: ${errorMessage(error)}`);
+		return false;
 	}
 }

@@ -143,7 +143,7 @@ export function checkDispatchGuards(input: DispatchGuardInput): string | undefin
 		return `Parallel child limit reached for parent session (max ${budget.maxParallelPerParent}).`;
 	}
 	if (budget.maxTokens > 0 && input.totalTokens >= budget.maxTokens) {
-		return `Token budget exceeded for root run (${input.totalTokens} >= max ${budget.maxTokens}).`;
+		return `Token budget exceeded for root run (${input.totalTokens} >= max ${budget.maxTokens}). Run /swarm budget +2m or call extendRootBudget() to add +2,000,000 tokens and resume.`;
 	}
 	return checkRequiredTools(input.targetBot, input.requiredTools);
 }

@@ -10,7 +10,7 @@ import type {
 	RunRecord,
 	SubagentUpdateDetails,
 } from "../types.js";
-import { resolveEffectiveRunBudget, trackSessionRootRun } from "./budget-guard.js";
+import { resolveEffectiveMaxTokens, resolveEffectiveRunBudget, trackSessionRootRun } from "./budget-guard.js";
 import { acquireSlot, buildChildDispatchDetails } from "./child-session.js";
 import { checkDispatchGuards, effectivePermission, resolveEffectiveBrief, validateBrief } from "./guards.js";
 import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
@@ -150,6 +150,33 @@ function reserveCounters(
 	state.activeByParent.set(parentSessionId, activeInParent + 1);
 }
 
+function syncRootSessionTracking(
+	state: ReturnType<typeof getRuntimeState>,
+	parentSessionId: string,
+	rootRunId: string,
+	counters: RootRunCounters,
+	isChild: boolean,
+): void {
+	if (isChild) return;
+	trackSessionRootRun(parentSessionId, rootRunId);
+	const sessionExt = state.sessionBudgetExtensions.get(parentSessionId) ?? 0;
+	if (sessionExt > (counters.budgetExtensionTokens ?? 0)) counters.budgetExtensionTokens = sessionExt;
+}
+
+function resolveDispatchBudgets(
+	inputBudget: Partial<RunBudget> | undefined,
+	parentBudget: RunBudget | undefined,
+	counters: RootRunCounters,
+	parentSessionId: string,
+): { baseBudget: RunBudget; guardBudget: RunBudget } {
+	const baseBudget = resolveEffectiveRunBudget(inputBudget, parentBudget);
+	const guardBudget = {
+		...baseBudget,
+		maxTokens: resolveEffectiveMaxTokens(baseBudget.maxTokens, counters, parentSessionId),
+	};
+	return { baseBudget, guardBudget };
+}
+
 export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const state = getRuntimeState();
 	const parentSessionId = input.ctx.sessionManager.getSessionId();
@@ -158,16 +185,21 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 	const callerBotId = parentRun?.botId ?? identity?.botId ?? "main";
 	const callerBot = parentRun?.bot ?? identity?.bot;
 	const rootRunId = parentRun?.rootRunId ?? input.rootRunId ?? `root-${randomUUID().slice(0, 8)}`;
-	const parentRunId = parentRun?.runId;
 	const depth = (parentRun?.depth ?? 0) + 1;
 	const callChain = parentRun ? [...parentRun.callChain] : [callerBotId];
 	const counters = getOrCreateRootCounters(rootRunId);
-	trackSessionRootRun(parentSessionId, rootRunId);
+	const isChild = Boolean(parentRun || identity?.isChild);
+	syncRootSessionTracking(state, parentSessionId, rootRunId, counters, isChild);
 	if (input.planId) counters.planId = input.planId;
 	const pairKey = `${callerBotId}->${input.targetBot.id}`;
 	const round = (counters.pairRounds.get(pairKey) ?? 0) + 1;
 	const activeInParent = state.activeByParent.get(parentSessionId) ?? 0;
-	const budget = resolveEffectiveRunBudget(input.budget, parentRun?.budget);
+	const { baseBudget, guardBudget } = resolveDispatchBudgets(
+		input.budget,
+		parentRun?.budget,
+		counters,
+		parentSessionId,
+	);
 	const effectiveBrief = resolveValidatedBrief(input);
 	const guardError = checkDispatchGuards({
 		callerBotId,
@@ -180,7 +212,7 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		pairRoundCount: round - 1,
 		totalTokens: counters.totalTokens,
 		requiredTools: input.requiredTools,
-		budget,
+		budget: guardBudget,
 	});
 	if (guardError) throw new Error(guardError);
 	reserveCounters(state, counters, parentSessionId, pairKey, round, activeInParent);
@@ -190,14 +222,24 @@ export function prepareDispatch(input: DispatchChildInput): PreparedDispatch {
 		parentSessionId,
 		callerBotId,
 		rootRunId,
-		parentRunId,
+		parentRunId: parentRun?.runId,
 		callChain,
 		depth,
 		round,
 		parentHasUser: parentRun ? false : input.ctx.hasUI && !background,
-		budget,
+		budget: baseBudget,
 		effectiveBrief,
 	});
+	return finalizePreparedDispatch(input, metadata, counters, background, effectiveBrief);
+}
+
+function finalizePreparedDispatch(
+	input: DispatchChildInput,
+	metadata: Omit<PreparedDispatch, "counters" | "agentDir" | "background" | "previousSummary">,
+	counters: RootRunCounters,
+	background: boolean,
+	effectiveBrief: HandoffBrief | undefined,
+): PreparedDispatch {
 	const agentDir = getPiBotsPaths().agentDir;
 	const previousSummary = input.continueRunId
 		? readRunRecord(input.continueRunId, agentDir)?.summary

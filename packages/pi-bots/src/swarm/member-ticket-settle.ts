@@ -1,4 +1,5 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { settleBudgetTx } from "./claims.js";
 import type { PlanDbTx } from "./plan-db.js";
 import {
 	advanceFrontierTx,
@@ -179,9 +180,13 @@ function completeAutoTaskTx(
 	};
 	const artifactDigests = working.artifactDigests.length ? working.artifactDigests : [digest];
 	const taint = mergeTicketTaint(working, args.sessionTaint);
+	if (working.budgetReserved && working.budgetReserved > 0) {
+		settleBudgetTx(tx, args.planId, working.budgetReserved, 0, args.now);
+	}
+	const { budgetReserved: _b, ...cleanWorking } = working;
 	putTicket(
 		tx,
-		working,
+		cleanWorking,
 		{ ...taint, status: "done", claimedBy: working.claimedBy ?? args.memberId, summary, artifactDigests },
 		args.now,
 	);
@@ -325,4 +330,36 @@ export function formatUnboundRemainingHint(unboundTicketIds: readonly string[]):
 	return unboundTicketIds.length
 		? ` All swarm members have finished, but unbound ready/pending ticket(s) remain (${unboundTicketIds.join(", ")}); settle or close them to complete the plan.`
 		: "";
+}
+
+export function formatNeedsReviewHint(memberIds: readonly string[]): string {
+	return memberIds.length
+		? ` Members awaiting review: ${memberIds.map((id) => `@${id}`).join(", ")} (coordinator: call update_member(status="done") to settle).`
+		: "";
+}
+
+export function buildPlanStatusOutcome(
+	planId: string,
+	snapshot: {
+		plan: { status: string };
+		tickets: readonly unknown[];
+		doneTicketIds: readonly string[];
+		readyTicketIds: readonly string[];
+		blockedTicketIds: readonly string[];
+	},
+	unbound: readonly string[],
+	members: readonly ResearchSwarmMemberSnapshot[],
+): { text: string; details: Record<string, unknown> } {
+	const needsReview = members.filter((m) => m.status === "needs_review").map((m) => m.memberId);
+	const text = `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.${formatUnboundRemainingHint(unbound)}${formatNeedsReviewHint(needsReview)}`;
+	return {
+		text,
+		details: {
+			v: 1,
+			action: "status",
+			snapshot,
+			...(unbound.length ? { unboundRemainingTicketIds: unbound } : {}),
+			...(needsReview.length ? { needsReviewMemberIds: needsReview } : {}),
+		},
+	};
 }

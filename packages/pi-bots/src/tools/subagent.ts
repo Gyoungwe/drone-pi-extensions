@@ -14,10 +14,12 @@ import { statusDetails } from "./subagent-control.js";
 import {
 	assertEphemeralItemShape,
 	buildEphemeralForDispatch,
+	buildStaticMemberSyncDescriptor,
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
 	SUBAGENT_PARAMETERS,
 	trySyncEphemeralMember,
+	trySyncMemberStart,
 	withMemberSyncError,
 } from "./subagent-ephemeral.js";
 export const SUBAGENT_TOOL_NAME = "subagent";
@@ -36,6 +38,8 @@ export interface SubagentTaskItem {
 	attemptId?: string;
 	resumeSessionFile?: string;
 	cwd?: string;
+	planId?: string;
+	ticketId?: string;
 	required_tools?: string[];
 	ephemeralRole?: EphemeralRoleInput;
 }
@@ -75,6 +79,22 @@ async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionC
 	if (!approval.approved) throw new Error(approval.reason ?? `Bot "${verified.id}" was not approved.`);
 	return verified;
 }
+function resolveStaticMemberSyncTarget(
+	item: SubagentTaskItem,
+	targetBot: Awaited<ReturnType<typeof resolveAndApproveBot>>,
+	ctx: ExtensionContext,
+	provenance?: Provenance,
+) {
+	const planId = item.planId?.trim() || undefined;
+	const ticketId = item.ticketId?.trim() || undefined;
+	if (ticketId && !planId) {
+		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
+	}
+	return planId
+		? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId, { ctx, provenance })
+		: undefined;
+}
+
 async function runSingleTask(options: {
 	pi: ExtensionAPI;
 	ctx: ExtensionContext;
@@ -100,10 +120,12 @@ async function runSingleTask(options: {
 	}
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
+	const memberTarget =
+		ephemeral ?? resolveStaticMemberSyncTarget(options.item, targetBot, options.ctx, options.provenance);
 	const sync = options.ephemeralMemberSync;
-	const dispatchToken = ephemeral ? randomUUID() : undefined;
-	const startError = ephemeral
-		? trySyncEphemeralMember(() => sync?.onStart(ephemeral, dispatchToken))
+	const dispatchToken = memberTarget ? randomUUID() : undefined;
+	const startError = memberTarget
+		? trySyncMemberStart(() => sync?.onStart(memberTarget, dispatchToken))
 		: undefined;
 	try {
 		const outcome = await dispatchChildBot({
@@ -127,28 +149,28 @@ async function runSingleTask(options: {
 			waitMode: options.waitMode,
 			waitMs: options.waitMs,
 			budget: options.budget,
-			planId: ephemeral?.planId,
+			planId: memberTarget?.planId,
 			dispatchToken,
-			onSessionBound: ephemeral
+			onSessionBound: memberTarget
 				? (sessionId) => {
-						trySyncEphemeralMember(() => sync?.onSessionBound?.(ephemeral, sessionId, dispatchToken));
+						trySyncEphemeralMember(() => sync?.onSessionBound?.(memberTarget, sessionId, dispatchToken));
 					}
 				: undefined,
-			onSettled: ephemeral
+			onSettled: memberTarget
 				? (settled) => {
-						trySyncEphemeralMember(() => sync?.onFinish(ephemeral, settled, dispatchToken));
+						trySyncEphemeralMember(() => sync?.onFinish(memberTarget, settled, dispatchToken));
 					}
 				: undefined,
 		});
 		const finishError =
-			ephemeral && outcome.state !== "running"
-				? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, outcome, dispatchToken))
+			memberTarget && outcome.state !== "running"
+				? trySyncEphemeralMember(() => sync?.onFinish(memberTarget, outcome, dispatchToken))
 				: undefined;
 		return withMemberSyncError(outcome, startError, finishError);
 	} catch (error) {
 		const failed = { status: "failed" as const, text: errorMessage(error) };
-		const finishError = ephemeral
-			? trySyncEphemeralMember(() => sync?.onFinish(ephemeral, failed, dispatchToken))
+		const finishError = memberTarget
+			? trySyncEphemeralMember(() => sync?.onFinish(memberTarget, failed, dispatchToken))
 			: undefined;
 		if (!finishError) throw error;
 		throw new Error(`${failed.text} (swarm member sync failed: ${finishError})`, { cause: error });

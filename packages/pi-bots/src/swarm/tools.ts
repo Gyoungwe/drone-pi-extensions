@@ -5,7 +5,7 @@ import { PI_BOTS_NAMESPACE } from "../tools/meta.js";
 import type { DeliveryTelemetry } from "./delivery.js";
 import { retryPendingMemberFinishes } from "./member-finish-retry.js";
 import { reconcileStaleWorkingMembers } from "./member-reconcile.js";
-import { formatUnboundRemainingHint, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
+import { buildPlanStatusOutcome, reconcilePlanTerminalStateTx } from "./member-ticket-settle.js";
 import { openPlanDb, type PlanDb } from "./plan-db.js";
 import {
 	type CreatePlanTicketInput,
@@ -78,9 +78,6 @@ const requireString = (params: Record<string, unknown>, key: string): string => 
 
 const optionalString = (params: Record<string, unknown>, key: string): string | undefined =>
 	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
-
-const optionalNumber = (params: Record<string, unknown>, key: string): number | undefined =>
-	typeof params[key] === "number" && Number.isFinite(params[key]) ? params[key] : undefined;
 
 async function runConfirmFreezeAction(
 	pi: ExtensionAPI,
@@ -155,12 +152,12 @@ async function runLifecycleAction(
 		}
 		const viewerId =
 			access.isChild || access.isReadOnly ? access.callerBotId : optionalString(params, "viewerId");
-		const snapshot = scheduler.getPlanStatus(planId, viewerId);
-		const text = `Plan ${planId} [${snapshot.plan.status}]: done=${snapshot.doneTicketIds.length}/${snapshot.tickets.length}, ready=${snapshot.readyTicketIds.length}, blocked=${snapshot.blockedTicketIds.length}.${formatUnboundRemainingHint(unbound)}`;
-		return {
-			text,
-			details: { v: 1, action, snapshot, ...(unbound.length ? { unboundRemainingTicketIds: unbound } : {}) },
-		};
+		return buildPlanStatusOutcome(
+			planId,
+			scheduler.getPlanStatus(planId, viewerId),
+			unbound,
+			db.listMembers(planId),
+		);
 	}
 	const ticketId = requireString(params, "ticketId");
 	if (action === "claim") {
@@ -223,8 +220,8 @@ async function runSubmitArtifactAction(
 	const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
 	const result = await scheduler.submitArtifact(planId, ticketId, artifacts, {
 		summary: optionalString(params, "summary"),
-		budgetReserved: optionalNumber(params, "budgetReserved"),
-		budgetActual: optionalNumber(params, "budgetActual"),
+		budgetReserved: parseOptionalNonNegativeNumber(params.budgetReserved, "budgetReserved"),
+		budgetActual: parseOptionalNonNegativeNumber(params.budgetActual, "budgetActual"),
 		autoCreateBlindReview: params.autoCreateBlindReview === true,
 		reviewerBotId: optionalString(params, "reviewerBotId"),
 		sessionTaint: toSessionTaint(access),

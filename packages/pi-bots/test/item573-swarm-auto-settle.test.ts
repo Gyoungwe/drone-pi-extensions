@@ -345,7 +345,7 @@ it("blocks read-only or tainted child update_member from auto-settling untainted
 		});
 		expect(["ro-scout", "tainted-bot"].map((id) => db.getMember("p-auth", id)?.status)).toEqual([
 			"done",
-			"done",
+			"needs_review",
 		]);
 		expect(db.getTicket("p-auth", "T1")?.status).toBe("ready");
 	});
