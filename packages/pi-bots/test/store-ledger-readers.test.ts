@@ -174,5 +174,15 @@ describe("@gyoungwe/pi-bots/store fail-closed security", () => {
 		symlinkSync(externalFile, join(symHandoffAgent, "pi-bots", "handoffs", "ho-sym.json"));
 		expect(readHandoffLedgerEntry(symHandoffAgent, "ho-sym").ok).toBe(false);
 		expect(readHandoffsLedger(symHandoffAgent).ok).toBe(false);
+
+		const badShapeAgent = join(root, "bad-shape-handoff");
+		mkdirSync(join(badShapeAgent, "pi-bots", "handoffs"), { recursive: true });
+		writeFileSync(join(badShapeAgent, "pi-bots", "handoffs", "ho-arr.json"), "[]");
+		const singleBad = readHandoffLedgerEntry(badShapeAgent, "ho-arr");
+		expect(singleBad.ok).toBe(false);
+		expect(singleBad.diagnostics[0]?.code).toBe("read_failed");
+		const listBad = readHandoffsLedger(badShapeAgent);
+		expect(listBad.ok).toBe(false);
+		expect(listBad.diagnostics[0]?.code).toBe("read_failed");
 	});
 });

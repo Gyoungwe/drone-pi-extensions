@@ -48,8 +48,9 @@ function clearBatchTimer(state: BatchBarrierState): void {
 }
 
 function removeBatch(state: BatchBarrierState): void {
+	state.finalSent = true;
 	clearBatchTimer(state);
-	activeBatches.delete(state.batchId);
+	if (activeBatches.get(state.batchId) === state) activeBatches.delete(state.batchId);
 }
 
 function countBatchMembers(state: BatchBarrierState): { settledCount: number; runningCount: number } {
@@ -63,8 +64,7 @@ function countBatchMembers(state: BatchBarrierState): { settledCount: number; ru
 }
 
 function armBatchTimer(state: BatchBarrierState): void {
-	clearBatchTimer(state);
-	if (!state.armed || state.finalSent) return;
+	if (state.timer || !state.armed || state.finalSent || activeBatches.get(state.batchId) !== state) return;
 	if (!state.timeoutMs || !Number.isFinite(state.timeoutMs) || state.timeoutMs <= 0) return;
 	state.timer = setTimeout(() => {
 		state.timer = undefined;
@@ -183,7 +183,7 @@ export function createBatchBarrier(options: {
 	timeoutMs?: number;
 }): void {
 	const existing = activeBatches.get(options.batchId);
-	if (existing) clearBatchTimer(existing);
+	if (existing) removeBatch(existing);
 	const members = new Map<number, BatchMemberSnapshot>();
 	for (let index = 0; index < options.botIds.length; index += 1) {
 		members.set(index, {
@@ -290,7 +290,8 @@ export function startParallelBatch(options: {
 					{ hostManaged: outcomes[i]?.hostManaged, fromFinalize: true },
 				);
 			}
-			if (outcomes.some((o) => o.state === "running")) armBatchBarrier(options.batchId);
+			if (outcomes.some((o) => o.state === "running" || o.state === "queued"))
+				armBatchBarrier(options.batchId);
 			else finalizeSyncBatch(options.batchId);
 		},
 	};
@@ -373,6 +374,5 @@ export async function runParallelBatchWithBarrier<
 }
 
 export function resetBatchBarriersForTests(): void {
-	for (const state of activeBatches.values()) clearBatchTimer(state);
-	activeBatches.clear();
+	for (const state of [...activeBatches.values()]) removeBatch(state);
 }

@@ -69,13 +69,15 @@ export function isMarkedIsolated(raw: Rec | null | undefined): boolean {
 }
 
 export function parsePayloadJson(raw: unknown): Rec | null {
-	if (typeof raw !== "string") return null;
-	try {
-		return asRec(JSON.parse(stripBom(raw)) as unknown);
-	} catch {
-		return null;
-	}
+	if (raw === undefined || raw === null) return null;
+	if (typeof raw !== "string") throw new Error("Corrupt payload_json column");
+	const parsed = asRec(JSON.parse(stripBom(raw)) as unknown);
+	if (!parsed) throw new Error("Invalid payload_json record");
+	return parsed;
 }
+
+export const isOptionalLedgerCollection = (raw: unknown): boolean =>
+	raw === undefined || Array.isArray(raw) || Boolean(asRec(raw));
 
 export function collectStringCandidates(...values: unknown[]): string[] {
 	const out: string[] = [];
@@ -149,10 +151,10 @@ export const entryExistsNoFollow = (filePath: string): boolean =>
 	Boolean(lstatSync(filePath, { throwIfNoEntry: false }));
 
 export function resolveSafeDir(dirPath: string): string | null {
-	const resolved = resolve(dirPath);
-	const st = lstatSync(resolved, { throwIfNoEntry: false });
-	if (!st || st.isSymbolicLink() || !st.isDirectory()) return null;
 	try {
+		const resolved = resolve(dirPath);
+		const st = lstatSync(resolved, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) return null;
 		return realpathSync(resolved);
 	} catch {
 		return null;
@@ -215,12 +217,14 @@ function isSafeRegularFileWithinLimit(storeDir: string, filePath: string, maxByt
 	}
 }
 
-/** Fail-closed check for whether `<agentDir>/pi-bots` has plan store files (returns true on symlinked dir). */
+/** Fail-closed check for whether `<agentDir>/pi-bots` has plan store files (returns true on symlink/non-dir). */
 export function hasPlanStoreFiles(agentDir?: string): boolean {
 	const paths = getPiBotsPaths(agentDir);
-	if (lstatSync(paths.agentDir, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+	const baseSt = lstatSync(paths.agentDir, { throwIfNoEntry: false });
+	if (baseSt && (baseSt.isSymbolicLink() || !baseSt.isDirectory())) return true;
+	if (!baseSt) return false;
 	const dirSt = lstatSync(paths.dataDir, { throwIfNoEntry: false });
-	if (dirSt?.isSymbolicLink()) return true;
+	if (dirSt && (dirSt.isSymbolicLink() || !dirSt.isDirectory())) return true;
 	if (!dirSt) return false;
 	return (
 		entryExistsNoFollow(join(paths.dataDir, "plans.sqlite")) ||

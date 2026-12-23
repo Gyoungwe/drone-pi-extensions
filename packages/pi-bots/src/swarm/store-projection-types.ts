@@ -194,8 +194,9 @@ export function matchesPlanRow(row: Rec, filter: NormalizedPlanFilter): boolean 
 	if (filter.status && mapPlanStatus(row.status) !== filter.status) return false;
 	if (filter.targetProject) {
 		const rawProj = asStr(row.projectDir ?? row.project_dir);
-		const planProj = rawProj ? canonCached(rawProj, filter.cache) : null;
-		if (planProj) return planProj === filter.targetProject;
+		if (rawProj) return canonCached(rawProj, filter.cache) === filter.targetProject;
+		if (planId === "." || planId === ".." || /[/\\]/u.test(planId) || basename(planId) !== planId)
+			return false;
 		const runDir = filter.runsRoot ? resolveSafeDir(join(filter.runsRoot, planId)) : null;
 		return Boolean(filter.runsRoot && runDir && dirname(runDir) === filter.runsRoot);
 	}
@@ -284,7 +285,7 @@ function matchesCompoundBlindAssignee(
 		if (colonIdx <= 0) continue;
 		const botPart = assignee.slice(0, colonIdx);
 		const ticketPart = assignee.slice(colonIdx + 1);
-		if (!memberKeys.includes(botPart)) continue;
+		if (!botPart || !ticketPart || !memberKeys.includes(botPart)) continue;
 		if (memberTicketKeys.length === 0 || memberTicketKeys.includes(ticketPart)) return true;
 	}
 	return false;
@@ -299,7 +300,7 @@ export function collectPlanIsolation(
 	const assigneeKeys = new Set<string>();
 	for (const raw of rawTickets) {
 		if (asStr(raw.status) === "done") continue;
-		if (asStr(raw.kind) !== "blind_review" && !isMarkedIsolated(raw)) continue;
+		if (normKey(asStr(raw.kind) ?? "") !== "blind_review" && !isMarkedIsolated(raw)) continue;
 		for (const tid of collectStringCandidates(raw.ticketId, raw.id, raw.ticket_id))
 			ticketIds.add(normKey(tid));
 		for (const aid of collectStringCandidates(

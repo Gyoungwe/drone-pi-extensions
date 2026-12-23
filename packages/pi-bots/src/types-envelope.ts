@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
-import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
+import { CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE, hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import type { HandoffArtifact, HandoffOutcome, HandoffVerdict } from "./types-receipt.js";
 
 export type BotMessageKind = "handoff" | "question" | "reply" | "status" | "done";
@@ -89,6 +89,7 @@ const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i
 const EXTERNAL_NAMESPACE_RE = /__|:|\//;
 const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
 const LONE_SURROGATE_RE = /\p{Surrogate}+/gu;
+const DISALLOWED_FENCE_CONTROL_RE = new RegExp(CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE.source, "gu");
 const ZERO_WIDTH_OR_FORMAT_RE =
 	/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 const UNTRUSTED_MARKER_RE =
@@ -130,16 +131,32 @@ export function classifyToolProvenance(input: {
 }
 
 function sanitizeUntrustedFenceMarkers(text: string): string {
-	const stripped = text.replaceAll(LONE_SURROGATE_RE, "").replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "");
+	const stripped = text
+		.replaceAll(LONE_SURROGATE_RE, "")
+		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
+		.replaceAll(DISALLOWED_FENCE_CONTROL_RE, "");
 	const normalized = stripped.normalize("NFKC");
 	const candidate = normalized.search(UNTRUSTED_MARKER_RE) !== -1 ? normalized : stripped;
 	return candidate.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
 }
 
+function sanitizeProvenanceSources(sources: readonly string[] | undefined): string {
+	if (!sources?.length) return "";
+	return sources
+		.map((src) =>
+			sanitizeUntrustedFenceMarkers(src)
+				.replaceAll(/[\r\n\t]+/gu, " ")
+				.replaceAll(/\s+/gu, " ")
+				.trim(),
+		)
+		.filter(Boolean)
+		.join(", ");
+}
+
 export function formatChildOutputWithProvenance(text: string, provenance?: Provenance): string {
 	const tier = resolveTrustTier(provenance);
 	if (tier === "internal") return text;
-	const sources = provenance?.taintSources?.length ? provenance.taintSources.join(", ") : "";
+	const sources = sanitizeProvenanceSources(provenance?.taintSources);
 	if (tier === "curated_api") {
 		const meta = sources ? `[provenance: curated_api; sources: ${sources}]` : "[provenance: curated_api]";
 		return `${meta}\n${text}`;
@@ -174,7 +191,7 @@ function stripControlChars(value: string): string {
 	let out = "";
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
-		if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+		if (code === 9 || code === 10 || code === 13 || (code >= 32 && (code < 127 || code > 159))) {
 			out += value[i];
 		}
 	}

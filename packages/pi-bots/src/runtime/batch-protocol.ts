@@ -1,3 +1,4 @@
+import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
 import {
 	BATCH_FLUSH_REASONS,
 	type BatchFlushReason,
@@ -64,6 +65,13 @@ export function formatBatchWakeupKey(batchId: string, flushSeq: number, reason: 
 	return `batch:${batchId}:${flushSeq}:${reason}`;
 }
 
+function sanitizeInlineToken(value: string): string {
+	return stripControlAndInvisible(value)
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(/\s+/gu, " ")
+		.trim();
+}
+
 export function formatBatchSummaryHeader(input: {
 	batchId: string;
 	reason: BatchFlushReason;
@@ -71,14 +79,14 @@ export function formatBatchSummaryHeader(input: {
 	totalCount: number;
 	runningCount: number;
 }): string {
-	return `[subagent-batch ${input.batchId}] reason=${input.reason} (${input.settledCount}/${input.totalCount} settled, ${input.runningCount} running)`;
+	return `[subagent-batch ${sanitizeInlineToken(input.batchId)}] reason=${input.reason} (${input.settledCount}/${input.totalCount} settled, ${input.runningCount} running)`;
 }
 
 export function formatBatchMemberLine(member: BatchMemberSnapshot): string {
-	const statusLabel = member.outcome ?? member.status;
-	const meta = [`state=${member.state}`, `outcome=${statusLabel}`];
-	if (member.verdict) meta.push(`verdict=${member.verdict}`);
-	if (member.handoffId) meta.push(`handoff=${member.handoffId}`);
+	const statusLabel = sanitizeInlineToken(member.outcome ?? member.status);
+	const meta = [`state=${sanitizeInlineToken(member.state)}`, `outcome=${statusLabel}`];
+	if (member.verdict) meta.push(`verdict=${sanitizeInlineToken(member.verdict)}`);
+	if (member.handoffId) meta.push(`handoff=${sanitizeInlineToken(member.handoffId)}`);
 	const details: string[] = [];
 	if (member.blockingReason) {
 		details.push(`blocking: ${normalizeSingleLineSummary(member.blockingReason, 120)}`);
@@ -90,7 +98,7 @@ export function formatBatchMemberLine(member: BatchMemberSnapshot): string {
 		details.push(`report: ${normalizeSingleLineSummary(member.reportPath, 120)}`);
 	}
 	const tail = details.length > 0 ? ` — ${details.join(" | ")}` : "";
-	return `- ${member.botId} (${member.runId}): ${meta.join(", ")}${tail}`;
+	return `- ${sanitizeInlineToken(member.botId)} (${sanitizeInlineToken(member.runId)}): ${meta.join(", ")}${tail}`;
 }
 
 export function formatBatchSummary(input: {

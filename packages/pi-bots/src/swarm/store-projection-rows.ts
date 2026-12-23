@@ -26,6 +26,8 @@ import {
 	type ResearchSwarmMemberSnapshot,
 	type ResearchSwarmMemberStatus,
 	redactBoardSnapshot,
+	SWARM_BOARD_POST_KINDS,
+	SWARM_MEMBER_STATUSES,
 } from "./swarm-board-schema.js";
 import type {
 	BlindVisibility,
@@ -48,23 +50,8 @@ const VALID_STATUSES = new Set<TicketStatus>([
 	"invalidated",
 	"failed",
 ]);
-const VALID_MEMBER_STATUSES = new Set<ResearchSwarmMemberStatus>([
-	"working",
-	"waiting",
-	"idle",
-	"done",
-	"failed",
-	"stopped",
-]);
-const VALID_POST_KINDS = new Set<ResearchSwarmBoardPostKind>([
-	"brief",
-	"progress",
-	"handoff",
-	"review",
-	"question",
-	"decision",
-	"system",
-]);
+const VALID_MEMBER_STATUSES = new Set<ResearchSwarmMemberStatus>(SWARM_MEMBER_STATUSES);
+const VALID_POST_KINDS = new Set<ResearchSwarmBoardPostKind>(SWARM_BOARD_POST_KINDS);
 const DEFAULT_MAX_BOARD_POSTS = 500;
 
 export function mergeTicketRow(row: Rec): Rec {
@@ -75,7 +62,9 @@ export function mergeTicketRow(row: Rec): Rec {
 	const kind = asStr(row.kind) ?? asStr(payload?.kind);
 	const forceIsolated =
 		status !== "done" &&
-		(kind === "blind_review" || isIsolatedVisibility(colBlind) || isIsolatedVisibility(payBlind));
+		(normKey(kind ?? "") === "blind_review" ||
+			isIsolatedVisibility(colBlind) ||
+			isIsolatedVisibility(payBlind));
 	return {
 		...(payload ?? {}),
 		...row,
@@ -122,7 +111,6 @@ export function mergeMemberRow(row: Rec): Rec {
 
 function mergePostRow(row: Rec, planId: string): ResearchSwarmBoardPostRecord | null {
 	const payload = parsePayloadJson(row.payload_json);
-	const colTicketEmpty = typeof row.ticket_id === "string" && !stripControlAndInvisible(row.ticket_id).trim();
 	const authorId = asStr(row.author_id) ?? asStr(payload?.authorId) ?? asStr(row.authorId);
 	if (!authorId) return null;
 	const rawKind = asStr(row.kind) ?? asStr(payload?.kind) ?? asStr(row.kind);
@@ -130,9 +118,8 @@ function mergePostRow(row: Rec, planId: string): ResearchSwarmBoardPostRecord | 
 		? (rawKind as ResearchSwarmBoardPostKind)
 		: "progress";
 	const isolated = isMarkedIsolated(row) || isMarkedIsolated(payload);
-	const ticketId = colTicketEmpty
-		? undefined
-		: (asStr(row.ticket_id) ?? asStr(payload?.ticketId) ?? asStr(payload?.ticket_id) ?? asStr(row.ticketId));
+	const ticketId =
+		asStr(row.ticket_id) ?? asStr(payload?.ticketId) ?? asStr(payload?.ticket_id) ?? asStr(row.ticketId);
 	const targetIds = parseNonEmptyStrings(payload?.targetIds ?? row.targetIds ?? row.target_ids);
 	const artifacts = parseArtifactDigests(payload?.artifacts ?? row.artifacts);
 	const authorName = asStr(row.author_name ?? payload?.authorName ?? row.authorName);
@@ -275,6 +262,44 @@ function toTicketSnapshot(
 	return { projected, rawForRedact: buildRawTicketForRedact(projected) };
 }
 
+function redactIsolatedMemberSessions(
+	members: readonly ResearchSwarmMemberSnapshot[],
+	rawTickets: readonly Rec[],
+	rawMembers: readonly Rec[],
+	ticketPairs: ReadonlyArray<{
+		readonly projected: ProjectedTicketSnapshot;
+		readonly rawForRedact: ResearchTicket;
+	}>,
+	authorizedViewerId?: string,
+): ResearchSwarmMemberSnapshot[] {
+	const iso = collectPlanIsolation(rawTickets, rawMembers);
+	const viewerKey = authorizedViewerId ? normKey(authorizedViewerId) : "";
+	const authorizedTicketViewers = new Set(
+		ticketPairs
+			.filter((p) => isTicketUnrevealedBlind(p.rawForRedact))
+			.map((p) => normKey(p.projected.claimedBy ?? p.projected.assigneeBotId ?? ""))
+			.filter(Boolean),
+	);
+	const isolatedMemberIds = new Set(
+		rawMembers.filter((m) => isMarkedIsolated(m)).map((m) => normKey(asStr(m.memberId) ?? "")),
+	);
+	return members.map((member) => {
+		if (!member.childSessionId || !iso.sessionIds.has(member.childSessionId)) return member;
+		const memberKey = normKey(member.memberId);
+		const presetKey = normKey(member.presetBotId ?? "");
+		const selfMatch = Boolean(viewerKey && memberKey === viewerKey);
+		const presetMatch = Boolean(
+			viewerKey &&
+				presetKey === viewerKey &&
+				!isolatedMemberIds.has(memberKey) &&
+				authorizedTicketViewers.has(viewerKey),
+		);
+		if (selfMatch || presetMatch) return member;
+		const { childSessionId: _hidden, ...rest } = member;
+		return rest;
+	});
+}
+
 export function assembleProjectedBoard(
 	planRow: Rec,
 	rawTickets: readonly Rec[],
@@ -305,21 +330,16 @@ export function assembleProjectedBoard(
 		ticketPairs.map((p) => p.rawForRedact),
 		options?.authorizedViewerId,
 	);
-	const iso = collectPlanIsolation(rawTickets, rawMembers);
-	const viewerKey = options?.authorizedViewerId ? normKey(options.authorizedViewerId) : "";
-	const finalMembers = redacted.members.map((member) => {
-		if (!member.childSessionId || !iso.sessionIds.has(member.childSessionId)) return member;
-		if (
-			viewerKey &&
-			(normKey(member.memberId) === viewerKey || normKey(member.presetBotId ?? "") === viewerKey)
-		)
-			return member;
-		const { childSessionId: _hidden, ...rest } = member;
-		return rest;
-	});
-	const maxPosts = options?.maxBoardPosts ?? DEFAULT_MAX_BOARD_POSTS;
+	const finalMembers = redactIsolatedMemberSessions(
+		redacted.members,
+		rawTickets,
+		rawMembers,
+		ticketPairs,
+		options?.authorizedViewerId,
+	);
+	const maxPosts = Math.max(0, Math.floor(options?.maxBoardPosts ?? DEFAULT_MAX_BOARD_POSTS));
 	const boundedPosts =
-		redacted.posts.length > maxPosts ? redacted.posts.slice(-Math.max(0, maxPosts)) : redacted.posts;
+		maxPosts === 0 ? [] : redacted.posts.length > maxPosts ? redacted.posts.slice(-maxPosts) : redacted.posts;
 	const swarmId = asStr(planRow.swarmId ?? planRow.swarm_id);
 	const projectDir = asStr(planRow.projectDir ?? planRow.project_dir);
 	const { projectName, sessionId } = readPlanMeta(planRow, projectDir);

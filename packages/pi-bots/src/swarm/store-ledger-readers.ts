@@ -50,13 +50,11 @@ export interface ReadHandoffsLedgerOptions {
 	readonly botId?: string;
 	readonly isReview?: boolean;
 }
-
 export interface HandoffsLedgerReadResult {
 	readonly ok: boolean;
 	readonly handoffs: readonly HandoffRecord[];
 	readonly diagnostics: readonly StoreReadDiagnostic[];
 }
-
 export interface ReadMessagesLedgerOptions {
 	readonly maxBytes?: number;
 	readonly includeIsolated?: boolean;
@@ -66,13 +64,11 @@ export interface ReadMessagesLedgerOptions {
 	readonly runId?: string;
 	readonly handoffId?: string;
 }
-
 export interface MessagesLedgerReadResult {
 	readonly ok: boolean;
 	readonly messages: readonly BotMessageEnvelope[];
 	readonly diagnostics: readonly StoreReadDiagnostic[];
 }
-
 export interface ReadBotRuntimeLedgerOptions {
 	readonly includeRuns?: boolean;
 	readonly includeHandoffs?: boolean;
@@ -81,7 +77,6 @@ export interface ReadBotRuntimeLedgerOptions {
 	readonly projectDir?: string;
 	readonly parentSessionId?: string;
 }
-
 export interface BotRuntimeLedgerResult {
 	readonly ok: boolean;
 	readonly runs: readonly RunRecord[];
@@ -212,11 +207,20 @@ export function readHandoffLedgerEntry(
 	if (!read.ok) return { ok: false, diagnostics };
 	if (read.missing) return { ok: true, diagnostics };
 	const raw = asRec(read.value);
-	if (!raw) return { ok: false, diagnostics };
+	if (!raw) {
+		pushDiag(
+			diagnostics,
+			"read_failed",
+			join(dirRes.handoffsDir, `${safeId}.json`),
+			maxBytes,
+			"Invalid handoff JSON",
+		);
+		return { ok: false, diagnostics };
+	}
 	if (options.includeIsolated !== true && isMarkedIsolated(raw)) {
 		return { ok: true, isolated: true, diagnostics };
 	}
-	if (options.expectedRunId && typeof raw.runId === "string" && raw.runId !== options.expectedRunId) {
+	if (options.expectedRunId && raw.runId !== options.expectedRunId) {
 		return { ok: true, diagnostics };
 	}
 	const handoff = normalizeHandoffRecord(raw);
@@ -224,10 +228,29 @@ export function readHandoffLedgerEntry(
 }
 
 function isSafeHandoffFile(candidate: string, handoffsDir: string): boolean {
-	const st = lstatSync(candidate, { throwIfNoEntry: false });
-	return Boolean(
-		st && !st.isSymbolicLink() && st.isFile() && isPathWithin(realpathSync(candidate), handoffsDir),
-	);
+	try {
+		const st = lstatSync(candidate, { throwIfNoEntry: false });
+		return Boolean(
+			st && !st.isSymbolicLink() && st.isFile() && isPathWithin(realpathSync(candidate), handoffsDir),
+		);
+	} catch {
+		return false;
+	}
+}
+
+function listHandoffFilesSafe(
+	handoffsDir: string,
+	maxBytes: number,
+	diagnostics: StoreReadDiagnostic[],
+): string[] | null {
+	try {
+		return readdirSync(handoffsDir)
+			.filter((name) => name.endsWith(".json") && !name.startsWith(".tmp-"))
+			.sort();
+	} catch (error) {
+		pushDiag(diagnostics, "read_failed", handoffsDir, maxBytes, String(error));
+		return null;
+	}
 }
 
 /** Bounded, symlink-safe, read-only listing of `<agentDir>/pi-bots/handoffs/*.json`. */
@@ -240,9 +263,8 @@ export function readHandoffsLedger(
 	const dirRes = resolveHandoffsDir(agentDir, maxBytes, diagnostics);
 	if (!dirRes.ok) return { ok: false, handoffs: [], diagnostics };
 	if (dirRes.missing) return { ok: true, handoffs: [], diagnostics };
-	const files = readdirSync(dirRes.handoffsDir)
-		.filter((name) => name.endsWith(".json") && !name.startsWith(".tmp-"))
-		.sort();
+	const files = listHandoffFilesSafe(dirRes.handoffsDir, maxBytes, diagnostics);
+	if (!files) return { ok: false, handoffs: [], diagnostics };
 	const handoffs: HandoffRecord[] = [];
 	let ok = true;
 	for (const file of files) {
@@ -259,7 +281,12 @@ export function readHandoffsLedger(
 		}
 		if (read.missing) continue;
 		const raw = asRec(read.value);
-		if (!raw || (options.includeIsolated !== true && isMarkedIsolated(raw))) continue;
+		if (!raw) {
+			ok = false;
+			pushDiag(diagnostics, "read_failed", candidate, maxBytes, "Invalid handoff JSON");
+			continue;
+		}
+		if (options.includeIsolated !== true && isMarkedIsolated(raw)) continue;
 		const record = normalizeHandoffRecord(raw);
 		if (!record) continue;
 		if (options.runId && record.runId !== options.runId) continue;
@@ -323,9 +350,10 @@ export function readBotRuntimeLedger(
 	agentDir?: string,
 	options: ReadBotRuntimeLedgerOptions = {},
 ): BotRuntimeLedgerResult {
+	const empty = { ok: true, diagnostics: [] as StoreReadDiagnostic[] };
 	const runsRes =
 		options.includeRuns === false
-			? { ok: true, runs: [], diagnostics: [] }
+			? { ...empty, runs: [] }
 			: readRunsLedger(agentDir, {
 					includeIsolated: options.includeIsolated,
 					projectDir: options.projectDir,
@@ -333,11 +361,11 @@ export function readBotRuntimeLedger(
 				});
 	const handoffsRes =
 		options.includeHandoffs === false
-			? { ok: true, handoffs: [], diagnostics: [] }
+			? { ...empty, handoffs: [] }
 			: readHandoffsLedger(agentDir, { includeIsolated: options.includeIsolated });
 	const messagesRes =
 		options.includeMessages === false
-			? { ok: true, messages: [], diagnostics: [] }
+			? { ...empty, messages: [] }
 			: readMessagesLedger(agentDir, { includeIsolated: options.includeIsolated });
 	return {
 		ok: runsRes.ok && handoffsRes.ok && messagesRes.ok,

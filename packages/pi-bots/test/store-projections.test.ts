@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	hasPlanStoreFiles,
@@ -260,6 +261,86 @@ describe.each<PlanDbBackendKind>(["sqlite", "jsonl"])(
 			expect(iso.storageBackend).toBe(backend);
 			expect(iso.isolatedPlanIds.has("p-blind")).toBe(true);
 			expect([...iso.sessionIds].sort()).toEqual(["sess-blind-compound", "sess-blind-preset"]);
+
+			// maxBoardPosts: 0 must return empty array (not slice(-0) returning all posts)
+			const zeroPosts = readPlanBoardProjection(agentDir, "p-blind", { maxBoardPosts: 0 }).plan;
+			expect(zeroPosts?.boardPosts).toEqual([]);
 		});
 	},
 );
+
+describe("@gyoungwe/pi-bots/store review security regressions", () => {
+	it("preserves needs_review status, blocks presetBotId viewer leak on compound blind ticket, and fails closed on corrupt SQLite/JSONL/non-dir", () => {
+		const agentDir = makeTempDir("pi-bots-sec-reg-");
+		const proj = makeTempDir("proj-sec-reg-");
+		const db = openPlanDb({ agentDir, backend: "sqlite" });
+		try {
+			const tickets = [
+				makeTicket({
+					ticketId: "T-blind-comp",
+					planId: "p-sec",
+					kind: "blind_review",
+					status: "running",
+					botId: "auditor:T-blind-comp",
+					blindVisibility: "isolated",
+				}),
+			];
+			db.createPlan(makePlan({ planId: "p-sec", projectDir: proj }, tickets), tickets);
+			db.putMember(
+				"p-sec",
+				makeMember({
+					memberId: "auditor-eph",
+					presetBotId: "auditor",
+					status: "needs_review",
+					childSessionId: "sess-secret-comp",
+				}),
+			);
+		} finally {
+			db.close();
+		}
+
+		// Plain "auditor" must NOT see childSessionId of a compound "auditor:T-blind-comp" blind ticket
+		const projected = readPlanBoardProjection(agentDir, "p-sec", { authorizedViewerId: "auditor" }).plan;
+		expect(projected?.members[0]?.status).toBe("needs_review");
+		expect(projected?.members[0]?.childSessionId).toBeUndefined();
+
+		// Corrupt SQLite payload_json must fail closed (ok: false) instead of dropping blind isolation
+		const rawSql = new DatabaseSync(join(agentDir, "pi-bots", "plans.sqlite"));
+		try {
+			rawSql
+				.prepare("UPDATE tickets SET payload_json = ? WHERE ticket_id = ?")
+				.run("{broken", "T-blind-comp");
+		} finally {
+			rawSql.close();
+		}
+		expect(readPlanBoardProjection(agentDir, "p-sec").ok).toBe(false);
+		expect(readIsolatedBlindSessions(agentDir).ok).toBe(false);
+
+		// Corrupt JSONL collection type must fail closed (ok: false)
+		const jsonlDir = makeTempDir("pi-bots-jsonl-bad-");
+		mkdirSync(join(jsonlDir, "pi-bots"), { recursive: true });
+		writeFileSync(
+			join(jsonlDir, "pi-bots", "plans-ledger.json"),
+			JSON.stringify({ version: 1, plans: { p1: { planId: "p1", title: "P1" } }, tickets: "corrupt" }),
+		);
+		expect(readIsolatedBlindSessions(jsonlDir).ok).toBe(false);
+		expect(listPlanBoardProjections(jsonlDir).ok).toBe(false);
+
+		// Non-directory file at pi-bots must fail closed in hasPlanStoreFiles without ENOTDIR crash
+		const fileAgent = makeTempDir("pi-bots-nondir-");
+		writeFileSync(join(fileAgent, "pi-bots"), "not-a-dir");
+		expect(hasPlanStoreFiles(fileAgent)).toBe(true);
+		expect(readGroupedPlansOverview(fileAgent)).toEqual({ ok: false, groups: [] });
+
+		// Legacy .drone-runs fallback must reject path-traversal planId
+		const travDir = makeTempDir("pi-bots-trav-");
+		const travProj = makeTempDir("proj-trav-");
+		mkdirSync(join(travDir, "pi-bots"), { recursive: true });
+		mkdirSync(join(travProj, ".drone-runs", "legit"), { recursive: true });
+		writeFileSync(
+			join(travDir, "pi-bots", "plans-ledger.json"),
+			JSON.stringify({ version: 1, plans: { bad: { planId: "x/../legit", title: "Bad" } }, tickets: {} }),
+		);
+		expect(readGroupedPlansOverview(travDir, { projectDir: travProj })).toEqual({ ok: true, groups: [] });
+	});
+});

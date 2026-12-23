@@ -26,6 +26,7 @@ import {
 	extractRecordList,
 	groupByPlanId,
 	inspectPlanStoreSafety,
+	isOptionalLedgerCollection,
 	MAX_PLAN_LEDGER_BYTES,
 	openReadOnlyPlanSqlite,
 	type Rec,
@@ -50,6 +51,30 @@ export type {
 
 function sqliteHasTable(db: DatabaseSync, tableName: string): boolean {
 	return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tableName));
+}
+
+function readValidatedLedger(
+	filePath: string,
+	checkPosts = false,
+):
+	| { readonly ok: false }
+	| { readonly ok: true; readonly missing: true }
+	| { readonly ok: true; readonly missing: false; readonly parsed: Rec; readonly rawPlans: Rec } {
+	const read = readJsonBoundedSync(filePath, MAX_PLAN_LEDGER_BYTES);
+	if (!read.ok) return { ok: false };
+	if (read.missing) return { ok: true, missing: true };
+	const parsed = asRec(read.value);
+	const rawPlans = asRec(parsed?.plans);
+	if (
+		!parsed ||
+		!rawPlans ||
+		!isOptionalLedgerCollection(parsed.tickets) ||
+		!isOptionalLedgerCollection(parsed.members) ||
+		(checkPosts && !isOptionalLedgerCollection(parsed.boardPosts))
+	) {
+		return { ok: false };
+	}
+	return { ok: true, missing: false, parsed, rawPlans };
 }
 
 /**
@@ -99,15 +124,12 @@ export function readGroupedPlansOverview(
 		}
 	}
 
-	const read = readJsonBoundedSync(safety.filePath, MAX_PLAN_LEDGER_BYTES);
-	if (!read.ok) return { ok: false, groups: [] };
-	if (read.missing) return { ok: true, groups: [] };
-	const parsed = asRec(read.value);
-	const rawPlans = asRec(parsed?.plans);
-	if (!rawPlans) return { ok: false, groups: [] };
-	const tc = groupByPlanId(parsed?.tickets);
-	const mc = groupByPlanId(parsed?.members);
-	const items = Object.values(rawPlans).flatMap((entry) => {
+	const ledger = readValidatedLedger(safety.filePath);
+	if (!ledger.ok) return { ok: false, groups: [] };
+	if (ledger.missing) return { ok: true, groups: [] };
+	const tc = groupByPlanId(ledger.parsed.tickets);
+	const mc = groupByPlanId(ledger.parsed.members);
+	const items = Object.values(ledger.rawPlans).flatMap((entry) => {
 		const rec = asRec(entry);
 		if (!rec || !matchesPlanRow(rec, filter)) return [];
 		const id = asStr(rec.planId ?? rec.plan_id) ?? "";
@@ -165,28 +187,29 @@ export function listPlanBoardProjections(
 		}
 	}
 
-	const read = readJsonBoundedSync(safety.filePath, MAX_PLAN_LEDGER_BYTES);
-	if (!read.ok) return { ok: false, plans: [] };
-	if (read.missing) return { ok: true, plans: [] };
-	const parsed = asRec(read.value);
-	const rawPlans = asRec(parsed?.plans);
-	if (!rawPlans) return { ok: false, plans: [] };
-	const ticketsByPlan = groupByPlanId(parsed?.tickets);
-	const membersByPlan = groupByPlanId(parsed?.members);
-	const postsByPlan = groupByPlanId(parsed?.boardPosts);
-	const plans = Object.values(rawPlans)
-		.flatMap((entry) => {
-			const rec = asRec(entry);
-			const planId = asStr(rec?.planId ?? rec?.plan_id);
-			if (!rec || !planId || !matchesPlanRow(rec, filter)) return [];
-			const rawT = (ticketsByPlan.get(planId) ?? []).map(mergeTicketRow);
-			const rawM = (membersByPlan.get(planId) ?? extractRecordList(rec.members)).map(mergeMemberRow);
-			const rawP = postsByPlan.get(planId) ?? extractRecordList(rec.boardPosts);
-			const projected = assembleProjectedBoard(rec, rawT, rawM, rawP, "jsonl", options);
-			return projected ? [projected] : [];
-		})
-		.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.planId.localeCompare(b.planId));
-	return { ok: true, plans };
+	const ledger = readValidatedLedger(safety.filePath, true);
+	if (!ledger.ok) return { ok: false, plans: [] };
+	if (ledger.missing) return { ok: true, plans: [] };
+	const ticketsByPlan = groupByPlanId(ledger.parsed.tickets);
+	const membersByPlan = groupByPlanId(ledger.parsed.members);
+	const postsByPlan = groupByPlanId(ledger.parsed.boardPosts);
+	try {
+		const plans = Object.values(ledger.rawPlans)
+			.flatMap((entry) => {
+				const rec = asRec(entry);
+				const planId = asStr(rec?.planId ?? rec?.plan_id);
+				if (!rec || !planId || !matchesPlanRow(rec, filter)) return [];
+				const rawT = (ticketsByPlan.get(planId) ?? []).map(mergeTicketRow);
+				const rawM = (membersByPlan.get(planId) ?? extractRecordList(rec.members)).map(mergeMemberRow);
+				const rawP = postsByPlan.get(planId) ?? extractRecordList(rec.boardPosts);
+				const projected = assembleProjectedBoard(rec, rawT, rawM, rawP, "jsonl", options);
+				return projected ? [projected] : [];
+			})
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.planId.localeCompare(b.planId));
+		return { ok: true, plans };
+	} catch {
+		return { ok: false, plans: [] };
+	}
 }
 
 /**
@@ -289,32 +312,33 @@ function readIsolatedFromLedger(
 	filter: ReturnType<typeof buildPlanFilter>,
 	planIdSet: ReadonlySet<string> | undefined,
 ): IsolatedBlindSessionsResult {
-	const read = readJsonBoundedSync(filePath, MAX_PLAN_LEDGER_BYTES);
-	if (!read.ok) return emptyIsolatedResult(false);
-	if (read.missing) return emptyIsolatedResult(true);
-	const parsed = asRec(read.value);
-	const rawPlans = asRec(parsed?.plans);
-	if (!rawPlans) return emptyIsolatedResult(false);
+	const ledger = readValidatedLedger(filePath);
+	if (!ledger.ok) return emptyIsolatedResult(false);
+	if (ledger.missing) return emptyIsolatedResult(true);
 	const acc = {
 		sessionIds: new Set<string>(),
 		isolatedPlanIds: new Set<string>(),
 		isolatedTicketIdsByPlan: new Map<string, ReadonlySet<string>>(),
 		isolatedAssigneeKeysByPlan: new Map<string, ReadonlySet<string>>(),
 	};
-	const ticketsByPlan = groupByPlanId(parsed?.tickets);
-	const membersByPlan = groupByPlanId(parsed?.members);
-	for (const entry of Object.values(rawPlans)) {
-		const rec = asRec(entry);
-		const planId = asStr(rec?.planId ?? rec?.plan_id);
-		if (!rec || !planId || (planIdSet && !planIdSet.has(planId)) || !matchesPlanRow(rec, filter)) continue;
-		recordPlanIsolation(
-			planId,
-			(ticketsByPlan.get(planId) ?? []).map(mergeTicketRow),
-			(membersByPlan.get(planId) ?? extractRecordList(rec.members)).map(mergeMemberRow),
-			acc,
-		);
+	const ticketsByPlan = groupByPlanId(ledger.parsed.tickets);
+	const membersByPlan = groupByPlanId(ledger.parsed.members);
+	try {
+		for (const entry of Object.values(ledger.rawPlans)) {
+			const rec = asRec(entry);
+			const planId = asStr(rec?.planId ?? rec?.plan_id);
+			if (!rec || !planId || (planIdSet && !planIdSet.has(planId)) || !matchesPlanRow(rec, filter)) continue;
+			recordPlanIsolation(
+				planId,
+				(ticketsByPlan.get(planId) ?? []).map(mergeTicketRow),
+				(membersByPlan.get(planId) ?? extractRecordList(rec.members)).map(mergeMemberRow),
+				acc,
+			);
+		}
+		return { ok: true, storageBackend: "jsonl", ...acc };
+	} catch {
+		return emptyIsolatedResult(false);
 	}
-	return { ok: true, storageBackend: "jsonl", ...acc };
 }
 
 /**
