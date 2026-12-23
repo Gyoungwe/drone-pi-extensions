@@ -1,13 +1,6 @@
 /**
- * The search model behind `web_search` (owner decision D9): a Pi model that searches the web on
- * its provider's side. pi-ai has no web search option and drops the source fields, so each
- * provider/API family needs a small adapter: `payload` turns its built-in search on through
- * `onPayload`, and `sources` reads grounded citations from a copy of the raw response taken
- * through `fetch`.
- *
- * DeepSeek (`deepseek:openai-completions`) uses its native server tool; other OpenAI-compatible
- * models (`openai-completions`, `openai-responses`, etc.) use generic adapters that gracefully
- * degrade with actionable guidance when the upstream model lacks web search or fails.
+ * Search-model adapters for `web_search` (owner decision D9): enables provider-side search
+ * via `onPayload` and extracts grounded citations from raw responses via `captureBodies`.
  */
 
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
@@ -76,13 +69,32 @@ function hasControlChar(value: string): boolean {
 	return false;
 }
 
+function hasUnsafeSearchPath(rawValue: string): boolean {
+	const rawPath = (rawValue.split(/[?#]/u)[0] ?? "").replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]*/iu, "");
+	if (rawPath.includes("\\")) return true;
+	for (const segment of rawPath.split("/")) {
+		let cur = segment;
+		for (let pass = 0; pass < 4; pass += 1) {
+			if (cur === "." || cur === ".." || cur.includes("/") || cur.includes("\\")) return true;
+			let next: string;
+			try {
+				next = decodeURIComponent(cur);
+			} catch {
+				return true;
+			}
+			if (next === cur) break;
+			if (pass === 3) return true;
+			cur = next;
+		}
+	}
+	return false;
+}
+
 /** Validates a search model's baseUrl against SSRF, plaintext remote HTTP, credentials, and secret query strings. */
 export function validateSearchBaseUrl(rawUrl: unknown, reference: string): BaseUrlCheck {
 	const value = text(rawUrl);
 	if (!value) return { ok: false, reason: `model "${reference}" has no baseUrl configured` };
-	if (hasControlChar(value)) {
-		return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
-	}
+	if (hasControlChar(value)) return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
 	let parsed: URL;
 	try {
 		parsed = new URL(value);
@@ -95,7 +107,12 @@ export function validateSearchBaseUrl(rawUrl: unknown, reference: string): BaseU
 	if (parsed.username || parsed.password) {
 		return { ok: false, reason: `model "${reference}" baseUrl must not contain embedded credentials` };
 	}
-	if (parsed.hash || parsed.port === "0" || /(?:^|\/)\.\.(?:\/|$)/u.test(value.split(/[?#]/u)[0] ?? "")) {
+	if (
+		parsed.hash ||
+		parsed.port === "0" ||
+		hasUnsafeSearchPath(value) ||
+		hasUnsafeSearchPath(parsed.pathname)
+	) {
 		return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
 	}
 	const host = normalizeHostname(parsed.hostname);
@@ -242,11 +259,7 @@ function collectResponseOutputSources(
 	}
 }
 
-/**
- * DeepSeek Chat Completions (api-docs.deepseek.com/guides/web_tools): declaring the server tool
- * `deepseek_web_search` with thinking off searches once and answers with citations. The last
- * chunk carries `server_tool_calls[].calls[].sources[]` and `annotations[].url_citation`.
- */
+/** DeepSeek Chat Completions adapter using native `deepseek_web_search` server tool. */
 export const deepseekSearch: SearchAdapter = {
 	id: "deepseek",
 	label: "deepseek",
@@ -267,12 +280,7 @@ export const deepseekSearch: SearchAdapter = {
 	},
 };
 
-/**
- * Generic OpenAI-compatible Chat Completions adapter for custom providers/proxies (e.g. `strata`,
- * LiteLLM, OpenRouter, Perplexity). Avoids DeepSeek-only payload fields and extracts citations
- * from standard `annotations[].url_citation`, `server_tool_calls`, `search_results`, and
- * `citations`.
- */
+/** Generic OpenAI-compatible Chat Completions adapter for proxies, OpenRouter, LiteLLM, Perplexity. */
 export const openaiCompatibleSearch: SearchAdapter = {
 	id: "openai-completions",
 	label: "openai-completions",

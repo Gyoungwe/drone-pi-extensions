@@ -10,9 +10,10 @@ import {
 	requestSingle,
 } from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
+import { listRunRecords } from "../store/runs.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { listLiveDispatches } from "./dispatch-coordinator.js";
-import { getRuntimeState, type RootRunCounters } from "./state.js";
+import { getOrCreateRootCounters, getRuntimeState, type RootRunCounters } from "./state.js";
 
 export type { BudgetExtensionResult };
 export const DEFAULT_BUDGET_EXTENSION_TOKENS = 2_000_000;
@@ -23,14 +24,22 @@ interface BudgetExtensionTaint {
 	readonly taintSources?: readonly string[];
 }
 
-function hasNonEmptyTaintSources(sources: readonly string[] | undefined): boolean {
-	return Boolean(sources?.some((source) => typeof source === "string" && source.trim().length > 0));
+function hasNonEmptyTaintSources(sources: readonly unknown[] | undefined): boolean {
+	return Boolean(
+		sources?.some((source) => (typeof source === "string" ? source.trim().length > 0 : source != null)),
+	);
 }
 
 function getBudgetExtensionBlockReason(sessionId: string, taint?: BudgetExtensionTaint): string | undefined {
 	const state = getRuntimeState();
 	if (state.runContexts.has(sessionId) || state.sessionIdentities.get(sessionId)?.isChild) {
 		return "Blocked: child/subagent session cannot extend root budget.";
+	}
+	if (taint?.tainted !== undefined && typeof taint.tainted !== "boolean") {
+		return "Blocked: tainted must be a boolean.";
+	}
+	if (taint?.taintSources !== undefined && !Array.isArray(taint.taintSources)) {
+		return "Blocked: taintSources must be an array of strings.";
 	}
 	if (taint?.tainted === true || hasNonEmptyTaintSources(taint?.taintSources)) {
 		return "Blocked: tainted session cannot extend root budget.";
@@ -91,14 +100,30 @@ function validateOptionalBudgetPlanId(raw: string | undefined): string | undefin
 	return trimmed;
 }
 
-function resolveTargetRootRunIds(sessionId: string, explicitRootRunId: string | undefined): string[] {
+function resolveTargetRootRunIds(
+	sessionId: string,
+	explicitRootRunId: string | undefined,
+	agentDir?: string,
+): string[] {
 	const state = getRuntimeState();
 	const tracked = state.rootRunIdsBySession.get(sessionId);
 	if (!explicitRootRunId) return tracked ? [...tracked] : [];
-	if (state.rootCounters.has(explicitRootRunId) && !tracked?.has(explicitRootRunId)) {
+	if (tracked?.has(explicitRootRunId)) return [explicitRootRunId];
+	if (state.rootCounters.has(explicitRootRunId)) {
 		throw new Error("Blocked: rootRunId does not belong to the specified sessionId.");
 	}
-	return tracked?.has(explicitRootRunId) ? [explicitRootRunId] : [];
+	const persisted = listRunRecords({ rootRunId: explicitRootRunId }, agentDir);
+	const rootRecords = persisted.filter(
+		(record) => !record.parentRunId && (record.depth === undefined || record.depth <= 1),
+	);
+	if (rootRecords.length === 0 || rootRecords.some((record) => record.parentSessionId !== sessionId)) {
+		throw new Error("Blocked: rootRunId does not belong to the specified sessionId.");
+	}
+	const existing = state.rootRunIdsBySession.get(sessionId);
+	if (existing) existing.add(explicitRootRunId);
+	else state.rootRunIdsBySession.set(sessionId, new Set([explicitRootRunId]));
+	getOrCreateRootCounters(explicitRootRunId);
+	return [explicitRootRunId];
 }
 
 export function extendRootBudget(
@@ -126,7 +151,8 @@ export function extendRootBudget(
 	}
 	const explicitPlanId = validateOptionalBudgetPlanId(options?.planId);
 	const explicitRootRunId = options?.rootRunId?.trim() || undefined;
-	const targetRootRunIds = resolveTargetRootRunIds(normalizedSession, explicitRootRunId);
+	const agentDir = options?.agentDir ?? getPiBotsPaths().agentDir;
+	const targetRootRunIds = resolveTargetRootRunIds(normalizedSession, explicitRootRunId, agentDir);
 	const delta = deltaTokens;
 	const state = getRuntimeState();
 	const nextSessionExt = (state.sessionBudgetExtensions.get(normalizedSession) ?? 0) + delta;
@@ -136,7 +162,6 @@ export function extendRootBudget(
 	state.sessionBudgetExtensions.set(normalizedSession, nextSessionExt);
 	const updatedRootRunIds: string[] = [];
 	const updatedPlanIds = new Set<string>();
-	const agentDir = options?.agentDir ?? getPiBotsPaths().agentDir;
 	for (const rootRunId of targetRootRunIds) {
 		const counters = state.rootCounters.get(rootRunId);
 		if (!counters) continue;
@@ -186,8 +211,15 @@ function parseBudgetExtensionEvent(record: Record<string, unknown>) {
 	if (typeof deltaTokens !== "number") {
 		throw new Error(`deltaTokens must be a positive integer <= ${MAX_BUDGET_EXTENSION_TOKENS}.`);
 	}
+	const rawTainted = record.tainted;
+	if (rawTainted !== undefined && typeof rawTainted !== "boolean") {
+		throw new Error("tainted must be a boolean.");
+	}
 	const taintSources = record.taintSources;
-	if (taintSources !== undefined && !Array.isArray(taintSources)) {
+	if (
+		taintSources !== undefined &&
+		(!Array.isArray(taintSources) || taintSources.some((source) => typeof source !== "string"))
+	) {
 		throw new Error("taintSources must be an array of strings.");
 	}
 	return {
@@ -196,7 +228,7 @@ function parseBudgetExtensionEvent(record: Record<string, unknown>) {
 		planId: optionalStringField(record, "planId"),
 		rootRunId: optionalStringField(record, "rootRunId"),
 		agentDir: optionalStringField(record, "agentDir"),
-		tainted: record.tainted === true,
+		tainted: rawTainted,
 		taintSources: taintSources as string[] | undefined,
 	};
 }
