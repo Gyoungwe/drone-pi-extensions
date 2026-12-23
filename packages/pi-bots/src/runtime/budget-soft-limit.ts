@@ -1,18 +1,48 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { BOT_EVENTS, requestSingle } from "../events.js";
+import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { isValidSwarmPlanId } from "../commands/swarm-prompt.js";
+import { botCapabilities } from "../definition.js";
+import {
+	BOT_EVENTS,
+	type BudgetExtensionEventAck,
+	type BudgetExtensionResult,
+	type EventBusLike,
+	requestSingle,
+} from "../events.js";
 import { getPiBotsPaths } from "../paths.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { listLiveDispatches } from "./dispatch-coordinator.js";
 import { getRuntimeState, type RootRunCounters } from "./state.js";
 
+export type { BudgetExtensionResult };
 export const DEFAULT_BUDGET_EXTENSION_TOKENS = 2_000_000;
+export const MAX_BUDGET_EXTENSION_TOKENS = 20_000_000;
 
-export interface BudgetExtensionResult {
-	readonly sessionId: string;
-	readonly deltaTokens: number;
-	readonly totalExtensionTokens: number;
-	readonly updatedRootRunIds: string[];
-	readonly updatedPlanIds: string[];
+interface BudgetExtensionTaint {
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+}
+
+function hasNonEmptyTaintSources(sources: readonly string[] | undefined): boolean {
+	return Boolean(sources?.some((source) => typeof source === "string" && source.trim().length > 0));
+}
+
+function getBudgetExtensionBlockReason(sessionId: string, taint?: BudgetExtensionTaint): string | undefined {
+	const state = getRuntimeState();
+	if (state.runContexts.has(sessionId) || state.sessionIdentities.get(sessionId)?.isChild) {
+		return "Blocked: child/subagent session cannot extend root budget.";
+	}
+	if (taint?.tainted === true || hasNonEmptyTaintSources(taint?.taintSources)) {
+		return "Blocked: tainted session cannot extend root budget.";
+	}
+	const identity = state.sessionIdentities.get(sessionId);
+	if (identity) {
+		const caps = botCapabilities(identity.botId, identity.bot);
+		if (!caps.exec || !caps.egress) {
+			return `Blocked: read-only session "${identity.botId}" cannot extend root budget.`;
+		}
+	}
+	return undefined;
 }
 
 export function resolveEffectiveMaxTokens(
@@ -52,24 +82,62 @@ export function notifyBudgetSoftLimit(
 	});
 }
 
+function validateOptionalBudgetPlanId(raw: string | undefined): string | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) return undefined;
+	if (!isValidSwarmPlanId(trimmed)) {
+		throw new Error(`Invalid planId "${trimmed}" for root budget extension.`);
+	}
+	return trimmed;
+}
+
+function resolveTargetRootRunIds(sessionId: string, explicitRootRunId: string | undefined): string[] {
+	const state = getRuntimeState();
+	const tracked = state.rootRunIdsBySession.get(sessionId);
+	if (!explicitRootRunId) return tracked ? [...tracked] : [];
+	if (state.rootCounters.has(explicitRootRunId) && !tracked?.has(explicitRootRunId)) {
+		throw new Error("Blocked: rootRunId does not belong to the specified sessionId.");
+	}
+	return tracked?.has(explicitRootRunId) ? [explicitRootRunId] : [];
+}
+
 export function extendRootBudget(
 	sessionId: string,
 	deltaTokens = DEFAULT_BUDGET_EXTENSION_TOKENS,
-	options?: { agentDir?: string; planId?: string },
+	options?: {
+		agentDir?: string;
+		planId?: string;
+		rootRunId?: string;
+		tainted?: boolean;
+		taintSources?: readonly string[];
+	},
 ): BudgetExtensionResult {
 	const normalizedSession = sessionId.trim();
 	if (!normalizedSession) throw new Error("sessionId is required to extend root budget.");
-	if (typeof deltaTokens !== "number" || !Number.isFinite(deltaTokens) || deltaTokens <= 0) {
-		throw new Error("deltaTokens must be a positive finite number.");
+	const blocked = getBudgetExtensionBlockReason(normalizedSession, options);
+	if (blocked) throw new Error(blocked);
+	if (
+		typeof deltaTokens !== "number" ||
+		!Number.isSafeInteger(deltaTokens) ||
+		deltaTokens < 1 ||
+		deltaTokens > MAX_BUDGET_EXTENSION_TOKENS
+	) {
+		throw new Error(`deltaTokens must be a positive integer <= ${MAX_BUDGET_EXTENSION_TOKENS}.`);
 	}
-	const delta = Math.floor(deltaTokens);
+	const explicitPlanId = validateOptionalBudgetPlanId(options?.planId);
+	const explicitRootRunId = options?.rootRunId?.trim() || undefined;
+	const targetRootRunIds = resolveTargetRootRunIds(normalizedSession, explicitRootRunId);
+	const delta = deltaTokens;
 	const state = getRuntimeState();
 	const nextSessionExt = (state.sessionBudgetExtensions.get(normalizedSession) ?? 0) + delta;
+	if (!Number.isSafeInteger(nextSessionExt)) {
+		throw new Error("Cumulative root budget extension exceeded safe integer limit.");
+	}
 	state.sessionBudgetExtensions.set(normalizedSession, nextSessionExt);
 	const updatedRootRunIds: string[] = [];
 	const updatedPlanIds = new Set<string>();
 	const agentDir = options?.agentDir ?? getPiBotsPaths().agentDir;
-	for (const rootRunId of state.rootRunIdsBySession.get(normalizedSession) ?? []) {
+	for (const rootRunId of targetRootRunIds) {
 		const counters = state.rootCounters.get(rootRunId);
 		if (!counters) continue;
 		counters.budgetExtensionTokens = Math.max((counters.budgetExtensionTokens ?? 0) + delta, nextSessionExt);
@@ -87,7 +155,6 @@ export function extendRootBudget(
 			updatedPlanIds.add(counters.planId);
 		}
 	}
-	const explicitPlanId = options?.planId?.trim();
 	if (
 		explicitPlanId &&
 		!updatedPlanIds.has(explicitPlanId) &&
@@ -104,6 +171,72 @@ export function extendRootBudget(
 	};
 }
 
+function optionalStringField(record: Record<string, unknown>, key: string): string | undefined {
+	const value = record[key];
+	if (value === undefined) return undefined;
+	if (typeof value !== "string") throw new Error(`${key} must be a string.`);
+	return value.trim() || undefined;
+}
+
+function parseBudgetExtensionEvent(record: Record<string, unknown>) {
+	const sessionId = optionalStringField(record, "sessionId");
+	if (!sessionId) throw new Error("sessionId is required to extend root budget.");
+	const rawDelta = record.deltaTokens;
+	const deltaTokens = rawDelta === undefined ? DEFAULT_BUDGET_EXTENSION_TOKENS : rawDelta;
+	if (typeof deltaTokens !== "number") {
+		throw new Error(`deltaTokens must be a positive integer <= ${MAX_BUDGET_EXTENSION_TOKENS}.`);
+	}
+	const taintSources = record.taintSources;
+	if (taintSources !== undefined && !Array.isArray(taintSources)) {
+		throw new Error("taintSources must be an array of strings.");
+	}
+	return {
+		sessionId,
+		deltaTokens,
+		planId: optionalStringField(record, "planId"),
+		rootRunId: optionalStringField(record, "rootRunId"),
+		agentDir: optionalStringField(record, "agentDir"),
+		tainted: record.tainted === true,
+		taintSources: taintSources as string[] | undefined,
+	};
+}
+
+/**
+ * Subscribe once per event bus to host-approved `pi-bots:budget.extension/v1` push events.
+ * Request-reply queries from `maybeRequestBudgetExtension` omit `approved: true` and pass through untouched.
+ */
+export function attachBudgetExtensionListener(events: EventBusLike, defaultAgentDir?: string): () => void {
+	const state = getRuntimeState();
+	if (state.budgetExtensionAttached.has(events)) return () => undefined;
+	state.budgetExtensionAttached.add(events);
+	const unsub = events.on(BOT_EVENTS.budgetExtensionRequest, (raw) => {
+		if (!raw || typeof raw !== "object") return;
+		const record = raw as Record<string, unknown>;
+		if (record.v !== 1 || record.approved !== true) return;
+		const reply =
+			typeof record.reply === "function"
+				? (record.reply as (ack: BudgetExtensionEventAck) => void)
+				: undefined;
+		try {
+			const parsed = parseBudgetExtensionEvent(record);
+			const result = extendRootBudget(parsed.sessionId, parsed.deltaTokens, {
+				agentDir: parsed.agentDir ?? defaultAgentDir,
+				planId: parsed.planId,
+				rootRunId: parsed.rootRunId,
+				tainted: parsed.tainted,
+				taintSources: parsed.taintSources,
+			});
+			reply?.({ ok: true, result });
+		} catch (error) {
+			reply?.({ ok: false, error: errorMessage(error) });
+		}
+	});
+	return () => {
+		state.budgetExtensionAttached.delete(events);
+		unsub();
+	};
+}
+
 export async function maybeRequestBudgetExtension(options: {
 	pi: ExtensionAPI;
 	sessionId: string;
@@ -112,12 +245,16 @@ export async function maybeRequestBudgetExtension(options: {
 	usedTokens: number;
 	limitTokens: number;
 	agentDir?: string;
+	tainted?: boolean;
+	taintSources?: readonly string[];
 }): Promise<boolean> {
+	const normalizedSession = options.sessionId.trim();
+	if (!normalizedSession || getBudgetExtensionBlockReason(normalizedSession, options)) return false;
 	const reply = await requestSingle<{ approved?: boolean; deltaTokens?: number }>(
 		options.pi.events,
 		BOT_EVENTS.budgetExtensionRequest,
 		{
-			sessionId: options.sessionId,
+			sessionId: normalizedSession,
 			rootRunId: options.rootRunId,
 			...(options.planId ? { planId: options.planId } : {}),
 			usedTokens: options.usedTokens,
@@ -126,12 +263,16 @@ export async function maybeRequestBudgetExtension(options: {
 		},
 	);
 	if (!reply.claimed || reply.value?.approved !== true) return false;
+	const rawDelta = reply.value.deltaTokens;
+	const floored = typeof rawDelta === "number" && Number.isFinite(rawDelta) ? Math.floor(rawDelta) : 0;
 	const delta =
-		typeof reply.value.deltaTokens === "number" &&
-		Number.isFinite(reply.value.deltaTokens) &&
-		reply.value.deltaTokens > 0
-			? reply.value.deltaTokens
-			: DEFAULT_BUDGET_EXTENSION_TOKENS;
-	extendRootBudget(options.sessionId, delta, { agentDir: options.agentDir, planId: options.planId });
+		floored >= 1 ? Math.min(floored, MAX_BUDGET_EXTENSION_TOKENS) : DEFAULT_BUDGET_EXTENSION_TOKENS;
+	extendRootBudget(normalizedSession, delta, {
+		agentDir: options.agentDir,
+		planId: options.planId,
+		rootRunId: options.rootRunId,
+		tainted: options.tainted,
+		taintSources: options.taintSources,
+	});
 	return true;
 }

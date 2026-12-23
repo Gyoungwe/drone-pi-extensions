@@ -262,6 +262,20 @@ export function isTerminalMemberStatus(status: ResearchSwarmMemberStatus): boole
 	return status === "done" || status === "failed" || status === "stopped";
 }
 
+export const STATIC_BOT_CONFLICT_CODE = "PI_BOTS_STATIC_BOT_TICKET_CONFLICT" as const;
+
+export function createStaticBotConflictError(
+	message: string,
+): Error & { code: typeof STATIC_BOT_CONFLICT_CODE } {
+	return Object.assign(new Error(message), { code: STATIC_BOT_CONFLICT_CODE });
+}
+
+export function isStaticBotConflictError(error: unknown): boolean {
+	return Boolean(
+		error && typeof error === "object" && (error as { code?: unknown }).code === STATIC_BOT_CONFLICT_CODE,
+	);
+}
+
 export const MIN_TOKEN_ROOT_BUDGET_LIMIT = 1000;
 
 export function parseOptionalNonNegativeNumber(raw: unknown, label: string): number | undefined {

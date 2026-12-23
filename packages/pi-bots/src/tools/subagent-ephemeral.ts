@@ -7,12 +7,17 @@ import { caller } from "../runtime/dispatch-access.js";
 import { getRuntimeState } from "../runtime/state.js";
 import {
 	assertValidSwarmMemberId,
+	isStaticBotConflictError,
 	MAX_MEMBER_BRIEF_CHARS,
 	MAX_MEMBER_DISPLAY_NAME_CHARS,
 	MAX_MEMBER_ROLE_SUMMARY_CHARS,
 	type ResearchSwarmMemberCapabilities,
+	STATIC_BOT_CONFLICT_CODE,
 	sanitizeSwarmField,
 } from "../swarm/swarm-board-schema.js";
+
+export { isStaticBotConflictError, STATIC_BOT_CONFLICT_CODE };
+
 import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
 import type { BotDefinition } from "../types.js";
 import type { Provenance } from "../types-envelope.js";
@@ -63,7 +68,25 @@ export function buildStaticMemberSyncDescriptor(
 	bot: BotDefinition,
 	planId: string,
 	ticketId?: string,
+	guard?: { ctx: ExtensionContext; provenance?: Provenance },
 ): BuiltEphemeralBot {
+	if (guard) {
+		const sessionId = guard.ctx.sessionManager.getSessionId();
+		const callerInfo = caller(sessionId);
+		const identity = getRuntimeState().sessionIdentities.get(sessionId);
+		const access = resolveResearchPlanCallerAccess(guard.ctx);
+		if (callerInfo.run || identity?.isChild || access.isChild) {
+			throw new Error(
+				`Blocked: child/subagent session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
+			);
+		}
+		if (access.isTainted || guard.provenance?.tainted || (guard.provenance?.taintSources?.length ?? 0) > 0) {
+			throw new Error(
+				`Blocked: tainted session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
+			);
+		}
+	}
+	assertValidSwarmMemberId(bot.id);
 	const roleSummary = sanitizeSwarmField(
 		bot.description || bot.name || bot.id,
 		MAX_MEMBER_ROLE_SUMMARY_CHARS,
@@ -264,6 +287,20 @@ export function trySyncEphemeralMember(run: () => void): string | undefined {
 		run();
 		return undefined;
 	} catch (error) {
+		return errorMessage(error);
+	}
+}
+
+/**
+ * Like `trySyncEphemeralMember`, but fails closed on static-bot concurrent ticket conflicts so the
+ * conflicting child session is never spawned and never overwrites an active dispatchToken.
+ */
+export function trySyncMemberStart(run: () => void): string | undefined {
+	try {
+		run();
+		return undefined;
+	} catch (error) {
+		if (isStaticBotConflictError(error)) throw error;
 		return errorMessage(error);
 	}
 }

@@ -19,6 +19,7 @@ import {
 	type EphemeralRoleInput,
 	SUBAGENT_PARAMETERS,
 	trySyncEphemeralMember,
+	trySyncMemberStart,
 	withMemberSyncError,
 } from "./subagent-ephemeral.js";
 export const SUBAGENT_TOOL_NAME = "subagent";
@@ -81,13 +82,17 @@ async function resolveAndApproveBot(options: { pi: ExtensionAPI; ctx: ExtensionC
 function resolveStaticMemberSyncTarget(
 	item: SubagentTaskItem,
 	targetBot: Awaited<ReturnType<typeof resolveAndApproveBot>>,
+	ctx: ExtensionContext,
+	provenance?: Provenance,
 ) {
 	const planId = item.planId?.trim() || undefined;
 	const ticketId = item.ticketId?.trim() || undefined;
 	if (ticketId && !planId) {
 		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
 	}
-	return planId ? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId) : undefined;
+	return planId
+		? buildStaticMemberSyncDescriptor(targetBot, planId, ticketId, { ctx, provenance })
+		: undefined;
 }
 
 async function runSingleTask(options: {
@@ -115,11 +120,12 @@ async function runSingleTask(options: {
 	}
 	const targetBot =
 		ephemeral?.bot ?? (await resolveAndApproveBot({ pi: options.pi, ctx: options.ctx, botQuery }));
-	const memberTarget = ephemeral ?? resolveStaticMemberSyncTarget(options.item, targetBot);
+	const memberTarget =
+		ephemeral ?? resolveStaticMemberSyncTarget(options.item, targetBot, options.ctx, options.provenance);
 	const sync = options.ephemeralMemberSync;
 	const dispatchToken = memberTarget ? randomUUID() : undefined;
 	const startError = memberTarget
-		? trySyncEphemeralMember(() => sync?.onStart(memberTarget, dispatchToken))
+		? trySyncMemberStart(() => sync?.onStart(memberTarget, dispatchToken))
 		: undefined;
 	try {
 		const outcome = await dispatchChildBot({

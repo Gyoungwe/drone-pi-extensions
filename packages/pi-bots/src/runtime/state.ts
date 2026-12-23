@@ -68,6 +68,7 @@ export interface PiBotsRuntimeState {
 	memoryResponderAttached: WeakSet<object>;
 	handoffQueryAttached: WeakSet<object>;
 	waitListenerAttached: WeakSet<object>;
+	budgetExtensionAttached: WeakSet<object>;
 	pendingNotices: Map<string, string[]>;
 	pendingMemberFinishes: Map<string, PendingMemberFinish>;
 	budgetSync?: BudgetSyncHandler;
@@ -91,6 +92,7 @@ function createFreshState(): PiBotsRuntimeState {
 		memoryResponderAttached: new WeakSet(),
 		handoffQueryAttached: new WeakSet(),
 		waitListenerAttached: new WeakSet(),
+		budgetExtensionAttached: new WeakSet(),
 		pendingNotices: new Map(),
 		pendingMemberFinishes: new Map(),
 	};

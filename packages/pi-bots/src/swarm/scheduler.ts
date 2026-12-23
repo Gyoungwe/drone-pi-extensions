@@ -227,11 +227,8 @@ export class ResearchPlanScheduler {
 					...(opts.summary ? { summary: opts.summary.slice(0, 512) } : {}),
 				},
 				now,
+				opts.budgetActual,
 			);
-			const reservedToRelease = opts.budgetReserved ?? existing.budgetReserved ?? 0;
-			if (opts.budgetActual !== undefined || reservedToRelease > 0) {
-				claims.settleBudgetTx(tx, planId, reservedToRelease, opts.budgetActual ?? 0, now);
-			}
 			const review = maybeCreateBlindReviewTx(tx, planId, ticketId, done, opts, now);
 			return { ticket: done, invalidation: inv, blindReviewTicket: review };
 		});
@@ -305,7 +302,9 @@ export class ResearchPlanScheduler {
 		if (!targetId) throw new Error(`Blind review ${reviewTicketId} has no target`);
 		const rework = await this.askQuestion(planId, targetId, reviewerId, summary, sessionTaint);
 		const reviewTicket = this.#o.db.transaction((tx) => {
-			const cur = mustTicket(tx, planId, reviewTicketId);
+			const now = this.#iso();
+			const raw = mustTicket(tx, planId, reviewTicketId);
+			const cur = claims.releaseTicketReservationTx(tx, planId, raw, now);
 			const nextStatus = rework.escalatedToBlocker ? "blocked" : "invalidated";
 			s.assertTicketTransition(cur.status, nextStatus, reviewTicketId);
 			const { claimedBy: _c, attemptId: _a, ...rest } = cur;
@@ -314,7 +313,7 @@ export class ResearchPlanScheduler {
 				tx,
 				rest,
 				{ ...taint, status: nextStatus, blindVisibility: "revealed", summary: summary.slice(0, 512) },
-				this.#iso(),
+				now,
 			);
 		});
 		return { reviewTicket, rework, dispatch: rework.dispatch };

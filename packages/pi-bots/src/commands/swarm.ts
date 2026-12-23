@@ -4,7 +4,11 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { canonicalizePathSync, canonicalWorkspaceId } from "@gyoungwe/node-runtime/path-safety";
 import { discoverBots } from "../discovery.js";
 import { getPiBotsPaths } from "../paths.js";
-import { DEFAULT_BUDGET_EXTENSION_TOKENS, extendRootBudget } from "../runtime/budget-guard.js";
+import {
+	DEFAULT_BUDGET_EXTENSION_TOKENS,
+	extendRootBudget,
+	MAX_BUDGET_EXTENSION_TOKENS,
+} from "../runtime/budget-guard.js";
 import { openPlanDb, type PlanDb } from "../swarm/plan-db.js";
 import { buildPlanSnapshot, type PlanSnapshot } from "../swarm/scheduler-ops.js";
 import { type RedactedBoardSnapshot, redactBoardSnapshot } from "../swarm/swarm-board-schema.js";
@@ -52,7 +56,7 @@ function parseTokenDeltaArg(raw: string | undefined): number | undefined {
 	const unit = match[2]?.toLowerCase();
 	const mult = unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1;
 	const value = Math.floor(base * mult);
-	return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+	return Number.isSafeInteger(value) && value > 0 && value <= MAX_BUDGET_EXTENSION_TOKENS ? value : undefined;
 }
 
 export function parseSwarmCommandArgs(args: string): ParsedSwarmCommand {

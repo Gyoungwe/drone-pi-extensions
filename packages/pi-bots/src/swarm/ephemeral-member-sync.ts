@@ -10,8 +10,9 @@ import {
 	reconcilePlanTerminalStateTx,
 	settleEphemeralTicketDoneTx,
 } from "./member-ticket-settle.js";
-import { openPlanDb, type PlanDbTx } from "./plan-db.js";
+import { openPlanDb, type PlanDbBackendKind, type PlanDbTx } from "./plan-db.js";
 import {
+	createStaticBotConflictError,
 	findActiveBlindTicketsFor,
 	isTerminalMemberStatus,
 	isTicketUnrevealedBlind,
@@ -49,16 +50,33 @@ function resolveEphemeralScope(
 	return { ...(ticketId ? { ticketId } : {}), isolated };
 }
 
-function syncEphemeralStart(built: BuiltEphemeralBot, agentDir?: string, dispatchToken?: string): void {
+function syncEphemeralStart(
+	built: BuiltEphemeralBot,
+	agentDir?: string,
+	dispatchToken?: string,
+	backend?: PlanDbBackendKind,
+): void {
 	const planId = built.planId;
 	if (!planId) return;
-	const db = openPlanDb({ agentDir });
+	const db = openPlanDb({ agentDir, ...(backend ? { backend } : {}) });
 	try {
 		db.transaction((tx) => {
 			if (!tx.getPlan(planId)) return;
 			const nowIso = new Date().toISOString();
 			const existing = tx.getMember(planId, built.bot.id);
 			const scope = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
+			if (
+				built.ephemeral === false &&
+				existing &&
+				!isTerminalMemberStatus(existing.status) &&
+				existing.currentTicketId &&
+				scope.ticketId &&
+				existing.currentTicketId !== scope.ticketId
+			) {
+				throw createStaticBotConflictError(
+					`Blocked: static bot "${built.bot.id}" already has active ticket "${existing.currentTicketId}" in plan "${planId}" (status "${existing.status}"); dispatch sequentially or use a distinct ephemeralRole.id for ticket "${scope.ticketId}".`,
+				);
+			}
 			const priorTaint = mergeSessionTaint(existing);
 			tx.putMember(planId, {
 				memberId: built.bot.id,
@@ -87,10 +105,11 @@ function syncEphemeralSessionBound(
 	sessionId: string,
 	agentDir?: string,
 	dispatchToken?: string,
+	backend?: PlanDbBackendKind,
 ): void {
 	const planId = built.planId;
 	if (!planId || !sessionId) return;
-	const db = openPlanDb({ agentDir });
+	const db = openPlanDb({ agentDir, ...(backend ? { backend } : {}) });
 	try {
 		db.transaction((tx) => {
 			if (!tx.getPlan(planId)) return;
@@ -245,10 +264,11 @@ function syncEphemeralFinish(
 	outcome: EphemeralOutcomeLike,
 	agentDir?: string,
 	dispatchToken?: string,
+	backend?: PlanDbBackendKind,
 ): void {
 	const planId = built.planId;
 	if (!planId) return;
-	const db = openPlanDb({ agentDir });
+	const db = openPlanDb({ agentDir, ...(backend ? { backend } : {}) });
 	try {
 		const nowIso = new Date().toISOString();
 		db.transaction((tx) => applyEphemeralFinishTx(tx, planId, built, outcome, nowIso, dispatchToken));
@@ -257,17 +277,20 @@ function syncEphemeralFinish(
 	}
 }
 
-export function createEphemeralMemberSync(agentDir?: string): EphemeralMemberSync {
+export function createEphemeralMemberSync(
+	agentDir?: string,
+	backend?: PlanDbBackendKind,
+): EphemeralMemberSync {
 	return {
 		onStart: (built, dispatchToken) => {
+			syncEphemeralStart(built, agentDir, dispatchToken, backend);
 			supersedeMemberFinish(`${built.planId}/${built.bot.id}`);
-			syncEphemeralStart(built, agentDir, dispatchToken);
 		},
 		onSessionBound: (built, sessionId, dispatchToken) =>
-			syncEphemeralSessionBound(built, sessionId, agentDir, dispatchToken),
+			syncEphemeralSessionBound(built, sessionId, agentDir, dispatchToken, backend),
 		onFinish: (built, outcome, dispatchToken) =>
 			runMemberFinish(`${built.planId}/${built.bot.id}`, () =>
-				syncEphemeralFinish(built, outcome, agentDir, dispatchToken),
+				syncEphemeralFinish(built, outcome, agentDir, dispatchToken, backend),
 			),
 	};
 }

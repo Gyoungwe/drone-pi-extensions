@@ -45,6 +45,58 @@ export interface ChildSessionSpawnResult<THandle> {
 	resumeSessionFile?: string;
 }
 
+export interface BudgetExtensionResult {
+	readonly sessionId: string;
+	readonly deltaTokens: number;
+	readonly totalExtensionTokens: number;
+	readonly updatedRootRunIds: string[];
+	readonly updatedPlanIds: string[];
+}
+
+export interface BudgetSoftLimitEventPayload {
+	readonly v: 1;
+	readonly sessionId: string;
+	readonly rootRunId: string;
+	readonly planId?: string;
+	readonly usedTokens: number;
+	readonly limitTokens: number;
+	readonly suggestedDelta: number;
+	readonly action: "extend_or_wrap_up";
+}
+
+export interface BudgetExtensionRequestReply {
+	readonly approved?: boolean;
+	readonly deltaTokens?: number;
+}
+
+export interface BudgetExtensionRequestPayload {
+	readonly v: 1;
+	readonly sessionId: string;
+	readonly rootRunId: string;
+	readonly planId?: string;
+	readonly usedTokens: number;
+	readonly limitTokens: number;
+	readonly suggestedDelta: number;
+	readonly reply: (value: BudgetExtensionRequestReply) => void;
+}
+
+export type BudgetExtensionEventAck =
+	| { readonly ok: true; readonly result: BudgetExtensionResult }
+	| { readonly ok: false; readonly error: string };
+
+export interface BudgetExtensionEventPayload {
+	readonly v: 1;
+	readonly sessionId: string;
+	readonly approved: true;
+	readonly deltaTokens?: number;
+	readonly planId?: string;
+	readonly rootRunId?: string;
+	readonly agentDir?: string;
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+	readonly reply?: (ack: BudgetExtensionEventAck) => void;
+}
+
 /**
  * Single-responder request-reply over `pi.events` (conventions §3).
  * Responders call `reply(result)` synchronously; `result` may be a Promise.

@@ -21,12 +21,20 @@ export {
 	isValidSwarmPlanId,
 	sanitizeSwarmText,
 } from "./commands/swarm-prompt.js";
-export type { ChildSessionSpawnResult } from "./events.js";
+export type {
+	BudgetExtensionEventAck,
+	BudgetExtensionEventPayload,
+	BudgetExtensionRequestPayload,
+	BudgetExtensionRequestReply,
+	BudgetSoftLimitEventPayload,
+	ChildSessionSpawnResult,
+} from "./events.js";
 export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
 export {
 	type BudgetExtensionResult,
 	DEFAULT_BUDGET_EXTENSION_TOKENS,
 	extendRootBudget,
+	MAX_BUDGET_EXTENSION_TOKENS,
 	refreshRootBudgetForSession,
 } from "./runtime/budget-guard.js";
 export {

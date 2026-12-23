@@ -5,7 +5,11 @@ import { registerSwarmCommand } from "./commands/swarm.js";
 import { registerWaitsCommands } from "./commands/waits.js";
 import { discoverBots, findBotInRoster } from "./discovery.js";
 import { BOT_EVENTS } from "./events.js";
-import { isInternalSubagentPrompt, refreshRootBudgetForSession } from "./runtime/budget-guard.js";
+import {
+	attachBudgetExtensionListener,
+	isInternalSubagentPrompt,
+	refreshRootBudgetForSession,
+} from "./runtime/budget-guard.js";
 import { attachCapabilities } from "./runtime/dispatch-access.js";
 import { attachHandoffQueryResponder } from "./runtime/handoff-query.js";
 import { attachMemoryResponder } from "./runtime/memory-responder.js";
@@ -50,6 +54,7 @@ async function restoreBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext): Prom
 }
 
 function registerCompactionBudgetListeners(pi: ExtensionAPI): void {
+	attachBudgetExtensionListener(pi.events);
 	pi.events.on(BOT_EVENTS.sessionCompacted, (raw) => {
 		if (!raw || typeof raw !== "object") return;
 		const payload = raw as { sessionId?: unknown; cwd?: unknown; agentDir?: unknown };

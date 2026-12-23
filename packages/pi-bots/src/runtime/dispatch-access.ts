@@ -110,16 +110,23 @@ export async function prepareOwnedWithBudgetExtension(input: DispatchInput) {
 	} catch (error) {
 		if (!(error instanceof Error) || !/Token budget exceeded/i.test(error.message)) throw error;
 		const sessionId = input.ctx.sessionManager.getSessionId();
+		const { id, run, exec, egress } = caller(sessionId);
+		const identity = getRuntimeState().sessionIdentities.get(sessionId);
+		const isTainted = Boolean(
+			input.tainted ||
+				(input.taintSources?.length ?? 0) > 0 ||
+				run?.tainted ||
+				(run?.taintSources?.length ?? 0) > 0,
+		);
+		if (!sessionId || run || identity?.isChild || !exec || !egress || isTainted) throw error;
 		const workspace = canonicalizePathSync(input.ctx.cwd);
-		const { id, run } = caller(sessionId);
 		const rootRunId =
-			run?.rootRunId ??
 			input.rootRunId ??
 			`root-${createHash("sha256")
 				.update(JSON.stringify([workspace, sessionId, id]))
 				.digest("hex")}`;
 		const counters = getOrCreateRootCounters(rootRunId);
-		const baseBudget = resolveEffectiveRunBudget(input.budget, run?.budget);
+		const baseBudget = resolveEffectiveRunBudget(input.budget, undefined);
 		const limitTokens = resolveEffectiveMaxTokens(baseBudget.maxTokens, counters, sessionId);
 		const extended = await maybeRequestBudgetExtension({
 			pi: input.pi,

@@ -2,9 +2,11 @@ import { getPiBotsPaths } from "../paths.js";
 import type { RunBudget } from "../types.js";
 import { DEFAULT_RUN_BUDGET } from "../types.js";
 import {
+	attachBudgetExtensionListener,
 	type BudgetExtensionResult,
 	DEFAULT_BUDGET_EXTENSION_TOKENS,
 	extendRootBudget,
+	MAX_BUDGET_EXTENSION_TOKENS,
 	maybeRequestBudgetExtension,
 	notifyBudgetSoftLimit,
 	resolveEffectiveMaxTokens,
@@ -14,9 +16,11 @@ import { listLiveDispatches } from "./dispatch-coordinator.js";
 import { getRuntimeState, type RootRunCounters } from "./state.js";
 
 export {
+	attachBudgetExtensionListener,
 	type BudgetExtensionResult,
 	DEFAULT_BUDGET_EXTENSION_TOKENS,
 	extendRootBudget,
+	MAX_BUDGET_EXTENSION_TOKENS,
 	maybeRequestBudgetExtension,
 	notifyBudgetSoftLimit,
 	resolveEffectiveMaxTokens,

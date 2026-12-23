@@ -10,6 +10,9 @@
  * degrade with actionable guidance when the upstream model lacks web search or fails.
  */
 
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+import { isPrivateOrReservedIp, normalizeHostname } from "@gyoungwe/node-runtime/url-guard";
+
 export interface SearchSource {
 	title: string;
 	url: string;
@@ -37,16 +40,49 @@ const text = (value: unknown): string | undefined =>
 	typeof value === "string" && value.trim() ? value.trim() : undefined;
 
 const SECRET_QUERY_PARAM =
-	/^(?:api[_-]?key|key|token|access[_-]?token|secret|auth|authorization|password|sig|signature)$/iu;
+	/^(?:x-api-key|api[_-]?key|key|token|access[_-]?token|secret|client[_-]?secret|auth|authorization|password|passwd|credential|private[_-]?key|sig|signature)$/iu;
+const BLOCKED_HOSTS = new Set([
+	"metadata",
+	"metadata.google.internal",
+	"metadata.goog",
+	"instance-data",
+	"ip6-localhost",
+	"ip6-loopback",
+]);
 const UNSUPPORTED_SEARCH_ERROR =
 	/unsupported|not supported|does not support|doesn't support|unknown tool|invalid tool|invalid.*web_search|web_search.*not|tool_choice|unrecognized request argument|extra inputs are not permitted|no endpoints found|tools? (?:are |is )?not allowed|function calling.*not/iu;
 
 const MAX_ERROR_CHARS = 300;
 
-/** Validates a search model's baseUrl without echoing credentials or secret query strings. */
+function isExplicitLoopbackHost(host: string): boolean {
+	return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+function isBlockedSearchHost(host: string): boolean {
+	return (
+		BLOCKED_HOSTS.has(host) ||
+		host.endsWith(".local") ||
+		host.endsWith(".internal") ||
+		host.endsWith(".localhost") ||
+		isPrivateOrReservedIp(host)
+	);
+}
+
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+/** Validates a search model's baseUrl against SSRF, plaintext remote HTTP, credentials, and secret query strings. */
 export function validateSearchBaseUrl(rawUrl: unknown, reference: string): BaseUrlCheck {
 	const value = text(rawUrl);
 	if (!value) return { ok: false, reason: `model "${reference}" has no baseUrl configured` };
+	if (hasControlChar(value)) {
+		return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
+	}
 	let parsed: URL;
 	try {
 		parsed = new URL(value);
@@ -59,6 +95,22 @@ export function validateSearchBaseUrl(rawUrl: unknown, reference: string): BaseU
 	if (parsed.username || parsed.password) {
 		return { ok: false, reason: `model "${reference}" baseUrl must not contain embedded credentials` };
 	}
+	if (parsed.hash || parsed.port === "0" || /(?:^|\/)\.\.(?:\/|$)/u.test(value.split(/[?#]/u)[0] ?? "")) {
+		return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
+	}
+	const host = normalizeHostname(parsed.hostname);
+	if (!host) return { ok: false, reason: `model "${reference}" has an invalid baseUrl` };
+	if (!isExplicitLoopbackHost(host)) {
+		if (isBlockedSearchHost(host)) {
+			return {
+				ok: false,
+				reason: `model "${reference}" baseUrl must not target private, link-local, or cloud metadata hosts`,
+			};
+		}
+		if (parsed.protocol !== "https:") {
+			return { ok: false, reason: `model "${reference}" non-loopback baseUrl must use https` };
+		}
+	}
 	for (const key of parsed.searchParams.keys()) {
 		if (SECRET_QUERY_PARAM.test(key)) {
 			return {
@@ -70,21 +122,17 @@ export function validateSearchBaseUrl(rawUrl: unknown, reference: string): BaseU
 	return { ok: true, url: parsed };
 }
 
-/** Strips bearer tokens, API keys, URL userinfo, and secret query parameters from error text. */
+/** Strips bearer tokens, API keys, URL userinfo, JSON secret fields, and secret query parameters from error text. */
 export function sanitizeSearchError(message: string): string {
-	const redacted = message
-		.replaceAll(/\b(Bearer|Basic)\s+[^\s"'`,;]+/giu, "$1 [REDACTED]")
-		.replaceAll(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/giu, "$1[REDACTED]@")
+	const preRedacted = message
+		.replaceAll(/(https?:\/\/)[^\s/@]+@/giu, "$1[REDACTED]@")
 		.replaceAll(
-			/([?&](?:api[_-]?key|key|token|access[_-]?token|secret|auth|authorization|password|sig|signature)=)[^&#\s"'`,;]+/giu,
+			/([?&](?:x-api-key|api[_-]?key|key|token|access[_-]?token|secret|client[_-]?secret|auth|authorization|password|passwd|credential|private[_-]?key|sig|signature)=)[^&#\s"'`,;]+/giu,
 			"$1[REDACTED]",
 		)
-		.replaceAll(
-			/((?:x-api-key|api[_-]?key|authorization|access[_-]?token|token|secret|password)\s*[:=]\s*["']?)[^\s"'`,;]+/giu,
-			"$1[REDACTED]",
-		)
-		.replaceAll(/\b(?:sk|gsk|xai)-[A-Za-z0-9_-]{8,}\b/gu, "[REDACTED]")
-		.replaceAll(/\bAIza[A-Za-z0-9_-]{16,}\b/gu, "[REDACTED]")
+		.replaceAll(/\b(?:sk|xai)-[A-Za-z0-9_-]{8,}\b/gu, "[REDACTED]")
+		.replaceAll(/\bgsk_[A-Za-z0-9_-]{8,}\b/gu, "[REDACTED]");
+	const redacted = redactSecrets(preRedacted, undefined, "[REDACTED]", { highEntropy: false })
 		.replaceAll(/\s+/gu, " ")
 		.trim();
 	if (redacted.length <= MAX_ERROR_CHARS) return redacted;
@@ -300,11 +348,18 @@ export const SEARCH_ALTERNATIVES = Object.freeze(["literature_search", "fetch_co
 
 type Settled = { ok: true; body: string } | { ok: false; error: unknown };
 
-/** A fetch that hands pi-ai the response and keeps a copy of every body for `sources`. */
-export function captureBodies(base: typeof fetch) {
+/** A fetch that enforces URL validation & manual redirects, hands pi-ai the response, and keeps a copy of every body for `sources`. */
+export function captureBodies(base: typeof fetch, reference = "search-model") {
 	const bodies: Promise<Settled>[] = [];
 	const captured: typeof fetch = async (input, init) => {
-		const response = await base(input, init);
+		const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+		const checked = validateSearchBaseUrl(reqUrl, reference);
+		if (!checked.ok) throw new Error(checked.reason);
+		const response = await base(input, { ...init, redirect: "manual" });
+		if (response.status >= 300 && response.status < 400) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`HTTP ${response.status} redirect refused`);
+		}
 		if (!response.body) return response;
 		const [forPi, copy] = response.body.tee();
 		bodies.push(

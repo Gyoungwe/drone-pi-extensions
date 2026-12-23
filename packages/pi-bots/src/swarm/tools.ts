@@ -79,9 +79,6 @@ const requireString = (params: Record<string, unknown>, key: string): string => 
 const optionalString = (params: Record<string, unknown>, key: string): string | undefined =>
 	typeof params[key] === "string" && params[key].trim() ? params[key].trim() : undefined;
 
-const optionalNumber = (params: Record<string, unknown>, key: string): number | undefined =>
-	typeof params[key] === "number" && Number.isFinite(params[key]) ? params[key] : undefined;
-
 async function runConfirmFreezeAction(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext | undefined,
@@ -223,8 +220,8 @@ async function runSubmitArtifactAction(
 	const artifacts = Array.isArray(params.artifacts) ? (params.artifacts as ArtifactDigest[]) : [];
 	const result = await scheduler.submitArtifact(planId, ticketId, artifacts, {
 		summary: optionalString(params, "summary"),
-		budgetReserved: optionalNumber(params, "budgetReserved"),
-		budgetActual: optionalNumber(params, "budgetActual"),
+		budgetReserved: parseOptionalNonNegativeNumber(params.budgetReserved, "budgetReserved"),
+		budgetActual: parseOptionalNonNegativeNumber(params.budgetActual, "budgetActual"),
 		autoCreateBlindReview: params.autoCreateBlindReview === true,
 		reviewerBotId: optionalString(params, "reviewerBotId"),
 		sessionTaint: toSessionTaint(access),

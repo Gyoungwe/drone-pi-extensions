@@ -1,6 +1,6 @@
 import { digestJson } from "@gyoungwe/node-runtime/digest";
 import { Check } from "@gyoungwe/node-runtime/schema";
-import { settleBudgetTx } from "./claims.js";
+import { releaseTicketReservationTx, settleBudgetTx } from "./claims.js";
 import type { DeliveryTelemetry, FollowUpDeliveryPayload, TicketDeltaItem } from "./delivery.js";
 import type { DeliveryRecord, PlanDb, PlanDbTx } from "./plan-db.js";
 import type {
@@ -195,6 +195,7 @@ export function completeTicketTx(
 	id: string,
 	patch: Partial<ResearchTicket>,
 	now: string,
+	budgetActual?: number,
 ): ResearchTicket {
 	const cur = mustTicket(tx, planId, id);
 	if (cur.status === "claimed" || cur.status === "parked") {
@@ -202,6 +203,10 @@ export function completeTicketTx(
 		s.assertTicketTransition("running", "done", id);
 	} else if (cur.status !== "done") {
 		s.assertTicketTransition(cur.status, "done", id);
+	}
+	const reserved = cur.budgetReserved ?? 0;
+	if (budgetActual !== undefined || reserved > 0) {
+		settleBudgetTx(tx, planId, reserved, budgetActual ?? 0, now);
 	}
 	const { budgetReserved: _b, ...clean } = cur;
 	return putTicket(tx, clean, { ...patch, status: "done" }, now);
@@ -302,7 +307,7 @@ export function resolveBlockerTx(
 	const p = b.parentTicketId ? tx.getTicket(planId, b.parentTicketId) : undefined;
 	if (p?.status === "blocked") {
 		s.assertTicketTransition("blocked", to, p.ticketId);
-		putTicket(tx, p, { status: to }, now);
+		putTicket(tx, releaseTicketReservationTx(tx, planId, p, now), { status: to }, now);
 		if (decision === "resume") {
 			for (const t of tx.listTickets(planId)) {
 				if (
@@ -311,7 +316,7 @@ export function resolveBlockerTx(
 					(t.parentTicketId === p.ticketId || t.deps.includes(p.ticketId))
 				) {
 					s.assertTicketTransition("blocked", "invalidated", t.ticketId);
-					const { claimedBy: _c, attemptId: _a, ...rest } = t;
+					const { claimedBy: _c, attemptId: _a, ...rest } = releaseTicketReservationTx(tx, planId, t, now);
 					putTicket(tx, rest, { status: "invalidated", blindVisibility: "isolated" }, now);
 				}
 			}
@@ -328,10 +333,7 @@ export function recoverTicketsTx(tx: PlanDbTx, planId: string, now: string): str
 		.map((t) => {
 			if (t.status === "running") s.assertTicketTransition("running", "parked", t.ticketId);
 			s.assertTicketTransition(t.status === "running" ? "parked" : "claimed", "ready", t.ticketId);
-			if (t.budgetReserved && t.budgetReserved > 0) {
-				settleBudgetTx(tx, planId, t.budgetReserved, 0, now);
-			}
-			const { claimedBy: _c, attemptId: _a, budgetReserved: _b, ...rest } = t;
+			const { claimedBy: _c, attemptId: _a, ...rest } = releaseTicketReservationTx(tx, planId, t, now);
 			return putTicket(tx, rest, { status: "ready" }, now).ticketId;
 		});
 }

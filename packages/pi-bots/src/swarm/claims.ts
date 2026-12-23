@@ -74,8 +74,9 @@ export function claimReadyTicketTx(
 	const missingDeps = ticket.deps.filter((depId) => tx.getTicket(planId, depId)?.status !== "done");
 	if (missingDeps.length > 0) return { ok: false, reason: "deps_incomplete", missingDeps };
 	assertTicketTransition(ticket.status, "claimed", ticket.ticketId);
+	const { budgetReserved: _prevBudget, ...baseTicket } = ticket;
 	const updated: ResearchTicket = {
-		...ticket,
+		...baseTicket,
 		status: "claimed",
 		claimedBy: claimerId,
 		attemptId,
@@ -180,6 +181,19 @@ export function settleBudget(
 	return db.transaction((tx) => settleBudgetTx(tx, planId, reservedAmount, actualAmount, nowIso()));
 }
 
+export function releaseTicketReservationTx(
+	tx: PlanDbTx,
+	planId: string,
+	ticket: ResearchTicket,
+	now: string,
+): ResearchTicket {
+	if (ticket.budgetReserved && ticket.budgetReserved > 0) {
+		settleBudgetTx(tx, planId, ticket.budgetReserved, 0, now);
+	}
+	const { budgetReserved: _b, ...clean } = ticket;
+	return clean;
+}
+
 export function recordDeliveryIntent(
 	db: PlanDb,
 	planId: string,
@@ -264,7 +278,8 @@ export function invalidateDownstreamOnDigestChangeTx(
 		if (!target) continue;
 		if (target.status !== "invalidated")
 			assertTicketTransition(target.status, "invalidated", target.ticketId);
-		const { claimedBy: _c, attemptId: _a, frozenPlanRef: _f, pendingParamCard: _p, ...rest } = target;
+		const released = releaseTicketReservationTx(tx, planId, target, now);
+		const { claimedBy: _c, attemptId: _a, frozenPlanRef: _f, pendingParamCard: _p, ...rest } = released;
 		tx.putTicket({
 			...rest,
 			status: "invalidated",
@@ -310,10 +325,11 @@ export function recordReviewQuestionOrRework(
 		const now = nowIso();
 		const nextRound = target.reworkRound + 1;
 		const exceeded = nextRound > target.maxReworkRounds;
+		const baseTarget = exceeded ? releaseTicketReservationTx(tx, planId, target, now) : target;
 		const updatedTarget: ResearchTicket = {
-			...target,
+			...baseTarget,
 			reworkRound: nextRound,
-			status: exceeded ? "blocked" : target.status,
+			status: exceeded ? "blocked" : baseTarget.status,
 			updatedAt: now,
 		};
 		tx.putTicket(updatedTarget);

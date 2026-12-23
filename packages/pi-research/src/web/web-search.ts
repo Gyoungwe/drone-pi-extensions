@@ -122,7 +122,7 @@ async function searchOnce(
 	signal: AbortSignal | undefined,
 ): Promise<SingleOutcome> {
 	const reference = `${resolved.model.provider}/${resolved.model.id}`;
-	const capture = captureBodies(fetch);
+	const capture = captureBodies(fetch, reference);
 	let reply: AssistantMessage;
 	try {
 		reply = await ctx.modelRegistry.complete(
