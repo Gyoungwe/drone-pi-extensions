@@ -3,7 +3,23 @@ import { isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RUN_ON_CUSTOM_TYPE } from "../contracts.js";
 import { resolveSshHosts } from "../ssh-hosts.js";
-import { platformLine } from "./platform.js";
+import {
+	buildLabToolsPromptSection,
+	ENVIRONMENT_WORKFLOW,
+	placementGuidance,
+	type RunOn,
+	SSH_TRANSFER_GUIDANCE,
+	shouldInjectLabToolsGuidance,
+} from "./prompt-guidance.js";
+
+export {
+	buildLabToolsPromptSection,
+	ENVIRONMENT_WORKFLOW,
+	placementGuidance,
+	type RunOn,
+	SSH_TRANSFER_GUIDANCE,
+	shouldInjectLabToolsGuidance,
+};
 
 /** Bio data files larger than 4 MiB are blocked from whole-file `read` calls. */
 export const LARGE_BIO_FILE_BYTES = 4 * 1024 * 1024;
@@ -83,26 +99,8 @@ export async function largeBioFileReason(
 	return `${rawPath} is a ${mb} MB ${format.label} file; reading it whole would flood the context. Inspect it with a preview command instead, e.g.: ${format.preview.replaceAll("FILE", rawPath)}`;
 }
 
-export type RunOn = "auto" | "local" | { host: string };
-
 export function runOnLabel(value: RunOn): string {
 	return value === "auto" ? "auto" : value === "local" ? "local" : value.host;
-}
-
-export const ENVIRONMENT_WORKFLOW =
-	"Analysis environments: bio_environment (platform, tools, registered envs) -> bio_env_registry find + verify to reuse -> only if none, create with mamba/conda/uv/venv -> bio_env_registry record -> run inside the env. Remote: same steps with host=<alias> (each SSH connection requires approval).";
-
-export function placementGuidance(value: RunOn): string {
-	if (value === "local")
-		return "Execution placement: the user chose LOCAL. Run analyses on this machine; do not move work to a remote host unless the user asks.";
-	if (typeof value === "object")
-		return `Execution placement: the user chose the remote host "${value.host}". Run heavy analyses there over SSH (each connection needs approval) and keep data on that host; only small results come back.`;
-	return [
-		"Execution placement (auto): before a heavy analysis, call bio_environment for this machine and, if useful, for registered hosts (ssh_hosts), then decide where to run and say why in one line.",
-		"Prefer local when the needed tools are installed and the job fits local CPUs, RAM, and disk.",
-		"Prefer a remote host when a required tool exists only there, the data already lives there, or the job needs more resources.",
-		"The user can fix the choice with /run-on local, /run-on <host>, or /run-on auto.",
-	].join(" ");
 }
 
 function parseRunOn(raw: string): RunOn {
@@ -111,32 +109,39 @@ function parseRunOn(raw: string): RunOn {
 	return { host: raw };
 }
 
-/** Register `/run-on`, `before_agent_start` platform/placement hints, and large bio file `read` guard. */
-export function registerBioExtension(pi: ExtensionAPI): void {
-	let runOn: RunOn = "auto";
-	const restore = (ctx: ExtensionContext) => {
-		runOn = "auto";
-		try {
-			const entries = ctx.sessionManager.getBranch() as {
-				type?: string;
-				customType?: string;
-				data?: unknown;
-			}[];
-			for (const entry of entries) {
-				if (entry.type === "custom" && entry.customType === RUN_ON_CUSTOM_TYPE) {
-					const value = (entry.data as { runOn?: RunOn } | undefined)?.runOn;
-					if (
-						value === "auto" ||
-						value === "local" ||
-						(value && typeof value === "object" && typeof value.host === "string")
-					) {
-						runOn = value;
-					}
+function restoreRunOnFromBranch(ctx: ExtensionContext): RunOn {
+	let restored: RunOn = "auto";
+	try {
+		const entries = ctx.sessionManager.getBranch() as {
+			type?: string;
+			customType?: string;
+			data?: unknown;
+		}[];
+		for (const entry of entries) {
+			if (entry.type === "custom" && entry.customType === RUN_ON_CUSTOM_TYPE) {
+				const value = (entry.data as { runOn?: RunOn } | undefined)?.runOn;
+				if (
+					value === "auto" ||
+					value === "local" ||
+					(value && typeof value === "object" && typeof value.host === "string")
+				) {
+					restored = value;
 				}
 			}
-		} catch {
-			// Fresh session without branch entries.
 		}
+	} catch {
+		// Fresh session without branch entries.
+	}
+	return restored;
+}
+
+/** Register `/run-on`, `before_agent_start` on-demand platform/placement hints, and large bio file `read` guard. */
+export function registerBioExtension(pi: ExtensionAPI): void {
+	let runOn: RunOn = "auto";
+	let computeGuidanceActive = false;
+	const restore = (ctx: ExtensionContext) => {
+		runOn = restoreRunOnFromBranch(ctx);
+		computeGuidanceActive = runOn !== "auto";
 	};
 
 	pi.on("session_start", (_event, ctx) => restore(ctx));
@@ -146,29 +151,45 @@ export function registerBioExtension(pi: ExtensionAPI): void {
 		description: "Select execution target: auto, local, or <ssh-host-alias>",
 		handler: async (args: string, ctx: ExtensionContext) => {
 			const value = String(args || "").trim();
-			if (value) {
-				runOn = parseRunOn(value);
-				pi.appendEntry(RUN_ON_CUSTOM_TYPE, { v: 1, runOn });
-			} else if (ctx.hasUI && ctx.ui?.select) {
+			let next: RunOn | undefined = value ? parseRunOn(value) : undefined;
+			if (!next && ctx.hasUI && ctx.ui?.select) {
 				const hosts = await resolveSshHosts(pi.events);
-				const choices = ["auto", "local", ...hosts.map((h) => h.alias)];
-				const picked = await ctx.ui.select("Select execution target (/run-on)", choices);
-				if (picked) {
-					runOn = parseRunOn(picked);
-					pi.appendEntry(RUN_ON_CUSTOM_TYPE, { v: 1, runOn });
-				}
+				const picked = await ctx.ui.select("Select execution target (/run-on)", [
+					"auto",
+					"local",
+					...hosts.map((h) => h.alias),
+				]);
+				if (picked) next = parseRunOn(picked);
+			}
+			if (next) {
+				runOn = next;
+				if (runOn !== "auto") computeGuidanceActive = true;
+				pi.appendEntry(RUN_ON_CUSTOM_TYPE, { v: 1, runOn });
 			}
 			if (ctx.hasUI) ctx.ui.notify(`Execution target: ${runOnLabel(runOn)}`, "info");
 		},
 	});
 
 	pi.on("before_agent_start", (event) => {
-		const section = [placementGuidance(runOn), platformLine(), ENVIRONMENT_WORKFLOW]
-			.filter(Boolean)
-			.join("\n\n");
-		if (section && event.systemPromptOptions?.sections) {
-			event.systemPromptOptions.sections["pi-lab-tools"] = section;
+		const sections = event.systemPromptOptions?.sections;
+		if (!sections) return;
+		if (event.messageType === "custom") {
+			if (computeGuidanceActive) sections["pi-lab-tools"] = buildLabToolsPromptSection(runOn);
+			return;
 		}
+		const prompt = "prompt" in event && typeof event.prompt === "string" ? event.prompt : undefined;
+		const shouldInject = shouldInjectLabToolsGuidance({
+			runOn,
+			prompt,
+			selectedTools: event.systemPromptOptions?.selectedTools,
+			alreadyActive: computeGuidanceActive,
+		});
+		if (!shouldInject) {
+			delete sections["pi-lab-tools"];
+			return;
+		}
+		computeGuidanceActive = true;
+		sections["pi-lab-tools"] = buildLabToolsPromptSection(runOn);
 	});
 
 	pi.on("tool_call", async (event, ctx) => {

@@ -36,12 +36,13 @@ Configuration notes:
   - `compute_route` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `task_list` & `task_read` (`domain.data-compute`, `deferred`, `readOnlyHint: true`): inspect background tasks and read UTF-8 paginated sanitized output logs.
 - `dist/index.mjs` (full `pi.extensions` entry: execution, write, and session hooks):
-  - `ssh` (`domain.data-compute`, `deferred`, fail-closed remote approval)
+  - `ssh` (`domain.data-compute`, `deferred`, fail-closed remote approval, up to 128 KiB single command payload)
+  - `ssh_upload` & `ssh_download` (`domain.data-compute`, `deferred`): native SFTP/SCP file transfer via host bridge (`<= 50 MiB`, returns `bytes` and `sha256`, zero Base64 in context)
   - `task_start` & `task_cancel` (`domain.data-compute`, `deferred`): launch background commands locally in an isolated process group (`detached: true`) or via remote connector/SSH, and cancel only the target task's process group.
   - `bio_environment` (`domain.data-compute`, `deferred`, `readOnlyHint: true`)
   - `bio_env_registry` (`domain.data-compute`, `deferred`, persists to `<agentDir>/pi-lab-tools/bio-envs.json`)
   - `omics_fetch` (`domain.data-compute`, `deferred`, trusted-workspace only): `manifest` (GEO/SRA -> ENA `ena-runs.json` + `samplesheet.csv`), `fastq` (HTTP `Range` resumable download + streaming MD5 check + local `samplesheet.csv`), and `genome` (NCBI Datasets v2 `GET`-only ZIP + `PK\x03\x04` check + SHA-256 `dataset-receipt.json`).
-  - `/run-on` command (`auto`, `local`, or `<host>`), `before_agent_start` platform/placement hints, and `tool_call` guard blocking whole-file `read` on >4 MiB FASTQ/BAM/SAM/CRAM/VCF/FASTA/GTF files.
+  - `/run-on` command (`auto`, `local`, or `<host>`), on-demand `before_agent_start` `<pi-lab-tools>` platform/placement/transfer hints (omitted on pure conceptual/literature Q&A turns, latched once activated to preserve Prompt Cache), and `tool_call` guard blocking whole-file `read` on >4 MiB FASTQ/BAM/SAM/CRAM/VCF/FASTA/GTF files.
 - `dist/lib.mjs` (package `"."` pure Node library export, zero `@earendil-works/*` imports, no `default` export).
 
 ## Events (`pi.events`)
@@ -50,6 +51,8 @@ Configuration notes:
 |---|---|---|
 | `pi-lab-tools:ssh-hosts/v1` | `{ v: 1, claim(), reply(hosts) }` | Reads `<agentDir>/drone/compute/hosts.json` and `~/.ssh/config` read-only. |
 | `pi-lab-tools:remote-policy/v1` | `{ v: 1, tool, command, host, cwd?, sessionId?, claim(), reply(verdict) }` | Warns on dangerous command patterns and asks via `ctx.ui.confirm`; fails closed when `!ctx.hasUI` or declined. |
+| `pi-lab-tools:ssh-upload/v1` | `{ v: 1, host, localPath, remotePath, cwd?, sessionId?, maxBytes?, claim(), reply(result) }` | Fails fast with actionable standalone Pi CLI guidance to configure a host bridge or use local `scp`/`rsync`. |
+| `pi-lab-tools:ssh-download/v1` | `{ v: 1, host, localPath, remotePath, cwd?, sessionId?, maxBytes?, claim(), reply(result) }` | Fails fast with actionable standalone Pi CLI guidance to configure a host bridge or use local `scp`/`rsync`. |
 | `pi-lab-tools:task.updated/v1` | `{ v: 1, kind, taskId, title, host, status, startedAt, finishedAt?, elapsedMs, exitCode?, outputPreview? }` | Notification-only; works silently in plain Pi with no listener. |
 | `pi-lab-tools:task.remote/v1` | `{ v: 1, taskId, title, host, command, cwd?, timeoutSeconds?, claim(), reply(handle) }` | Falls back to registered `ssh_hosts` execution with fail-closed remote policy approval. |
 

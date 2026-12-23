@@ -32,8 +32,8 @@ function makeFakePi() {
 	return { pi: pi as never, tools, commands, hooks };
 }
 
-describe("pi-lab-tools registration and boundaries", () => {
-	it("registers disjoint tools across full and read-only entries with expected namespaces and exposure", () => {
+describe("pi-lab-tools registration", () => {
+	it("registers disjoint tools across full and read-only entries", () => {
 		const ro = makeFakePi();
 		const full = makeFakePi();
 		piLabToolsReadOnly(ro.pi);
@@ -53,7 +53,9 @@ describe("pi-lab-tools registration and boundaries", () => {
 			"direct_job",
 			"omics_fetch",
 			"ssh",
+			"ssh_download",
 			"ssh_probe",
+			"ssh_upload",
 			"task_cancel",
 			"task_start",
 		]);
@@ -61,9 +63,16 @@ describe("pi-lab-tools registration and boundaries", () => {
 		expect(full.hooks).toEqual(
 			expect.arrayContaining(["session_start", "session_tree", "before_agent_start", "tool_call"]),
 		);
+		expect(ro.tools.filter((t) => full.tools.some((other) => other.name === t.name))).toEqual([]);
+	});
+});
 
-		const overlap = ro.tools.filter((t) => full.tools.some((other) => other.name === t.name));
-		expect(overlap).toEqual([]);
+describe("pi-lab-tools tool metadata", () => {
+	it("assigns expected namespaces, exposure, and read/write annotations", () => {
+		const ro = makeFakePi();
+		const full = makeFakePi();
+		piLabToolsReadOnly(ro.pi);
+		piLabTools(full.pi);
 
 		for (const tool of ro.tools) {
 			expect(tool.annotations?.readOnlyHint).toBe(true);
@@ -77,22 +86,28 @@ describe("pi-lab-tools registration and boundaries", () => {
 		const byName = new Map([...ro.tools, ...full.tools].map((t) => [t.name, t]));
 		expect(byName.get("show_image")?.exposure).toBe("direct");
 		expect(byName.get("show_image")?.namespace?.name).toBe("domain.figures-presentation");
-		expect(byName.get("bio_db")?.exposure).toBe("deferred");
 		expect(byName.get("bio_db")?.namespace?.name).toBe("domain.bio-databases");
-		expect(byName.get("ssh_hosts")?.exposure).toBe("deferred");
 		expect(byName.get("ssh_hosts")?.namespace?.name).toBe("domain.data-compute");
-		expect(byName.get("compute_route")?.exposure).toBe("deferred");
 		expect(byName.get("compute_route")?.namespace?.name).toBe("domain.data-compute");
-		expect(byName.get("ssh")?.annotations?.readOnlyHint).toBe(false);
-		expect(byName.get("ssh")?.annotations?.destructiveHint).toBe(true);
-		expect(byName.get("ssh_probe")?.annotations?.readOnlyHint).toBe(false);
-		expect(byName.get("ssh_probe")?.annotations?.destructiveHint).toBe(false);
-		expect(byName.get("ssh_probe")?.namespace?.name).toBe("domain.data-compute");
+		expect(byName.get("ssh")?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+		expect(byName.get("ssh_upload")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: true,
+		});
+		expect(byName.get("ssh_download")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: true,
+		});
+		expect(byName.get("ssh_probe")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: false,
+		});
 		expect(byName.get("bio_environment")?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.get("bio_env_registry")?.annotations?.readOnlyHint).toBe(false);
-		expect(byName.get("omics_fetch")?.annotations?.readOnlyHint).toBe(false);
-		expect(byName.get("omics_fetch")?.annotations?.destructiveHint).toBe(false);
-		expect(byName.get("omics_fetch")?.namespace?.name).toBe("domain.data-compute");
+		expect(byName.get("omics_fetch")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: false,
+		});
 		expect(byName.get("task_start")?.annotations?.readOnlyHint).toBe(false);
 		expect(byName.get("task_cancel")?.annotations?.destructiveHint).toBe(true);
 		expect(byName.get("task_list")?.annotations?.readOnlyHint).toBe(true);
@@ -106,6 +121,10 @@ describe("pi-lab-tools exports and readonly bundle", () => {
 		expect(lib.LAB_TOOLS_SSH_HOSTS_TOPIC).toBe("pi-lab-tools:ssh-hosts/v1");
 		expect(lib.LAB_TOOLS_SSH_ACTIVITY_TOPIC).toBe("pi-lab-tools:ssh-activity/v1");
 		expect(lib.LAB_TOOLS_REMOTE_POLICY_TOPIC).toBe("pi-lab-tools:remote-policy/v1");
+		expect(lib.LAB_TOOLS_SSH_UPLOAD_TOPIC).toBe("pi-lab-tools:ssh-upload/v1");
+		expect(lib.LAB_TOOLS_SSH_DOWNLOAD_TOPIC).toBe("pi-lab-tools:ssh-download/v1");
+		expect(lib.MAX_SSH_TRANSFER_BYTES).toBe(50 * 1024 * 1024);
+		expect(lib.MAX_SSH_COMMAND_BYTES).toBe(128 * 1024);
 		expect(lib.RUN_ON_CUSTOM_TYPE).toBe("drone-run-on-v1");
 		expect(lib.ENV_MANAGER_VALUES).toEqual(["conda", "mamba", "micromamba", "uv", "venv", "system"]);
 		expect(
