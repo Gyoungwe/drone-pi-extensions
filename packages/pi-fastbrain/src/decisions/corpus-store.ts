@@ -1,6 +1,6 @@
 import { appendFile, chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { atomicWriteFile } from "../atomic-write.js";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type {
 	DecisionCorpusClearResult,
 	DecisionCorpusExportMode,
@@ -49,7 +49,12 @@ async function ensureSecureDir(dir: string): Promise<void> {
 
 async function writeSecureFile(filePath: string, content: string, secureDir: boolean): Promise<void> {
 	if (secureDir) await ensureSecureDir(dirname(filePath));
-	await atomicWriteFile(filePath, content, { mode: FILE_MODE, mkdir: !secureDir });
+	await writeFileAtomic(filePath, content, {
+		mode: FILE_MODE,
+		mkdir: !secureDir,
+		exactMode: true,
+		windowsRetry: true,
+	});
 }
 
 async function readQuestionRaw(filePath: string): Promise<string> {

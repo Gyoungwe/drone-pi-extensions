@@ -15,7 +15,6 @@ import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state
 import { listBotMessages } from "../src/store/messages.js";
 import { readRunRecord } from "../src/store/runs.js";
 import { makeBotReportTool } from "../src/tools/bot-comm.js";
-import { makeContactSupervisorTool } from "../src/tools/child-tools.js";
 import { makeSubagentTool } from "../src/tools/subagent.js";
 import { DEFAULT_RUN_BUDGET } from "../src/types.js";
 import { mergeTaint } from "../src/types-envelope.js";
@@ -245,7 +244,7 @@ it("enforces capabilities in readonly child entry and clamps memory access for c
 	expect(memReply?.access).toEqual({ project: "read", global: "read" });
 });
 
-it("preserves structured taint on bot_report and contact_supervisor envelopes", async () => {
+it("preserves structured taint on bot_report envelopes", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "bots523-env-taint-"));
 	dirs.push(cwd);
 	vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
@@ -287,16 +286,8 @@ it("preserves structured taint on bot_report and contact_supervisor envelopes", 
 	);
 	expect(reportEvents[0]).toMatchObject({ tainted: true, taintSources: ["web_fetch"] });
 
-	const supTool = makeContactSupervisorTool(host.pi);
-	await supTool.execute(
-		"s1",
-		{ kind: "progress_update", message: "Halfway done" },
-		undefined,
-		undefined,
-		host.ctx,
-	);
 	const messages = listBotMessages({ from: "lit" }, cwd);
-	expect(messages.length).toBeGreaterThanOrEqual(2);
+	expect(messages.length).toBeGreaterThanOrEqual(1);
 	for (const msg of messages) {
 		expect(msg.tainted).toBe(true);
 		expect(msg.taintSources).toContain("web_fetch");

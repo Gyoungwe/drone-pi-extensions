@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { readdir, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 import type { VaultCategoryRegistry } from "./category-registry.js";
 import {
 	allowedSegment,
@@ -20,8 +21,8 @@ export function rewriteFrontmatterCategory(text: string, targetId: string): stri
 	const hasCat = typeof parsed.data.category === "string" && parsed.data.category.trim().length > 0;
 	const hasType = typeof parsed.data.type === "string" && parsed.data.type.trim().length > 0;
 	if (!hasCat && !hasType) return null;
-	const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
-	const source = bom ? text.slice(1) : text;
+	const source = stripBom(text);
+	const bom = source.length !== text.length ? "\uFEFF" : "";
 	const newline = source.includes("\r\n") ? "\r\n" : "\n";
 	const match = source.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)[ \t]*(?:\r?\n|$)/);
 	if (!match) return null;
@@ -87,14 +88,7 @@ export async function rewriteMergedNotes(
 			continue;
 		}
 		const full = await safeNotePath(vaultReal, relPath);
-		const tmp = join(dirname(full), `.${randomUUID()}.tmp`);
-		try {
-			await writeFile(tmp, updated, { encoding: "utf8", flag: "wx" });
-			await rename(tmp, full);
-		} catch (error) {
-			await unlink(tmp).catch(() => undefined);
-			throw error;
-		}
+		await writeFileAtomic(full, updated);
 		const verified = await readNoteFile(vaultReal, relPath);
 		if (verified.text !== updated || parseFrontmatter(verified.text).data?.category !== targetId)
 			throw new Error(`Rewritten note read-back verification failed: ${relPath}`);

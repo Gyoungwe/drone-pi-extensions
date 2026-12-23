@@ -13,7 +13,7 @@ import {
 } from "../src/runtime/dispatch-coordinator.js";
 import { getRuntimeState, resetRuntimeStateForTests } from "../src/runtime/state.js";
 import { listHandoffs } from "../src/store/handoffs.js";
-import { makeBotReportDoneTool } from "../src/tools/bot-receipt-tools.js";
+import { makeBotReportTool } from "../src/tools/bot-comm.js";
 import type { BotDefinition } from "../src/types.js";
 import { createFakeHost } from "./fake-host.js";
 
@@ -156,7 +156,7 @@ function installReportingChild(host: ReturnType<typeof createFakeHost>, onReport
 						...host.ctx,
 						sessionManager: { getSessionId: () => "child-race" },
 					};
-					const reportTool = makeBotReportDoneTool(host.pi);
+					const reportTool = makeBotReportTool(host.pi);
 					const report = reportTool.execute(
 						"receipt",
 						{ outcome: "succeeded", verdict: "pass", summary: "Finished" },

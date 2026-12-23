@@ -1,5 +1,19 @@
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import type { LiteratureHit } from "./literature-providers.js";
 import type { PublicHttpClient } from "./public-http.js";
+
+function containsSecret(text: string): boolean {
+	let found = false;
+	redactSecrets(
+		text,
+		() => {
+			found = true;
+		},
+		undefined,
+		{ highEntropy: false },
+	);
+	return found;
+}
 
 export const doiPattern = /^10\.\d{4,9}\/[\w.():;/-]+$/i;
 export function publicQuery(input: string) {
@@ -7,7 +21,8 @@ export function publicQuery(input: string) {
 	if (
 		!term ||
 		term.length > 350 ||
-		/[\p{Cc}@\\~]|\.\.|(?:bearer|password|api[_-]?key|token)\s*[:= ]|\bsk-[\w-]{12,}/iu.test(term) ||
+		/[\p{Cc}@\\~]|\.\.|(?:bearer|password|api[_-]?key|token)\s*[:= ]/iu.test(term) ||
+		containsSecret(term) ||
 		(term.includes("/") && !doiPattern.test(term))
 	)
 		throw Error("Only public search terms or a DOI are allowed");

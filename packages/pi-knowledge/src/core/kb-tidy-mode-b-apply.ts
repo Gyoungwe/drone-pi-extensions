@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
-import { atomicReplace } from "./atomic-replace.js";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { type CanvasRelinkResult, relinkCanvas } from "./kb-tidy-canvas-relink.js";
 import type { TidyMove } from "./kb-tidy-catalog.js";
 import { enrichFrontmatterGentle } from "./kb-tidy-classify.js";
@@ -56,7 +56,7 @@ export interface ModeBMigrationResult {
 async function writeTargetFile(targetRootReal: string, relPath: string, content: string): Promise<number> {
 	const abs = await assertContainedTargetPath(targetRootReal, relPath);
 	await mkdir(dirname(abs), { recursive: true });
-	await atomicReplace(abs, content);
+	await writeFileAtomic(abs, content);
 	return Buffer.byteLength(content, "utf8");
 }
 

@@ -21,9 +21,9 @@ const SECRET_NAME =
 const SECRET_COLON_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE)[A-Za-z0-9_-]{0,63}";
 const PRIVATE_KEY_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
+	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
 const PRIVATE_KEY_TAIL_RE =
-	/(?:^[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gm;
+	/(?:^[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gim;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET_BASE =

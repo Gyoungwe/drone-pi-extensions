@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { atomicReplace } from "../core/atomic-replace.js";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { KnowledgeConfigApi } from "../core/config.js";
 import { CloudError, type CloudHttp, type CloudVault } from "./cloud.js";
 import type { CloudCredential } from "./cloud-config.js";
@@ -81,7 +81,7 @@ export function createNodeCloudVault(config: Pick<KnowledgeConfigApi, "readKnowl
 		async replaceFile(path, content, { expectedHash }) {
 			if (expectedHash === undefined) throw new CloudError("protocol");
 			if (sha256(await readFile(path)) !== expectedHash) throw new CloudError("conflict");
-			await atomicReplace(path, content);
+			await writeFileAtomic(path, content);
 		},
 		isConflict: (error) => error instanceof CloudError && error.code === "conflict",
 	};

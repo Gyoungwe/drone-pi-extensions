@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { atomicReplace } from "../core/atomic-replace.js";
+import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import type { TidyVaultPorts } from "../core/kb-tidy-apply.js";
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -46,7 +46,7 @@ export async function createNodeTidyVault(vault: string): Promise<TidyVaultPorts
 			});
 			if ((current ? sha256(current) : null) !== expectedHash)
 				throw new Error("Vault file changed; reread before writing");
-			await atomicReplace(target, text);
+			await writeFileAtomic(target, text);
 		},
 		async ensureDirectory(path) {
 			await mkdir(dirname(inside(root, `${path}/.keep`)), { recursive: true });
