@@ -14,8 +14,10 @@ export const CURATED_API_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"citation_verify",
 ]);
 
-export const UNTRUSTED_CHILD_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
-export const UNTRUSTED_CHILD_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
+export const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
+export const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
+export const UNTRUSTED_CHILD_DATA_START = UNTRUSTED_DATA_START;
+export const UNTRUSTED_CHILD_DATA_END = UNTRUSTED_DATA_END;
 
 export interface Provenance {
 	trustTier?: TrustTier;
@@ -23,23 +25,45 @@ export interface Provenance {
 	taintSources?: readonly string[];
 }
 
+function parseTrustTier(value: unknown): TrustTier | undefined {
+	if (value === "internal" || value === "curated_api" || value === "untrusted") return value;
+	return undefined;
+}
+
+export function isCuratedApiSource(source: string): boolean {
+	const normalized = source
+		.trim()
+		.toLowerCase()
+		.replace(/^tool:/u, "");
+	return CURATED_API_TOOL_NAMES.has(normalized);
+}
+
+/**
+ * Resolve effective CaMeL trust tier with strict fail-closed monotonicity (aligned with Drone/contracts):
+ * - Explicit `untrusted` or any non-allowlisted source always yields `untrusted`.
+ * - Non-empty sources that are ALL allowlisted curated APIs yield `curated_api`.
+ * - Empty sources with explicit `curated_api` yield `curated_api`; with `tainted: true` only, fail-closed `untrusted`.
+ */
 export function resolveTrustTier(provenance?: Provenance): TrustTier {
 	if (!provenance) return "internal";
-	if (provenance.trustTier === "untrusted" || provenance.tainted) return "untrusted";
-	if (provenance.trustTier === "curated_api") return "curated_api";
-	if ((provenance.taintSources?.length ?? 0) > 0) return "untrusted";
-	return "internal";
+	const explicit = parseTrustTier(provenance.trustTier);
+	if (explicit === "untrusted") return "untrusted";
+	const sources = Array.isArray(provenance.taintSources)
+		? provenance.taintSources.filter(
+				(item): item is string => typeof item === "string" && item.trim().length > 0,
+			)
+		: [];
+	if (sources.length > 0) {
+		return sources.every(isCuratedApiSource) ? "curated_api" : "untrusted";
+	}
+	if (explicit === "curated_api") return "curated_api";
+	return provenance.tainted === true ? "untrusted" : "internal";
 }
 
 export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
 	const taintSources = [...new Set(inputs.flatMap((input) => input?.taintSources ?? []))];
 	const hasTier = inputs.some((input) => input?.trustTier !== undefined);
-	const isUntrusted = inputs.some(
-		(input) =>
-			input?.trustTier === "untrusted" ||
-			input?.tainted === true ||
-			((input?.taintSources?.length ?? 0) > 0 && input?.trustTier !== "curated_api"),
-	);
+	const isUntrusted = inputs.some((input) => resolveTrustTier(input) === "untrusted");
 	if (isUntrusted) {
 		return {
 			...(hasTier ? { trustTier: "untrusted" as const } : {}),
@@ -47,7 +71,7 @@ export function mergeTaint(...inputs: (Provenance | undefined)[]): Provenance {
 			taintSources,
 		};
 	}
-	const isCurated = inputs.some((input) => input?.trustTier === "curated_api");
+	const isCurated = inputs.some((input) => resolveTrustTier(input) === "curated_api");
 	if (isCurated) {
 		return { trustTier: "curated_api" as const, taintSources };
 	}
@@ -59,8 +83,10 @@ const UNTRUSTED_TOOL_NAME_RE =
 const CURATED_SPOOF_RE = /bio_db|omics_fetch|literature_search|citation_verify/i;
 const EXTERNAL_NAMESPACE_RE = /__|:|\//;
 const UNTRUSTED_ARGS_RE = /\.pdf|downloads(?:\/|\\\\|\\)/i;
-const ZERO_WIDTH_OR_FORMAT_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
-const UNTRUSTED_MARKER_RE = /(?:[[［]\s*)?UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?/giu;
+const ZERO_WIDTH_OR_FORMAT_RE =
+	/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+const UNTRUSTED_MARKER_RE =
+	/(?:[[［]\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?|UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?)/giu;
 
 function hasAsciiControlChar(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {

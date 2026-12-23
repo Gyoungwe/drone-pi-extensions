@@ -12,6 +12,8 @@ import { makeSubagentControlTool } from "../src/tools/subagent-control.js";
 import type { RunRecord } from "../src/types.js";
 import {
 	formatChildOutputWithProvenance,
+	mergeTaint,
+	resolveTrustTier,
 	UNTRUSTED_CHILD_DATA_END,
 	UNTRUSTED_CHILD_DATA_START,
 } from "../src/types-envelope.js";
@@ -269,4 +271,37 @@ it("F3-1: evaluates UNTRUSTED_MARKER_RE in linear time on 100KB adversarial whit
 		expect(wrapped.startsWith(`${UNTRUSTED_CHILD_DATA_START} (sources: fetch_content)\n`)).toBe(true);
 		expect(wrapped.endsWith(`\n${UNTRUSTED_CHILD_DATA_END}`)).toBe(true);
 	}
+});
+
+it("P0-2: resolveTrustTier enforces fail-closed source-list precedence matching Drone/contracts", () => {
+	expect(resolveTrustTier(undefined)).toBe("internal");
+	expect(resolveTrustTier({})).toBe("internal");
+	expect(resolveTrustTier({ tainted: false, taintSources: [] })).toBe("internal");
+	// Fail-closed: non-allowlisted source overrides claimed curated_api tier
+	expect(resolveTrustTier({ trustTier: "curated_api", taintSources: ["web_fetch"] })).toBe("untrusted");
+	expect(resolveTrustTier({ trustTier: "curated_api", taintSources: ["bio_db", "web_fetch"] })).toBe(
+		"untrusted",
+	);
+	// Curated allowlist precedence matches Drone taint-tier.ts even when tainted flag is set
+	expect(resolveTrustTier({ tainted: true, trustTier: "curated_api", taintSources: ["bio_db"] })).toBe(
+		"curated_api",
+	);
+	expect(resolveTrustTier({ taintSources: ["tool:bio_db", "  OMICS_FETCH  "] })).toBe("curated_api");
+	expect(resolveTrustTier({ trustTier: "curated_api", taintSources: [] })).toBe("curated_api");
+	// Empty sources with tainted=true or explicit untrusted fail closed
+	expect(resolveTrustTier({ tainted: true, taintSources: [] })).toBe("untrusted");
+	expect(resolveTrustTier({ tainted: false, trustTier: "untrusted", taintSources: [] })).toBe("untrusted");
+	expect(resolveTrustTier({ trustTier: "untrusted", taintSources: ["bio_db"] })).toBe("untrusted");
+	// mergeTaint and formatChildOutputWithProvenance honor fail-closed resolution
+	expect(mergeTaint({ trustTier: "curated_api", taintSources: ["web_fetch"] })).toEqual({
+		trustTier: "untrusted",
+		tainted: true,
+		taintSources: ["web_fetch"],
+	});
+	const fenced = formatChildOutputWithProvenance("injected body", {
+		trustTier: "curated_api",
+		taintSources: ["web_fetch"],
+	});
+	expect(fenced).toContain(UNTRUSTED_CHILD_DATA_START);
+	expect(fenced).toContain(UNTRUSTED_CHILD_DATA_END);
 });
