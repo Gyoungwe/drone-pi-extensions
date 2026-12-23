@@ -19,7 +19,7 @@ import {
 	type ResearchSwarmMemberSnapshot,
 	sanitizeSwarmField,
 } from "./swarm-board-schema.js";
-import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
+import { type ArtifactDigest, assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
 
 export { MIN_TOKEN_ROOT_BUDGET_LIMIT, normalizePlanRootBudgetLimit };
 
@@ -40,15 +40,17 @@ export function mergeSessionTaint(...sources: readonly TaintLike[]): SessionTain
 	return { tainted: true, taintSources: [...merged].slice(0, 128) };
 }
 
-export function extractSessionTaint(source: TaintLike): SessionTaintInput | undefined {
-	return mergeSessionTaint(source);
-}
+export const extractSessionTaint = (source: TaintLike): SessionTaintInput | undefined =>
+	mergeSessionTaint(source);
 
 export interface SettleEphemeralTicketInput {
 	readonly planId: string;
 	readonly memberId: string;
+	readonly presetBotId?: string;
 	readonly ticketId?: string;
 	readonly summary?: string;
+	readonly handoffId?: string;
+	readonly artifactDigests?: readonly ArtifactDigest[];
 	readonly sessionTaint?: SessionTaintInput;
 	readonly now: string;
 }
@@ -80,11 +82,26 @@ const BLOCKING_STATUSES = new Set(["claimed", "running", "parked", "blocked"]);
 const hasActiveBlocker = (ticketId: string, all: readonly ResearchTicket[]): boolean =>
 	all.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === ticketId);
 
-function isAutoSettleableTask(t: ResearchTicket, memberId: string, all: readonly ResearchTicket[]): boolean {
+const matchesMemberId = (val: string | undefined, memberId: string, presetBotId?: string): boolean =>
+	!val ||
+	normalizeKey(val) === normalizeKey(memberId) ||
+	Boolean(presetBotId && normalizeKey(val) === normalizeKey(presetBotId));
+
+const hasAnyBlind = (all: readonly ResearchTicket[], id: string, preset?: string): boolean =>
+	findActiveBlindTicketsFor(all, id).length > 0 ||
+	Boolean(preset && findActiveBlindTicketsFor(all, preset).length > 0);
+
+function isAutoSettleableTask(
+	t: ResearchTicket,
+	memberId: string,
+	all: readonly ResearchTicket[],
+	presetBotId?: string,
+): boolean {
 	if (t.kind !== "task" || isTicketUnrevealedBlind(t) || !SETTLEABLE_STATUSES.has(t.status)) return false;
-	if (findActiveBlindTicketsFor(all, memberId).length > 0 || hasActiveBlocker(t.ticketId, all)) return false;
-	const key = normalizeKey(memberId);
-	return !(t.botId && normalizeKey(t.botId) !== key) && !(t.claimedBy && normalizeKey(t.claimedBy) !== key);
+	if (hasAnyBlind(all, memberId, presetBotId) || hasActiveBlocker(t.ticketId, all)) return false;
+	return (
+		matchesMemberId(t.botId, memberId, presetBotId) && matchesMemberId(t.claimedBy, memberId, presetBotId)
+	);
 }
 
 const findDoneMember = (
@@ -97,7 +114,7 @@ const findDoneMember = (
 			m.status === "done" &&
 			!m.autoSettleBlocked &&
 			m.currentTicketId === t.ticketId &&
-			isAutoSettleableTask(t, m.memberId, all),
+			isAutoSettleableTask(t, m.memberId, all, m.presetBotId),
 	);
 
 type DepPlanCtx = {
@@ -158,7 +175,7 @@ function assertPathToDone(status: ResearchTicket["status"], ticketId: string): v
 function completeAutoTaskTx(
 	tx: PlanDbTx,
 	args: Required<Pick<SettleEphemeralTicketInput, "planId" | "memberId" | "ticketId" | "now">> &
-		Pick<SettleEphemeralTicketInput, "summary" | "sessionTaint">,
+		Pick<SettleEphemeralTicketInput, "summary" | "handoffId" | "artifactDigests" | "sessionTaint">,
 ): boolean {
 	const cur = tx.getTicket(args.planId, args.ticketId);
 	if (!cur || cur.status === "done") return false;
@@ -174,11 +191,14 @@ function completeAutoTaskTx(
 	assertPathToDone(working.status, working.ticketId);
 	const cleaned = args.summary?.trim() ? sanitizeSwarmField(args.summary, 512, true) : "";
 	const summary = cleaned || working.summary || `Completed by @${args.memberId}`;
-	const digest = {
-		path: `handoffs/${working.ticketId}.json`.slice(0, 1024),
-		sha256: sha256Hex(`${args.planId}:${working.ticketId}:${args.memberId}:${summary}`),
+	const refId = args.handoffId?.trim() || working.ticketId;
+	const fallbackDigest = {
+		path: `handoffs/${refId}.json`.slice(0, 1024),
+		sha256: sha256Hex(`${args.planId}:${working.ticketId}:${args.memberId}:${refId}:${summary}`),
 	};
-	const artifactDigests = working.artifactDigests.length ? working.artifactDigests : [digest];
+	const artifactDigests = working.artifactDigests.length
+		? working.artifactDigests
+		: [...(args.artifactDigests?.length ? args.artifactDigests : [fallbackDigest])];
 	const taint = mergeTicketTaint(working, args.sessionTaint);
 	if (working.budgetReserved && working.budgetReserved > 0) {
 		settleBudgetTx(tx, args.planId, working.budgetReserved, 0, args.now);
@@ -202,7 +222,7 @@ export function settleEphemeralTicketDoneTx(
 	if (!ticketId || !tx.getPlan(input.planId)) return EMPTY_SETTLE;
 	const target = tx.getTicket(input.planId, ticketId);
 	const all = target ? tx.listTickets(input.planId) : [];
-	if (!target || !isAutoSettleableTask(target, input.memberId, all)) return EMPTY_SETTLE;
+	if (!target || !isAutoSettleableTask(target, input.memberId, all, input.presetBotId)) return EMPTY_SETTLE;
 	const settledTicketIds: string[] = [];
 	if (target.status === "pending") {
 		const planned = new Map<string, ResearchSwarmMemberSnapshot>();
@@ -294,6 +314,7 @@ export function reconcilePlanTerminalStateTx(
 			const out = settleEphemeralTicketDoneTx(tx, {
 				planId,
 				memberId: m.memberId,
+				...(m.presetBotId ? { presetBotId: m.presetBotId } : {}),
 				ticketId,
 				summary,
 				...(sessionTaint ? { sessionTaint } : {}),
@@ -331,7 +352,6 @@ export function formatUnboundRemainingHint(unboundTicketIds: readonly string[]):
 		? ` All swarm members have finished, but unbound ready/pending ticket(s) remain (${unboundTicketIds.join(", ")}); settle or close them to complete the plan.`
 		: "";
 }
-
 export function formatNeedsReviewHint(memberIds: readonly string[]): string {
 	return memberIds.length
 		? ` Members awaiting review: ${memberIds.map((id) => `@${id}`).join(", ")} (coordinator: call update_member(status="done") to settle).`

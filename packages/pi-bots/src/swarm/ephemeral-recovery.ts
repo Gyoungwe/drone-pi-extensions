@@ -1,3 +1,6 @@
+import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { readHandoff } from "../store/handoffs.js";
+import type { BuiltEphemeralBot } from "../tools/subagent-ephemeral.js";
 import { settleBudgetTx } from "./claims.js";
 import {
 	applySettleOutcome,
@@ -8,16 +11,19 @@ import {
 } from "./member-ticket-settle.js";
 import type { PlanDb } from "./plan-db.js";
 import type { PlanDbTx } from "./plan-db-jsonl.js";
-import { putTicket, type SessionTaintInput } from "./scheduler-ops.js";
+import { mergeTicketTaint, putTicket, type SessionTaintInput } from "./scheduler-ops.js";
 import {
+	createStaticBotConflictError,
 	findActiveBlindTicketsFor,
 	isTerminalMemberStatus,
 	isTicketUnrevealedBlind,
+	MAX_BOARD_POST_TEXT_CHARS,
 	normalizeKey,
 	type ResearchSwarmMemberSnapshot,
 	type ResearchSwarmMemberStatus,
+	sanitizeSwarmField,
 } from "./swarm-board-schema.js";
-import { assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
+import { type ArtifactDigest, assertTicketTransition, type ResearchTicket } from "./ticket-schema.js";
 import { type ResearchPlanCallerAccess, toSessionTaint } from "./tool-auth.js";
 
 export type EphemeralTerminalStatus = "failed" | "stopped";
@@ -263,4 +269,109 @@ export function persistMemberUpdateWithSettle(
 			planCompleted,
 		};
 	});
+}
+
+function matchesTicketOwner(ticket: ResearchTicket, memberId: string, presetBotId?: string): boolean {
+	const ok = (val: string | undefined) =>
+		!val ||
+		normalizeKey(val) === normalizeKey(memberId) ||
+		Boolean(presetBotId && normalizeKey(val) === normalizeKey(presetBotId));
+	return ok(ticket.botId) && ok(ticket.claimedBy);
+}
+
+export function assertNoStaticBotConflictTx(
+	tx: PlanDbTx,
+	planId: string,
+	memberId: string,
+	built: BuiltEphemeralBot,
+	existing: ResearchSwarmMemberSnapshot | undefined,
+	scopeTicketId: string | undefined,
+	dispatchToken: string | undefined,
+): void {
+	if (built.ephemeral !== false || !scopeTicketId) return;
+	if (existing && !isTerminalMemberStatus(existing.status) && existing.currentTicketId) {
+		if (existing.currentTicketId !== scopeTicketId) {
+			throw createStaticBotConflictError(
+				`Blocked: static bot "${memberId}" already has active ticket "${existing.currentTicketId}" in plan "${planId}" (status "${existing.status}"); dispatch sequentially or use a distinct ephemeralRole.id for ticket "${scopeTicketId}".`,
+			);
+		}
+		if (existing.dispatchToken && dispatchToken && existing.dispatchToken !== dispatchToken) {
+			throw createStaticBotConflictError(
+				`Blocked: static bot "${memberId}" already has an active dispatch on ticket "${scopeTicketId}" in plan "${planId}".`,
+			);
+		}
+	}
+	const peer = tx
+		.listMembers(planId)
+		.find(
+			(m) =>
+				m.memberId !== memberId &&
+				!isTerminalMemberStatus(m.status) &&
+				m.currentTicketId === scopeTicketId &&
+				m.dispatchToken &&
+				dispatchToken &&
+				m.dispatchToken !== dispatchToken,
+		);
+	if (peer) {
+		throw createStaticBotConflictError(
+			`Blocked: ticket "${scopeTicketId}" in plan "${planId}" is already actively dispatched by "${peer.memberId}".`,
+		);
+	}
+}
+
+export function advanceTicketToRunningTx(
+	tx: PlanDbTx,
+	planId: string,
+	memberId: string,
+	built: BuiltEphemeralBot,
+	ticketId: string,
+	priorTaint: SessionTaintInput | undefined,
+	nowIso: string,
+): void {
+	const ticket = tx.getTicket(planId, ticketId);
+	if (
+		ticket?.kind !== "task" ||
+		isTicketUnrevealedBlind(ticket) ||
+		(ticket.status !== "ready" && ticket.status !== "claimed") ||
+		!matchesTicketOwner(ticket, memberId, built.presetBotId) ||
+		tx
+			.listTickets(planId)
+			.some((x) => x.kind === "blocker" && x.status === "blocked" && x.parentTicketId === ticket.ticketId)
+	) {
+		return;
+	}
+	if (ticket.status === "ready") {
+		assertTicketTransition("ready", "claimed", ticket.ticketId);
+		assertTicketTransition("claimed", "running", ticket.ticketId);
+	} else {
+		assertTicketTransition("claimed", "running", ticket.ticketId);
+	}
+	const taintPatch =
+		priorTaint && (ticket.tainted || ticket.allowTainted) ? mergeTicketTaint(ticket, priorTaint) : {};
+	putTicket(tx, ticket, { ...taintPatch, status: "running", claimedBy: memberId }, nowIso);
+	tx.appendBoardPost(planId, {
+		planId,
+		authorId: memberId,
+		authorName: built.bot.name,
+		targetIds: ["coordinator"],
+		kind: "progress",
+		ticketId: ticket.ticketId,
+		text: sanitizeSwarmField(`@${memberId} started ${ticket.ticketId}`, MAX_BOARD_POST_TEXT_CHARS, false),
+		createdAt: nowIso,
+	});
+}
+
+export function resolveHandoffArtifacts(
+	handoffId: string | undefined,
+	agentDir?: string,
+): ArtifactDigest[] | undefined {
+	if (!handoffId) return undefined;
+	const handoff = readHandoff(handoffId, agentDir);
+	if (!handoff?.artifacts?.length) return undefined;
+	return handoff.artifacts
+		.filter((a) => typeof a.path === "string" && a.path.trim().length > 0)
+		.map((a) => ({
+			path: a.path.trim().slice(0, 1024),
+			sha256: sha256Hex(`${handoff.id}:${a.path}:${a.summary ?? ""}`),
+		}));
 }

@@ -17,6 +17,7 @@ export interface FakeHost {
 	handlers: Map<string, Array<(event: unknown, ctx: ExtensionContext) => Promise<unknown> | unknown>>;
 	entries: Array<{ customType: string; data: unknown }>;
 	messages: unknown[];
+	customMessages: Array<{ message: unknown; options?: unknown }>;
 	userMessages: Array<{ text: string; options?: unknown }>;
 	notifications: Array<{ text: string; level?: string }>;
 	activeTools: string[];
@@ -36,6 +37,7 @@ interface HostBuckets {
 	handlers: Map<string, Array<(event: unknown, ctx: ExtensionContext) => Promise<unknown> | unknown>>;
 	entries: Array<{ customType: string; data: unknown }>;
 	messages: unknown[];
+	customMessages: Array<{ message: unknown; options?: unknown }>;
 	userMessages: Array<{ text: string; options?: unknown }>;
 	notifications: Array<{ text: string; level?: string }>;
 	activeTools: string[];
@@ -68,8 +70,9 @@ function buildFakePi(buckets: HostBuckets, extraTools: string[]): ExtensionAPI {
 		appendEntry(customType: string, data: unknown) {
 			buckets.entries.push({ customType, data });
 		},
-		sendMessage(msg: unknown) {
+		sendMessage(msg: unknown, opts?: unknown) {
 			buckets.messages.push(msg);
+			buckets.customMessages.push({ message: msg, options: opts });
 		},
 		sendUserMessage(text: string, opts?: unknown) {
 			buckets.userMessages.push({ text, options: opts });
@@ -127,6 +130,7 @@ export function createFakeHost(options: {
 		handlers: new Map(),
 		entries: [],
 		messages: [],
+		customMessages: [],
 		userMessages: [],
 		notifications: [],
 		activeTools: [],

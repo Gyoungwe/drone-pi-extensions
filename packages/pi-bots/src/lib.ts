@@ -30,8 +30,14 @@ export type {
 	BudgetExtensionRequestReply,
 	BudgetSoftLimitEventPayload,
 	ChildSessionSpawnResult,
+	ChildWakeupDetails,
 } from "./events.js";
-export { BOT_EVENTS, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./events.js";
+export {
+	BOT_EVENTS,
+	CHILD_WAKEUP_CUSTOM_TYPE,
+	MEMORY_CONTEXT_BRAND,
+	MEMORY_CONTEXT_TOPIC,
+} from "./events.js";
 export {
 	type BudgetExtensionResult,
 	DEFAULT_BUDGET_EXTENSION_TOKENS,
