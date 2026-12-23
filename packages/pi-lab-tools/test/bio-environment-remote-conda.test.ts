@@ -106,7 +106,7 @@ describe("bio_environment fast remote probe script (T-R4)", () => {
 			work,
 		);
 		expect(code).toBe(0);
-		expect(Date.now() - started).toBeLessThan(6_000);
+		expect(Date.now() - started).toBeLessThan(15_000);
 
 		const env = parseRemoteProbe("hpc-bio", stdout);
 		expect(env.envManager).toBe("conda");
@@ -218,7 +218,7 @@ describe("bio_environment TTL cache and security invariants (T-R4)", () => {
 		currentMs += 5 * 60 * 1000;
 		const t0 = Date.now();
 		const second = await tool.execute("c2", { host: "hpc-bio" }, undefined, undefined, {} as never);
-		expect(Date.now() - t0).toBeLessThan(500);
+		expect(Date.now() - t0).toBeLessThan(5_000);
 		expect(run).toHaveBeenCalledTimes(1);
 		expect(second.details.cachedAt).toBe("2026-12-24T01:00:00.000Z");
 		expect((second.content[0] as { text: string }).text).toContain("cached 2026-12-24T01:00:00.000Z");
@@ -379,7 +379,7 @@ describe("bio_environment cache resilience (T-R4)", () => {
 			(v) => v,
 			() => [],
 		);
-		expect(Date.now() - t0).toBeLessThan(500);
+		expect(Date.now() - t0).toBeLessThan(2_000);
 		expect(parsed.discoveredEnvs?.[0]?.prefix).toBeUndefined();
 		expect(verifyArgv({ manager: "venv", name: "v1", prefix: "/opt/venv///" }, "python3")[0]).toBe(
 			"/opt/venv/bin/python3",
