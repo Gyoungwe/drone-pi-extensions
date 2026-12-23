@@ -240,6 +240,7 @@ export function persistMemberUpdateWithSettle(
 			const res = settleEphemeralTicketDoneTx(tx, {
 				planId,
 				memberId: persisted.memberId,
+				...(persisted.presetBotId ? { presetBotId: persisted.presetBotId } : {}),
 				ticketId: tid,
 				summary: summary ?? persisted.roleSummary,
 				...(mergedTaint ? { sessionTaint: mergedTaint } : {}),

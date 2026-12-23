@@ -23,10 +23,21 @@ export interface BatchPlanTaskLike {
 	ticketId?: string;
 	ephemeralRole?: { id?: string; planId?: string; ticketId?: string };
 }
+const COMPOSITE_TICKET_ID_RE = /^[A-Za-z0-9._-]{1,64}$/u;
+
 export const resolveBuiltMemberId = (built: {
 	readonly memberId?: string;
 	readonly bot: { readonly id: string };
 }): string => built.memberId ?? built.bot.id;
+
+export function formatCompositeMemberId(botId: string, ticketId?: string): string | undefined {
+	const clean = ticketId?.trim();
+	if (!clean) return undefined;
+	if (!COMPOSITE_TICKET_ID_RE.test(clean)) {
+		throw new Error(`Invalid ticketId "${clean}" for composite swarm memberId.`);
+	}
+	return `${botId}:${clean}`;
+}
 
 function matchUniqueReadyTicket(
 	tickets: readonly ResearchTicket[],
@@ -111,7 +122,11 @@ export function prepareParallelPlanBindings<T extends BatchPlanTaskLike>(options
 	readonly isChild: boolean;
 	readonly resolveAutoBind?: AutoBindResolver;
 }): Array<T & { readonly useCompositeMemberId?: boolean }> {
-	const inherited = inheritPlanIdOnTasks(options.tasks, options.topPlanId);
+	const sanitized = options.tasks.map((item) => {
+		const { useCompositeMemberId: _ignored, ...rest } = item as T & { useCompositeMemberId?: unknown };
+		return rest as T;
+	});
+	const inherited = inheritPlanIdOnTasks(sanitized, options.topPlanId);
 	const usedByPlan = new Map<string, Set<string>>();
 	const markUsed = (planId: string, ticketId: string) => {
 		const set = usedByPlan.get(planId) ?? new Set<string>();

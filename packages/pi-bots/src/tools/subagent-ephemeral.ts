@@ -18,7 +18,7 @@ import {
 
 export { isStaticBotConflictError, STATIC_BOT_CONFLICT_CODE };
 
-import type { AutoBindResolver } from "../swarm/auto-bind.js";
+import { type AutoBindResolver, formatCompositeMemberId } from "../swarm/auto-bind.js";
 import { mergeSessionTaint } from "../swarm/member-ticket-settle.js";
 import type { SessionTaintInput } from "../swarm/scheduler-ops.js";
 import { resolveResearchPlanCallerAccess } from "../swarm/tool-auth.js";
@@ -69,6 +69,11 @@ export interface BuiltEphemeralBot {
 	readonly parentTainted?: boolean;
 }
 
+export function isChildCallerSession(ctx: ExtensionContext): boolean {
+	const sid = ctx.sessionManager.getSessionId();
+	return Boolean(caller(sid).run || getRuntimeState().sessionIdentities.get(sid)?.isChild);
+}
+
 export function buildStaticMemberSyncDescriptor(
 	bot: BotDefinition,
 	planId: string,
@@ -81,11 +86,14 @@ export function buildStaticMemberSyncDescriptor(
 		const callerInfo = caller(sessionId);
 		const identity = getRuntimeState().sessionIdentities.get(sessionId);
 		const access = resolveResearchPlanCallerAccess(guard.ctx);
-		if (callerInfo.run || identity?.isChild || access.isChild) {
+		if (callerInfo.run || identity?.isChild || access.isChild)
 			throw new Error(
 				`Blocked: child/subagent session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
 			);
-		}
+		if (access.isReadOnly)
+			throw new Error(
+				`Blocked: read-only session "${callerInfo.id}" cannot bind static bot "${bot.id}" to plan "${planId}".`,
+			);
 		sessionTaint = mergeSessionTaint(
 			access.isTainted ? { tainted: true, taintSources: access.taintSources } : undefined,
 			identity,
@@ -93,7 +101,7 @@ export function buildStaticMemberSyncDescriptor(
 		);
 	}
 	assertValidSwarmMemberId(bot.id);
-	const memberId = guard?.useCompositeMemberId && ticketId ? `${bot.id}:${ticketId}` : undefined;
+	const memberId = guard?.useCompositeMemberId ? formatCompositeMemberId(bot.id, ticketId) : undefined;
 	const roleSummary = sanitizeSwarmField(
 		bot.description || bot.name || bot.id,
 		MAX_MEMBER_ROLE_SUMMARY_CHARS,
@@ -316,8 +324,7 @@ export function resolveStaticMemberSyncTarget(
 	if (rawTicketId && !rawPlanId) {
 		throw new Error('subagent "ticketId" requires "planId" to bind ledger settlement.');
 	}
-	const sid = ctx.sessionManager.getSessionId();
-	const isChild = Boolean(caller(sid).run || getRuntimeState().sessionIdentities.get(sid)?.isChild);
+	const isChild = isChildCallerSession(ctx);
 	const bound =
 		rawPlanId && rawTicketId
 			? { planId: rawPlanId, ticketId: rawTicketId }

@@ -74,7 +74,9 @@ function syncEphemeralStart(
 			if (!tx.getPlan(planId)) return;
 			const nowIso = new Date().toISOString();
 			const existing = tx.getMember(planId, memberId);
-			const scope = resolveEphemeralScope(tx, planId, built, existing?.currentTicketId);
+			const activeTicketId =
+				existing && !isTerminalMemberStatus(existing.status) ? existing.currentTicketId : undefined;
+			const scope = resolveEphemeralScope(tx, planId, built, activeTicketId);
 			assertNoStaticBotConflictTx(tx, planId, memberId, built, existing, scope.ticketId, dispatchToken);
 			const priorTaint = mergeSessionTaint(existing, built.sessionTaint);
 			const linkedTicket = scope.ticketId ? tx.getTicket(planId, scope.ticketId) : undefined;

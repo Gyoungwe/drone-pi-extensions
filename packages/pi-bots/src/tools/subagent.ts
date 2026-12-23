@@ -18,6 +18,7 @@ import {
 	buildEphemeralForDispatch,
 	type EphemeralMemberSync,
 	type EphemeralRoleInput,
+	isChildCallerSession,
 	resolveStaticMemberSyncTarget,
 	SUBAGENT_PARAMETERS,
 	trySyncEphemeralMember,
@@ -207,7 +208,7 @@ async function runParallelTasks(options: BatchOptions) {
 		tasks: rawTasks,
 		topPlanId,
 		cwd: shared.ctx.cwd,
-		isChild: Boolean(caller(shared.ctx.sessionManager.getSessionId()).run),
+		isChild: isChildCallerSession(shared.ctx),
 		resolveAutoBind: shared.ephemeralMemberSync?.resolveAutoBind,
 	});
 	const botIds = tasks.map((item) => item.bot ?? item.agent ?? item.ephemeralRole?.id ?? "unknown");
@@ -355,7 +356,8 @@ async function executeSubagent(options: {
 		if (params.ephemeralRole) assertEphemeralItemShape(params);
 		const followUp = await followUpLiveDispatch(params, options.ctx);
 		if (followUp) return followUp;
-		const outcome = await runSingleTask({ ...shared, item: params, onUpdate: emitProgress });
+		const { useCompositeMemberId: _ignored, ...singleItem } = params;
+		const outcome = await runSingleTask({ ...shared, item: singleItem, onUpdate: emitProgress });
 		return {
 			content: [{ type: "text" as const, text: formatOutcome(outcome) }],
 			details: outcome.details,

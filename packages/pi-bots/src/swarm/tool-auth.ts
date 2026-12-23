@@ -92,9 +92,10 @@ export function resolveResearchPlanCallerAccess(ctx: ExtensionContext | undefine
 		egress: baseCaps.egress,
 	};
 	const callerBotId = runCtx?.botId?.trim() || caps.id;
-	const rawSources =
-		runCtx?.taintSources?.filter((src) => typeof src === "string" && src.trim().length > 0) ?? [];
-	const isTainted = Boolean(runCtx?.tainted || rawSources.length > 0);
+	const rawSources = [...(runCtx?.taintSources ?? []), ...(identity?.taintSources ?? [])].filter(
+		(src) => typeof src === "string" && src.trim().length > 0,
+	);
+	const isTainted = Boolean(runCtx?.tainted || identity?.tainted || rawSources.length > 0);
 	const taintSources = isTainted
 		? rawSources.length > 0
 			? [...new Set(rawSources)]

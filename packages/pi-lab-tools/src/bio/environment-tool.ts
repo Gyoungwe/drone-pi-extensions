@@ -4,6 +4,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { Type } from "@gyoungwe/node-runtime/schema";
+import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { DATA_COMPUTE_NAMESPACE, type SshHostEntry } from "../contracts.js";
 import {
 	approveRemoteCommand,
@@ -77,12 +78,37 @@ async function assertSafeCachePath(agentDir: string): Promise<{ dir: string; fil
 	return { dir, file };
 }
 
+const FORBIDDEN_HOST_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidCachedEntry(value: unknown): value is HostProbeCacheEntry {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const rec = value as Partial<HostProbeCacheEntry>;
+	if (typeof rec.cachedAt !== "string" || !Number.isFinite(Date.parse(rec.cachedAt))) return false;
+	const env = rec.env as Partial<BioEnvironment> | undefined;
+	return Boolean(
+		env &&
+			typeof env === "object" &&
+			!Array.isArray(env) &&
+			env.v === 1 &&
+			env.where === "remote" &&
+			env.tools &&
+			typeof env.tools === "object" &&
+			!Array.isArray(env.tools) &&
+			Array.isArray(env.condaEnvs) &&
+			Array.isArray(env.containers),
+	);
+}
+
 async function readProbeCache(agentDir: string): Promise<HostProbeCache> {
 	const { file } = await assertSafeCachePath(agentDir);
 	try {
 		const raw = JSON.parse(await readFile(file, "utf8")) as Partial<HostProbeCache>;
 		if (raw.version === 1 && raw.hosts && typeof raw.hosts === "object" && !Array.isArray(raw.hosts)) {
-			return { version: 1, hosts: raw.hosts };
+			const hosts: Record<string, HostProbeCacheEntry> = {};
+			for (const [key, entry] of Object.entries(raw.hosts)) {
+				if (!FORBIDDEN_HOST_KEYS.has(key) && isValidCachedEntry(entry)) hosts[key] = entry;
+			}
+			return { version: 1, hosts };
 		}
 	} catch {
 		// Cache does not exist or is unreadable.
@@ -92,7 +118,7 @@ async function readProbeCache(agentDir: string): Promise<HostProbeCache> {
 
 async function writeProbeCache(agentDir: string, cache: HostProbeCache): Promise<void> {
 	const { file } = await assertSafeCachePath(agentDir);
-	await writeJsonAtomic(file, cache, { mkdir: true, mode: 0o600, exactMode: true });
+	await writeJsonAtomic(file, cache, { mkdir: true, dirMode: 0o700, mode: 0o600, exactMode: true });
 }
 
 function withFastSshOptions(args: string[]): string[] {
@@ -112,6 +138,43 @@ async function persistDiscoveredEnvs(agentDir: string, host: string, env: BioEnv
 		}
 	}
 	return envsOnHost(registry, host);
+}
+
+async function executeRemoteProbe(
+	options: BioEnvironmentToolOptions,
+	agentDir: string,
+	host: string,
+	args: string[],
+	refresh: boolean | undefined,
+	signal: AbortSignal | undefined,
+	currentMs: number,
+): Promise<{ env: BioEnvironment; hostEnvs: Awaited<ReturnType<typeof persistDiscoveredEnvs>> }> {
+	const cache = await readProbeCache(agentDir);
+	const existing = Object.hasOwn(cache.hosts, host) ? cache.hosts[host] : undefined;
+	if (!refresh && existing && currentMs - Date.parse(existing.cachedAt) < PROBE_CACHE_TTL_MS) {
+		const cachedEnv: BioEnvironment = { ...existing.env, cachedAt: existing.cachedAt };
+		return { env: cachedEnv, hostEnvs: envsOnHost(await loadRegistry(agentDir), host) };
+	}
+	const result = await (options.run ?? runLocalSsh)(withFastSshOptions(args), {
+		signal,
+		timeoutMs: 60_000,
+	});
+	if ((result.exitCode !== 0 || result.timedOut) && !result.stdout) {
+		const errText = redactSecrets(result.stderr.slice(0, 400), undefined, "[redacted]", {
+			highEntropy: false,
+		});
+		throw new Error(
+			`bio_environment: probe on ${host} ${result.timedOut ? "timed out" : "failed"}: ${errText}`,
+		);
+	}
+	const env = parseRemoteProbe(host, result.stdout);
+	const nowIso = new Date(currentMs).toISOString();
+	if (result.exitCode === 0 && !result.timedOut) {
+		const latestCache = await readProbeCache(agentDir);
+		latestCache.hosts[host] = { cachedAt: nowIso, env };
+		await writeProbeCache(agentDir, latestCache);
+	}
+	return { env, hostEnvs: await persistDiscoveredEnvs(agentDir, host, env, nowIso) };
 }
 
 export function makeBioEnvironmentTool(
@@ -159,27 +222,15 @@ export function makeBioEnvironmentTool(
 					`Host: ${host}`,
 				],
 			});
-			const cache = await readProbeCache(agentDir);
-			const existing = cache.hosts[host];
-			const currentMs = nowMs();
-			if (!input.refresh && existing && currentMs - Date.parse(existing.cachedAt) < PROBE_CACHE_TTL_MS) {
-				const cachedEnv: BioEnvironment = { ...existing.env, cachedAt: existing.cachedAt };
-				return {
-					content: [{ type: "text", text: formatEnvironment(cachedEnv, await registered(agentDir, host)) }],
-					details: cachedEnv,
-				};
-			}
-			const result = await (options.run ?? runLocalSsh)(withFastSshOptions(args), {
+			const { env, hostEnvs } = await executeRemoteProbe(
+				options,
+				agentDir,
+				host,
+				args,
+				input.refresh,
 				signal,
-				timeoutMs: 60_000,
-			});
-			if (result.exitCode !== 0 && !result.stdout)
-				throw new Error(`bio_environment: probe on ${host} failed: ${result.stderr.slice(0, 400)}`);
-			const env = parseRemoteProbe(host, result.stdout);
-			const nowIso = new Date(currentMs).toISOString();
-			cache.hosts[host] = { cachedAt: nowIso, env };
-			await writeProbeCache(agentDir, cache);
-			const hostEnvs = await persistDiscoveredEnvs(agentDir, host, env, nowIso);
+				nowMs(),
+			);
 			return {
 				content: [{ type: "text", text: formatEnvironment(env, hostEnvs) }],
 				details: env,

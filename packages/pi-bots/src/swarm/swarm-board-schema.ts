@@ -249,7 +249,10 @@ export function redactBoardSnapshot(
 			member.currentTicketId !== undefined &&
 			(!linked || (isTicketUnrevealedBlind(linked) && !isAuthorizedBlindViewer(linked, authorizedViewerId)));
 		const memberKey = normalizeKey(member.memberId);
-		const assigneeHides = blindAssignees.has(memberKey) && memberKey !== viewerKey;
+		const presetKey = normalizeKey(member.presetBotId);
+		const assigneeHides =
+			(blindAssignees.has(memberKey) && memberKey !== viewerKey) ||
+			(Boolean(presetKey) && blindAssignees.has(presetKey) && presetKey !== viewerKey);
 		if (!ticketHides && !assigneeHides) return member;
 		const { childSessionId: _hidden, ...rest } = member;
 		return rest;

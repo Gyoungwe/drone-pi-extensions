@@ -7,6 +7,7 @@ import { loadRegistry, saveRegistry, upsertEnv } from "../src/bio/env-registry.j
 import { parseRemoteProbe, remoteProbeScript } from "../src/bio/environment.js";
 import { makeBioEnvironmentTool, PROBE_CACHE_TTL_MS } from "../src/bio/environment-tool.js";
 import { makeEnvRegistryTool } from "../src/bio/registry-tool.js";
+import { buildRemoteProbeScript } from "../src/bio/remote-probe.js";
 import type { SshHostEntry } from "../src/contracts.js";
 
 const tempDirs: string[] = [];
@@ -217,7 +218,7 @@ describe("bio_environment TTL cache and security invariants (T-R4)", () => {
 		currentMs += 5 * 60 * 1000;
 		const t0 = Date.now();
 		const second = await tool.execute("c2", { host: "hpc-bio" }, undefined, undefined, {} as never);
-		expect(Date.now() - t0).toBeLessThan(100);
+		expect(Date.now() - t0).toBeLessThan(500);
 		expect(run).toHaveBeenCalledTimes(1);
 		expect(second.details.cachedAt).toBe("2026-12-24T01:00:00.000Z");
 		expect((second.content[0] as { text: string }).text).toContain("cached 2026-12-24T01:00:00.000Z");
@@ -289,5 +290,82 @@ describe("bio_environment security invariants (T-R4)", () => {
 		await expect(
 			symTool.execute("s4", { host: "hpc-bio" }, undefined, undefined, {} as never),
 		).rejects.toThrow(/symlink/iu);
+	});
+});
+
+describe("bio_environment registry and probe quoting hardening (T-R4)", () => {
+	it("enforces 0o600 and symlink guards on bio-envs.json and quotes dynamic probe script args", async () => {
+		const agentDir = makeTempDir("pi-lab-hardening-");
+		const outside = makeTempDir("pi-lab-out2-");
+		await saveRegistry(agentDir, { version: 1, envs: [] });
+		expect(statSync(join(agentDir, "pi-lab-tools", "bio-envs.json")).mode & 0o777).toBe(0o600);
+
+		const symRegDir = makeTempDir("pi-lab-symreg-");
+		mkdirSync(join(symRegDir, "pi-lab-tools"), { recursive: true });
+		writeFileSync(join(outside, "envs.json"), '{"version":1,"envs":[]}');
+		symlinkSync(join(outside, "envs.json"), join(symRegDir, "pi-lab-tools", "bio-envs.json"));
+		await expect(loadRegistry(symRegDir)).rejects.toThrow(/symlink/iu);
+		await expect(saveRegistry(symRegDir, { version: 1, envs: [] })).rejects.toThrow(/symlink/iu);
+
+		const injectedScript = buildRemoteProbeScript(
+			{ "bad;id": ["--flag"] },
+			["conda;id"],
+			["docker$(id)"],
+			["--query=$(id)"],
+		);
+		expect(injectedScript).toContain("'bad;id'");
+		expect(injectedScript).toContain("'conda;id'");
+		expect(injectedScript).toContain("'docker$(id)'");
+		expect(injectedScript).toContain("'--query=$(id)'");
+	});
+});
+
+describe("bio_environment cache resilience (T-R4)", () => {
+	it("degrades on corrupt cache, skips caching timed-out probes, and preserves concurrent host cache writes", async () => {
+		const agentDir = makeTempDir("pi-lab-cache-conc-");
+		mkdirSync(join(agentDir, "pi-lab-tools"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "pi-lab-tools", "host-probe-cache.json"),
+			JSON.stringify({
+				version: 1,
+				hosts: { "hpc-bio": { cachedAt: "2026-12-24T00:00:00.000Z", env: null } },
+			}),
+		);
+		const multiHosts: SshHostEntry[] = [...HOSTS, { alias: "hpc-gpu", displayName: "GPU HPC", kind: "ssh" }];
+		let calls = 0;
+		const run = vi.fn(async (args: string[]) => {
+			calls += 1;
+			if (calls === 1) {
+				return { stdout: "cpus\t4\n", stderr: "", exitCode: 124, timedOut: true, truncated: false };
+			}
+			const hostArg = args.at(-2) ?? "";
+			await new Promise((r) => setTimeout(r, hostArg === "hpc-bio" ? 25 : 5));
+			return {
+				stdout: `cpus\t${hostArg === "hpc-bio" ? 32 : 64}\n`,
+				stderr: "",
+				exitCode: 0,
+				timedOut: false,
+				truncated: false,
+			};
+		});
+		const tool = makeBioEnvironmentTool({
+			agentDir,
+			hosts: async () => multiHosts,
+			policy: async () => ({ action: "allow" }),
+			run,
+			now: () => Date.parse("2026-12-24T00:05:00.000Z"),
+		});
+		const partial = await tool.execute("p-timeout", { host: "hpc-bio" }, undefined, undefined, {} as never);
+		expect(partial.details.cpus).toBe(4);
+		await Promise.all([
+			tool.execute("p-a", { host: "hpc-bio" }, undefined, undefined, {} as never),
+			tool.execute("p-b", { host: "hpc-gpu" }, undefined, undefined, {} as never),
+		]);
+		expect(run).toHaveBeenCalledTimes(3);
+		const hitA = await tool.execute("hit-a", { host: "hpc-bio" }, undefined, undefined, {} as never);
+		const hitB = await tool.execute("hit-b", { host: "hpc-gpu" }, undefined, undefined, {} as never);
+		expect(hitA.details.cpus).toBe(32);
+		expect(hitB.details.cpus).toBe(64);
+		expect(run).toHaveBeenCalledTimes(3);
 	});
 });

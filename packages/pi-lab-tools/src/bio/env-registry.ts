@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { ENV_MANAGER_VALUES, type EnvRecord, type EnvRegistry } from "../contracts.js";
 import { BIO_TOOLS, type DiscoveredEnv, parseVersion } from "./environment.js";
 
@@ -43,10 +44,6 @@ function canonicalTool(name: string): string {
 	return TOOL_ALIASES.find((group) => group.includes(lower))?.[0] ?? lower;
 }
 
-function registryPath(agentDir: string): string {
-	return join(agentDir, ENV_REGISTRY_DIR, ENV_REGISTRY_FILE);
-}
-
 function legacyRegistryPaths(agentDir: string): string[] {
 	return [join(agentDir, "drone", "environments.json"), join(agentDir, "environments.json")];
 }
@@ -78,9 +75,26 @@ function normalizeRegistry(value: unknown): EnvRegistry {
 	return { version: 1, envs: envs.slice(-ENV_REGISTRY_LIMIT) };
 }
 
+async function assertSafeRegistryPath(agentDir: string): Promise<string> {
+	const canonicalBase = await realpath(resolve(agentDir)).catch(() => resolve(agentDir));
+	const dir = join(canonicalBase, ENV_REGISTRY_DIR);
+	const file = join(dir, ENV_REGISTRY_FILE);
+	for (const candidate of [dir, file]) {
+		const info = await lstat(candidate).catch(() => null);
+		if (info?.isSymbolicLink()) {
+			throw new Error(`bio_env_registry: refusing to access symlinked registry path: ${candidate}`);
+		}
+		if (info && !isPathWithin(await realpath(candidate), canonicalBase)) {
+			throw new Error(`bio_env_registry: registry path escapes agentDir: ${candidate}`);
+		}
+	}
+	return file;
+}
+
 /** Load `<agentDir>/pi-lab-tools/bio-envs.json`, falling back to legacy Drone registry paths if absent. */
 export async function loadRegistry(agentDir: string): Promise<EnvRegistry> {
-	for (const file of [registryPath(agentDir), ...legacyRegistryPaths(agentDir)]) {
+	const primary = await assertSafeRegistryPath(agentDir);
+	for (const file of [primary, ...legacyRegistryPaths(agentDir)]) {
 		try {
 			const raw = await readFile(file, "utf8");
 			return normalizeRegistry(JSON.parse(raw));
@@ -93,7 +107,13 @@ export async function loadRegistry(agentDir: string): Promise<EnvRegistry> {
 
 /** Atomic write to `<agentDir>/pi-lab-tools/bio-envs.json`. */
 export async function saveRegistry(agentDir: string, registry: EnvRegistry): Promise<void> {
-	await writeJsonAtomic(registryPath(agentDir), normalizeRegistry(registry), { mkdir: true });
+	const file = await assertSafeRegistryPath(agentDir);
+	await writeJsonAtomic(file, normalizeRegistry(registry), {
+		mkdir: true,
+		dirMode: 0o700,
+		mode: 0o600,
+		exactMode: true,
+	});
 }
 
 export function upsertEnv(registry: EnvRegistry, record: EnvRecord): EnvRegistry {

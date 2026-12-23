@@ -304,4 +304,28 @@ describe("show_image attachedPaths alignment and visual quota (T-R3)", () => {
 		expect(res.details?.attachedPaths).toEqual(["fig1.png", "fig3.png"]);
 		expect(res.details?.attachedPaths).toHaveLength(imageBlocks.length);
 	});
+
+	it("blocks relative symlink escaping workspace to a valid PNG and never leaks symlink targets in attachedPaths", async () => {
+		const dir = createTempDir();
+		const outside = createTempDir();
+		writeFileSync(join(outside, "outside.png"), TINY_PNG);
+		symlinkSync(join(outside, "outside.png"), join(dir, "escape-link.png"));
+		writeFileSync(join(dir, "real.png"), TINY_PNG);
+		symlinkSync(join(dir, "real.png"), join(dir, "local-link.png"));
+
+		const tool = makeShowImageTool();
+		await expect(
+			tool.execute("call-sym-esc", { paths: ["escape-link.png"] }, undefined, undefined, makeCtx(dir)),
+		).rejects.toThrow(/escapes working directory/i);
+
+		const ok = await tool.execute(
+			"call-sym-ok",
+			{ paths: ["local-link.png"] },
+			undefined,
+			undefined,
+			makeCtx(dir, { input: ["text", "image"] }),
+		);
+		expect(ok.details?.attachedPaths).toEqual(["local-link.png"]);
+		expect(ok.content.filter((b) => b.type === "image")).toHaveLength(1);
+	});
 });
