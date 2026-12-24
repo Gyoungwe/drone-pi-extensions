@@ -1,82 +1,105 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+	type BatchFlushReason,
 	type BatchMemberSnapshot,
 	type BatchSettledEventPayload,
 	BOT_EVENTS,
 	CHILD_WAKEUP_CUSTOM_TYPE,
-	type ChildWakeupDetails,
 } from "../events.js";
+import { mergeTaint } from "../types-envelope.js";
 import {
-	formatChildOutputWithProvenance,
-	mergeTaint,
-	normalizeSingleLineSummary,
-} from "../types-envelope.js";
+	buildBatchMemberSnapshot,
+	buildBatchWakeupDetails,
+	formatBatchSummary,
+	formatBatchWakeupKey,
+	isBlockedBatchMember,
+	isFailedBatchMember,
+	isNeedsInputBatchMember,
+	isTerminalBatchState,
+	resolveBatchFlushReason,
+} from "./batch-protocol.js";
 
-export { CHILD_WAKEUP_CUSTOM_TYPE, type ChildWakeupDetails };
+export * from "./batch-protocol.js";
 
 interface BatchBarrierState {
 	readonly batchId: string;
 	readonly parentSessionId: string;
 	readonly pi: ExtensionAPI;
 	readonly total: number;
+	readonly timeoutMs?: number;
 	hostManaged: boolean;
 	armed: boolean;
+	flushSeq: number;
 	earlyNeedsInputSent: boolean;
+	earlyBlockedSent: boolean;
 	earlyFailedSent: boolean;
 	finalSent: boolean;
+	timer?: ReturnType<typeof setTimeout>;
 	readonly reportedEarlySlots: Set<number>;
 	readonly members: Map<number, BatchMemberSnapshot>;
 }
 
 const activeBatches = new Map<string, BatchBarrierState>();
 
-function isTerminalState(state: string): boolean {
-	return state !== "running" && state !== "queued";
+function clearBatchTimer(state: BatchBarrierState): void {
+	if (!state.timer) return;
+	clearTimeout(state.timer);
+	state.timer = undefined;
 }
 
-function isNeedsInput(member: BatchMemberSnapshot): boolean {
-	return member.state === "needs_input" || member.outcome === "blocked";
+function removeBatch(state: BatchBarrierState): void {
+	state.finalSent = true;
+	clearBatchTimer(state);
+	if (activeBatches.get(state.batchId) === state) activeBatches.delete(state.batchId);
 }
 
-function isFailed(member: BatchMemberSnapshot): boolean {
-	return (
-		member.status === "failed" || member.outcome === "failed" || member.outcome === "stopped_without_report"
-	);
+function countBatchMembers(state: BatchBarrierState): { settledCount: number; runningCount: number } {
+	let settledCount = 0;
+	let runningCount = 0;
+	for (const member of state.members.values()) {
+		if (isTerminalBatchState(member.state)) settledCount += 1;
+		else runningCount += 1;
+	}
+	return { settledCount, runningCount };
 }
 
-function formatBatchSummary(
-	batchId: string,
-	reason: BatchSettledEventPayload["reason"],
-	members: readonly BatchMemberSnapshot[],
-	settledCount: number,
-	runningCount: number,
-): string {
-	const header = `[subagent-batch ${batchId}] ${reason} (${settledCount}/${members.length} settled, ${runningCount} running)`;
-	const lines = members.map((member) => {
-		const statusLabel = member.outcome ?? member.status;
-		const handoffPart = member.handoffId ? `, handoff=${member.handoffId}` : "";
-		const summaryPart = member.summary ? ` — ${normalizeSingleLineSummary(member.summary, 140)}` : "";
-		return `- ${member.botId} (${member.runId}): state=${member.state}, outcome=${statusLabel}${handoffPart}${summaryPart}`;
-	});
-	const mergedProvenance = mergeTaint(...members);
-	return formatChildOutputWithProvenance([header, ...lines].join("\n"), mergedProvenance);
+function armBatchTimer(state: BatchBarrierState): void {
+	if (state.timer || !state.armed || state.finalSent || activeBatches.get(state.batchId) !== state) return;
+	if (!state.timeoutMs || !Number.isFinite(state.timeoutMs) || state.timeoutMs <= 0) return;
+	state.timer = setTimeout(() => {
+		state.timer = undefined;
+		flushBatchBarrierOnTimeout(state.batchId);
+	}, state.timeoutMs);
+	state.timer.unref?.();
 }
 
 function emitBatchSettled(
 	state: BatchBarrierState,
-	reason: BatchSettledEventPayload["reason"],
+	reason: BatchFlushReason,
 	settledCount: number,
 	runningCount: number,
 ): void {
 	const members = [...state.members.entries()].sort(([a], [b]) => a - b).map(([, snapshot]) => snapshot);
 	const mergedProvenance = mergeTaint(...members);
-	const summary = formatBatchSummary(state.batchId, reason, members, settledCount, runningCount);
+	state.flushSeq += 1;
+	const flushSeq = state.flushSeq;
+	const key = formatBatchWakeupKey(state.batchId, flushSeq, reason);
+	const summary = formatBatchSummary({
+		batchId: state.batchId,
+		reason,
+		members,
+		settledCount,
+		totalCount: state.total,
+		runningCount,
+	});
 	let claimed = false;
 	const payload: BatchSettledEventPayload = {
 		v: 1,
 		batchId: state.batchId,
 		parentSessionId: state.parentSessionId,
 		reason,
+		key,
+		flushSeq,
 		total: state.total,
 		settledCount,
 		runningCount,
@@ -89,15 +112,14 @@ function emitBatchSettled(
 	};
 	state.pi.events.emit(BOT_EVENTS.batchSettled, payload);
 	if (!claimed && !state.hostManaged) {
-		const details: ChildWakeupDetails = {
-			v: 1,
-			key: `batch:${state.batchId}:${reason}:${settledCount}/${state.total}`,
-			kind: "batch",
+		const details = buildBatchWakeupDetails({
 			batchId: state.batchId,
-			outcome: reason,
+			flushSeq,
+			reason,
 			settledCount,
-			expectedCount: state.total,
-		};
+			totalCount: state.total,
+			runningCount,
+		});
 		state.pi.sendMessage(
 			{
 				customType: CHILD_WAKEUP_CUSTOM_TYPE,
@@ -114,42 +136,42 @@ function maybeFlushBatch(state: BatchBarrierState): void {
 	if (!state.armed || state.finalSent) return;
 	let settledCount = 0;
 	let runningCount = 0;
-	let hasNeedsInput = false;
-	let hasFailed = false;
 	let hasNewNeedsInput = false;
+	let hasNewBlocked = false;
 	let hasNewFailed = false;
 	for (const [slotIndex, member] of state.members.entries()) {
-		if (isTerminalState(member.state)) settledCount += 1;
+		if (isTerminalBatchState(member.state)) settledCount += 1;
 		else runningCount += 1;
-		const needsInput = isNeedsInput(member);
-		const failed = isFailed(member);
-		if (needsInput) hasNeedsInput = true;
-		if (failed) hasFailed = true;
 		if (!state.reportedEarlySlots.has(slotIndex)) {
-			if (needsInput) hasNewNeedsInput = true;
-			if (failed) hasNewFailed = true;
+			if (isNeedsInputBatchMember(member)) hasNewNeedsInput = true;
+			else if (isBlockedBatchMember(member)) hasNewBlocked = true;
+			if (isFailedBatchMember(member)) hasNewFailed = true;
 		}
 	}
 	if (runningCount === 0) {
 		state.finalSent = true;
-		activeBatches.delete(state.batchId);
-		const reason: BatchSettledEventPayload["reason"] = hasNeedsInput
-			? "needs_input"
-			: hasFailed
-				? "failed"
-				: "all_settled";
+		removeBatch(state);
+		const reason = resolveBatchFlushReason([...state.members.values()]);
 		emitBatchSettled(state, reason, settledCount, runningCount);
 		return;
 	}
 	if (hasNewNeedsInput && !state.earlyNeedsInputSent) {
 		state.earlyNeedsInputSent = true;
 		emitBatchSettled(state, "needs_input", settledCount, runningCount);
+		armBatchTimer(state);
 		return;
 	}
-	if (hasNewFailed && !state.earlyFailedSent && !state.earlyNeedsInputSent) {
+	if (hasNewBlocked && !state.earlyBlockedSent && !state.earlyNeedsInputSent) {
+		state.earlyBlockedSent = true;
+		emitBatchSettled(state, "blocked", settledCount, runningCount);
+		armBatchTimer(state);
+		return;
+	}
+	if (hasNewFailed && !state.earlyFailedSent && !state.earlyNeedsInputSent && !state.earlyBlockedSent) {
 		state.earlyFailedSent = true;
 		emitBatchSettled(state, "failed", settledCount, runningCount);
 	}
+	armBatchTimer(state);
 }
 
 export function createBatchBarrier(options: {
@@ -158,7 +180,10 @@ export function createBatchBarrier(options: {
 	pi: ExtensionAPI;
 	botIds: readonly string[];
 	hostManaged?: boolean;
+	timeoutMs?: number;
 }): void {
+	const existing = activeBatches.get(options.batchId);
+	if (existing) removeBatch(existing);
 	const members = new Map<number, BatchMemberSnapshot>();
 	for (let index = 0; index < options.botIds.length; index += 1) {
 		members.set(index, {
@@ -173,9 +198,12 @@ export function createBatchBarrier(options: {
 		parentSessionId: options.parentSessionId,
 		pi: options.pi,
 		total: options.botIds.length,
+		...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
 		hostManaged: Boolean(options.hostManaged),
 		armed: false,
+		flushSeq: 0,
 		earlyNeedsInputSent: false,
+		earlyBlockedSent: false,
 		earlyFailedSent: false,
 		finalSent: false,
 		reportedEarlySlots: new Set<number>(),
@@ -193,13 +221,13 @@ export function recordBatchMemberSnapshot(
 	if (!state) return;
 	if (options?.hostManaged) state.hostManaged = true;
 	const existing = state.members.get(slotIndex);
-	if (existing && isTerminalState(existing.state) && !isTerminalState(snapshot.state)) {
+	if (existing && isTerminalBatchState(existing.state) && !isTerminalBatchState(snapshot.state)) {
 		return;
 	}
 	if (
 		options?.fromFinalize &&
-		(!existing || !isTerminalState(existing.state)) &&
-		(isNeedsInput(snapshot) || isFailed(snapshot))
+		(!existing || !isTerminalBatchState(existing.state)) &&
+		(isNeedsInputBatchMember(snapshot) || isBlockedBatchMember(snapshot) || isFailedBatchMember(snapshot))
 	) {
 		state.reportedEarlySlots.add(slotIndex);
 	}
@@ -214,8 +242,19 @@ export function armBatchBarrier(batchId: string): void {
 	maybeFlushBatch(state);
 }
 
+export function flushBatchBarrierOnTimeout(batchId: string): boolean {
+	const state = activeBatches.get(batchId);
+	if (!state || state.finalSent) return false;
+	state.finalSent = true;
+	removeBatch(state);
+	const { settledCount, runningCount } = countBatchMembers(state);
+	emitBatchSettled(state, "timeout", settledCount, runningCount);
+	return true;
+}
+
 export function finalizeSyncBatch(batchId: string): void {
-	activeBatches.delete(batchId);
+	const state = activeBatches.get(batchId);
+	if (state) removeBatch(state);
 }
 
 export function isBatchRunSettledSuppressed(batchId: string | undefined): boolean {
@@ -224,46 +263,12 @@ export function isBatchRunSettledSuppressed(batchId: string | undefined): boolea
 	return Boolean(state && !state.finalSent);
 }
 
-export function buildBatchMemberSnapshot(
-	outcome: {
-		runId?: string;
-		dispatchId?: string;
-		sessionId?: string;
-		hostManaged?: boolean;
-		state?: string;
-		status: string;
-		outcome?: string;
-		verdict?: string;
-		handoffId?: string;
-		text?: string;
-		trustTier?: "internal" | "curated_api" | "untrusted";
-		tainted?: boolean;
-		taintSources?: readonly string[];
-		details?: { to?: string };
-	},
-	fallbackBotId: string,
-	slotIndex: number,
-): BatchMemberSnapshot {
-	return {
-		runId: outcome.runId ?? `failed-${slotIndex}`,
-		...(outcome.dispatchId ? { dispatchId: outcome.dispatchId } : {}),
-		...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
-		botId: outcome.details?.to ?? fallbackBotId,
-		state: outcome.state ?? (outcome.status === "failed" ? "finished" : "running"),
-		status: outcome.status,
-		...(outcome.outcome ? { outcome: outcome.outcome } : {}),
-		...(outcome.verdict ? { verdict: outcome.verdict } : {}),
-		...(outcome.handoffId ? { handoffId: outcome.handoffId } : {}),
-		...(outcome.text ? { summary: outcome.text } : {}),
-		...mergeTaint(outcome),
-	};
-}
-
 export function startParallelBatch(options: {
 	batchId: string;
 	parentSessionId: string;
 	pi: ExtensionAPI;
 	botIds: readonly string[];
+	timeoutMs?: number;
 }) {
 	createBatchBarrier(options);
 	return {
@@ -285,7 +290,8 @@ export function startParallelBatch(options: {
 					{ hostManaged: outcomes[i]?.hostManaged, fromFinalize: true },
 				);
 			}
-			if (outcomes.some((o) => o.state === "running")) armBatchBarrier(options.batchId);
+			if (outcomes.some((o) => o.state === "running" || o.state === "queued"))
+				armBatchBarrier(options.batchId);
 			else finalizeSyncBatch(options.batchId);
 		},
 	};
@@ -300,6 +306,7 @@ export async function runParallelBatchWithBarrier<
 	pi: ExtensionAPI;
 	tasks: readonly TItem[];
 	botIds: readonly string[];
+	timeoutMs?: number;
 	runItem: (
 		item: TItem,
 		index: number,
@@ -319,6 +326,7 @@ export async function runParallelBatchWithBarrier<
 				parentSessionId: options.parentSessionId,
 				pi: options.pi,
 				botIds: options.botIds,
+				timeoutMs: options.timeoutMs,
 			})
 		: undefined;
 	const results = await Promise.allSettled(
@@ -366,5 +374,5 @@ export async function runParallelBatchWithBarrier<
 }
 
 export function resetBatchBarriersForTests(): void {
-	activeBatches.clear();
+	for (const state of [...activeBatches.values()]) removeBatch(state);
 }

@@ -22,6 +22,7 @@ export {
 	sanitizeSwarmText,
 } from "./commands/swarm-prompt.js";
 export type {
+	BatchFlushReason,
 	BatchMemberSnapshot,
 	BatchSettledEventPayload,
 	BudgetExtensionEventAck,
@@ -33,11 +34,26 @@ export type {
 	ChildWakeupDetails,
 } from "./events.js";
 export {
+	BATCH_FLUSH_REASONS,
 	BOT_EVENTS,
 	CHILD_WAKEUP_CUSTOM_TYPE,
 	MEMORY_CONTEXT_BRAND,
 	MEMORY_CONTEXT_TOPIC,
 } from "./events.js";
+export {
+	buildBatchMemberSnapshot,
+	buildBatchWakeupDetails,
+	formatBatchMemberLine,
+	formatBatchSummary,
+	formatBatchSummaryHeader,
+	formatBatchWakeupKey,
+	isBatchFlushReason,
+	isBlockedBatchMember,
+	isFailedBatchMember,
+	isNeedsInputBatchMember,
+	isTerminalBatchState,
+	resolveBatchFlushReason,
+} from "./runtime/batch-protocol.js";
 export {
 	type BudgetExtensionResult,
 	DEFAULT_BUDGET_EXTENSION_TOKENS,

@@ -79,6 +79,57 @@ export type {
 	ToolCallIdCollisionGroup,
 	ToolCallIdCollisionReport,
 } from "./swarm/shift-handover-matrix.js";
+export {
+	type BotRuntimeLedgerResult,
+	type HandoffEntryReadResult,
+	type HandoffsLedgerReadResult,
+	type MessagesLedgerReadResult,
+	type ReadBotRuntimeLedgerOptions,
+	type ReadHandoffEntryOptions,
+	type ReadHandoffsLedgerOptions,
+	type ReadMessagesLedgerOptions,
+	type ReadRunsLedgerOptions,
+	type RunsLedgerReadResult,
+	readBotRuntimeLedger,
+	readHandoffLedgerEntry,
+	readHandoffsLedger,
+	readMessagesLedger,
+	readRunsLedger,
+} from "./swarm/store-ledger-readers.js";
+export {
+	type GroupedPlansOverview,
+	type IsolatedBlindSessionsResult,
+	type ListPlanBoardProjectionsOptions,
+	listPlanBoardProjections,
+	type PlanBoardListResult,
+	type PlanBoardProjectionResult,
+	type PlanOverviewItem,
+	type PlanProjectGroup,
+	type ProjectedPlanBoard,
+	type ProjectedPlanStatus,
+	type ProjectedTicketSnapshot,
+	type ReadGroupedPlansOptions,
+	type ReadIsolatedBlindSessionsOptions,
+	type ReadPlanBoardOptions,
+	readGroupedPlansOverview,
+	readIsolatedBlindSessions,
+	readPlanBoardProjection,
+} from "./swarm/store-projections.js";
+export {
+	areSameProjectDirsSync,
+	canonicalizeProjectDirSync,
+	hasPlanStoreFiles,
+	type StoreReadDiagnostic,
+} from "./swarm/store-readonly-io.js";
+export {
+	type RedactedBoardSnapshot,
+	type ResearchSwarmBoardPostKind,
+	type ResearchSwarmBoardPostRecord,
+	type ResearchSwarmMemberCapabilities,
+	type ResearchSwarmMemberSnapshot,
+	type ResearchSwarmMemberStatus,
+	redactBoardSnapshot,
+} from "./swarm/swarm-board-schema.js";
 export type {
 	ArtifactDigest,
 	BlindVisibility,

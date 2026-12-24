@@ -2,7 +2,9 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeJsonAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import { ENV_MANAGER_VALUES, type EnvRecord, type EnvRegistry } from "../contracts.js";
+import { shellQuote } from "../shell-quote.js";
 import { BIO_TOOLS, type DiscoveredEnv, parseVersion } from "./environment.js";
 
 const ENV_REGISTRY_DIR = "pi-lab-tools";
@@ -12,14 +14,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/u;
 const VALID_MANAGERS = new Set<string>(ENV_MANAGER_VALUES);
 
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function stripTrailingSlashes(value: string): string {
 	let end = value.length;
 	while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
@@ -27,7 +21,7 @@ function stripTrailingSlashes(value: string): string {
 }
 
 function isValidEnvPrefix(prefix: string): boolean {
-	if (!prefix || prefix.length > 500 || prefix.startsWith("-") || hasControlChars(prefix)) return false;
+	if (!prefix || prefix.length > 500 || prefix.startsWith("-") || hasControlChar(prefix)) return false;
 	return !prefix.split(/[\\/]/u).includes("..");
 }
 
@@ -217,9 +211,7 @@ export function verifyArgv(record: Pick<EnvRecord, "manager" | "name" | "prefix"
 	return [record.manager, "run", ...target, tool, ...args];
 }
 
-export function shellQuote(value: string): string {
-	return /^[A-Za-z0-9._\-/:=@+]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-}
+export { shellQuote };
 
 export function remoteVerifyScript(record: EnvRecord, tools: readonly string[]): string {
 	return tools

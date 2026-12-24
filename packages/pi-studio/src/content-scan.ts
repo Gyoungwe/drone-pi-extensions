@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 
 export const MAX_BUNDLE_DEPTH = 6;
 
@@ -112,16 +113,10 @@ const PROMPT_INJECTION_RULES: ReadonlyArray<{
 	},
 ];
 
-export function hasControlChars(value: string): boolean {
-	for (const ch of value) {
-		const cp = ch.codePointAt(0) ?? 0;
-		if (cp <= 0x1f || cp === 0x7f) return true;
-	}
-	return false;
-}
+export { hasControlChar as hasControlChars };
 
 export function assertSafeBundleRelativePath(relativePath: string): string {
-	if (hasControlChars(relativePath)) {
+	if (hasControlChar(relativePath)) {
 		throw new Error(`Unsafe bundle path rejected (control characters): ${JSON.stringify(relativePath)}`);
 	}
 	if (relativePath !== relativePath.trim()) {

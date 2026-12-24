@@ -6,6 +6,7 @@ import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { resolvePiAgentDir } from "@gyoungwe/node-runtime/pi-settings";
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
+import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import { boundedUtf8 } from "@gyoungwe/node-runtime/utf8";
 import type { BackgroundTaskStatus, BackgroundTaskSummary } from "../contracts.js";
 
@@ -52,13 +53,7 @@ function stripControlChars(value: string): string {
 	return out;
 }
 
-export function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 32 || code === 127) return true;
-	}
-	return false;
-}
+export { hasControlChar as hasControlChars };
 
 export function resolveTasksDir(agentDirOverride?: string): string {
 	const agentDir = resolvePiAgentDir(process.env, agentDirOverride);

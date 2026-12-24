@@ -9,6 +9,7 @@ import {
 	writeJsonAtomic,
 	writeJsonAtomicSync,
 } from "../src/fs-atomic.js";
+import { hasControlChar as hasControlCharFromIndex } from "../src/index.js";
 import {
 	asRecord,
 	isRecord,
@@ -33,6 +34,7 @@ import {
 	pickSettingWithLegacy,
 	resolvePiAgentDir,
 } from "../src/pi-settings.js";
+import { hasControlChar } from "../src/text-safety.js";
 
 const tempDirs: string[] = [];
 
@@ -209,5 +211,30 @@ describe("pi-settings", () => {
 		expect(parseReplyLanguage("en-US")).toBe("en");
 		expect(parseReplyLanguage("fr")).toBeNull();
 		expect(parseReplyLanguage(null)).toBeNull();
+	});
+});
+
+describe("text-safety hasControlChar", () => {
+	it("rejects C0, DEL, and C1 by default and honors options", () => {
+		expect(hasControlCharFromIndex).toBe(hasControlChar);
+		expect(hasControlChar("clean text 123 中文")).toBe(false);
+		expect(hasControlChar("a\x00b")).toBe(true);
+		expect(hasControlChar("a\tb")).toBe(true);
+		expect(hasControlChar("a\nb")).toBe(true);
+		expect(hasControlChar("a\rb")).toBe(true);
+		expect(hasControlChar("a\x1fb")).toBe(true);
+		expect(hasControlChar("a\x7fb")).toBe(true);
+		expect(hasControlChar("a\x80b")).toBe(true);
+		expect(hasControlChar("a\x85b")).toBe(true);
+		expect(hasControlChar("a\x9fb")).toBe(true);
+		expect(hasControlChar("a\tb\nc\rd", { allowTabNewline: true })).toBe(false);
+		expect(hasControlChar("a\x00b", { allowTabNewline: true })).toBe(true);
+		expect(hasControlChar("a\x0bb", { allowTabNewline: true })).toBe(true);
+		expect(hasControlChar("a\x7fb", { allowTabNewline: true })).toBe(true);
+		expect(hasControlChar("a\x85b", { allowTabNewline: true })).toBe(true);
+		expect(hasControlChar("a\u2028b")).toBe(false);
+		expect(hasControlChar("a\u2028b", { includeLineSeparators: true })).toBe(true);
+		expect(hasControlChar("a\u2029b", { allowTabNewline: true, includeLineSeparators: true })).toBe(true);
+		expect(hasControlChar("a\nb", { allowTabNewline: true, includeLineSeparators: true })).toBe(false);
 	});
 });
