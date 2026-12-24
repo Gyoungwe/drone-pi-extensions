@@ -27,6 +27,7 @@ export function createWikiReviewReader(
 			p.bindingRevision !== service.binding.revision
 		)
 			throw new Error("Proposal belongs to a different project or binding");
+		if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
 		wikiPolicy.targetWikiPath(p.path, project);
 		if (
 			wikiPolicy.immutableWikiProposalHash(p) !== p.proposalHash ||
@@ -51,6 +52,9 @@ export function createWikiReviewReader(
 					error: null,
 				});
 				continue;
+			}
+			if (!source || typeof source !== "object" || (source.kind !== undefined && source.kind !== "vault")) {
+				throw new Error("Unsupported Wiki proposal source kind");
 			}
 			validateNote(source.path);
 			if (!canRead(source.path, project)) throw new Error("Proposal source is outside the current project");
@@ -125,6 +129,7 @@ export function createWikiReviewReader(
 				if (p.project !== project) continue;
 				if (p.vaultId !== service.binding.vaultId || p.id !== name.slice(0, -5))
 					throw new Error("Proposal belongs to a different binding or filename");
+				if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
 				wikiPolicy.targetWikiPath(p.path, project);
 				if (wikiPolicy.immutableWikiProposalHash(p) !== p.proposalHash)
 					throw new Error("Wiki proposal content changed");

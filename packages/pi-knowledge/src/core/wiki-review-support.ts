@@ -53,15 +53,25 @@ export function checkReviewAuthority(review: WikiReviewAuthority, automaticAutho
 	)
 		throw new Error("Invalid review authority");
 }
+export function hasNonVaultSource(sources: unknown): boolean {
+	return (
+		!Array.isArray(sources) ||
+		sources.some((source: { kind?: unknown }) => source?.kind !== undefined && source?.kind !== "vault")
+	);
+}
 export async function verifyProposalSources(
 	currentNote: (service: BoundService, path: string) => Promise<{ hash: string } | null>,
 	service: BoundService,
 	p: { sources: { kind?: string; path: string; hash: string; bytes?: number }[]; project: string },
 ) {
+	if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
 	for (const source of p.sources) {
-		if (source.kind === "workspace") {
+		if (source?.kind === "workspace") {
 			validateWorkspaceSourceReceipt(source);
 			continue;
+		}
+		if (!source || typeof source !== "object" || (source.kind !== undefined && source.kind !== "vault")) {
+			throw new Error("Unsupported Wiki proposal source kind");
 		}
 		validateNote(source.path);
 		if (!canRead(source.path, p.project)) throw new Error("Source is outside proposal scope");

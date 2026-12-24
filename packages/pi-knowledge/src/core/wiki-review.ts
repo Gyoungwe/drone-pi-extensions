@@ -10,6 +10,7 @@ import {
 	checkReviewAuthority,
 	errorCode,
 	errorMessage,
+	hasNonVaultSource,
 	type IndexedService,
 	requireTicketProject,
 	type StagingService,
@@ -224,7 +225,7 @@ export function createKnowledgeWikiReview(
 					const recovered = current?.hash === p.afterHash;
 					if (review.actor === "automatic") {
 						if (readReviewMode() !== "automatic") throw new Error("Strict review requires confirmation");
-						if (p.sources.some((source: { kind?: unknown }) => source.kind === "workspace"))
+						if (hasNonVaultSource(p.sources))
 							throw new Error("Workspace-sourced Wiki proposals require human review");
 						if (
 							!recovered &&

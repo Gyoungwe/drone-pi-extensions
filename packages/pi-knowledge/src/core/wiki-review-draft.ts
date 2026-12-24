@@ -144,8 +144,10 @@ export function mergeWikiDraft(
 	markdown: unknown,
 	rationale: unknown,
 ) {
-	const byPath = new Map(proposal.sources.map((source) => [source.path, source]));
-	for (const source of newSources) byPath.set(source.path, source);
+	const sourceKey = (source: DraftSource) =>
+		`${source.kind === "workspace" ? "workspace" : "vault"}:${source.path}`;
+	const byPath = new Map(proposal.sources.map((source) => [sourceKey(source), source]));
+	for (const source of newSources) byPath.set(sourceKey(source), source);
 	const sources = [...byPath.values()];
 	if (sources.length > 12)
 		throw new Error(
