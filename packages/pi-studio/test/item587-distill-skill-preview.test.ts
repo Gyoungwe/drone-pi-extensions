@@ -307,3 +307,34 @@ it("previewDistilledSkill blocks CommonMark multi-backtick desync, Type-3 HTML, 
 		}).ok,
 	).toBe(false);
 });
+
+it("previewDistilledSkill blocks escaped backtick code-span forgery, escaped ref labels, and spaceless blockquote ref links (Carbon R4 #1-#2)", () => {
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Use \\` <script>alert(1)</script> `"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "Use \\` <img src=x onerror=alert(1)> `",
+			steps: ["step 1"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Click [a\\]b]", "[a\\]b]: javascript:alert(1)"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Click [p]", ">[p]: javascript:alert(1)"],
+		}).ok,
+	).toBe(false);
+});

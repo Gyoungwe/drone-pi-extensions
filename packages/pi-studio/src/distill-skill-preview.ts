@@ -18,7 +18,7 @@ const HTML_ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/iu;
 const INVALID_PERCENT_RE = /%(?![0-9a-f]{2})/iu;
 const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data|file)\s*:/iu;
 const ABSOLUTE_OR_DRIVE_RE = /^(?:[/\\]|[A-Za-z]:)/u;
-const MD_REF_LINK_RE = /^\s*(?:(?:>|\d+[.)]|[-+*])\s+)*\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gmu;
+const MD_REF_LINK_RE = /\[(?:\\.|[^\]\\\n])+\]:\s*(?:<((?:\\.|[^>\n])+)>|(\S+))/gu;
 const AUTOLINK_SCHEME_RE = /<\s*(?:javascript|vbscript|data|file)\s*:[^>\n]*>/iu;
 const MAX_URL_DECODE_ROUNDS = 4;
 const TEXT_CONTROL_OPTS = { allowTabNewline: true, includeLineSeparators: true } as const;
@@ -73,6 +73,11 @@ function parseTextList(raw: unknown, field: string, errors: string[]): string[] 
 function stripInlineCodeSpansOnLine(line: string): string {
 	let out = "";
 	for (let i = 0; i < line.length; ) {
+		if (line[i] === "\\" && i + 1 < line.length) {
+			out += line.slice(i, i + 2);
+			i += 2;
+			continue;
+		}
 		if (line[i] !== "`") {
 			out += line[i];
 			i += 1;
