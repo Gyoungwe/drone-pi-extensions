@@ -27,7 +27,8 @@ export {
 };
 
 const DEFAULT_STALL_WARN_THRESHOLD = 5;
-const DEFAULT_STALL_ABORT_THRESHOLD = 7;
+export const DEFAULT_STALL_ABORT_THRESHOLD = 7;
+export const DEFAULT_MAX_TURNS = 32;
 const MAX_ERROR_SIG_CHARS = 160;
 const BUDGET_WARN_RATIO = 0.85;
 
@@ -73,12 +74,36 @@ export function resolveEffectiveRunBudget(
 		if (parentBudget.maxTokens === 0) return candidate;
 		return candidate > 0 ? Math.min(candidate, parentBudget.maxTokens) : parentBudget.maxTokens;
 	};
+	const pickOptionalTightened = (
+		candidate: number | undefined,
+		parentVal: number | undefined,
+		defaultLimit: number,
+	): number | undefined => {
+		const validCand =
+			typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0
+				? Math.min(candidate, defaultLimit)
+				: undefined;
+		const validParent =
+			typeof parentVal === "number" && Number.isSafeInteger(parentVal) && parentVal > 0
+				? Math.min(parentVal, defaultLimit)
+				: undefined;
+		if (validCand !== undefined && validParent !== undefined) return Math.min(validCand, validParent);
+		return validCand ?? validParent;
+	};
+	const maxTurns = pickOptionalTightened(inputBudget?.maxTurns, parentBudget?.maxTurns, DEFAULT_MAX_TURNS);
+	const maxStall = pickOptionalTightened(
+		inputBudget?.maxStall,
+		parentBudget?.maxStall,
+		DEFAULT_STALL_ABORT_THRESHOLD,
+	);
 	return {
 		maxDepth: pickPositive(inputBudget?.maxDepth, base.maxDepth),
 		maxTotalRuns: pickPositive(inputBudget?.maxTotalRuns, base.maxTotalRuns),
 		maxParallelPerParent: pickPositive(inputBudget?.maxParallelPerParent, base.maxParallelPerParent),
 		maxPairRounds: pickPositive(inputBudget?.maxPairRounds, base.maxPairRounds),
 		maxTokens: pickMaxTokens(inputBudget?.maxTokens, defaultMaxTokens),
+		...(maxTurns !== undefined ? { maxTurns } : {}),
+		...(maxStall !== undefined ? { maxStall } : {}),
 	};
 }
 

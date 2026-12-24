@@ -255,3 +255,94 @@ export async function runCalibration(
 	const accuracy = total ? correct / total : 0;
 	return { total, correct, accuracy, minAccuracy, passed: total > 0 && accuracy >= minAccuracy, failed };
 }
+
+export interface CalibrationComparison {
+	readonly baselineTotal: number;
+	readonly candidateTotal: number;
+	readonly comparedTotal: number;
+	readonly regressions: readonly number[];
+	readonly fixes: readonly number[];
+	readonly unchangedPassCount: number;
+	readonly unchangedFailCount: number;
+	readonly passedZeroRegressionGate: boolean;
+}
+
+const MAX_ENUMERATED_DROPPED = 1024;
+const isUnitFloat = (v: unknown): v is number =>
+	typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+function parseReportState(report: CalibrationReport) {
+	const invalid = { valid: false, total: 0, failed: new Set<number>() };
+	if (!report || typeof report !== "object") return invalid;
+	const total = Number.isSafeInteger(report.total) && report.total >= 0 ? report.total : -1;
+	if (total < 0 || !Array.isArray(report.failed)) return invalid;
+	const failed = new Set<number>();
+	for (const item of report.failed) {
+		if (!Number.isSafeInteger(item) || item < 0 || item >= total || failed.has(item))
+			return { valid: false, total, failed };
+		failed.add(item);
+	}
+	const expectedAcc = total > 0 ? (total - failed.size) / total : 0;
+	const valid =
+		Number.isSafeInteger(report.correct) &&
+		report.correct === total - failed.size &&
+		isUnitFloat(report.accuracy) &&
+		Math.abs(report.accuracy - expectedAcc) <= 1e-6 &&
+		isUnitFloat(report.minAccuracy) &&
+		report.passed === (total > 0 && report.accuracy >= report.minAccuracy);
+	return { valid, total, failed };
+}
+
+/** Pure zero-regression comparison between baseline and candidate reports (fail-closed). */
+export function compareCalibrationReports(
+	baseline: CalibrationReport,
+	candidate: CalibrationReport,
+): CalibrationComparison {
+	const base = parseReportState(baseline);
+	const cand = parseReportState(candidate);
+	const comparedTotal = Math.min(base.total, cand.total);
+	if (!base.valid || !cand.valid) {
+		return {
+			baselineTotal: base.total,
+			candidateTotal: cand.total,
+			comparedTotal,
+			regressions: [],
+			fixes: [],
+			unchangedPassCount: 0,
+			unchangedFailCount: 0,
+			passedZeroRegressionGate: false,
+		};
+	}
+	const regressions: number[] = [];
+	const fixes: number[] = [];
+	let commonUnchangedFails = 0;
+	let droppedFails = 0;
+	for (const idx of cand.failed) {
+		if (idx < comparedTotal && !base.failed.has(idx)) regressions.push(idx);
+	}
+	for (const idx of base.failed) {
+		if (idx >= comparedTotal) droppedFails += 1;
+		else if (!cand.failed.has(idx)) fixes.push(idx);
+		else commonUnchangedFails += 1;
+	}
+	const unchangedPassCount = comparedTotal - regressions.length - fixes.length - commonUnchangedFails;
+	for (let i = comparedTotal, n = 0; i < base.total && n < MAX_ENUMERATED_DROPPED; i += 1) {
+		if (!base.failed.has(i)) {
+			regressions.push(i);
+			n += 1;
+		}
+	}
+	regressions.sort((a, b) => a - b);
+	fixes.sort((a, b) => a - b);
+	return {
+		baselineTotal: base.total,
+		candidateTotal: cand.total,
+		comparedTotal,
+		regressions,
+		fixes,
+		unchangedPassCount,
+		unchangedFailCount: commonUnchangedFails + droppedFails,
+		passedZeroRegressionGate:
+			base.total > 0 && cand.total >= base.total && regressions.length === 0 && fixes.length >= 1,
+	};
+}
