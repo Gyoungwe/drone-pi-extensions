@@ -152,8 +152,30 @@ describe("compareCalibrationReports adversarial hardening (Carbon R1)", () => {
 		expect(cmp.candidateTotal).toBe(10);
 		expect(cmp.comparedTotal).toBe(10);
 		expect(cmp.fixes).toEqual([0, 1, 2]);
+		expect(cmp.regressions.length).toBe(1024);
+		expect(cmp.regressions[0]).toBe(10);
 	});
+});
 
+it("compareCalibrationReports fails closed when passed boolean contradicts accuracy vs minAccuracy (Carbon R2 #5)", () => {
+	const contradictoryBase: CalibrationReport = {
+		total: 5,
+		correct: 0,
+		accuracy: 0,
+		minAccuracy: 0.9,
+		passed: true,
+		failed: [0, 1, 2, 3, 4],
+	};
+	expect(compareCalibrationReports(contradictoryBase, makeReport(5, [])).passedZeroRegressionGate).toBe(
+		false,
+	);
+	const shrunk2000 = compareCalibrationReports(makeReport(2010, [0]), makeReport(10, []));
+	expect(shrunk2000.passedZeroRegressionGate).toBe(false);
+	expect(shrunk2000.regressions.length).toBe(1024);
+	expect(shrunk2000.regressions[0]).toBe(10);
+});
+
+describe("compareCalibrationReports numeric integrity (Carbon R1 #7)", () => {
 	it("fails closed when accuracy, minAccuracy, or passed are NaN/Infinity/invalid (Carbon R1 #7)", () => {
 		const validBase = makeReport(5, [1]);
 		expect(

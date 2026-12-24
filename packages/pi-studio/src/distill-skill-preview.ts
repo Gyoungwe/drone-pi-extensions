@@ -13,12 +13,15 @@ export const MAX_DISTILLED_BODY_BYTES = 2048;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 const WINDOWS_RESERVED_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-const UNSAFE_HTML_RE = /<[A-Za-z][^>]*\bon[a-z]+\s*=|<\s*\/?\s*(?:script|iframe|object|embed|svg)\b/iu;
+const RAW_HTML_TAG_RE = /<\/?[A-Za-z!]/u;
+const INLINE_CODE_SPAN_RE = /`[^`\n]*`/gu;
+const HTML_ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/iu;
+const INVALID_PERCENT_RE = /%(?![0-9a-f]{2})/iu;
 const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data|file)\s*:/iu;
 const ABSOLUTE_OR_DRIVE_RE = /^(?:[/\\]|[A-Za-z]:)/u;
-const MD_INLINE_LINK_RE = /\]\(\s*(?:<([^>\n]+)>|([^\s)]+))/gu;
-const MD_REF_LINK_RE = /^\s*\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gmu;
+const MD_REF_LINK_RE = /^\s*(?:(?:>|\d+[.)]|[-+*])\s+)*\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gmu;
 const AUTOLINK_SCHEME_RE = /<\s*(?:javascript|vbscript|data|file)\s*:[^>\n]*>/iu;
+const MAX_URL_DECODE_ROUNDS = 4;
 const TEXT_CONTROL_OPTS = { allowTabNewline: true, includeLineSeparators: true } as const;
 
 export interface DistillSkillPreviewInput {
@@ -68,36 +71,76 @@ function parseTextList(raw: unknown, field: string, errors: string[]): string[] 
 	return out;
 }
 
+function hasRawHtmlTag(text: string): boolean {
+	return RAW_HTML_TAG_RE.test(text.replaceAll(INLINE_CODE_SPAN_RE, ""));
+}
+
 function isUnsafeLinkTarget(rawTarget: string): boolean {
 	let current = rawTarget.trim();
-	for (let round = 0; round <= 3; round += 1) {
+	for (let round = 0; round < MAX_URL_DECODE_ROUNDS; round += 1) {
+		if (HTML_ENTITY_RE.test(current) || INVALID_PERCENT_RE.test(current)) return true;
 		const compact = current.replaceAll(/\s+/gu, "");
+		const pathPart = current.split(/[?#]/u)[0] ?? "";
 		if (
 			DANGEROUS_SCHEME_RE.test(compact) ||
-			ABSOLUTE_OR_DRIVE_RE.test(current) ||
-			current.split(/[/\\]/u).some((seg) => seg === "..")
+			ABSOLUTE_OR_DRIVE_RE.test(pathPart) ||
+			pathPart.split(/[/\\]/u).some((seg) => seg === "..")
 		) {
 			return true;
 		}
+		let next: string;
 		try {
-			const next = decodeURIComponent(current);
-			if (next === current) break;
-			current = next;
+			next = decodeURIComponent(current);
 		} catch {
-			break;
+			return true;
 		}
+		if (next === current) return false;
+		current = next;
 	}
-	return false;
+	return true;
+}
+
+function extractInlineLinkTargets(text: string): string[] {
+	const targets: string[] = [];
+	for (let i = 0; i < text.length - 1; i += 1) {
+		if (text[i] !== "]" || text[i + 1] !== "(") continue;
+		let pos = i + 2;
+		while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+		if (pos >= text.length) break;
+		if (text[pos] === "<") {
+			const end = text.indexOf(">", pos + 1);
+			if (end > pos + 1) {
+				targets.push(text.slice(pos + 1, end));
+				i = end;
+			}
+			continue;
+		}
+		const start = pos;
+		let depth = 0;
+		while (pos < text.length) {
+			const ch = text[pos];
+			if (ch === "(") depth += 1;
+			else if (ch === ")") {
+				if (depth === 0) break;
+				depth -= 1;
+			} else if (/\s/u.test(ch)) break;
+			pos += 1;
+		}
+		if (pos > start) targets.push(text.slice(start, pos));
+		i = pos;
+	}
+	return targets;
 }
 
 function hasUnsafeMarkdownLink(text: string): boolean {
 	if (AUTOLINK_SCHEME_RE.test(text)) return true;
-	for (const re of [MD_INLINE_LINK_RE, MD_REF_LINK_RE]) {
-		re.lastIndex = 0;
-		for (const match of text.matchAll(re)) {
-			const target = match[1] ?? match[2] ?? "";
-			if (target && isUnsafeLinkTarget(target)) return true;
-		}
+	for (const target of extractInlineLinkTargets(text)) {
+		if (isUnsafeLinkTarget(target)) return true;
+	}
+	MD_REF_LINK_RE.lastIndex = 0;
+	for (const match of text.matchAll(MD_REF_LINK_RE)) {
+		const target = match[1] ?? match[2] ?? "";
+		if (target && isUnsafeLinkTarget(target)) return true;
 	}
 	return false;
 }
@@ -158,10 +201,14 @@ function buildNormalizedDraft(input: unknown) {
 			`Distilled SKILL.md body is ${bodyBytes} bytes (max ${MAX_DISTILLED_BODY_BYTES}); keep steps compact`,
 		);
 	}
-	if (UNSAFE_HTML_RE.test(description) || UNSAFE_HTML_RE.test(body)) {
-		errors.push("Distilled skill must not contain unsafe inline HTML or event handlers");
+	if (hasRawHtmlTag(description) || hasRawHtmlTag(body)) {
+		errors.push("Distilled skill must not contain raw HTML tags");
 	}
-	if (hasUnsafeMarkdownLink(description) || hasUnsafeMarkdownLink(body)) {
+	if (
+		hasUnsafeMarkdownLink(description) ||
+		hasUnsafeMarkdownLink(body) ||
+		[...steps, ...deps, ...qc].some(hasUnsafeMarkdownLink)
+	) {
 		errors.push("Distilled skill must not contain unsafe URI schemes or path-traversal links");
 	}
 	const frontmatter = ["---", `name: ${slug}`, `description: ${JSON.stringify(description)}`, "---", ""].join(

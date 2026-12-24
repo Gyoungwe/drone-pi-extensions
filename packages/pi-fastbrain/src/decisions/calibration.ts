@@ -286,10 +286,10 @@ function parseReportState(report: CalibrationReport) {
 	const valid =
 		Number.isSafeInteger(report.correct) &&
 		report.correct === total - failed.size &&
-		typeof report.passed === "boolean" &&
 		isUnitFloat(report.accuracy) &&
 		Math.abs(report.accuracy - expectedAcc) <= 1e-6 &&
-		isUnitFloat(report.minAccuracy);
+		isUnitFloat(report.minAccuracy) &&
+		report.passed === (total > 0 && report.accuracy >= report.minAccuracy);
 	return { valid, total, failed };
 }
 
@@ -326,9 +326,10 @@ export function compareCalibrationReports(
 		else commonUnchangedFails += 1;
 	}
 	const unchangedPassCount = comparedTotal - regressions.length - fixes.length - commonUnchangedFails;
-	if (base.total - comparedTotal <= MAX_ENUMERATED_DROPPED) {
-		for (let i = comparedTotal; i < base.total; i += 1) {
-			if (!base.failed.has(i)) regressions.push(i);
+	for (let i = comparedTotal, n = 0; i < base.total && n < MAX_ENUMERATED_DROPPED; i += 1) {
+		if (!base.failed.has(i)) {
+			regressions.push(i);
+			n += 1;
 		}
 	}
 	regressions.sort((a, b) => a - b);

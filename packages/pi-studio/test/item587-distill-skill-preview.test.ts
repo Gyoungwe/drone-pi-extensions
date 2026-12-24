@@ -225,3 +225,56 @@ it("previewDistilledSkill rejects empty/padded capsuleSha256 and whitespace-padd
 		);
 	}
 });
+
+it("previewDistilledSkill blocks raw HTML tags with quoted >, multi-layer/malformed encoding, HTML entities, list ref links, balanced-paren links, and query/fragment .. (Carbon R2 #1-#3)", () => {
+	for (const htmlInput of [
+		'<img src=x title=">" onerror=alert(1)>',
+		'<a href="javascript:alert(1)">click</a>',
+		'<a href="file:///etc/passwd">pw</a>',
+		'<a href="../secret.md">sec</a>',
+		'<form action="javascript:alert(1)"><button>go</button></form>',
+		'<meta http-equiv="refresh" content="0;url=javascript:alert(1)">',
+		'<base href="https://evil.test/">',
+	]) {
+		expect(previewDistilledSkill({ slug: "ok-slug", description: "desc", steps: [htmlInput] }).ok).toBe(
+			false,
+		);
+	}
+	for (const encodedInput of [
+		"Read [x](%2525252e%2525252e/secret.md)",
+		"Click [x](javascript%2525253aalert(1))",
+		"Read [x](%2e%2e/secret.md#100%)",
+		"Click [x](&#106;avascript:alert(1))",
+		"Click [x](&#x6a;avascript:alert(1))",
+		"Read [x](&#46;&#46;/secret.md)",
+		"Read [x](foo(1)/../../secret.md)",
+		"Read [x](..?secret=1)",
+		"Read [x](foo/..#frag)",
+	]) {
+		expect(previewDistilledSkill({ slug: "ok-slug", description: "desc", steps: [encodedInput] }).ok).toBe(
+			false,
+		);
+	}
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Click [here][p]", "[p]: javascript:alert(1)"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Read [here][p]"],
+			environmentDeps: ["[p]: file:///etc/passwd"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "Check p < 0.05 and R >= 4.3",
+			steps: ["Keep math p < 0.05 and code `<div>` allowed"],
+		}).ok,
+	).toBe(true);
+});

@@ -315,6 +315,21 @@ it("parseRunArgs fails closed when --source is missing a value, invalid, or foll
 	expect(validInteractive.error).toBeUndefined();
 	expect(validInteractive.source).toBe("interactive");
 	expect(validInteractive.budget).toEqual({ maxTokens: 60_000 });
+
+	const dupSource = parseRunArgs([
+		"review",
+		"--source",
+		"schedule",
+		"--max-tokens",
+		"60000",
+		"--source",
+		"interactive",
+		"task",
+	]);
+	expect(dupSource.error).toContain("Duplicate --source");
+	expect(parseRunArgs(["review", "--source=channel", "--source=interactive", "task"]).error).toContain(
+		"Duplicate --source",
+	);
 });
 
 it("buildOutcome catches disposed getLastAssistantText errors cleanly (Carbon R1 #8)", () => {

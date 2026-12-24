@@ -166,6 +166,7 @@ function matchBudgetFlag(
 export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 	const botId = tokens[0] ?? "";
 	let source: "interactive" | "channel" | "schedule" = "interactive";
+	let seenSource = false;
 	const budget: Partial<RunBudget> = {};
 	let promptStart = tokens.length;
 	for (let i = 1; i < tokens.length; i += 1) {
@@ -175,6 +176,9 @@ export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 			break;
 		}
 		if (token === "--source" || token.startsWith("--source=")) {
+			if (seenSource) {
+				return { botId, source, prompt: "", error: "Duplicate --source flag is not allowed." };
+			}
 			const hasEq = token.startsWith("--source=");
 			const val = hasEq ? token.slice("--source=".length) : tokens[i + 1];
 			if (val !== "interactive" && val !== "channel" && val !== "schedule") {
@@ -186,6 +190,7 @@ export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 				};
 			}
 			source = val;
+			seenSource = true;
 			if (!hasEq) i += 1;
 			continue;
 		}
