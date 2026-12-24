@@ -47,17 +47,20 @@ export function validateSpecialistHtml(html: unknown): string {
 export function checkSources(paths: unknown, accepts: (paths: unknown[], index: number) => boolean): void {
 	if (!Array.isArray(paths) || !paths.length || paths.length > 12)
 		throw Object.assign(
-			new Error("source_paths: supply 1–12 Vault-relative Markdown notes already read this turn"),
+			new Error(
+				"source_paths: supply 1–12 Vault-relative Markdown notes already read this turn (or pass workspace_sources for project workspace reference files)",
+			),
 			{
 				code: "source-note-required",
 				field: "source_paths",
+				retryable: false,
 			},
 		);
 	for (let index = 0; index < paths.length; index++) {
 		if (!accepts(paths, index)) {
 			throw Object.assign(
 				new Error(
-					`source_paths[${index}]: expected a Vault-relative Markdown source note (for example Library/Papers/source.md), not a workspace PDF or URL. Read the corresponding source note first; changing the Wiki target path cannot fix this field.`,
+					`source_paths[${index}]: expected a Vault-relative Markdown source note (for example Library/Papers/source.md), not a workspace file or URL. For project workspace reference files (e.g. PNG/PDF/MD/scripts), pass workspace_sources instead; changing the Wiki target path cannot fix this field.`,
 				),
 				{ code: "source-note-required", field: `source_paths[${index}]`, retryable: false },
 			);
@@ -78,24 +81,36 @@ export function validateWikiSourcePaths(paths: unknown): asserts paths is string
 	});
 }
 
+function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
+	const example = `Wiki/<slug>.md or Projects/${project}/Wiki/<slug>.md (for example Wiki/nature-volcano.md)`;
+	const message = nestedSubdir
+		? `Target must be a flat shared or current-project Wiki page, not navigation or a nested subdirectory. Use ${example}.`
+		: `Target must be a shared or current-project Wiki page, not navigation. Use ${example}.`;
+	return Object.assign(new Error(message), {
+		code: "invalid-wiki-target",
+		field: "path",
+		retryable: false,
+	});
+}
+
 export function targetWikiPath(path: unknown, project: string): string {
-	if (typeof path !== "string")
-		throw new Error("Target must be a shared or current-project Wiki page, not navigation");
+	if (typeof path !== "string") throw invalidWikiTargetError(project);
 	const parts = path.split("/");
 	if (
 		!path.endsWith(".md") ||
 		path.includes("\\") ||
 		parts.some((part) => !part || part === "." || part === ".." || part.startsWith("."))
 	)
-		throw new Error("Target must be a shared or current-project Wiki page, not navigation");
+		throw invalidWikiTargetError(project);
 	const prefix = `Projects/${project}/Wiki/`;
 	const tail = path.startsWith("Wiki/")
 		? path.slice(5)
 		: path.startsWith(prefix)
 			? path.slice(prefix.length)
 			: null;
-	if (!tail || tail.includes("/") || /^Index\.md$/i.test(tail) || /[[\]#|\r\n]/.test(tail))
-		throw new Error("Target must be a shared or current-project Wiki page, not navigation");
+	if (!tail) throw invalidWikiTargetError(project);
+	if (tail.includes("/")) throw invalidWikiTargetError(project, true);
+	if (/^Index\.md$/i.test(tail) || /[[\]#|\r\n]/.test(tail)) throw invalidWikiTargetError(project);
 	return path;
 }
 
