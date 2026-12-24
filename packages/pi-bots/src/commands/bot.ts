@@ -174,15 +174,19 @@ export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 			promptStart = i + 1;
 			break;
 		}
-		if (token === "--source" && i + 1 < tokens.length) {
-			const val = tokens[i + 1];
-			if (val === "channel" || val === "schedule") source = val;
-			i += 1;
-			continue;
-		}
-		if (token.startsWith("--source=")) {
-			const val = token.slice("--source=".length);
-			if (val === "channel" || val === "schedule") source = val;
+		if (token === "--source" || token.startsWith("--source=")) {
+			const hasEq = token.startsWith("--source=");
+			const val = hasEq ? token.slice("--source=".length) : tokens[i + 1];
+			if (val !== "interactive" && val !== "channel" && val !== "schedule") {
+				return {
+					botId,
+					source,
+					prompt: "",
+					error: `Invalid --source value "${val ?? ""}": must be interactive, channel, or schedule.`,
+				};
+			}
+			source = val;
+			if (!hasEq) i += 1;
 			continue;
 		}
 		const matched = matchBudgetFlag(token, tokens[i + 1]);

@@ -171,3 +171,57 @@ it("previewDistilledSkill fails closed on malformed inputs, traversal slugs, con
 	});
 	expect(badSha.ok).toBe(false);
 });
+
+it("previewDistilledSkill blocks XSS event handlers, dangerous URI schemes, and encoded/traversal links in body and description (Carbon R1 #2, #3)", () => {
+	for (const xssStep of [
+		"<svg onload=alert(1)>",
+		"<img src=x onerror=alert(1)>",
+		"<iframe src=https://evil.test></iframe>",
+		"Click [here](javascript:alert(1))",
+		"Click [here](vbscript:msgbox(1))",
+		"Click [here](data:text/html,<script>alert(1)</script>)",
+		"Autolink <javascript:alert(1)>",
+	]) {
+		expect(previewDistilledSkill({ slug: "ok-slug", description: "desc", steps: [xssStep] }).ok).toBe(false);
+	}
+	const badDescHtml = previewDistilledSkill({
+		slug: "ok-slug",
+		description: "See <svg onload=alert(1)>",
+		steps: ["Step 1"],
+	});
+	expect(badDescHtml.ok).toBe(false);
+
+	for (const badLink of [
+		"Read [x](%2e%2e/secret.md)",
+		"Read [x](%252e%252e/secret.md)",
+		"Read [x](file:///etc/passwd)",
+		"Read [x](./../secret.md)",
+		"Read [x](foo/../../secret.md)",
+		"Read [x](<../secret.md>)",
+		"Read [x](C:\\Windows\\win.ini)",
+	]) {
+		expect(previewDistilledSkill({ slug: "ok-slug", description: "desc", steps: [badLink] }).ok).toBe(false);
+	}
+	expect(
+		previewDistilledSkill({ slug: "ok-slug", description: "Read [x](../secret.md)", steps: ["Step 1"] }).ok,
+	).toBe(false);
+});
+
+it("previewDistilledSkill rejects empty/padded capsuleSha256 and whitespace-padded slugs (Carbon R1 #5, #6)", () => {
+	const sha = "a".repeat(64);
+	for (const badSha of ["", "   ", `  ${sha}  `, `\u2028${sha}\u2029`]) {
+		expect(
+			previewDistilledSkill({
+				slug: "ok-slug",
+				description: "desc",
+				steps: ["Step 1"],
+				capsuleSha256: badSha,
+			}).ok,
+		).toBe(false);
+	}
+	for (const paddedSlug of ["foo ", " foo", " foo "]) {
+		expect(previewDistilledSkill({ slug: paddedSlug, description: "desc", steps: ["Step 1"] }).ok).toBe(
+			false,
+		);
+	}
+});

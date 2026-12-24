@@ -138,7 +138,12 @@ function resolveOutcomeText(record: RunRecord, handle: ChildSessionHandle, agent
 			// Fall back to persisted run summary when handoff file cannot be read.
 		}
 	}
-	return record.summary ?? handle.getLastAssistantText?.() ?? "";
+	if (record.summary !== undefined) return record.summary;
+	try {
+		return handle.getLastAssistantText?.() ?? "";
+	} catch {
+		return "";
+	}
 }
 
 function buildDispatchUsage(record: RunRecord, handle: ChildSessionHandle): DispatchUsageSummary {

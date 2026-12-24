@@ -11,8 +11,14 @@ import {
 import { BOT_EVENTS } from "../src/events.js";
 import piBots from "../src/index.js";
 import { saveChildReceipt } from "../src/runtime/completion-gate.js";
+import { buildOutcome } from "../src/runtime/dispatch-attempt.js";
 import { resetRuntimeStateForTests } from "../src/runtime/state.js";
-import { DEFAULT_RUN_BUDGET, type RunContext } from "../src/types.js";
+import {
+	DEFAULT_RUN_BUDGET,
+	type RunContext,
+	type RunRecord,
+	type SubagentUpdateDetails,
+} from "../src/types.js";
 import { createFakeHost, must } from "./fake-host.js";
 
 const envState = {
@@ -290,4 +296,62 @@ it("/bot run falls back safely when child handle usage getters throw after dispo
 	const msg = host.messages.at(-1) as { customType?: string; details?: Record<string, unknown> };
 	expect(msg.customType).toBe("pi-bots.dispatch-result");
 	expect(msg.details?.usage).toMatchObject({ totalTokens: 3200, costUsd: 0 });
+});
+
+it("parseRunArgs fails closed when --source is missing a value, invalid, or followed by another flag (Carbon R1 #4)", () => {
+	const swallowed = parseRunArgs(["review", "--source", "--max-tokens", "60000", "task"]);
+	expect(swallowed.error).toContain("Invalid --source");
+	expect(swallowed.budget).toBeUndefined();
+
+	expect(parseRunArgs(["review", "--source", "bogus", "--max-tokens", "60000", "task"]).error).toContain(
+		"Invalid --source",
+	);
+	expect(parseRunArgs(["review", "--source=bogus", "--max-tokens", "60000", "task"]).error).toContain(
+		"Invalid --source",
+	);
+	expect(parseRunArgs(["review", "--source"]).error).toContain("Invalid --source");
+
+	const validInteractive = parseRunArgs(["review", "--source=interactive", "--max-tokens=60000", "task"]);
+	expect(validInteractive.error).toBeUndefined();
+	expect(validInteractive.source).toBe("interactive");
+	expect(validInteractive.budget).toEqual({ maxTokens: 60_000 });
+});
+
+it("buildOutcome catches disposed getLastAssistantText errors cleanly (Carbon R1 #8)", () => {
+	const record: RunRecord = {
+		v: 1,
+		runId: "run-disposed",
+		rootRunId: "root-disposed",
+		sessionId: "sess-disposed",
+		from: "main",
+		to: "review",
+		depth: 1,
+		round: 1,
+		status: "completed",
+		state: "finished",
+		revision: 1,
+		cwd: envState.projectDir,
+		task: "check",
+		tokenUsage: 500,
+		startedAt: new Date().toISOString(),
+	};
+	const base: SubagentUpdateDetails = {
+		v: 1,
+		runId: record.runId,
+		rootRunId: record.rootRunId,
+		from: record.from,
+		to: record.to,
+		depth: 1,
+		round: 1,
+		status: "completed",
+	};
+	const outcome = buildOutcome(record, base, {
+		sessionId: record.sessionId,
+		prompt: async () => undefined,
+		getLastAssistantText: () => {
+			throw new Error("disposed getLastAssistantText");
+		},
+	});
+	expect(outcome.text).toBe("");
+	expect(outcome.usage?.totalTokens).toBe(500);
 });

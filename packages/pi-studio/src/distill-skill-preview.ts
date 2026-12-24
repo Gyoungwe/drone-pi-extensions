@@ -13,8 +13,12 @@ export const MAX_DISTILLED_BODY_BYTES = 2048;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 const WINDOWS_RESERVED_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-const SCRIPT_TAG_RE = /<\/?\s*script\b/iu;
-const UNSAFE_MD_LINK_RE = /\]\(\s*(?:\.\.[/\\]|[A-Za-z]:[/\\]|\/)/u;
+const UNSAFE_HTML_RE = /<[A-Za-z][^>]*\bon[a-z]+\s*=|<\s*\/?\s*(?:script|iframe|object|embed|svg)\b/iu;
+const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data|file)\s*:/iu;
+const ABSOLUTE_OR_DRIVE_RE = /^(?:[/\\]|[A-Za-z]:)/u;
+const MD_INLINE_LINK_RE = /\]\(\s*(?:<([^>\n]+)>|([^\s)]+))/gu;
+const MD_REF_LINK_RE = /^\s*\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gmu;
+const AUTOLINK_SCHEME_RE = /<\s*(?:javascript|vbscript|data|file)\s*:[^>\n]*>/iu;
 const TEXT_CONTROL_OPTS = { allowTabNewline: true, includeLineSeparators: true } as const;
 
 export interface DistillSkillPreviewInput {
@@ -64,28 +68,62 @@ function parseTextList(raw: unknown, field: string, errors: string[]): string[] 
 	return out;
 }
 
+function isUnsafeLinkTarget(rawTarget: string): boolean {
+	let current = rawTarget.trim();
+	for (let round = 0; round <= 3; round += 1) {
+		const compact = current.replaceAll(/\s+/gu, "");
+		if (
+			DANGEROUS_SCHEME_RE.test(compact) ||
+			ABSOLUTE_OR_DRIVE_RE.test(current) ||
+			current.split(/[/\\]/u).some((seg) => seg === "..")
+		) {
+			return true;
+		}
+		try {
+			const next = decodeURIComponent(current);
+			if (next === current) break;
+			current = next;
+		} catch {
+			break;
+		}
+	}
+	return false;
+}
+
+function hasUnsafeMarkdownLink(text: string): boolean {
+	if (AUTOLINK_SCHEME_RE.test(text)) return true;
+	for (const re of [MD_INLINE_LINK_RE, MD_REF_LINK_RE]) {
+		re.lastIndex = 0;
+		for (const match of text.matchAll(re)) {
+			const target = match[1] ?? match[2] ?? "";
+			if (target && isUnsafeLinkTarget(target)) return true;
+		}
+	}
+	return false;
+}
+
 function validatePreviewSlug(rawSlug: unknown, errors: string[]): string {
-	if (typeof rawSlug !== "string" || hasControlChars(rawSlug, { includeLineSeparators: true })) {
+	if (
+		typeof rawSlug !== "string" ||
+		rawSlug !== rawSlug.trim() ||
+		hasControlChars(rawSlug, { includeLineSeparators: true }) ||
+		!isValidSlug(rawSlug) ||
+		rawSlug.endsWith(".") ||
+		WINDOWS_RESERVED_SLUG_RE.test(rawSlug)
+	) {
 		errors.push(`Invalid skill slug: ${String(rawSlug)}`);
-		return "";
+		return typeof rawSlug === "string" ? rawSlug.trim() : "";
 	}
-	const slug = rawSlug.trim();
-	if (!isValidSlug(slug) || slug.endsWith(".") || WINDOWS_RESERVED_SLUG_RE.test(slug)) {
-		errors.push(`Invalid skill slug: ${rawSlug}`);
-	}
-	return slug;
+	return rawSlug;
 }
 
 function appendOptionalCapsule(raw: unknown, bodyLines: string[], errors: string[]): void {
 	if (raw === undefined) return;
-	const sha = typeof raw === "string" ? raw.trim() : "";
-	if (typeof raw !== "string" || (sha && !SHA256_HEX_RE.test(sha))) {
+	if (typeof raw !== "string" || !SHA256_HEX_RE.test(raw)) {
 		errors.push("capsuleSha256 must be a 64-character lowercase SHA-256 hex digest");
 		return;
 	}
-	if (sha) {
-		bodyLines.push("", "## Provenance", `- Replay-verified capsule: \`${sha}\``, "- Review verdict: `pass`");
-	}
+	bodyLines.push("", "## Provenance", `- Replay-verified capsule: \`${raw}\``, "- Review verdict: `pass`");
 }
 
 function buildNormalizedDraft(input: unknown) {
@@ -120,11 +158,11 @@ function buildNormalizedDraft(input: unknown) {
 			`Distilled SKILL.md body is ${bodyBytes} bytes (max ${MAX_DISTILLED_BODY_BYTES}); keep steps compact`,
 		);
 	}
-	if (SCRIPT_TAG_RE.test(description) || SCRIPT_TAG_RE.test(body)) {
-		errors.push("Distilled skill must not contain embedded <script> tags");
+	if (UNSAFE_HTML_RE.test(description) || UNSAFE_HTML_RE.test(body)) {
+		errors.push("Distilled skill must not contain unsafe inline HTML or event handlers");
 	}
-	if (UNSAFE_MD_LINK_RE.test(body)) {
-		errors.push("Distilled skill must not contain parent-traversal or absolute Markdown links");
+	if (hasUnsafeMarkdownLink(description) || hasUnsafeMarkdownLink(body)) {
+		errors.push("Distilled skill must not contain unsafe URI schemes or path-traversal links");
 	}
 	const frontmatter = ["---", `name: ${slug}`, `description: ${JSON.stringify(description)}`, "---", ""].join(
 		"\n",

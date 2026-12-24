@@ -134,3 +134,67 @@ describe("compareCalibrationReports edge cases (I587-C review)", () => {
 		).toBe(false);
 	});
 });
+
+describe("compareCalibrationReports adversarial hardening (Carbon R1)", () => {
+	it("handles huge shrinking baseline in O(|baseFailed|+|candFailed|) without RangeError/DoS (Carbon R1 #1)", () => {
+		const hugeBase: CalibrationReport = {
+			total: 1_000_000_000,
+			correct: 999_999_997,
+			accuracy: 999_999_997 / 1_000_000_000,
+			minAccuracy: 0.9,
+			passed: true,
+			failed: [0, 1, 2],
+		};
+		const tinyCand = makeReport(10, []);
+		const cmp = compareCalibrationReports(hugeBase, tinyCand);
+		expect(cmp.passedZeroRegressionGate).toBe(false);
+		expect(cmp.baselineTotal).toBe(1_000_000_000);
+		expect(cmp.candidateTotal).toBe(10);
+		expect(cmp.comparedTotal).toBe(10);
+		expect(cmp.fixes).toEqual([0, 1, 2]);
+	});
+
+	it("fails closed when accuracy, minAccuracy, or passed are NaN/Infinity/invalid (Carbon R1 #7)", () => {
+		const validBase = makeReport(5, [1]);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 5,
+				accuracy: Number.NaN,
+				minAccuracy: 0.9,
+				passed: true,
+				failed: [],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 5,
+				accuracy: 1,
+				minAccuracy: Number.POSITIVE_INFINITY,
+				passed: true,
+				failed: [],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 5,
+				accuracy: 1,
+				minAccuracy: 0.9,
+				passed: "yes" as never,
+				failed: [],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 5,
+				accuracy: 0.2,
+				minAccuracy: 0.9,
+				passed: true,
+				failed: [],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+	});
+});

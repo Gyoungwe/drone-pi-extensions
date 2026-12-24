@@ -267,27 +267,33 @@ export interface CalibrationComparison {
 	readonly passedZeroRegressionGate: boolean;
 }
 
+const MAX_ENUMERATED_DROPPED = 1024;
+const isUnitFloat = (v: unknown): v is number =>
+	typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
 function parseReportState(report: CalibrationReport) {
-	if (!report || typeof report !== "object") return { valid: false, total: 0, failed: new Set<number>() };
+	const invalid = { valid: false, total: 0, failed: new Set<number>() };
+	if (!report || typeof report !== "object") return invalid;
 	const total = Number.isSafeInteger(report.total) && report.total >= 0 ? report.total : -1;
-	if (total < 0 || !Array.isArray(report.failed)) {
-		return { valid: false, total: 0, failed: new Set<number>() };
-	}
+	if (total < 0 || !Array.isArray(report.failed)) return invalid;
 	const failed = new Set<number>();
 	for (const item of report.failed) {
-		if (!Number.isSafeInteger(item) || item < 0 || item >= total || failed.has(item)) {
+		if (!Number.isSafeInteger(item) || item < 0 || item >= total || failed.has(item))
 			return { valid: false, total, failed };
-		}
 		failed.add(item);
 	}
-	const valid = Number.isSafeInteger(report.correct) && report.correct === total - failed.size;
+	const expectedAcc = total > 0 ? (total - failed.size) / total : 0;
+	const valid =
+		Number.isSafeInteger(report.correct) &&
+		report.correct === total - failed.size &&
+		typeof report.passed === "boolean" &&
+		isUnitFloat(report.accuracy) &&
+		Math.abs(report.accuracy - expectedAcc) <= 1e-6 &&
+		isUnitFloat(report.minAccuracy);
 	return { valid, total, failed };
 }
 
-/**
- * Pure zero-regression comparison between baseline and candidate `CalibrationReport`s.
- * Fail-closed on empty, malformed, inconsistent, or shrinking candidate coverage.
- */
+/** Pure zero-regression comparison between baseline and candidate reports (fail-closed). */
 export function compareCalibrationReports(
 	baseline: CalibrationReport,
 	candidate: CalibrationReport,
@@ -320,8 +326,10 @@ export function compareCalibrationReports(
 		else commonUnchangedFails += 1;
 	}
 	const unchangedPassCount = comparedTotal - regressions.length - fixes.length - commonUnchangedFails;
-	for (let i = comparedTotal; i < base.total; i += 1) {
-		if (!base.failed.has(i)) regressions.push(i);
+	if (base.total - comparedTotal <= MAX_ENUMERATED_DROPPED) {
+		for (let i = comparedTotal; i < base.total; i += 1) {
+			if (!base.failed.has(i)) regressions.push(i);
+		}
 	}
 	regressions.sort((a, b) => a - b);
 	fixes.sort((a, b) => a - b);
