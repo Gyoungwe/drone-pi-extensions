@@ -1,11 +1,11 @@
 {
   "version": 1,
   "generator": "packages/pi-studio/scripts/build.mjs",
-  "inputsSha256": "371650291aed03d264e1d01484807f0bf8a4affa6291d129156971f5b0f6e8f5",
+  "inputsSha256": "320b162a5666d25567716ac6f6ff07cf13e845a3564c093c1b55d6f7c7069be3",
   "outputs": {
-    "dist/chunks/chunk-CQHAT7L5.mjs": "0a8c04a1c1f4bb383838cdf7bbe1214a6e831349e9c47db0ea1ee9812396ff74",
-    "dist/index.mjs": "6361d3a6d542c5947c4fc5d08a3a83dfd9e55758787e3dde83032f9bce7aa2c9",
+    "dist/chunks/chunk-5PRX7A57.mjs": "eb132fb05db81ac5de5420ef1795c4b3288603916dffaf1d2594a931b49c31fe",
+    "dist/index.mjs": "6fd6fbc232d310fcee4ef430464fa67bb4f8b7bc62a56acb1f55590ae859d5bf",
     "dist/index.readonly.mjs": "183bdaf1d406b448ed0260521914cf65bc38a53d937ace9f628525b16062f602",
-    "dist/lib.mjs": "ac628f8c9712f23c77c6d4e646754a567b26352933f2ba97a4e91957e660477d"
+    "dist/lib.mjs": "00cc1d674db4881ec3829b5909ff31335c413a4555936ca6f1719d4ce6c4a3b8"
   }
 }
