@@ -278,3 +278,32 @@ it("previewDistilledSkill blocks raw HTML tags with quoted >, multi-layer/malfor
 		}).ok,
 	).toBe(true);
 });
+
+it("previewDistilledSkill blocks CommonMark multi-backtick desync, Type-3 HTML, nested ]( links, and backslash-escaped targets (Carbon R3 #1-#3)", () => {
+	for (const step of [
+		"Use `` ` `` <script>alert(1)</script> `",
+		'Run <?xml version="1.0"?>',
+		"Note ](a([click](javascript:alert(1))))",
+		"Note ](a([read](../secret.md)))",
+		"Note [outer](foo([inner](../secret.md)))",
+		"Read [x](foo\\)/../../secret.md)",
+		"Click [x](javascript\\:alert(1))",
+		"Read [x](foo/\\.\\./\\.\\./secret.md)",
+	]) {
+		expect(previewDistilledSkill({ slug: "ok-slug", description: "desc", steps: [step] }).ok).toBe(false);
+	}
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "Use `` ` `` <img src=x onerror=alert(1)> `",
+			steps: ["step 1"],
+		}).ok,
+	).toBe(false);
+	expect(
+		previewDistilledSkill({
+			slug: "ok-slug",
+			description: "desc",
+			steps: ["Click [x][p]", "[p]: javascript\\:alert(1)"],
+		}).ok,
+	).toBe(false);
+});

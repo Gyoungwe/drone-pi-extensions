@@ -13,8 +13,7 @@ export const MAX_DISTILLED_BODY_BYTES = 2048;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 const WINDOWS_RESERVED_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-const RAW_HTML_TAG_RE = /<\/?[A-Za-z!]/u;
-const INLINE_CODE_SPAN_RE = /`[^`\n]*`/gu;
+const RAW_HTML_TAG_RE = /<\/?[A-Za-z!?]/u;
 const HTML_ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/iu;
 const INVALID_PERCENT_RE = /%(?![0-9a-f]{2})/iu;
 const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data|file)\s*:/iu;
@@ -71,14 +70,50 @@ function parseTextList(raw: unknown, field: string, errors: string[]): string[] 
 	return out;
 }
 
+function stripInlineCodeSpansOnLine(line: string): string {
+	let out = "";
+	for (let i = 0; i < line.length; ) {
+		if (line[i] !== "`") {
+			out += line[i];
+			i += 1;
+			continue;
+		}
+		let k = 0;
+		while (line[i + k] === "`") k += 1;
+		let close = -1;
+		for (let j = i + k; j < line.length; ) {
+			if (line[j] !== "`") {
+				j += 1;
+				continue;
+			}
+			let run = 0;
+			while (line[j + run] === "`") run += 1;
+			if (run === k) {
+				close = j;
+				break;
+			}
+			j += run;
+		}
+		if (close >= 0) {
+			i = close + k;
+		} else {
+			out += line.slice(i, i + k);
+			i += k;
+		}
+	}
+	return out;
+}
+
 function hasRawHtmlTag(text: string): boolean {
-	return RAW_HTML_TAG_RE.test(text.replaceAll(INLINE_CODE_SPAN_RE, ""));
+	return text.split("\n").some((line) => RAW_HTML_TAG_RE.test(stripInlineCodeSpansOnLine(line)));
 }
 
 function isUnsafeLinkTarget(rawTarget: string): boolean {
 	let current = rawTarget.trim();
 	for (let round = 0; round < MAX_URL_DECODE_ROUNDS; round += 1) {
-		if (HTML_ENTITY_RE.test(current) || INVALID_PERCENT_RE.test(current)) return true;
+		if (current.includes("\\") || HTML_ENTITY_RE.test(current) || INVALID_PERCENT_RE.test(current)) {
+			return true;
+		}
 		const compact = current.replaceAll(/\s+/gu, "");
 		const pathPart = current.split(/[?#]/u)[0] ?? "";
 		if (
@@ -108,10 +143,12 @@ function extractInlineLinkTargets(text: string): string[] {
 		while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
 		if (pos >= text.length) break;
 		if (text[pos] === "<") {
-			const end = text.indexOf(">", pos + 1);
-			if (end > pos + 1) {
+			let end = pos + 1;
+			while (end < text.length && text[end] !== ">" && text[end] !== "\n") {
+				end += text[end] === "\\" && end + 1 < text.length ? 2 : 1;
+			}
+			if (end < text.length && text[end] === ">" && end > pos + 1) {
 				targets.push(text.slice(pos + 1, end));
-				i = end;
 			}
 			continue;
 		}
@@ -119,6 +156,10 @@ function extractInlineLinkTargets(text: string): string[] {
 		let depth = 0;
 		while (pos < text.length) {
 			const ch = text[pos];
+			if (ch === "\\" && pos + 1 < text.length) {
+				pos += 2;
+				continue;
+			}
 			if (ch === "(") depth += 1;
 			else if (ch === ")") {
 				if (depth === 0) break;
@@ -127,7 +168,6 @@ function extractInlineLinkTargets(text: string): string[] {
 			pos += 1;
 		}
 		if (pos > start) targets.push(text.slice(start, pos));
-		i = pos;
 	}
 	return targets;
 }
