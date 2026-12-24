@@ -265,6 +265,51 @@ export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefine
 	} as HandoffRecord;
 }
 
+const defaultIfUndefined = <T>(value: unknown, fallback: T): unknown =>
+	value === undefined ? fallback : value;
+
+/**
+ * Lenient read-only normalizer for persisted legacy/minimal handoff receipts on disk.
+ * Safely fills missing optional fields while rejecting missing core fields (`id`/`summary`) or invalid types.
+ */
+export function normalizeLedgerHandoffRecord(value: unknown): HandoffRecord | undefined {
+	if (!isRecord(value)) return undefined;
+	if (typeof value.id !== "string" || !value.id.trim() || typeof value.summary !== "string") {
+		return undefined;
+	}
+	const strict = normalizeHandoffRecord(value);
+	if (strict) return strict;
+	const runId = defaultIfUndefined(value.runId, "");
+	const verdict = defaultIfUndefined(
+		value.verdict,
+		value.outcome === "blocked"
+			? "blocked"
+			: value.outcome === "failed" ||
+					value.outcome === "cancelled" ||
+					value.outcome === "stopped_without_report"
+				? "issue"
+				: "pass",
+	);
+	return normalizeHandoffRecord({
+		...value,
+		v: defaultIfUndefined(value.v, 2),
+		runId,
+		rootRunId: defaultIfUndefined(value.rootRunId, runId),
+		botId: defaultIfUndefined(value.botId, ""),
+		isReview: defaultIfUndefined(value.isReview, false),
+		bundledReview: defaultIfUndefined(value.bundledReview, false),
+		verdict,
+		outcome: defaultIfUndefined(value.outcome, verdict === "blocked" ? "blocked" : "succeeded"),
+		evidence: defaultIfUndefined(value.evidence, []),
+		findings: defaultIfUndefined(value.findings, []),
+		droppedWithoutEvidence: defaultIfUndefined(value.droppedWithoutEvidence, 0),
+		candidates: defaultIfUndefined(value.candidates, []),
+		reviewedFiles: defaultIfUndefined(value.reviewedFiles, []),
+		signed: defaultIfUndefined(value.signed, false),
+		createdAt: defaultIfUndefined(value.createdAt, ""),
+	});
+}
+
 function normalizeLegacyHandoffRecord(value: ValidHandoffBase): HandoffRecord {
 	if (value.v !== 1) throw new Error("Expected v1 handoff record");
 	const {

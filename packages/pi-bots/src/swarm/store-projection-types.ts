@@ -17,6 +17,7 @@ import type {
 	BlindVisibility,
 	FrozenParameterCarrier,
 	ParameterCard,
+	ResearchTicket,
 	TicketKind,
 	TicketStatus,
 } from "./ticket-schema.js";
@@ -346,4 +347,37 @@ export function parseNonEmptyStrings(raw: unknown): string[] {
 	return Array.isArray(raw)
 		? raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
 		: [];
+}
+
+export function buildRawTicketForRedact(projected: ProjectedTicketSnapshot): ResearchTicket {
+	return {
+		ticketId: projected.ticketId,
+		planId: projected.planId,
+		kind: projected.kind,
+		status: projected.status,
+		title: projected.title,
+		...(projected.assigneeBotId ? { botId: projected.assigneeBotId } : {}),
+		...(projected.claimedBy ? { claimedBy: projected.claimedBy } : {}),
+		deps: [...projected.deps],
+		artifactDigests: [...projected.artifactDigests],
+		reworkRound: projected.reworkRound,
+		maxReworkRounds: projected.maxReworkRounds,
+		blindVisibility: projected.blindVisibility,
+		tainted: projected.tainted,
+		taintSources: [...projected.taintSources],
+		createdAt: projected.createdAt,
+		updatedAt: projected.updatedAt,
+	};
+}
+
+export function isViewerAuthorizedForTicket(
+	authorizedViewerId: string | undefined,
+	claimedBy: string | undefined,
+	assigneeBotId: string | undefined,
+): boolean {
+	const viewerKey = authorizedViewerId ? normKey(authorizedViewerId) : "";
+	if (!viewerKey) return false;
+	return claimedBy
+		? normKey(claimedBy) === viewerKey
+		: Boolean(assigneeBotId && normKey(assigneeBotId) === viewerKey);
 }

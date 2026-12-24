@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import type { BotMessageEnvelope, BotMessageKind, HandoffRecord, RunRecord, RunState } from "../types.js";
-import { normalizeHandoffRecord } from "../types-receipt.js";
+import { normalizeLedgerHandoffRecord } from "../types-receipt.js";
 import {
 	areSameProjectDirsSync,
 	asRec,
@@ -203,18 +203,13 @@ export function readHandoffLedgerEntry(
 	const dirRes = resolveHandoffsDir(agentDir, maxBytes, diagnostics);
 	if (!dirRes.ok) return { ok: false, diagnostics };
 	if (dirRes.missing) return { ok: true, diagnostics };
-	const read = readJsonBoundedSync(join(dirRes.handoffsDir, `${safeId}.json`), maxBytes, diagnostics);
+	const filePath = join(dirRes.handoffsDir, `${safeId}.json`);
+	const read = readJsonBoundedSync(filePath, maxBytes, diagnostics);
 	if (!read.ok) return { ok: false, diagnostics };
 	if (read.missing) return { ok: true, diagnostics };
 	const raw = asRec(read.value);
 	if (!raw) {
-		pushDiag(
-			diagnostics,
-			"read_failed",
-			join(dirRes.handoffsDir, `${safeId}.json`),
-			maxBytes,
-			"Invalid handoff JSON",
-		);
+		pushDiag(diagnostics, "read_failed", filePath, maxBytes, "Invalid handoff JSON");
 		return { ok: false, diagnostics };
 	}
 	if (options.includeIsolated !== true && isMarkedIsolated(raw)) {
@@ -223,7 +218,7 @@ export function readHandoffLedgerEntry(
 	if (options.expectedRunId && raw.runId !== options.expectedRunId) {
 		return { ok: true, diagnostics };
 	}
-	const handoff = normalizeHandoffRecord(raw);
+	const handoff = normalizeLedgerHandoffRecord(raw);
 	return { ok: true, ...(handoff ? { handoff } : {}), diagnostics };
 }
 
@@ -287,7 +282,7 @@ export function readHandoffsLedger(
 			continue;
 		}
 		if (options.includeIsolated !== true && isMarkedIsolated(raw)) continue;
-		const record = normalizeHandoffRecord(raw);
+		const record = normalizeLedgerHandoffRecord(raw);
 		if (!record) continue;
 		if (options.runId && record.runId !== options.runId) continue;
 		if (options.botId && record.botId !== options.botId) continue;
