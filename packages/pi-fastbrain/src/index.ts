@@ -7,6 +7,14 @@ import { createTeacherRunner } from "./decisions/teacher-runner-factory.js";
 import { listenVault } from "./decisions/vault-hook.js";
 import { registerClassifier } from "./provider.js";
 import { openService } from "./service.js";
+
+export {
+	type CalibrationComparison,
+	type CalibrationReport,
+	type CalibrationSample,
+	compareCalibrationReports,
+} from "./decisions/calibration.js";
+
 export default function fastbrain(pi: ExtensionAPI) {
 	let active: Parameters<ModelRuntime["completeSimple"]>[0] | undefined;
 	let teacher: Promise<ModelRuntime> | undefined;

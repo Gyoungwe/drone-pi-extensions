@@ -34,19 +34,8 @@ const VALID_PI_EVENTS = new Set([
 	"entry_appended",
 ]);
 
-export async function verifySkillStatic(targetPath: string): Promise<VerifyCheckItem[]> {
+export function verifySkillMarkdownStatic(raw: string, skillDir?: string): VerifyCheckItem[] {
 	const checks: VerifyCheckItem[] = [];
-	const resolved = resolve(targetPath);
-	const skillFile = basename(resolved) === "SKILL.md" ? resolved : join(resolved, "SKILL.md");
-	const skillDir = dirname(skillFile);
-
-	if (!existsSync(skillFile)) {
-		checks.push({ id: "skill-exists", status: "fail", message: `SKILL.md not found at ${skillFile}` });
-		return checks;
-	}
-	checks.push({ id: "skill-exists", status: "pass", message: `Found ${skillFile}` });
-
-	const raw = await readFile(skillFile, "utf8");
 	const parsed = parseSkillDocument(raw);
 	if (!parsed.hasFrontmatter || !parsed.name || !parsed.description) {
 		checks.push({
@@ -80,6 +69,11 @@ export async function verifySkillStatic(targetPath: string): Promise<VerifyCheck
 	const missingRefs: string[] = [];
 	const escapedRefs: string[] = [];
 	for (const ref of refs) {
+		if (!skillDir) {
+			if (ref.includes("..")) escapedRefs.push(ref);
+			else missingRefs.push(ref);
+			continue;
+		}
 		const candidate = resolve(skillDir, ref);
 		if (!isPathInside(skillDir, candidate)) {
 			escapedRefs.push(ref);
@@ -103,6 +97,23 @@ export async function verifySkillStatic(targetPath: string): Promise<VerifyCheck
 			message: `Verified ${refs.length} relative reference(s)`,
 		});
 	}
+	return checks;
+}
+
+export async function verifySkillStatic(targetPath: string): Promise<VerifyCheckItem[]> {
+	const checks: VerifyCheckItem[] = [];
+	const resolved = resolve(targetPath);
+	const skillFile = basename(resolved) === "SKILL.md" ? resolved : join(resolved, "SKILL.md");
+	const skillDir = dirname(skillFile);
+
+	if (!existsSync(skillFile)) {
+		checks.push({ id: "skill-exists", status: "fail", message: `SKILL.md not found at ${skillFile}` });
+		return checks;
+	}
+	checks.push({ id: "skill-exists", status: "pass", message: `Found ${skillFile}` });
+
+	const raw = await readFile(skillFile, "utf8");
+	checks.push(...verifySkillMarkdownStatic(raw, skillDir));
 	return checks;
 }
 

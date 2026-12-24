@@ -141,6 +141,17 @@ export interface RunBudget {
 	maxParallelPerParent: number;
 	maxPairRounds: number;
 	maxTokens: number;
+	maxTurns?: number;
+	maxStall?: number;
+}
+
+export interface DispatchUsageSummary {
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	totalTokens: number;
+	costUsd: number;
 }
 
 export interface RunContext extends Provenance {
@@ -204,6 +215,8 @@ export interface SubagentUpdateDetails extends Provenance {
 	verdict?: HandoffVerdict;
 	status: RunStatus;
 	handoffId?: string;
+	summary?: string;
+	usage?: DispatchUsageSummary;
 	batchId?: string;
 	batchSize?: number;
 	source?: "interactive" | "channel" | "schedule";

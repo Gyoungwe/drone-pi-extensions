@@ -2,6 +2,7 @@ import { errorMessage } from "@gyoungwe/node-runtime/error-message";
 import { readHandoff } from "../store/handoffs.js";
 import { readRunRecord } from "../store/runs.js";
 import type {
+	DispatchUsageSummary,
 	EvidencePointer,
 	HandoffRecord,
 	RunRecord,
@@ -10,6 +11,7 @@ import type {
 } from "../types.js";
 import { mergeTaint, type Provenance } from "../types-envelope.js";
 import type { ChildSessionHandle } from "./child-session.js";
+import { sanitizeUsageRecord } from "./child-usage.js";
 import { runCompletionGate, saveSystemReceipt } from "./completion-gate.js";
 import type { LiveDispatch } from "./dispatch-coordinator.js";
 import { transitionDispatch } from "./dispatch-coordinator.js";
@@ -30,6 +32,8 @@ export interface DispatchChildOutcome extends Provenance {
 	outcome?: RunRecord["outcome"];
 	verdict?: RunRecord["verdict"];
 	handoffId?: string;
+	summary?: string;
+	usage?: DispatchUsageSummary;
 	text: string;
 	tokenUsage: number;
 	details: SubagentUpdateDetails;
@@ -137,6 +141,35 @@ function resolveOutcomeText(record: RunRecord, handle: ChildSessionHandle, agent
 	return record.summary ?? handle.getLastAssistantText?.() ?? "";
 }
 
+function buildDispatchUsage(record: RunRecord, handle: ChildSessionHandle): DispatchUsageSummary {
+	try {
+		const usageRec = sanitizeUsageRecord(handle.getUsageRecord?.());
+		if (usageRec) {
+			return {
+				inputTokens: usageRec.usage.input,
+				outputTokens: usageRec.usage.output,
+				cacheReadTokens: usageRec.usage.cacheRead,
+				cacheWriteTokens: usageRec.usage.cacheWrite,
+				totalTokens: usageRec.usage.totalTokens,
+				costUsd: usageRec.usage.cost.total,
+			};
+		}
+	} catch {
+		// Fall back to persisted run counters if the child session is already disposed.
+	}
+	const rawTotal = handle.getTokenUsage?.() ?? record.tokenUsage ?? 0;
+	const totalTokens = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
+	const cacheRead = record.cacheReadTokens ?? 0;
+	return {
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheReadTokens: Number.isFinite(cacheRead) && cacheRead >= 0 ? cacheRead : 0,
+		cacheWriteTokens: 0,
+		totalTokens,
+		costUsd: 0,
+	};
+}
+
 export function buildOutcome(
 	record: RunRecord,
 	base: SubagentUpdateDetails,
@@ -144,6 +177,13 @@ export function buildOutcome(
 	agentDir?: string,
 ): DispatchChildOutcome {
 	const text = resolveOutcomeText(record, handle, agentDir);
+	const summary = record.summary?.trim() || text || undefined;
+	const usage = buildDispatchUsage(record, handle);
+	const details: SubagentUpdateDetails = {
+		...outcomeDetails(record, base),
+		...(summary ? { summary } : {}),
+		usage,
+	};
 	return {
 		...mergeTaint(record),
 		runId: record.runId,
@@ -158,9 +198,11 @@ export function buildOutcome(
 		...(record.outcome ? { outcome: record.outcome } : {}),
 		...(record.verdict ? { verdict: record.verdict } : {}),
 		...(record.handoffId ? { handoffId: record.handoffId } : {}),
+		...(summary ? { summary } : {}),
+		usage,
 		text,
-		tokenUsage: handle.getTokenUsage?.() ?? record.tokenUsage,
-		details: outcomeDetails(record, base),
+		tokenUsage: usage.totalTokens,
+		details,
 	};
 }
 

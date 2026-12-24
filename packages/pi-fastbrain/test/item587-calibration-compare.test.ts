@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import type { CalibrationReport } from "../src/decisions/calibration.js";
+import { compareCalibrationReports as compareFromIndex } from "../src/index.js";
+import { compareCalibrationReports } from "../src/service.js";
+
+function makeReport(total: number, failed: number[]): CalibrationReport {
+	const correct = Math.max(0, total - failed.length);
+	return {
+		total,
+		correct,
+		accuracy: total > 0 ? correct / total : 0,
+		minAccuracy: 0.9,
+		passed: total > 0 && correct / total >= 0.9,
+		failed,
+	};
+}
+
+describe("compareCalibrationReports (I587-C)", () => {
+	it("is cleanly re-exported from package entrypoints", () => {
+		expect(compareCalibrationReports).toBe(compareFromIndex);
+	});
+
+	it("passes zero-regression gate when regressions === 0 and fixes >= 1", () => {
+		const baseline = makeReport(10, [2, 5]);
+		const candidate = makeReport(10, [5]);
+		const cmp = compareCalibrationReports(baseline, candidate);
+		expect(cmp).toEqual({
+			baselineTotal: 10,
+			candidateTotal: 10,
+			comparedTotal: 10,
+			regressions: [],
+			fixes: [2],
+			unchangedPassCount: 8,
+			unchangedFailCount: 1,
+			passedZeroRegressionGate: true,
+		});
+	});
+
+	it("fails zero-regression gate on even a 1-case regression despite net fixes", () => {
+		const baseline = makeReport(10, [1, 2, 5]);
+		const candidate = makeReport(10, [3, 5]);
+		const cmp = compareCalibrationReports(baseline, candidate);
+		expect(cmp.regressions).toEqual([3]);
+		expect(cmp.fixes).toEqual([1, 2]);
+		expect(cmp.unchangedPassCount).toBe(6);
+		expect(cmp.unchangedFailCount).toBe(1);
+		expect(cmp.passedZeroRegressionGate).toBe(false);
+	});
+
+	it("fails zero-regression gate when there are 0 regressions and 0 fixes", () => {
+		const baseline = makeReport(5, [2]);
+		const candidate = makeReport(5, [2]);
+		const cmp = compareCalibrationReports(baseline, candidate);
+		expect(cmp.regressions).toEqual([]);
+		expect(cmp.fixes).toEqual([]);
+		expect(cmp.passedZeroRegressionGate).toBe(false);
+	});
+
+	it("handles empty sets safely (fail-closed)", () => {
+		const empty = makeReport(0, []);
+		expect(compareCalibrationReports(empty, empty)).toEqual({
+			baselineTotal: 0,
+			candidateTotal: 0,
+			comparedTotal: 0,
+			regressions: [],
+			fixes: [],
+			unchangedPassCount: 0,
+			unchangedFailCount: 0,
+			passedZeroRegressionGate: false,
+		});
+		expect(compareCalibrationReports(makeReport(4, [0]), empty).passedZeroRegressionGate).toBe(false);
+	});
+
+	it("handles mismatched sets safely (shrinking fails closed, expanding with 0 baseline regressions passes)", () => {
+		const shrunk = compareCalibrationReports(makeReport(5, [1]), makeReport(3, []));
+		expect(shrunk.fixes).toEqual([1]);
+		expect(shrunk.regressions).toEqual([3, 4]);
+		expect(shrunk.passedZeroRegressionGate).toBe(false);
+
+		const expanded = compareCalibrationReports(makeReport(5, [1]), makeReport(7, [6]));
+		expect(expanded.fixes).toEqual([1]);
+		expect(expanded.regressions).toEqual([]);
+		expect(expanded.unchangedPassCount).toBe(4);
+		expect(expanded.passedZeroRegressionGate).toBe(true);
+	});
+});

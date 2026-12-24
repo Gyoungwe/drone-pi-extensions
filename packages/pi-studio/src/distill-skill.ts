@@ -5,11 +5,19 @@ import { writeFileAtomic } from "@gyoungwe/node-runtime/fs-atomic";
 import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
 import { verifyEvidenceCapsuleOnDisk } from "./capsule-verify.js";
 import type { VerifyCheckItem } from "./contracts.js";
-import { isPathInside, isValidSlug, sha256Text } from "./frontmatter.js";
+import { MAX_DISTILLED_DESCRIPTION_CHARS, renderDistilledSkillMarkdown } from "./distill-skill-preview.js";
+import { isPathInside, sha256Text } from "./frontmatter.js";
 import { verifySkillStatic } from "./verify-static.js";
 
-export const MAX_DISTILLED_DESCRIPTION_CHARS = 350;
-export const MAX_DISTILLED_BODY_BYTES = 2048;
+export {
+	type DistillSkillPreviewInput,
+	type DistillSkillPreviewResult,
+	MAX_DISTILLED_BODY_BYTES,
+	MAX_DISTILLED_DESCRIPTION_CHARS,
+	previewDistilledSkill,
+	renderDistilledSkillMarkdown,
+} from "./distill-skill-preview.js";
+
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
 export type DistillReviewVerdict = "pass" | "fail" | "needs-revision";
@@ -51,14 +59,6 @@ export interface DistillSkillDetails {
 	readonly checks: readonly VerifyCheckItem[];
 }
 
-function cleanSingleLine(value: string): string {
-	return value.replaceAll(/\s+/gu, " ").trim();
-}
-
-function yamlQuoted(value: string): string {
-	return JSON.stringify(value);
-}
-
 /**
  * Hard pre-condition gate preventing blind self-generated skills from unverified trajectories.
  * Requires a 64-hex `capsuleSha256`, `replayVerified === true`, `reviewVerdict === "pass"`,
@@ -90,63 +90,6 @@ export async function assertVerifiedTrajectory(
 		capsuleSha256: input.capsuleSha256.trim(),
 		capsulePath: input.capsulePath,
 	});
-}
-
-/** Render a compact, structured SOP `SKILL.md` with frontmatter `description` <= 350 chars. */
-export function renderDistilledSkillMarkdown(input: DistillSkillInput): {
-	readonly markdown: string;
-	readonly descriptionLength: number;
-	readonly bodyBytes: number;
-} {
-	const slug = input.slug.trim();
-	if (!isValidSlug(slug)) {
-		throw new Error(`Invalid skill slug: ${input.slug}`);
-	}
-	const description = cleanSingleLine(input.description);
-	if (!description) {
-		throw new Error("Skill description must be non-empty");
-	}
-	if (description.length > MAX_DISTILLED_DESCRIPTION_CHARS) {
-		throw new Error(
-			`Skill description is ${description.length} chars (max ${MAX_DISTILLED_DESCRIPTION_CHARS})`,
-		);
-	}
-	const steps = input.steps.map(cleanSingleLine).filter(Boolean);
-	if (steps.length === 0 || steps.length > 15) {
-		throw new Error("Skill distillation requires between 1 and 15 verified steps");
-	}
-	const deps = (input.environmentDeps ?? []).map(cleanSingleLine).filter(Boolean);
-	const qc = (input.qcAssertions ?? []).map(cleanSingleLine).filter(Boolean);
-
-	const bodyLines = [`# ${slug}`, "", "## Steps", ...steps.map((step, i) => `${i + 1}. ${step}`)];
-	if (deps.length > 0) {
-		bodyLines.push("", "## Environment", ...deps.map((dep) => `- ${dep}`));
-	}
-	if (qc.length > 0) {
-		bodyLines.push("", "## QC Assertions", ...qc.map((item) => `- ${item}`));
-	}
-	bodyLines.push(
-		"",
-		"## Provenance",
-		`- Replay-verified capsule: \`${input.capsuleSha256.trim()}\``,
-		"- Review verdict: `pass`",
-		"",
-	);
-	const body = bodyLines.join("\n");
-	const bodyBytes = Buffer.byteLength(body, "utf8");
-	if (bodyBytes > MAX_DISTILLED_BODY_BYTES) {
-		throw new Error(
-			`Distilled SKILL.md body is ${bodyBytes} bytes (max ${MAX_DISTILLED_BODY_BYTES}); keep steps compact`,
-		);
-	}
-	const frontmatter = ["---", `name: ${slug}`, `description: ${yamlQuoted(description)}`, "---", ""].join(
-		"\n",
-	);
-	return {
-		markdown: `${frontmatter}${body}`,
-		descriptionLength: description.length,
-		bodyBytes,
-	};
 }
 
 /** Static verification wrapper for a distilled skill directory. */

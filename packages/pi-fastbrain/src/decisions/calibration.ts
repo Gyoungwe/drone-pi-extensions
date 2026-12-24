@@ -255,3 +255,58 @@ export async function runCalibration(
 	const accuracy = total ? correct / total : 0;
 	return { total, correct, accuracy, minAccuracy, passed: total > 0 && accuracy >= minAccuracy, failed };
 }
+
+export interface CalibrationComparison {
+	readonly baselineTotal: number;
+	readonly candidateTotal: number;
+	readonly comparedTotal: number;
+	readonly regressions: readonly number[];
+	readonly fixes: readonly number[];
+	readonly unchangedPassCount: number;
+	readonly unchangedFailCount: number;
+	readonly passedZeroRegressionGate: boolean;
+}
+
+/**
+ * Pure zero-regression comparison between baseline and candidate `CalibrationReport`s.
+ * Fail-closed on empty sets or shrinking candidate coverage.
+ */
+export function compareCalibrationReports(
+	baseline: CalibrationReport,
+	candidate: CalibrationReport,
+): CalibrationComparison {
+	const baselineTotal = Number.isSafeInteger(baseline.total) && baseline.total > 0 ? baseline.total : 0;
+	const candidateTotal = Number.isSafeInteger(candidate.total) && candidate.total > 0 ? candidate.total : 0;
+	const comparedTotal = Math.min(baselineTotal, candidateTotal);
+	const toSet = (failed: readonly number[], limit: number) =>
+		new Set(failed.filter((i) => Number.isSafeInteger(i) && i >= 0 && i < limit));
+	const baseFailed = toSet(baseline.failed, baselineTotal);
+	const candFailed = toSet(candidate.failed, candidateTotal);
+	const regressions: number[] = [];
+	const fixes: number[] = [];
+	let unchangedPassCount = 0;
+	let unchangedFailCount = 0;
+	for (let i = 0; i < comparedTotal; i += 1) {
+		const bf = baseFailed.has(i);
+		const cf = candFailed.has(i);
+		if (!bf && cf) regressions.push(i);
+		else if (bf && !cf) fixes.push(i);
+		else if (!bf && !cf) unchangedPassCount += 1;
+		else unchangedFailCount += 1;
+	}
+	for (let i = comparedTotal; i < baselineTotal; i += 1) {
+		if (!baseFailed.has(i)) regressions.push(i);
+		else unchangedFailCount += 1;
+	}
+	return {
+		baselineTotal,
+		candidateTotal,
+		comparedTotal,
+		regressions,
+		fixes,
+		unchangedPassCount,
+		unchangedFailCount,
+		passedZeroRegressionGate:
+			baselineTotal > 0 && candidateTotal >= baselineTotal && regressions.length === 0 && fixes.length >= 1,
+	};
+}

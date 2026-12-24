@@ -5,12 +5,23 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { discoverBots, findBotInRoster, verifyBundledBot } from "../discovery.js";
 import { ensureBotApproved } from "../runtime/approval.js";
+import { DEFAULT_MAX_TURNS, DEFAULT_STALL_ABORT_THRESHOLD } from "../runtime/budget-guard.js";
 import { dispatchChildBot } from "../runtime/child-runner.js";
 import { getRuntimeState } from "../runtime/state.js";
-import type { BotDefinition, BotIdentityEntry, HandoffBrief } from "../types.js";
+import type {
+	BotDefinition,
+	BotIdentityEntry,
+	DispatchUsageSummary,
+	HandoffBrief,
+	RunBudget,
+} from "../types.js";
+import { DEFAULT_RUN_BUDGET } from "../types.js";
 import { handleBotCreate } from "./bot-create.js";
 
 export const BOT_IDENTITY_ENTRY_TYPE = "pi-bots:identity";
+export const DEFAULT_BOT_RUN_MAX_TOKENS = DEFAULT_RUN_BUDGET.maxTokens;
+export const DEFAULT_BOT_RUN_MAX_TURNS = DEFAULT_MAX_TURNS;
+export const DEFAULT_BOT_RUN_MAX_STALL = DEFAULT_STALL_ABORT_THRESHOLD;
 
 function buildMinimalBrief(
 	bot: BotDefinition,
@@ -91,10 +102,7 @@ async function handleBotUse(pi: ExtensionAPI, ctx: ExtensionCommandContext, idQu
 		events: pi.events,
 	});
 	const found = findBotInRoster(roster, idQuery);
-	if (!found) {
-		notifyOrLog(ctx, `Bot "${idQuery}" not found.`, "error");
-		return;
-	}
+	if (!found) return notifyOrLog(ctx, `Bot "${idQuery}" not found.`, "error");
 	const verified = await verifyBundledBot(found, pi.events);
 	const approval = await ensureBotApproved({
 		bot: verified,
@@ -102,32 +110,85 @@ async function handleBotUse(pi: ExtensionAPI, ctx: ExtensionCommandContext, idQu
 		hasUI: ctx.hasUI,
 		ui: ctx.hasUI ? ctx.ui : undefined,
 	});
-	if (!approval.approved) {
-		notifyOrLog(ctx, approval.reason ?? "Bot approval declined.", "warning");
-		return;
-	}
+	if (!approval.approved) return notifyOrLog(ctx, approval.reason ?? "Bot approval declined.", "warning");
 	await applyBotIdentity(pi, ctx, verified);
 	notifyOrLog(ctx, `Switched session to bot "${verified.name}" (${verified.id}).`, "info");
 }
 
-function parseRunArgs(tokens: string[]): {
+export interface ParsedBotRunArgs {
 	botId: string;
 	source: "interactive" | "channel" | "schedule";
 	prompt: string;
-} {
+	budget?: Partial<RunBudget>;
+	error?: string;
+}
+
+const RUN_BUDGET_FLAGS = {
+	"--max-tokens": { key: "maxTokens", limit: DEFAULT_BOT_RUN_MAX_TOKENS },
+	"--max-turns": { key: "maxTurns", limit: DEFAULT_BOT_RUN_MAX_TURNS },
+	"--max-stall": { key: "maxStall", limit: DEFAULT_BOT_RUN_MAX_STALL },
+} as const;
+
+function parseTighteningLimit(flag: string, raw: string | undefined, defaultLimit: number) {
+	if (raw === undefined || !/^\d+$/u.test(raw)) {
+		return { error: `Invalid ${flag} value "${raw ?? ""}": must be a positive integer.` };
+	}
+	const parsed = Number.parseInt(raw, 10);
+	if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+		return { error: `Invalid ${flag} value "${raw}": must be a positive integer.` };
+	}
+	return { value: Math.min(parsed, defaultLimit) };
+}
+
+export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 	const botId = tokens[0] ?? "";
 	let source: "interactive" | "channel" | "schedule" = "interactive";
+	const budget: Partial<RunBudget> = {};
 	const rest: string[] = [];
 	for (let i = 1; i < tokens.length; i += 1) {
-		if (tokens[i] === "--source" && i + 1 < tokens.length) {
+		const token = tokens[i];
+		if (token === "--source" && i + 1 < tokens.length) {
 			const val = tokens[i + 1];
 			if (val === "channel" || val === "schedule") source = val;
 			i += 1;
 			continue;
 		}
-		rest.push(tokens[i]);
+		if (token in RUN_BUDGET_FLAGS) {
+			const spec = RUN_BUDGET_FLAGS[token as keyof typeof RUN_BUDGET_FLAGS];
+			const parsed = parseTighteningLimit(token, tokens[i + 1], spec.limit);
+			if (parsed.error) return { botId, source, prompt: "", error: parsed.error };
+			budget[spec.key] = parsed.value;
+			i += 1;
+			continue;
+		}
+		rest.push(token);
 	}
-	return { botId, source, prompt: rest.join(" ").trim() };
+	return {
+		botId,
+		source,
+		prompt: rest.join(" ").trim(),
+		...(Object.keys(budget).length > 0 ? { budget } : {}),
+	};
+}
+
+function buildDispatchResultDetails(outcome: Awaited<ReturnType<typeof dispatchChildBot>>) {
+	const summary = outcome.summary ?? (outcome.text || undefined);
+	const total = Number.isFinite(outcome.tokenUsage) && outcome.tokenUsage >= 0 ? outcome.tokenUsage : 0;
+	const usage: DispatchUsageSummary = outcome.usage ?? {
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+		totalTokens: total,
+		costUsd: 0,
+	};
+	return {
+		...outcome.details,
+		...(outcome.handoffId ? { handoffId: outcome.handoffId } : {}),
+		...(summary ? { summary } : {}),
+		...(outcome.verdict ? { verdict: outcome.verdict } : {}),
+		usage,
+	};
 }
 
 async function handleBotDispatch(
@@ -136,16 +197,16 @@ async function handleBotDispatch(
 	tokens: string[],
 	isRun: boolean,
 ): Promise<void> {
-	const { botId, source, prompt } = isRun
+	const parsed: ParsedBotRunArgs = isRun
 		? parseRunArgs(tokens)
-		: { botId: tokens[0] ?? "", source: "interactive" as const, prompt: tokens.slice(1).join(" ").trim() };
+		: { botId: tokens[0] ?? "", source: "interactive", prompt: tokens.slice(1).join(" ").trim() };
+	if (parsed.error) return notifyOrLog(ctx, parsed.error, "error");
+	const { botId, source, prompt, budget } = parsed;
 	if (!botId || !prompt) {
-		notifyOrLog(
-			ctx,
-			`Usage: /bot ${isRun ? "run <id> [--source channel|schedule]" : "ask <id>"} <prompt>`,
-			"warning",
-		);
-		return;
+		const usage = isRun
+			? "run <id> [--source channel|schedule] [--max-tokens <n>] [--max-turns <n>] [--max-stall <n>]"
+			: "ask <id>";
+		return notifyOrLog(ctx, `Usage: /bot ${usage} <prompt>`, "warning");
 	}
 	const roster = await discoverBots({
 		cwd: ctx.cwd,
@@ -153,10 +214,7 @@ async function handleBotDispatch(
 		events: pi.events,
 	});
 	const found = findBotInRoster(roster, botId);
-	if (!found) {
-		notifyOrLog(ctx, `Bot "${botId}" not found.`, "error");
-		return;
-	}
+	if (!found) return notifyOrLog(ctx, `Bot "${botId}" not found.`, "error");
 	const verified = await verifyBundledBot(found, pi.events);
 	const approval = await ensureBotApproved({
 		bot: verified,
@@ -164,25 +222,22 @@ async function handleBotDispatch(
 		hasUI: ctx.hasUI,
 		ui: ctx.hasUI ? ctx.ui : undefined,
 	});
-	if (!approval.approved) {
-		notifyOrLog(ctx, approval.reason ?? "Bot approval declined.", "warning");
-		return;
-	}
-	const brief = buildMinimalBrief(verified, prompt, source);
+	if (!approval.approved) return notifyOrLog(ctx, approval.reason ?? "Bot approval declined.", "warning");
 	const outcome = await dispatchChildBot({
 		pi,
 		ctx,
 		targetBot: verified,
 		task: prompt,
-		brief,
+		brief: buildMinimalBrief(verified, prompt, source),
 		source,
+		...(budget ? { budget } : {}),
 	});
 	const sourceTag = source === "channel" ? "来源：频道\n" : source === "schedule" ? "来源：例行任务\n" : "";
 	pi.sendMessage({
 		customType: "pi-bots.dispatch-result",
 		content: `${sourceTag}[${verified.name} (${outcome.runId})] ${outcome.text || outcome.status}`,
 		display: true,
-		details: outcome.details,
+		details: buildDispatchResultDetails(outcome),
 	});
 }
 
