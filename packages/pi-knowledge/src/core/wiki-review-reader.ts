@@ -1,7 +1,7 @@
 import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import * as wikiPolicy from "./wiki-policy.js";
-import { validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
+import { MAX_WORKSPACE_SOURCES, validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
 
 export { managedParts, targetWikiPath as targetPath } from "./wiki-policy.js";
 
@@ -27,7 +27,8 @@ export function createWikiReviewReader(
 			p.bindingRevision !== service.binding.revision
 		)
 			throw new Error("Proposal belongs to a different project or binding");
-		if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
+		if (!Array.isArray(p.sources) || p.sources.length === 0 || p.sources.length > MAX_WORKSPACE_SOURCES)
+			throw new Error("Invalid Wiki proposal sources");
 		wikiPolicy.targetWikiPath(p.path, project);
 		if (
 			wikiPolicy.immutableWikiProposalHash(p) !== p.proposalHash ||
@@ -129,7 +130,8 @@ export function createWikiReviewReader(
 				if (p.project !== project) continue;
 				if (p.vaultId !== service.binding.vaultId || p.id !== name.slice(0, -5))
 					throw new Error("Proposal belongs to a different binding or filename");
-				if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
+				if (!Array.isArray(p.sources) || p.sources.length === 0 || p.sources.length > MAX_WORKSPACE_SOURCES)
+					throw new Error("Invalid Wiki proposal sources");
 				wikiPolicy.targetWikiPath(p.path, project);
 				if (wikiPolicy.immutableWikiProposalHash(p) !== p.proposalHash)
 					throw new Error("Wiki proposal content changed");

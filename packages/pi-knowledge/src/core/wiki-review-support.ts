@@ -2,7 +2,7 @@
 import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import type { KnowledgeService } from "./service.js";
-import { validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
+import { MAX_WORKSPACE_SOURCES, validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
 
 export type BoundService = { binding: KnowledgeBinding };
 /** Accepts the knowledge service and the desktop review service alike. */
@@ -56,6 +56,8 @@ export function checkReviewAuthority(review: WikiReviewAuthority, automaticAutho
 export function hasNonVaultSource(sources: unknown): boolean {
 	return (
 		!Array.isArray(sources) ||
+		sources.length === 0 ||
+		sources.length > MAX_WORKSPACE_SOURCES ||
 		sources.some((source: { kind?: unknown }) => source?.kind !== undefined && source?.kind !== "vault")
 	);
 }
@@ -64,7 +66,9 @@ export async function verifyProposalSources(
 	service: BoundService,
 	p: { sources: { kind?: string; path: string; hash: string; bytes?: number }[]; project: string },
 ) {
-	if (!Array.isArray(p.sources)) throw new Error("Invalid Wiki proposal sources");
+	if (!Array.isArray(p.sources) || p.sources.length === 0 || p.sources.length > MAX_WORKSPACE_SOURCES) {
+		throw new Error("Invalid Wiki proposal sources");
+	}
 	for (const source of p.sources) {
 		if (source?.kind === "workspace") {
 			validateWorkspaceSourceReceipt(source);

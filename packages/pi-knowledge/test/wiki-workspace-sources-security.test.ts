@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { link, mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createKnowledgeRuntimeHost } from "../src/core/runtime-host.js";
+import { immutableWikiProposalHash } from "../src/core/wiki-policy.js";
 import { createKnowledgeWikiReview } from "../src/core/wiki-review.js";
 import { createLocalWikiReviewPorts } from "../src/core/wiki-review-node.js";
+import { hasNonVaultSource } from "../src/core/wiki-review-support.js";
 import {
 	collectWorkspaceSourceReceipts,
 	MAX_WORKSPACE_SOURCE_BYTES,
@@ -238,4 +240,97 @@ it("rejects kind-tampering bypass of immutableWikiProposalHash and preserves wor
 		status: "pending",
 		reason: expect.stringContaining("human review"),
 	});
+});
+
+it("blocks Windows reserved device names, mid-path NTFS ADS colons, Default_Ignorable/line-sep Unicode, and SSH key variants", () => {
+	const carbonR1Adversarial = [
+		"CON.md",
+		"PRN.txt",
+		"AUX.json",
+		"NUL.txt",
+		"COM0.txt",
+		"COM1.txt",
+		"COM9.md",
+		"LPT0.csv",
+		"LPT1.csv",
+		"CONIN$.txt",
+		"CONOUT$.txt",
+		"figures/CON.png",
+		"CON/notes.md",
+		"con.notes.md",
+		"COM\u00B9.txt",
+		"LPT\u00B2.csv",
+		"figures/safe.png:hidden_stream.txt",
+		"file:/etc/hosts.txt",
+		"data:text/plain,hello.md",
+		"sec\u034Fret.txt",
+		"\u034F.git/config.txt",
+		"cred\u034Fentials.json",
+		"kube\u034Fconfig.yaml",
+		"sec\uFE00ret.txt",
+		"sec\u3164ret.txt",
+		"notes/line1\u2028- injected.md",
+		"notes/line1\u2029- injected.md",
+		"id-ed25519.txt",
+		"id-rsa.txt",
+		"id-ecdsa.txt",
+		"id-dsa.txt",
+		"idEd25519.txt",
+		"idRsa.txt",
+		"idED25519.txt",
+		"idrsa.txt",
+	];
+	for (const bad of carbonR1Adversarial) {
+		expect(() => validateWorkspaceSourcePath(bad), `expected reject for ${JSON.stringify(bad)}`).toThrow();
+	}
+	expect(() => validateWorkspaceSourcePath("data/key_genes.csv")).not.toThrow();
+	expect(() => validateWorkspaceSourcePath("data/id_mapping.csv")).not.toThrow();
+});
+
+it("fails closed when persisted proposal JSON is tampered with empty sources: [] or >12 sources", async () => {
+	expect(hasNonVaultSource([])).toBe(true);
+	expect(hasNonVaultSource(null)).toBe(true);
+	expect(hasNonVaultSource(Array.from({ length: 13 }, () => ({ kind: "vault" })))).toBe(true);
+
+	const f = await createSecurityFixture("automatic");
+	const staged = await f.wiki.stageWikiProposal(f.service, "ticket-1", f.cwd, {
+		path: "Wiki/empty-sources-tamper.md",
+		title: "Empty Sources Tamper",
+		markdown: "Should never auto-apply when sources are stripped.",
+		rationale: "Carbon R1 empty sources tamper test.",
+		workspace_sources: ["Library/Papers/verified.md"],
+	});
+	const pendingPath = `${f.binding.vaultId}/wiki-review/pending/${staged.id}.json`;
+	const stored = await f.io.state.read(pendingPath);
+	if (!stored) throw new Error("Expected pending proposal");
+	const tampered: Record<string, unknown> = {
+		...(stored.value as Record<string, unknown>),
+		sources: [],
+	};
+	tampered.proposalHash = immutableWikiProposalHash(tampered as never);
+	await f.io.state.write(pendingPath, tampered, stored.version);
+
+	await expect(f.wiki.previewWikiProposal(f.service, staged.id, "alpha")).rejects.toThrow(
+		"Invalid Wiki proposal sources",
+	);
+	const listed = await f.wiki.listWikiProposals(f.service, "alpha");
+	expect(listed.items).toHaveLength(0);
+	expect(listed.problems).toEqual([
+		expect.objectContaining({ id: staged.id, error: "Invalid Wiki proposal sources" }),
+	]);
+	const autoAttempt = await f.wiki.autoApplyWikiProposal(
+		f.service,
+		staged.id,
+		"alpha",
+		String(tampered.proposalHash),
+	);
+	expect(autoAttempt).toMatchObject({
+		id: staged.id,
+		status: "pending",
+		reason: expect.stringContaining("Invalid Wiki proposal sources"),
+	});
+	await expect(readFile(join(f.vault, "Wiki/empty-sources-tamper.md"), "utf8")).rejects.toHaveProperty(
+		"code",
+		"ENOENT",
+	);
 });

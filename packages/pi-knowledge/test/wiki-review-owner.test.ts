@@ -21,6 +21,10 @@ async function fixture(before: string | null = null, depositMode: KnowledgeDepos
 	roots.push(root);
 	const vault = join(root, "Vault");
 	await mkdir(join(vault, "Wiki"), { recursive: true });
+	await mkdir(join(vault, "Library/Methods"), { recursive: true });
+	const defaultSourcePath = "Library/Methods/fixture-source.md";
+	const defaultSourceText = "# Fixture Source\nBaseline evidence.\n";
+	await writeFile(join(vault, defaultSourcePath), defaultSourceText);
 	const config = settingsConfig(join(root, "state"));
 	config.own.reviewMode = "strict";
 	const binding = await config.saveKnowledgeBinding({
@@ -49,7 +53,15 @@ async function fixture(before: string | null = null, depositMode: KnowledgeDepos
 		beforeHash: before === null ? null : hash(before),
 		after,
 		afterHash: hash(after),
-		sources: [],
+		sources: [
+			{
+				path: defaultSourcePath,
+				hash: hash(defaultSourceText),
+				startLine: 1,
+				endLine: 2,
+				excerptHash: hash(defaultSourceText),
+			},
+		],
 	};
 	proposal.proposalHash = immutableWikiProposalHash(proposal);
 	await io.state.write(`${binding.vaultId}/wiki-review/pending/${proposal.id}.json`, proposal, null);

@@ -24,12 +24,14 @@ const SENSITIVE_WHOLE_TOKENS = new Set(
 	(
 		"credential credentials secret secrets token tokens apikey privkey privatekey accesskey secretkey " +
 		"authkey masterkey passkey sshkey gpgkey password passwords passwd htpasswd npmrc netrc pypirc " +
-		"kubeconfig dotenv ssh aws gnupg pem p12 pfx jks p8 ppk kdbx keystore keyring keyfile"
+		"kubeconfig dotenv ssh aws gnupg pem p12 pfx jks p8 ppk kdbx keystore keyring keyfile " +
+		"idrsa ided25519 iddsa idecdsa"
 	).split(" "),
 );
 
 const STANDALONE_SENSITIVE_STEMS = new Set(["key", "keys", "env", "shadow", "gshadow"]);
 const DISGUISED_DOT_PARTS = new Set(["key", "keys", "env", "pem", "p12", "pfx", "jks", "p8", "ppk", "kdbx"]);
+const SSH_KEY_ALGORITHMS = new Set(["rsa", "ed25519", "dsa", "ecdsa"]);
 const KEY_SENSITIVE_QUALIFIERS = new Set(
 	(
 		"api private priv secret access auth master ssh gpg pgp signing sign encrypt encryption decrypt " +
@@ -38,8 +40,9 @@ const KEY_SENSITIVE_QUALIFIERS = new Set(
 	).split(" "),
 );
 
-const SSH_KEY_NAME_RE = /(?:^|[^a-z0-9])id_(?:rsa|ed25519|dsa|ecdsa)(?:[^a-z0-9]|$)/i;
-const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/u;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])$/iu;
+const CONTROL_OR_FORMAT_RE =
+	/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u115F\u1160\u3164\uFFA0]/u;
 const CONFUSABLE_PATH_SYNTAX_RE = /[\u2024-\u2026\u2215\u2044\u3002\uFF0E\uFF0F\uFF1A\uFF3C\uFF61]/u;
 const AMBIGUOUS_LINK_CHAR_RE = /[[\]#|\r\n`<>]/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
@@ -86,9 +89,14 @@ function isSafeWorkspaceSegment(segment: string, isLeaf: boolean): boolean {
 	const lowerStem = stem.toLowerCase();
 	if (STANDALONE_SENSITIVE_STEMS.has(lowerStem)) return false;
 	const dotParts = lowerStem.split(".");
-	if (dotParts.some((part) => !part || DISGUISED_DOT_PARTS.has(part))) return false;
-	if (SSH_KEY_NAME_RE.test(stem)) return false;
+	if (
+		WINDOWS_RESERVED_NAME_RE.test(dotParts[0] ?? "") ||
+		dotParts.some((part) => !part || DISGUISED_DOT_PARTS.has(part))
+	)
+		return false;
 	const tokens = tokenizeSegment(stem);
+	if (tokens.some((token, index) => token === "id" && SSH_KEY_ALGORITHMS.has(tokens[index + 1] ?? "")))
+		return false;
 	if (tokens.some((token) => SENSITIVE_WHOLE_TOKENS.has(token))) return false;
 	if (tokens.includes("service") && tokens.includes("account")) return false;
 	const hasKeyToken = tokens.includes("key") || tokens.includes("keys");
@@ -102,11 +110,11 @@ function validatePathForm(candidate: string, field: string): void {
 		CONFUSABLE_PATH_SYNTAX_RE.test(candidate) ||
 		AMBIGUOUS_LINK_CHAR_RE.test(candidate) ||
 		candidate.includes("\\") ||
-		candidate.includes("://")
+		candidate.includes(":")
 	) {
 		throw workspaceSourceError(`${field}: path contains disallowed characters or URL syntax`, field);
 	}
-	if (candidate.startsWith("/") || /^[a-zA-Z]:/.test(candidate) || isAbsolute(candidate)) {
+	if (candidate.startsWith("/") || isAbsolute(candidate)) {
 		throw workspaceSourceError(`${field}: expected a path relative to the current project workspace`, field);
 	}
 	const segments = candidate.split("/");
@@ -197,8 +205,20 @@ function fileSignature(info: {
 	ino: number | bigint;
 	size: number | bigint;
 	mtimeMs: number | bigint;
+	ctimeMs: number | bigint;
+	nlink: number | bigint;
 }): string {
-	return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+	return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${info.nlink}`;
+}
+
+function assertNoSymlinkSegments(realCwd: string, realRel: string, field: string): void {
+	let current = realCwd;
+	for (const part of realRel.split(sep)) {
+		current = resolve(current, part);
+		if (lstatSync(current).isSymbolicLink()) {
+			throw workspaceSourceError(`${field}: symlink changed while resolving workspace source`, field);
+		}
+	}
 }
 
 function resolveContainedRealPath(
@@ -225,6 +245,7 @@ function resolveContainedRealPath(
 		);
 	}
 	validateWorkspaceSourcePath(realRel.split(sep).join("/"), field);
+	assertNoSymlinkSegments(realCwd, realRel, field);
 	return { lexical, realTarget };
 }
 
@@ -282,6 +303,9 @@ function hashContainedFile(
 		if (
 			currentTarget !== realTarget ||
 			totalBytes !== before.size ||
+			!currentInfo.isFile() ||
+			after.nlink > 1 ||
+			currentInfo.nlink > 1 ||
 			fileSignature(before) !== fileSignature(after) ||
 			fileSignature(after) !== fileSignature(currentInfo)
 		) {
