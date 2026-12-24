@@ -19,6 +19,7 @@ import {
 	type WikiReviewAuthority,
 	type WikiStageInput,
 } from "./wiki-review-support.js";
+import { collectWorkspaceSourceReceipts } from "./wiki-workspace-sources.js";
 
 export function createKnowledgeWikiReview(
 	runtime: Pick<KnowledgeRuntimeHost, "runRuntimeExclusive">,
@@ -56,13 +57,22 @@ export function createKnowledgeWikiReview(
 		cwd: string,
 		input: WikiStageInput,
 	) {
-		drafts.validateWikiSourcePaths(input.source_paths);
-		const sourcePaths = input.source_paths as string[]; // validated as note paths on the line above
+		const { vaultPaths, workspacePaths } = drafts.validateProposalSourceInputs(
+			input.source_paths,
+			input.workspace_sources,
+		);
 		return withKnowledgeBinding(service.binding, async () => {
 			if (service.binding.depositMode === "run-only")
 				throw new Error("Wiki proposals are disabled by run-only mode");
-			const { project, sources } = await service.evidenceReceipts(ticket, cwd, sourcePaths);
+			const receipt = vaultPaths.length
+				? await service.evidenceReceipts(ticket, cwd, vaultPaths)
+				: { project: (await service.check(ticket, cwd)).project, sources: [] };
+			const project = receipt.project;
 			requireTicketProject(project);
+			const workspaceSources = workspacePaths.length
+				? collectWorkspaceSourceReceipts(cwd, workspacePaths)
+				: [];
+			const sources: drafts.DraftSource[] = [...receipt.sources, ...workspaceSources];
 			const path = wikiPolicy.targetWikiPath(input.path, project);
 			const draft = drafts.readWikiDraft(input, sources, path);
 			const original = await currentNote(service, path);
@@ -214,6 +224,8 @@ export function createKnowledgeWikiReview(
 					const recovered = current?.hash === p.afterHash;
 					if (review.actor === "automatic") {
 						if (readReviewMode() !== "automatic") throw new Error("Strict review requires confirmation");
+						if (p.sources.some((source: { kind?: unknown }) => source.kind === "workspace"))
+							throw new Error("Workspace-sourced Wiki proposals require human review");
 						if (
 							!recovered &&
 							current &&

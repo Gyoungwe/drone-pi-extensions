@@ -36,8 +36,17 @@ const claimSchema = () => ({
 const sourcePaths = () => ({
 	type: "array",
 	description:
-		"Vault-relative Markdown SOURCE notes read this turn, e.g. Library/Papers/source.md. Never results/*.pdf or URLs.",
+		"Vault-relative Markdown SOURCE notes read this turn, e.g. Library/Papers/source.md. Never workspace files or URLs.",
 	items: { type: "string" },
+	minItems: 1,
+	maxItems: 12,
+});
+
+const workspaceSources = () => ({
+	type: "array",
+	description:
+		"Project-workspace-relative reference files inside the current project cwd (e.g. _e2e_fixtures/paper_snippet.md, figures/ref.png, scripts/plot.R). Allowed extensions: .md, .txt, .png, .jpg, .jpeg, .webp, .pdf, .py, .r, .R, .json, .yaml, .yml, .csv, .tsv. Proposals using workspace_sources always stage as pending for human review.",
+	items: { type: "string", maxLength: 240 },
 	minItems: 1,
 	maxItems: 12,
 });
@@ -92,7 +101,7 @@ export const KNOWLEDGE_WIKI_SPEC = {
 	name: "knowledge_wiki",
 	label: "Obsidian · Wiki 更新与候选审核",
 	description:
-		"Propose a Wiki update from current-turn read source_paths, or list/preview pending Wiki review candidates. Pending candidates are not live knowledge until accepted.（提议更新Wiki或查看待审核候选）",
+		"Propose a Wiki update from current-turn read Vault source_paths and/or project workspace_sources (reference figures, literature snippets, scripts in cwd), or list/preview pending Wiki review candidates. Target path must be a flat Wiki/<slug>.md or Projects/<project>/Wiki/<slug>.md page (no nested subdirectories). Pending candidates are not live knowledge until accepted; workspace_sources proposals always require human review.（提议更新Wiki或查看待审核候选）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -100,12 +109,14 @@ export const KNOWLEDGE_WIKI_SPEC = {
 			id: { type: "string" },
 			path: {
 				type: "string",
-				description: "Target Wiki Markdown path, e.g. Wiki/topic.md; distinct from source_paths.",
+				description:
+					"Flat target Wiki Markdown path: Wiki/<slug>.md or Projects/<project>/Wiki/<slug>.md (no subdirectories, not Index.md); distinct from source_paths.",
 			},
 			title: { type: "string" },
 			markdown: { type: "string", maxLength: 24000 },
 			rationale: { type: "string", maxLength: 1000 },
 			source_paths: sourcePaths(),
+			workspace_sources: workspaceSources(),
 		},
 		required: ["action"],
 	},

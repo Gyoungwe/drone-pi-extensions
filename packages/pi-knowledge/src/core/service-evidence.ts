@@ -104,7 +104,10 @@ export async function evidenceReceiptsForService(
 		if (path.startsWith("Library/Explainers/"))
 			throw new Error(`Explainer is presentation-only and cannot be used as evidence: ${path}`);
 		const receipt = state.reads.get(path);
-		if (!receipt) throw new Error(`Source was not read this turn: ${path}`);
+		if (!receipt)
+			throw new Error(
+				`Source was not read this turn: ${path} (for project workspace files outside the Vault, pass workspace_sources instead of source_paths)`,
+			);
 		const latest = await service.request("read", { path, project: state.project, maxChars: 200 });
 		if (latest.missing || latest.hash !== receipt.hash)
 			throw new Error(`Source changed; read its new version: ${path}`);

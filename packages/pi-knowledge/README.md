@@ -82,7 +82,7 @@ pair with `drone-harness` to activate the domain automatically.
 |---|---|---|
 | read-only | `knowledge_status`, `knowledge_search`, `knowledge_read` | `readOnlyHint: true` |
 | full | `knowledge_topic`, `knowledge_explainer`, `knowledge_maintain`, `knowledge_manage_categories` | write |
-| full | `knowledge_wiki` | write, `destructiveHint` (may apply automatically) |
+| full | `knowledge_wiki` | write, `destructiveHint` (may apply automatically; `workspace_sources` proposals always stage pending for human review) |
 | full | `knowledge_delegate` | write, `openWorldHint` (calls a model) |
 | full | `knowledge_cloud_sync` | write, `destructiveHint`, `openWorldHint` |
 

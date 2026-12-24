@@ -88,6 +88,7 @@ export interface WikiProposalInput {
 	markdown?: string;
 	rationale?: string;
 	source_paths?: readonly unknown[];
+	workspace_sources?: readonly unknown[];
 }
 
 /** Host delivery contracts are opaque `unknown`; only their optional guidance is read. */

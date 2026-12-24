@@ -240,8 +240,10 @@ export interface KnowledgePreviewReviewResult {
 	after: string;
 	protectedText: string;
 	sources: {
+		kind?: "vault" | "workspace";
 		path: string;
 		hash: string | null;
+		bytes?: number;
 		startLine: number;
 		endLine: number;
 		excerptHash: string;

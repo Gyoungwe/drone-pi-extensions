@@ -2,12 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { KnowledgeBinding } from "./config.js";
 import { type ReadNoteResult, validateNote } from "./files.js";
 import * as policy from "./wiki-policy.js";
+import { MAX_WORKSPACE_SOURCES, validateWorkspaceSourcePaths } from "./wiki-workspace-sources.js";
 
 export interface DraftSource {
+	kind?: "vault" | "workspace";
 	path: string;
 	startLine: number;
 	endLine: number;
 	hash: string;
+	bytes?: number;
+	excerptHash?: string;
 }
 
 export function validateWikiSourcePaths(paths: unknown): void {
@@ -21,13 +25,44 @@ export function validateWikiSourcePaths(paths: unknown): void {
 	});
 }
 
+export function validateProposalSourceInputs(
+	sourcePaths: unknown,
+	workspaceSources: unknown,
+): { vaultPaths: string[]; workspacePaths: string[] } {
+	if (sourcePaths !== undefined && !Array.isArray(sourcePaths)) validateWikiSourcePaths(sourcePaths);
+	if (workspaceSources !== undefined && !Array.isArray(workspaceSources))
+		validateWorkspaceSourcePaths(workspaceSources);
+	const vaultList = Array.isArray(sourcePaths) ? sourcePaths : [];
+	const workspaceList = Array.isArray(workspaceSources) ? workspaceSources : [];
+	if (!vaultList.length && !workspaceList.length) validateWikiSourcePaths(vaultList);
+	if (vaultList.length + workspaceList.length > MAX_WORKSPACE_SOURCES) {
+		throw Object.assign(
+			new Error(
+				`Supply at most ${MAX_WORKSPACE_SOURCES} total sources across source_paths and workspace_sources`,
+			),
+			{ code: "source-note-required", field: "source_paths", retryable: false },
+		);
+	}
+	if (vaultList.length) validateWikiSourcePaths(vaultList);
+	if (workspaceList.length) validateWorkspaceSourcePaths(workspaceList);
+	return {
+		vaultPaths: vaultList as string[],
+		workspacePaths: workspaceList as string[],
+	};
+}
+
 export function readWikiDraft(input: Record<string, unknown>, sources: DraftSource[], path: string) {
-	if (sources.some((source) => source.path === path || /[[\]#|\r\n]/.test(source.path)))
+	if (
+		sources.some(
+			(source) => (source.kind !== "workspace" && source.path === path) || /[[\]#|\r\n]/.test(source.path),
+		)
+	)
 		throw new Error("A Wiki cannot cite itself or an ambiguous link path");
 	if (
 		sources.every(
 			(source) =>
-				/(?:^|\/)Wiki\//.test(source.path) || /(?:^|\/)(?:Home|Index|Context)\.md$/.test(source.path),
+				source.kind !== "workspace" &&
+				(/(?:^|\/)Wiki\//.test(source.path) || /(?:^|\/)(?:Home|Index|Context)\.md$/.test(source.path)),
 		)
 	)
 		throw new Error("Read at least one underlying evidence/source note, not only Wiki or navigation");
@@ -56,9 +91,10 @@ function proposedText(original: string | null, title: string, body: string, refs
 
 function sourceReferences(sources: DraftSource[]): string {
 	return sources
-		.map(
-			(source) =>
-				`- [[${source.path.slice(0, -3)}]] · lines ${source.startLine}–${source.endLine} · sha256 ${source.hash}`,
+		.map((source) =>
+			source.kind === "workspace"
+				? `- \`[workspace] ${source.path}\` · ${source.bytes ?? 0} bytes · sha256 ${source.hash}`
+				: `- [[${source.path.slice(0, -3)}]] · lines ${source.startLine}–${source.endLine} · sha256 ${source.hash}`,
 		)
 		.join("\n");
 }

@@ -33,6 +33,18 @@ describe("wiki policy", () => {
 		expect(targetWikiPath("Projects/alpha/Wiki/Autotomy.md", "alpha")).toContain("Projects/alpha");
 		expect(() => targetWikiPath("Wiki/Index.md", "alpha")).toThrow("navigation");
 		expect(() => targetWikiPath("Projects/beta/Wiki/Autotomy.md", "alpha")).toThrow("navigation");
+		try {
+			targetWikiPath("Wiki/plotting-recipes/nature-volcano.md", "alpha");
+			expect.unreachable("should reject nested Wiki subdirectory");
+		} catch (error) {
+			const err = error as Error & { code?: string; field?: string; retryable?: boolean };
+			expect(err.message).toContain("nested subdirectory");
+			expect(err.message).toContain("Wiki/<slug>.md");
+			expect(err.message).toContain("Projects/alpha/Wiki/<slug>.md");
+			expect(err.code).toBe("invalid-wiki-target");
+			expect(err.field).toBe("path");
+			expect(err.retryable).toBe(false);
+		}
 	});
 
 	it("preserves human text while replacing one managed block", () => {

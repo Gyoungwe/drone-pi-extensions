@@ -1,6 +1,7 @@
 import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import * as wikiPolicy from "./wiki-policy.js";
+import { validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
 
 export { managedParts, targetWikiPath as targetPath } from "./wiki-policy.js";
 
@@ -41,6 +42,16 @@ export function createWikiReviewReader(
 			target = await currentNote(service, p.path);
 		const sources = [];
 		for (const source of p.sources) {
+			if (source?.kind === "workspace") {
+				validateWorkspaceSourceReceipt(source);
+				sources.push({
+					...source,
+					currentHash: source.hash,
+					changed: false,
+					error: null,
+				});
+				continue;
+			}
 			validateNote(source.path);
 			if (!canRead(source.path, project)) throw new Error("Proposal source is outside the current project");
 			const current = await currentNote(service, source.path);

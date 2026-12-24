@@ -2,20 +2,22 @@
 import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import type { KnowledgeService } from "./service.js";
+import { validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
 
 export type BoundService = { binding: KnowledgeBinding };
 /** Accepts the knowledge service and the desktop review service alike. */
 export type IndexedService = BoundService & {
 	request(operation: "changed", input: { paths: string[] }): Promise<unknown>;
 };
-export type StagingService = BoundService & Pick<KnowledgeService, "evidenceReceipts">;
-/** Tool input as the model supplied it; `source_paths` is validated before use. */
+export type StagingService = BoundService & Pick<KnowledgeService, "evidenceReceipts" | "check">;
+/** Tool input as the model supplied it; `source_paths` and `workspace_sources` are validated before use. */
 export type WikiStageInput = {
 	path?: unknown;
 	title?: unknown;
 	markdown?: unknown;
 	rationale?: unknown;
 	source_paths?: unknown;
+	workspace_sources?: unknown;
 };
 export interface WikiReviewAuthority {
 	actor: string;
@@ -54,9 +56,13 @@ export function checkReviewAuthority(review: WikiReviewAuthority, automaticAutho
 export async function verifyProposalSources(
 	currentNote: (service: BoundService, path: string) => Promise<{ hash: string } | null>,
 	service: BoundService,
-	p: { sources: { path: string; hash: string }[]; project: string },
+	p: { sources: { kind?: string; path: string; hash: string; bytes?: number }[]; project: string },
 ) {
 	for (const source of p.sources) {
+		if (source.kind === "workspace") {
+			validateWorkspaceSourceReceipt(source);
+			continue;
+		}
 		validateNote(source.path);
 		if (!canRead(source.path, p.project)) throw new Error("Source is outside proposal scope");
 		const current = await currentNote(service, source.path);
