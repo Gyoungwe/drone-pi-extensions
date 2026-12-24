@@ -6,6 +6,20 @@ import { stripBom } from "@gyoungwe/node-runtime/json-guard";
 import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
 import { getPiBotsPaths } from "../paths.js";
+import { hasOwnDangerousKey } from "../types-receipt-validate.js";
+
+export { hasOwnDangerousKey };
+
+const DANGEROUS_PROP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function stripDangerousKeys(rec: Rec | null | undefined): Rec {
+	if (!rec) return {};
+	const out: Rec = {};
+	for (const key of Object.keys(rec)) {
+		if (!DANGEROUS_PROP_KEYS.has(key)) out[key] = rec[key];
+	}
+	return out;
+}
 
 export const MAX_PLAN_SQLITE_BYTES = 64 * 1024 * 1024;
 export const MAX_PLAN_LEDGER_BYTES = 16 * 1024 * 1024;

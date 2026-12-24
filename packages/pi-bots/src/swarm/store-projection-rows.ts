@@ -1,7 +1,10 @@
 import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
 import type { PlanDbBackendKind } from "./plan-db.js";
+import { filterBoardPosts } from "./store-projection-posts.js";
 import {
+	buildRawTicketForRedact,
 	collectPlanIsolation,
+	isViewerAuthorizedForTicket,
 	mapPlanStatus,
 	type ProjectedPlanBoard,
 	type ProjectedTicketSnapshot,
@@ -18,15 +21,13 @@ import {
 	normKey,
 	parsePayloadJson,
 	type Rec,
+	stripDangerousKeys,
 } from "./store-readonly-io.js";
 import {
 	isTicketUnrevealedBlind,
-	type ResearchSwarmBoardPostKind,
-	type ResearchSwarmBoardPostRecord,
 	type ResearchSwarmMemberSnapshot,
 	type ResearchSwarmMemberStatus,
 	redactBoardSnapshot,
-	SWARM_BOARD_POST_KINDS,
 	SWARM_MEMBER_STATUSES,
 } from "./swarm-board-schema.js";
 import type {
@@ -51,7 +52,6 @@ const VALID_STATUSES = new Set<TicketStatus>([
 	"failed",
 ]);
 const VALID_MEMBER_STATUSES = new Set<ResearchSwarmMemberStatus>(SWARM_MEMBER_STATUSES);
-const VALID_POST_KINDS = new Set<ResearchSwarmBoardPostKind>(SWARM_BOARD_POST_KINDS);
 const DEFAULT_MAX_BOARD_POSTS = 500;
 
 export function mergeTicketRow(row: Rec): Rec {
@@ -66,8 +66,8 @@ export function mergeTicketRow(row: Rec): Rec {
 			isIsolatedVisibility(colBlind) ||
 			isIsolatedVisibility(payBlind));
 	return {
-		...(payload ?? {}),
-		...row,
+		...stripDangerousKeys(payload),
+		...stripDangerousKeys(row),
 		ticketId: asStr(row.ticket_id) ?? asStr(payload?.ticketId) ?? asStr(payload?.id) ?? asStr(row.ticketId),
 		planId: asStr(row.plan_id) ?? asStr(payload?.planId) ?? asStr(row.planId),
 		kind,
@@ -85,8 +85,8 @@ export function mergeTicketRow(row: Rec): Rec {
 export function mergeMemberRow(row: Rec): Rec {
 	const payload = parsePayloadJson(row.payload_json);
 	return {
-		...(payload ?? {}),
-		...row,
+		...stripDangerousKeys(payload),
+		...stripDangerousKeys(row),
 		memberId: asStr(row.member_id) ?? asStr(payload?.memberId) ?? asStr(row.memberId),
 		displayName: asStr(row.display_name) ?? asStr(payload?.displayName) ?? asStr(row.displayName),
 		roleSummary: asStr(row.role_summary) ?? asStr(payload?.roleSummary) ?? asStr(row.roleSummary),
@@ -106,37 +106,6 @@ export function mergeMemberRow(row: Rec): Rec {
 		updatedAt: asStr(row.updated_at) ?? asStr(payload?.updatedAt) ?? asStr(row.updatedAt),
 		stoppedAt: asStr(row.stopped_at) ?? asStr(payload?.stoppedAt) ?? asStr(row.stoppedAt),
 		isolated: isMarkedIsolated(row) || isMarkedIsolated(payload),
-	};
-}
-
-function mergePostRow(row: Rec, planId: string): ResearchSwarmBoardPostRecord | null {
-	const payload = parsePayloadJson(row.payload_json);
-	const authorId = asStr(row.author_id) ?? asStr(payload?.authorId) ?? asStr(row.authorId);
-	if (!authorId) return null;
-	const rawKind = asStr(row.kind) ?? asStr(payload?.kind) ?? asStr(row.kind);
-	const kind: ResearchSwarmBoardPostKind = VALID_POST_KINDS.has(rawKind as ResearchSwarmBoardPostKind)
-		? (rawKind as ResearchSwarmBoardPostKind)
-		: "progress";
-	const isolated = isMarkedIsolated(row) || isMarkedIsolated(payload);
-	const ticketId =
-		asStr(row.ticket_id) ?? asStr(payload?.ticketId) ?? asStr(payload?.ticket_id) ?? asStr(row.ticketId);
-	const targetIds = parseNonEmptyStrings(payload?.targetIds ?? row.targetIds ?? row.target_ids);
-	const artifacts = parseArtifactDigests(payload?.artifacts ?? row.artifacts);
-	const authorName = asStr(row.author_name ?? payload?.authorName ?? row.authorName);
-	const text =
-		typeof row.text === "string" ? row.text : typeof payload?.text === "string" ? payload.text : "";
-	return {
-		seq: Math.max(0, Math.floor(asNum(row.seq ?? payload?.seq, 0))),
-		planId,
-		authorId,
-		...(authorName ? { authorName } : {}),
-		targetIds,
-		kind,
-		...(ticketId ? { ticketId } : {}),
-		text: stripControlAndInvisible(text).trim(),
-		...(artifacts.length > 0 ? { artifacts } : {}),
-		...(isolated ? { isolated: true } : {}),
-		createdAt: asStr(row.created_at ?? payload?.createdAt ?? row.createdAt) ?? new Date(0).toISOString(),
 	};
 }
 
@@ -170,39 +139,6 @@ function toMemberSnapshot(raw: Rec): ResearchSwarmMemberSnapshot | null {
 		updatedAt,
 		...(stoppedAt ? { stoppedAt } : {}),
 	};
-}
-
-function buildRawTicketForRedact(projected: ProjectedTicketSnapshot): ResearchTicket {
-	return {
-		ticketId: projected.ticketId,
-		planId: projected.planId,
-		kind: projected.kind,
-		status: projected.status,
-		title: projected.title,
-		...(projected.assigneeBotId ? { botId: projected.assigneeBotId } : {}),
-		...(projected.claimedBy ? { claimedBy: projected.claimedBy } : {}),
-		deps: [...projected.deps],
-		artifactDigests: [...projected.artifactDigests],
-		reworkRound: projected.reworkRound,
-		maxReworkRounds: projected.maxReworkRounds,
-		blindVisibility: projected.blindVisibility,
-		tainted: projected.tainted,
-		taintSources: [...projected.taintSources],
-		createdAt: projected.createdAt,
-		updatedAt: projected.updatedAt,
-	};
-}
-
-function isViewerAuthorizedForTicket(
-	authorizedViewerId: string | undefined,
-	claimedBy: string | undefined,
-	assigneeBotId: string | undefined,
-): boolean {
-	const viewerKey = authorizedViewerId ? normKey(authorizedViewerId) : "";
-	if (!viewerKey) return false;
-	return claimedBy
-		? normKey(claimedBy) === viewerKey
-		: Boolean(assigneeBotId && normKey(assigneeBotId) === viewerKey);
 }
 
 function toTicketSnapshot(
@@ -320,10 +256,14 @@ export function assembleProjectedBoard(
 			return m ? [m] : [];
 		})
 		.sort((a, b) => a.spawnedAt.localeCompare(b.spawnedAt) || a.memberId.localeCompare(b.memberId));
-	const posts = rawPosts.flatMap((r) => {
-		const p = mergePostRow(r, planId);
-		return p ? [p] : [];
-	});
+	const iso = collectPlanIsolation(rawTickets, rawMembers);
+	const { posts, forceRedactedCount } = filterBoardPosts(
+		rawPosts,
+		planId,
+		storageBackend,
+		iso.isolatedAuthorKeys,
+		options?.authorizedViewerId,
+	);
 	const redacted = redactBoardSnapshot(
 		members,
 		posts,
@@ -357,7 +297,7 @@ export function assembleProjectedBoard(
 		tickets: ticketPairs.map((p) => p.projected),
 		members: finalMembers,
 		boardPosts: boundedPosts,
-		redactedBoardPostCount: redacted.redactedBoardPostCount,
+		redactedBoardPostCount: redacted.redactedBoardPostCount + forceRedactedCount,
 		createdAt: asStr(planRow.createdAt ?? planRow.created_at) ?? new Date(0).toISOString(),
 		updatedAt: asStr(planRow.updatedAt ?? planRow.updated_at) ?? new Date(0).toISOString(),
 	};

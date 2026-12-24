@@ -1,4 +1,11 @@
 import type { TrustTier } from "./types-envelope.js";
+import {
+	hasOwnDangerousKey,
+	isRecord,
+	type ValidHandoffBase,
+	validHandoffBase,
+	validHandoffOptionalFields,
+} from "./types-receipt-validate.js";
 
 export type HandoffOutcome = "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
 
@@ -136,98 +143,6 @@ const OUTCOMES = new Set<HandoffOutcome>([
 ]);
 const SYSTEM_OUTCOMES = new Set<HandoffOutcome>(["failed", "cancelled", "stopped_without_report"]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
-type ValidHandoffBase = Record<string, unknown> & HandoffRecordBase & { v: 1 | 2 };
-
-function validBase(record: Record<string, unknown>): record is ValidHandoffBase {
-	return (
-		(record.v === 1 || record.v === 2) &&
-		typeof record.id === "string" &&
-		typeof record.runId === "string" &&
-		typeof record.rootRunId === "string" &&
-		(record.parentRunId === undefined || typeof record.parentRunId === "string") &&
-		typeof record.botId === "string" &&
-		(record.itemId === undefined || typeof record.itemId === "string") &&
-		typeof record.isReview === "boolean" &&
-		typeof record.bundledReview === "boolean" &&
-		(record.verdict === "pass" || record.verdict === "issue" || record.verdict === "blocked") &&
-		typeof record.summary === "string" &&
-		Array.isArray(record.evidence) &&
-		Array.isArray(record.findings) &&
-		typeof record.droppedWithoutEvidence === "number" &&
-		Array.isArray(record.candidates) &&
-		Array.isArray(record.reviewedFiles) &&
-		(record.steps === undefined || Array.isArray(record.steps)) &&
-		(record.stepsSummary === undefined || isRecord(record.stepsSummary)) &&
-		typeof record.signed === "boolean" &&
-		(record.signature === undefined || typeof record.signature === "string") &&
-		(record.signatureKeyId === undefined || typeof record.signatureKeyId === "string") &&
-		typeof record.createdAt === "string"
-	);
-}
-
-function validOptionalFields(record: Record<string, unknown>): boolean {
-	if (
-		record.reportSource !== undefined &&
-		record.reportSource !== "child" &&
-		record.reportSource !== "system"
-	) {
-		return false;
-	}
-	if (
-		record.artifacts !== undefined &&
-		(!Array.isArray(record.artifacts) ||
-			!record.artifacts.every(
-				(item) =>
-					isRecord(item) &&
-					typeof item.path === "string" &&
-					(item.kind === undefined || typeof item.kind === "string") &&
-					(item.summary === undefined || typeof item.summary === "string"),
-			))
-	)
-		return false;
-	if (
-		record.checksRun !== undefined &&
-		(!Array.isArray(record.checksRun) ||
-			!record.checksRun.every(
-				(item) =>
-					isRecord(item) &&
-					typeof item.name === "string" &&
-					(item.status === "passed" || item.status === "failed" || item.status === "skipped") &&
-					(item.summary === undefined || typeof item.summary === "string"),
-			))
-	)
-		return false;
-	if (
-		record.openQuestions !== undefined &&
-		(!Array.isArray(record.openQuestions) || !record.openQuestions.every((item) => typeof item === "string"))
-	)
-		return false;
-	for (const key of ["reportPath", "blockingReason", "nextAction", "sessionId", "dispatchId", "lastOutput"]) {
-		if (record[key] !== undefined && typeof record[key] !== "string") return false;
-	}
-	for (const key of ["tokenUsage", "elapsedMs", "stepCount"]) {
-		if (
-			record[key] !== undefined &&
-			(typeof record[key] !== "number" || !Number.isFinite(record[key]) || record[key] < 0)
-		) {
-			return false;
-		}
-	}
-	if (
-		record.trustTier !== undefined &&
-		record.trustTier !== "internal" &&
-		record.trustTier !== "curated_api" &&
-		record.trustTier !== "untrusted"
-	) {
-		return false;
-	}
-	return true;
-}
-
 function hasFileEvidence(record: Record<string, unknown>): boolean {
 	if ((record.evidence as unknown[]).length > 0 || (record.reviewedFiles as unknown[]).length > 0)
 		return true;
@@ -242,12 +157,12 @@ function hasFileEvidence(record: Record<string, unknown>): boolean {
 
 /** Reads v1 receipts without changing their signature version and fills lifecycle defaults. */
 export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefined {
-	if (!isRecord(value) || !validBase(value)) return undefined;
+	if (hasOwnDangerousKey(value) || !isRecord(value) || !validHandoffBase(value)) return undefined;
+	if (!validHandoffOptionalFields(value)) return undefined;
 	if (value.v === 1) return normalizeLegacyHandoffRecord(value);
 	if (value.signatureVersion !== undefined) return undefined;
 	const outcome = value.outcome;
 	if (typeof outcome !== "string" || !OUTCOMES.has(outcome as HandoffOutcome)) return undefined;
-	if (!validOptionalFields(value)) return undefined;
 	if (
 		value.reportSource === "system" &&
 		(!SYSTEM_OUTCOMES.has(outcome as HandoffOutcome) || value.verdict === "pass" || hasFileEvidence(value))
@@ -263,6 +178,51 @@ export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefine
 		checksRun: Array.isArray(value.checksRun) ? (value.checksRun as HandoffCheck[]) : [],
 		openQuestions: Array.isArray(value.openQuestions) ? (value.openQuestions as string[]) : [],
 	} as HandoffRecord;
+}
+
+const defaultIfUndefined = <T>(value: unknown, fallback: T): unknown =>
+	value === undefined ? fallback : value;
+
+/**
+ * Lenient read-only normalizer for persisted legacy/minimal handoff receipts on disk.
+ * Safely fills missing optional fields while rejecting missing core fields (`id`/`summary`) or invalid types.
+ */
+export function normalizeLedgerHandoffRecord(value: unknown): HandoffRecord | undefined {
+	if (hasOwnDangerousKey(value) || !isRecord(value)) return undefined;
+	if (typeof value.id !== "string" || !value.id.trim() || typeof value.summary !== "string") {
+		return undefined;
+	}
+	const strict = normalizeHandoffRecord(value);
+	if (strict) return strict;
+	const runId = defaultIfUndefined(value.runId, "");
+	const verdict = defaultIfUndefined(
+		value.verdict,
+		value.outcome === "blocked"
+			? "blocked"
+			: value.outcome === "failed" ||
+					value.outcome === "cancelled" ||
+					value.outcome === "stopped_without_report"
+				? "issue"
+				: "pass",
+	);
+	return normalizeHandoffRecord({
+		...value,
+		v: defaultIfUndefined(value.v, 2),
+		runId,
+		rootRunId: defaultIfUndefined(value.rootRunId, runId),
+		botId: defaultIfUndefined(value.botId, ""),
+		isReview: defaultIfUndefined(value.isReview, false),
+		bundledReview: defaultIfUndefined(value.bundledReview, false),
+		verdict,
+		outcome: defaultIfUndefined(value.outcome, verdict === "blocked" ? "blocked" : "succeeded"),
+		evidence: defaultIfUndefined(value.evidence, []),
+		findings: defaultIfUndefined(value.findings, []),
+		droppedWithoutEvidence: defaultIfUndefined(value.droppedWithoutEvidence, 0),
+		candidates: defaultIfUndefined(value.candidates, []),
+		reviewedFiles: defaultIfUndefined(value.reviewedFiles, []),
+		signed: defaultIfUndefined(value.signed, false),
+		createdAt: defaultIfUndefined(value.createdAt, ""),
+	});
 }
 
 function normalizeLegacyHandoffRecord(value: ValidHandoffBase): HandoffRecord {
@@ -281,6 +241,11 @@ function normalizeLegacyHandoffRecord(value: ValidHandoffBase): HandoffRecord {
 		stepCount: _stepCount,
 		sessionId: _sessionId,
 		dispatchId: _dispatchId,
+		attemptId: _attemptId,
+		generation: _generation,
+		trustTier: _trustTier,
+		tainted: _tainted,
+		taintSources: _taintSources,
 		lastOutput: _lastOutput,
 		signatureVersion: _signatureVersion,
 		...legacy
@@ -313,6 +278,11 @@ export function serializeHandoffRecord(record: HandoffRecord): HandoffRecordInpu
 		stepCount: _stepCount,
 		sessionId: _sessionId,
 		dispatchId: _dispatchId,
+		attemptId: _attemptId,
+		generation: _generation,
+		trustTier: _trustTier,
+		tainted: _tainted,
+		taintSources: _taintSources,
 		lastOutput: _lastOutput,
 		signatureVersion: _signatureVersion,
 		...legacy
