@@ -1,16 +1,16 @@
 {
   "version": 1,
   "generator": "packages/pi-bots/scripts/build.mjs",
-  "inputsSha256": "bc8e86c0e62a870b6166194fe19b2317f91c5b7333964706d5bf2089c621ea3b",
+  "inputsSha256": "b847375eeb36027c3c46d884200bb5a23f4346d9c5474ee6f017e064a172a93e",
   "outputs": {
+    "dist/chunks/chunk-27YWAMNS.mjs": "8a3527d03a7e1da5d660db91e1c414ee8907dffd147ebee37b01c777205238b2",
     "dist/chunks/chunk-AUS2LFIO.mjs": "96834eba5e3190f396dee1fe333ceeec233aa9f08a933c3f05af751a005b372e",
-    "dist/chunks/chunk-EYSSJVSY.mjs": "b5475f6b26ac923d3af49daec0953ceff2d35704509885b391175a518254be8f",
-    "dist/chunks/chunk-JAZ354X7.mjs": "9cabe104742d0b5d44c079e551652c4d99b861a70abd20c83981d9dc8e8f7f85",
-    "dist/chunks/chunk-L4MGKO6A.mjs": "d5f1a9b6a66da93e4dbfc3c418ad03bb73713eacff51385f8f8e4f810df99edb",
+    "dist/chunks/chunk-GU7ZAZDZ.mjs": "8db329fa30ac4593438eda140c0cedd7fc9d0c77f258f2b84ec41d12013a2b3a",
+    "dist/chunks/chunk-K654DYLI.mjs": "0145898422372caad72dc6065293b4cdd32eb840325f5de4c0dd86f00532e176",
     "dist/chunks/digest-TC3DN7AH.mjs": "d34351e93bf9091ad0bac83ed15d29561652a2b5d2a01263fc43c7aecf8813f1",
-    "dist/index.mjs": "ebcb64da241fed58e48ccc7de365b271ec658eff9c36b1ad48d33678c41961bb",
-    "dist/index.readonly.mjs": "4f9b5f637785eb141fb974561aeccd716b61a4d885f16e51a65be1ef2971836d",
-    "dist/lib.mjs": "45bd8ace414bbe556ace1920b1a93ba52a4a1f6d34770e8c1af616db6f0c7504",
-    "dist/store.mjs": "460fdedf38c6f68ac1b62d5a18110d0649315e654385a3ee22a3adbcd8738220"
+    "dist/index.mjs": "1092a809f074531d5eed7c1e00b16a34df1aca6d6fc118ee52a634445f8cab37",
+    "dist/index.readonly.mjs": "c143c5c61a1ffa5dc266f99589348cd5c1bcac3a048bca7d4bd7463e05327919",
+    "dist/lib.mjs": "c0edb4d403358b21c69409c4be3715dd6f220729d1b575e73519534ab97b02f6",
+    "dist/store.mjs": "de2119058e38af7ff5a54b1d418ef15868ab65b93649ac5418dcaddfb63f15db"
   }
 }
