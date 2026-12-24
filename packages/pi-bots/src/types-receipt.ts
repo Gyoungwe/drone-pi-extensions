@@ -158,11 +158,11 @@ function hasFileEvidence(record: Record<string, unknown>): boolean {
 /** Reads v1 receipts without changing their signature version and fills lifecycle defaults. */
 export function normalizeHandoffRecord(value: unknown): HandoffRecord | undefined {
 	if (hasOwnDangerousKey(value) || !isRecord(value) || !validHandoffBase(value)) return undefined;
+	if (!validHandoffOptionalFields(value)) return undefined;
 	if (value.v === 1) return normalizeLegacyHandoffRecord(value);
 	if (value.signatureVersion !== undefined) return undefined;
 	const outcome = value.outcome;
 	if (typeof outcome !== "string" || !OUTCOMES.has(outcome as HandoffOutcome)) return undefined;
-	if (!validHandoffOptionalFields(value)) return undefined;
 	if (
 		value.reportSource === "system" &&
 		(!SYSTEM_OUTCOMES.has(outcome as HandoffOutcome) || value.verdict === "pass" || hasFileEvidence(value))
@@ -241,6 +241,11 @@ function normalizeLegacyHandoffRecord(value: ValidHandoffBase): HandoffRecord {
 		stepCount: _stepCount,
 		sessionId: _sessionId,
 		dispatchId: _dispatchId,
+		attemptId: _attemptId,
+		generation: _generation,
+		trustTier: _trustTier,
+		tainted: _tainted,
+		taintSources: _taintSources,
 		lastOutput: _lastOutput,
 		signatureVersion: _signatureVersion,
 		...legacy
@@ -273,6 +278,11 @@ export function serializeHandoffRecord(record: HandoffRecord): HandoffRecordInpu
 		stepCount: _stepCount,
 		sessionId: _sessionId,
 		dispatchId: _dispatchId,
+		attemptId: _attemptId,
+		generation: _generation,
+		trustTier: _trustTier,
+		tainted: _tainted,
+		taintSources: _taintSources,
 		lastOutput: _lastOutput,
 		signatureVersion: _signatureVersion,
 		...legacy

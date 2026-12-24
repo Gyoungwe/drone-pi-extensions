@@ -224,3 +224,47 @@ describe("Carbon R1 C2: handoff prototype pollution and nested item validation",
 		expect(listed.handoffs.map((h) => h.id)).toEqual(["ho-valid"]);
 	});
 });
+
+describe("Carbon R2 C2-R2: legacy v1 handoff optional-field validation and v2-field stripping", () => {
+	it("rejects malformed v1 optional fields and strips unauthenticated v2 trust/taint fields", () => {
+		const agentDir = makeTempDir("pi-bots-c2-v1-");
+		const dir = join(agentDir, "pi-bots", "handoffs");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "ho-v1-malformed.json"),
+			JSON.stringify({
+				v: 1,
+				id: "ho-v1-malformed",
+				summary: "legacy v1 malformed",
+				taintSources: [123, null],
+				tainted: "not-a-boolean",
+				trustTier: "forged_tier",
+				generation: -99,
+				attemptId: 12345,
+			}),
+		);
+		writeFileSync(
+			join(dir, "ho-v1-smuggle.json"),
+			JSON.stringify({
+				v: 1,
+				id: "ho-v1-smuggle",
+				summary: "legacy v1 with unauthenticated v2 fields",
+				taintSources: ["web"],
+				tainted: false,
+				trustTier: "internal",
+				generation: 3,
+				attemptId: "att-1",
+			}),
+		);
+
+		expect(readHandoffLedgerEntry(agentDir, "ho-v1-malformed").handoff).toBeUndefined();
+		const smuggled = readHandoffLedgerEntry(agentDir, "ho-v1-smuggle").handoff;
+		expect(smuggled).toBeDefined();
+		expect(smuggled?.signatureVersion).toBe(1);
+		expect(smuggled?.taintSources).toBeUndefined();
+		expect(smuggled?.tainted).toBeUndefined();
+		expect(smuggled?.trustTier).toBeUndefined();
+		expect(smuggled?.generation).toBeUndefined();
+		expect(smuggled?.attemptId).toBeUndefined();
+	});
+});
