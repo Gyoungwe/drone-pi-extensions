@@ -1,10 +1,21 @@
-import { hasBlockingSecurityFindings, type SecurityFinding, scanTextSecurity } from "./content-scan.js";
+import {
+	hasBlockingSecurityFindings,
+	hasControlChars,
+	type SecurityFinding,
+	scanTextSecurity,
+} from "./content-scan.js";
 import type { VerifyCheckItem } from "./contracts.js";
 import { isValidSlug, sha256Text } from "./frontmatter.js";
 import { verifySkillMarkdownStatic } from "./verify-static.js";
 
 export const MAX_DISTILLED_DESCRIPTION_CHARS = 350;
 export const MAX_DISTILLED_BODY_BYTES = 2048;
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
+const WINDOWS_RESERVED_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
+const SCRIPT_TAG_RE = /<\/?\s*script\b/iu;
+const UNSAFE_MD_LINK_RE = /\]\(\s*(?:\.\.[/\\]|[A-Za-z]:[/\\]|\/)/u;
+const TEXT_CONTROL_OPTS = { allowTabNewline: true, includeLineSeparators: true } as const;
 
 export interface DistillSkillPreviewInput {
 	readonly slug: string;
@@ -31,39 +42,76 @@ function cleanSingleLine(value: string): string {
 	return value.replaceAll(/\s+/gu, " ").trim();
 }
 
-function buildNormalizedDraft(input: DistillSkillPreviewInput): {
-	readonly slug: string;
-	readonly markdown: string;
-	readonly descriptionLength: number;
-	readonly bodyBytes: number;
-	readonly errors: string[];
-} {
+function parseTextList(raw: unknown, field: string, errors: string[]): string[] {
+	if (raw === undefined) return [];
+	if (!Array.isArray(raw)) {
+		errors.push(`${field} must be an array of strings`);
+		return [];
+	}
+	const out: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== "string") {
+			errors.push(`${field} must contain only strings`);
+			continue;
+		}
+		if (hasControlChars(item, TEXT_CONTROL_OPTS)) {
+			errors.push(`${field} must not contain control characters`);
+			continue;
+		}
+		const cleaned = cleanSingleLine(item);
+		if (cleaned) out.push(cleaned);
+	}
+	return out;
+}
+
+function validatePreviewSlug(rawSlug: unknown, errors: string[]): string {
+	if (typeof rawSlug !== "string" || hasControlChars(rawSlug, { includeLineSeparators: true })) {
+		errors.push(`Invalid skill slug: ${String(rawSlug)}`);
+		return "";
+	}
+	const slug = rawSlug.trim();
+	if (!isValidSlug(slug) || slug.endsWith(".") || WINDOWS_RESERVED_SLUG_RE.test(slug)) {
+		errors.push(`Invalid skill slug: ${rawSlug}`);
+	}
+	return slug;
+}
+
+function appendOptionalCapsule(raw: unknown, bodyLines: string[], errors: string[]): void {
+	if (raw === undefined) return;
+	const sha = typeof raw === "string" ? raw.trim() : "";
+	if (typeof raw !== "string" || (sha && !SHA256_HEX_RE.test(sha))) {
+		errors.push("capsuleSha256 must be a 64-character lowercase SHA-256 hex digest");
+		return;
+	}
+	if (sha) {
+		bodyLines.push("", "## Provenance", `- Replay-verified capsule: \`${sha}\``, "- Review verdict: `pass`");
+	}
+}
+
+function buildNormalizedDraft(input: unknown) {
 	const errors: string[] = [];
-	const slug = input.slug.trim();
-	if (!isValidSlug(slug)) errors.push(`Invalid skill slug: ${input.slug}`);
-	const description = cleanSingleLine(input.description);
+	const rec = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+	const slug = validatePreviewSlug(rec.slug, errors);
+	const rawDesc = typeof rec.description === "string" ? rec.description : "";
+	if (typeof rec.description !== "string") errors.push("Skill description must be a string");
+	else if (hasControlChars(rawDesc, TEXT_CONTROL_OPTS)) {
+		errors.push("Skill description contains control chars");
+	}
+	const description = cleanSingleLine(rawDesc);
 	if (!description) errors.push("Skill description must be non-empty");
 	else if (description.length > MAX_DISTILLED_DESCRIPTION_CHARS) {
 		errors.push(`Skill description is ${description.length} chars (max ${MAX_DISTILLED_DESCRIPTION_CHARS})`);
 	}
-	const steps = input.steps.map(cleanSingleLine).filter(Boolean);
+	const steps = parseTextList(rec.steps, "steps", errors);
 	if (steps.length === 0 || steps.length > 15) {
 		errors.push("Skill distillation requires between 1 and 15 verified steps");
 	}
-	const deps = (input.environmentDeps ?? []).map(cleanSingleLine).filter(Boolean);
-	const qc = (input.qcAssertions ?? []).map(cleanSingleLine).filter(Boolean);
+	const deps = parseTextList(rec.environmentDeps, "environmentDeps", errors);
+	const qc = parseTextList(rec.qcAssertions, "qcAssertions", errors);
 	const bodyLines = [`# ${slug}`, "", "## Steps", ...steps.map((step, i) => `${i + 1}. ${step}`)];
 	if (deps.length > 0) bodyLines.push("", "## Environment", ...deps.map((dep) => `- ${dep}`));
 	if (qc.length > 0) bodyLines.push("", "## QC Assertions", ...qc.map((item) => `- ${item}`));
-	const capsuleSha = input.capsuleSha256?.trim();
-	if (capsuleSha) {
-		bodyLines.push(
-			"",
-			"## Provenance",
-			`- Replay-verified capsule: \`${capsuleSha}\``,
-			"- Review verdict: `pass`",
-		);
-	}
+	appendOptionalCapsule(rec.capsuleSha256, bodyLines, errors);
 	bodyLines.push("");
 	const body = bodyLines.join("\n");
 	const bodyBytes = Buffer.byteLength(body, "utf8");
@@ -71,6 +119,12 @@ function buildNormalizedDraft(input: DistillSkillPreviewInput): {
 		errors.push(
 			`Distilled SKILL.md body is ${bodyBytes} bytes (max ${MAX_DISTILLED_BODY_BYTES}); keep steps compact`,
 		);
+	}
+	if (SCRIPT_TAG_RE.test(description) || SCRIPT_TAG_RE.test(body)) {
+		errors.push("Distilled skill must not contain embedded <script> tags");
+	}
+	if (UNSAFE_MD_LINK_RE.test(body)) {
+		errors.push("Distilled skill must not contain parent-traversal or absolute Markdown links");
 	}
 	const frontmatter = ["---", `name: ${slug}`, `description: ${JSON.stringify(description)}`, "---", ""].join(
 		"\n",

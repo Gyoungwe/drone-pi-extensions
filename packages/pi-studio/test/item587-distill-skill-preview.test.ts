@@ -103,4 +103,71 @@ it("previewDistilledSkill fails closed on escaped or missing relative file refer
 	});
 	expect(escaped.ok).toBe(false);
 	expect(escaped.checks.find((c) => c.id === "skill-refs")?.status).toBe("fail");
+
+	const directTraversal = previewDistilledSkill({
+		slug: "direct-traversal",
+		description: "Parent link traversal",
+		steps: ["Read [secret](../secrets.md) first"],
+	});
+	expect(directTraversal.ok).toBe(false);
+});
+
+it("previewDistilledSkill enforces UTF-8 byte count (not char length) for 2048 B body limit", () => {
+	const cjkStep = "生".repeat(700); // 700 chars but 2100 UTF-8 bytes
+	const result = previewDistilledSkill({
+		slug: "cjk-utf8-limit",
+		description: "CJK UTF-8 byte budget test",
+		steps: [cjkStep],
+	});
+	expect(result.ok).toBe(false);
+	expect(result.bodyBytes).toBeGreaterThan(MAX_DISTILLED_BODY_BYTES);
+	expect(result.checks.find((c) => c.id === "skill-body-size")?.status).toBe("fail");
+});
+
+it("previewDistilledSkill fails closed on malformed inputs, traversal slugs, control chars, scripts, and bad capsuleSha256", () => {
+	expect(previewDistilledSkill(null as never).ok).toBe(false);
+	expect(previewDistilledSkill({ slug: 123, description: null, steps: "bad" } as never).ok).toBe(false);
+
+	for (const badSlug of [
+		"../evil",
+		"a/b",
+		"a\\b",
+		"bad\0slug",
+		"bad\u200bslug",
+		"trailing.",
+		"con",
+		"a".repeat(65),
+	]) {
+		const res = previewDistilledSkill({ slug: badSlug, description: "Valid", steps: ["Step 1"] });
+		expect(res.ok).toBe(false);
+	}
+
+	const nulDesc = previewDistilledSkill({
+		slug: "valid-slug",
+		description: "Clean\0injected",
+		steps: ["Step 1"],
+	});
+	expect(nulDesc.ok).toBe(false);
+
+	const ansiStep = previewDistilledSkill({
+		slug: "valid-slug",
+		description: "Clean description",
+		steps: ["Run \x1b[31mcommand\x1b[0m"],
+	});
+	expect(ansiStep.ok).toBe(false);
+
+	const scriptTag = previewDistilledSkill({
+		slug: "valid-slug",
+		description: "Clean description",
+		steps: ["Render <script>alert(1)</script>"],
+	});
+	expect(scriptTag.ok).toBe(false);
+
+	const badSha = previewDistilledSkill({
+		slug: "valid-slug",
+		description: "Clean description",
+		steps: ["Step 1"],
+		capsuleSha256: "not-a-sha\n## Injected",
+	});
+	expect(badSha.ok).toBe(false);
 });

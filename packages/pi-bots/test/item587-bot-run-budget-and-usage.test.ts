@@ -91,7 +91,14 @@ it.each([
 	["--max-tokens", "0"],
 	["--max-tokens", "-500"],
 	["--max-tokens", "NaN"],
+	["--max-tokens", "Infinity"],
+	["--max-tokens", "-Infinity"],
 	["--max-tokens", "12.5"],
+	["--max-tokens", "1e30"],
+	["--max-tokens", "1e5"],
+	["--max-tokens", "9007199254740993"],
+	["--max-tokens", " 60000 "],
+	["--max-tokens", "+100"],
 	["--max-tokens", "abc"],
 	["--max-turns", "0"],
 	["--max-turns", "-2"],
@@ -105,6 +112,61 @@ it.each([
 it("parseRunArgs rejects missing value for budget flags", () => {
 	const parsed = parseRunArgs(["review", "--max-tokens"]);
 	expect(parsed.error).toContain("Invalid --max-tokens");
+});
+
+it("parseRunArgs handles --flag=value, glued text rejection, duplicate tightening, and never alters task body", () => {
+	const eqTight = parseRunArgs(["review", "--source=schedule", "--max-tokens=60000", "Audit", "now"]);
+	expect(eqTight.error).toBeUndefined();
+	expect(eqTight.source).toBe("schedule");
+	expect(eqTight.budget).toEqual({ maxTokens: 60_000 });
+	expect(eqTight.prompt).toBe("Audit now");
+
+	const eqClamp = parseRunArgs(["review", "--max-tokens=9999999", "Audit"]);
+	expect(eqClamp.error).toBeUndefined();
+	expect(eqClamp.budget).toEqual({ maxTokens: DEFAULT_BOT_RUN_MAX_TOKENS });
+	expect(eqClamp.prompt).toBe("Audit");
+
+	const glued = parseRunArgs(["review", "--max-tokens=9999999Audit"]);
+	expect(glued.error).toContain("Invalid --max-tokens");
+
+	const duplicateNoLoosen = parseRunArgs([
+		"review",
+		"--max-tokens",
+		"60000",
+		"--max-tokens",
+		"2000000",
+		"--max-turns=4",
+		"--max-turns=16",
+		"Audit",
+	]);
+	expect(duplicateNoLoosen.error).toBeUndefined();
+	expect(duplicateNoLoosen.budget).toEqual({ maxTokens: 60_000, maxTurns: 4 });
+
+	const promptWithFlags = parseRunArgs([
+		"review",
+		"--max-tokens",
+		"60000",
+		"Check",
+		"why",
+		"--max-tokens",
+		"2000000",
+		"and",
+		"--max-tokens=0",
+		"failed",
+	]);
+	expect(promptWithFlags.error).toBeUndefined();
+	expect(promptWithFlags.budget).toEqual({ maxTokens: 60_000 });
+	expect(promptWithFlags.prompt).toBe("Check why --max-tokens 2000000 and --max-tokens=0 failed");
+
+	const protoKeyPrompt = parseRunArgs(["review", "constructor", "and", "toString", "bug"]);
+	expect(protoKeyPrompt.error).toBeUndefined();
+	expect(protoKeyPrompt.budget).toBeUndefined();
+	expect(protoKeyPrompt.prompt).toBe("constructor and toString bug");
+
+	const terminator = parseRunArgs(["review", "--", "--max-tokens", "60000", "literal"]);
+	expect(terminator.error).toBeUndefined();
+	expect(terminator.budget).toBeUndefined();
+	expect(terminator.prompt).toBe("--max-tokens 60000 literal");
 });
 
 it("/bot run propagates tightened budget and emits handoffId, summary, verdict, and usage in dispatch-result details", async () => {
@@ -186,4 +248,46 @@ it("/bot run does not spawn child session when --max-tokens is invalid", async (
 	await botCmd.handler("run review --max-tokens 0 Should fail", host.ctx);
 	expect(spawned).toBe(false);
 	expect(host.messages.length).toBe(0);
+});
+
+it("/bot run falls back safely when child handle usage getters throw after disposal", async () => {
+	const host = createFakeHost({ cwd: envState.projectDir, sessionId: "sess-587-disposed" });
+	piBots(host.pi);
+	await host.emitHook("session_start", {});
+	host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+		(p as { reply: (v: unknown) => void }).reply({ dirs: [envState.bundledDir] });
+	});
+	host.pi.events.on(BOT_EVENTS.sessionSpawn, (p) => {
+		const req = p as { runContext: RunContext; reply: (v: unknown) => void };
+		let disposed = false;
+		req.reply({
+			session: {
+				sessionId: req.runContext.sessionId,
+				prompt: async () => {
+					await saveChildReceipt(host.pi, req.runContext.sessionId, {
+						outcome: "succeeded",
+						verdict: "pass",
+						summary: "Done before disposal.",
+					});
+				},
+				dispose: () => {
+					disposed = true;
+				},
+				getUsageRecord: () => {
+					if (disposed) throw new Error("disposed");
+					return undefined;
+				},
+				getTokenUsage: () => {
+					if (disposed) throw new Error("disposed");
+					return 3200;
+				},
+			},
+		});
+	});
+
+	const botCmd = must(host.commands.get("bot"));
+	await botCmd.handler("run review --max-tokens=60000 Disposed usage fallback check", host.ctx);
+	const msg = host.messages.at(-1) as { customType?: string; details?: Record<string, unknown> };
+	expect(msg.customType).toBe("pi-bots.dispatch-result");
+	expect(msg.details?.usage).toMatchObject({ totalTokens: 3200, costUsd: 0 });
 });

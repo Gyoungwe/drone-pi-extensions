@@ -84,3 +84,53 @@ describe("compareCalibrationReports (I587-C)", () => {
 		expect(expanded.passedZeroRegressionGate).toBe(true);
 	});
 });
+
+describe("compareCalibrationReports edge cases (I587-C review)", () => {
+	it("handles unsorted failed indices deterministically", () => {
+		const unsorted = compareCalibrationReports(makeReport(5, [4, 1]), makeReport(5, [4]));
+		expect(unsorted.fixes).toEqual([1]);
+		expect(unsorted.regressions).toEqual([]);
+		expect(unsorted.unchangedPassCount).toBe(3);
+		expect(unsorted.unchangedFailCount).toBe(1);
+		expect(unsorted.passedZeroRegressionGate).toBe(true);
+	});
+
+	it("fails closed on malformed, out-of-range, duplicate, or inconsistent reports", () => {
+		const validBase = makeReport(5, [1]);
+		expect(
+			compareCalibrationReports(validBase, { ...makeReport(5, []), failed: [Number.NaN] })
+				.passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, { ...makeReport(5, []), failed: [99] }).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, { ...makeReport(5, []), failed: [-1] }).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 4,
+				accuracy: 0.8,
+				minAccuracy: 0.9,
+				passed: false,
+				failed: [1, 1],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, {
+				total: 5,
+				correct: 0,
+				accuracy: 0,
+				minAccuracy: 0.9,
+				passed: false,
+				failed: [],
+			}).passedZeroRegressionGate,
+		).toBe(false);
+		expect(compareCalibrationReports(null as never, validBase).passedZeroRegressionGate).toBe(false);
+		expect(
+			compareCalibrationReports(validBase, { ...makeReport(5, []), failed: null as never })
+				.passedZeroRegressionGate,
+		).toBe(false);
+	});
+});

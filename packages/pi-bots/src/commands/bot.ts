@@ -129,7 +129,13 @@ const RUN_BUDGET_FLAGS = {
 	"--max-stall": { key: "maxStall", limit: DEFAULT_BOT_RUN_MAX_STALL },
 } as const;
 
-function parseTighteningLimit(flag: string, raw: string | undefined, defaultLimit: number) {
+type RunBudgetFlag = keyof typeof RUN_BUDGET_FLAGS;
+
+function parseTighteningLimit(
+	flag: string,
+	raw: string | undefined,
+	defaultLimit: number,
+): { error: string } | { value: number } {
 	if (raw === undefined || !/^\d+$/u.test(raw)) {
 		return { error: `Invalid ${flag} value "${raw ?? ""}": must be a positive integer.` };
 	}
@@ -140,33 +146,62 @@ function parseTighteningLimit(flag: string, raw: string | undefined, defaultLimi
 	return { value: Math.min(parsed, defaultLimit) };
 }
 
+function matchBudgetFlag(
+	token: string,
+	nextToken: string | undefined,
+): { flag: RunBudgetFlag; raw: string | undefined; consumedNext: boolean } | undefined {
+	if (Object.hasOwn(RUN_BUDGET_FLAGS, token)) {
+		return { flag: token as RunBudgetFlag, raw: nextToken, consumedNext: true };
+	}
+	const eqIdx = token.indexOf("=");
+	if (eqIdx > 0) {
+		const prefix = token.slice(0, eqIdx);
+		if (Object.hasOwn(RUN_BUDGET_FLAGS, prefix)) {
+			return { flag: prefix as RunBudgetFlag, raw: token.slice(eqIdx + 1), consumedNext: false };
+		}
+	}
+	return undefined;
+}
+
 export function parseRunArgs(tokens: string[]): ParsedBotRunArgs {
 	const botId = tokens[0] ?? "";
 	let source: "interactive" | "channel" | "schedule" = "interactive";
 	const budget: Partial<RunBudget> = {};
-	const rest: string[] = [];
+	let promptStart = tokens.length;
 	for (let i = 1; i < tokens.length; i += 1) {
 		const token = tokens[i];
+		if (token === "--") {
+			promptStart = i + 1;
+			break;
+		}
 		if (token === "--source" && i + 1 < tokens.length) {
 			const val = tokens[i + 1];
 			if (val === "channel" || val === "schedule") source = val;
 			i += 1;
 			continue;
 		}
-		if (token in RUN_BUDGET_FLAGS) {
-			const spec = RUN_BUDGET_FLAGS[token as keyof typeof RUN_BUDGET_FLAGS];
-			const parsed = parseTighteningLimit(token, tokens[i + 1], spec.limit);
-			if (parsed.error) return { botId, source, prompt: "", error: parsed.error };
-			budget[spec.key] = parsed.value;
-			i += 1;
+		if (token.startsWith("--source=")) {
+			const val = token.slice("--source=".length);
+			if (val === "channel" || val === "schedule") source = val;
 			continue;
 		}
-		rest.push(token);
+		const matched = matchBudgetFlag(token, tokens[i + 1]);
+		if (matched) {
+			const spec = RUN_BUDGET_FLAGS[matched.flag];
+			const parsed = parseTighteningLimit(matched.flag, matched.raw, spec.limit);
+			if ("error" in parsed) return { botId, source, prompt: "", error: parsed.error };
+			const existing = budget[spec.key];
+			budget[spec.key] = existing === undefined ? parsed.value : Math.min(existing, parsed.value);
+			if (matched.consumedNext) i += 1;
+			continue;
+		}
+		promptStart = i;
+		break;
 	}
 	return {
 		botId,
 		source,
-		prompt: rest.join(" ").trim(),
+		prompt: tokens.slice(promptStart).join(" ").trim(),
 		...(Object.keys(budget).length > 0 ? { budget } : {}),
 	};
 }

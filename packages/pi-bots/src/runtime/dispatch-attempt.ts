@@ -157,7 +157,13 @@ function buildDispatchUsage(record: RunRecord, handle: ChildSessionHandle): Disp
 	} catch {
 		// Fall back to persisted run counters if the child session is already disposed.
 	}
-	const rawTotal = handle.getTokenUsage?.() ?? record.tokenUsage ?? 0;
+	let handleTotal: number | undefined;
+	try {
+		handleTotal = handle.getTokenUsage?.();
+	} catch {
+		// Fall back to persisted run counters if the child session is already disposed.
+	}
+	const rawTotal = handleTotal ?? record.tokenUsage ?? 0;
 	const totalTokens = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
 	const cacheRead = record.cacheReadTokens ?? 0;
 	return {
