@@ -295,10 +295,16 @@ function matchesCompoundBlindAssignee(
 export function collectPlanIsolation(
 	rawTickets: readonly Rec[],
 	rawMembers: readonly Rec[],
-): { readonly sessionIds: Set<string>; readonly ticketIds: Set<string>; readonly assigneeKeys: Set<string> } {
+): {
+	readonly sessionIds: Set<string>;
+	readonly ticketIds: Set<string>;
+	readonly assigneeKeys: Set<string>;
+	readonly isolatedAuthorKeys: Set<string>;
+} {
 	const sessionIds = new Set<string>();
 	const ticketIds = new Set<string>();
 	const assigneeKeys = new Set<string>();
+	const isolatedAuthorKeys = new Set<string>();
 	for (const raw of rawTickets) {
 		if (asStr(raw.status) === "done") continue;
 		if (normKey(asStr(raw.kind) ?? "") !== "blind_review" && !isMarkedIsolated(raw)) continue;
@@ -310,8 +316,13 @@ export function collectPlanIsolation(
 			raw.assignee_bot_id,
 			raw.claimedBy,
 			raw.claimed_by,
-		))
-			assigneeKeys.add(normKey(aid));
+		)) {
+			const key = normKey(aid);
+			assigneeKeys.add(key);
+			isolatedAuthorKeys.add(key);
+			const colonIdx = key.indexOf(":");
+			if (colonIdx > 0) isolatedAuthorKeys.add(key.slice(0, colonIdx));
+		}
 		for (const sid of collectStringCandidates(raw.childSessionId, raw.child_session_id)) sessionIds.add(sid);
 	}
 	for (const raw of rawMembers) {
@@ -328,9 +339,12 @@ export function collectPlanIsolation(
 			memberTicketKeys.some((tid) => ticketIds.has(tid)) ||
 			matchesCompoundBlindAssignee(memberKeys, memberTicketKeys, assigneeKeys);
 		if (!isIso) continue;
+		for (const mid of collectStringCandidates(raw.memberId, raw.member_id, raw.id)) {
+			isolatedAuthorKeys.add(normKey(mid));
+		}
 		for (const sid of collectStringCandidates(raw.childSessionId, raw.child_session_id)) sessionIds.add(sid);
 	}
-	return { sessionIds, ticketIds, assigneeKeys };
+	return { sessionIds, ticketIds, assigneeKeys, isolatedAuthorKeys };
 }
 
 export function parseArtifactDigests(raw: unknown): ArtifactDigest[] {

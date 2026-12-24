@@ -1,5 +1,6 @@
 import { stripControlAndInvisible } from "@gyoungwe/node-runtime/text-safety";
 import type { PlanDbBackendKind } from "./plan-db.js";
+import { filterBoardPosts } from "./store-projection-posts.js";
 import {
 	buildRawTicketForRedact,
 	collectPlanIsolation,
@@ -15,21 +16,18 @@ import {
 	asNum,
 	asRec,
 	asStr,
-	collectStringCandidates,
 	isIsolatedVisibility,
 	isMarkedIsolated,
 	normKey,
 	parsePayloadJson,
 	type Rec,
+	stripDangerousKeys,
 } from "./store-readonly-io.js";
 import {
 	isTicketUnrevealedBlind,
-	type ResearchSwarmBoardPostKind,
-	type ResearchSwarmBoardPostRecord,
 	type ResearchSwarmMemberSnapshot,
 	type ResearchSwarmMemberStatus,
 	redactBoardSnapshot,
-	SWARM_BOARD_POST_KINDS,
 	SWARM_MEMBER_STATUSES,
 } from "./swarm-board-schema.js";
 import type {
@@ -54,7 +52,6 @@ const VALID_STATUSES = new Set<TicketStatus>([
 	"failed",
 ]);
 const VALID_MEMBER_STATUSES = new Set<ResearchSwarmMemberStatus>(SWARM_MEMBER_STATUSES);
-const VALID_POST_KINDS = new Set<ResearchSwarmBoardPostKind>(SWARM_BOARD_POST_KINDS);
 const DEFAULT_MAX_BOARD_POSTS = 500;
 
 export function mergeTicketRow(row: Rec): Rec {
@@ -69,8 +66,8 @@ export function mergeTicketRow(row: Rec): Rec {
 			isIsolatedVisibility(colBlind) ||
 			isIsolatedVisibility(payBlind));
 	return {
-		...(payload ?? {}),
-		...row,
+		...stripDangerousKeys(payload),
+		...stripDangerousKeys(row),
 		ticketId: asStr(row.ticket_id) ?? asStr(payload?.ticketId) ?? asStr(payload?.id) ?? asStr(row.ticketId),
 		planId: asStr(row.plan_id) ?? asStr(payload?.planId) ?? asStr(row.planId),
 		kind,
@@ -88,8 +85,8 @@ export function mergeTicketRow(row: Rec): Rec {
 export function mergeMemberRow(row: Rec): Rec {
 	const payload = parsePayloadJson(row.payload_json);
 	return {
-		...(payload ?? {}),
-		...row,
+		...stripDangerousKeys(payload),
+		...stripDangerousKeys(row),
 		memberId: asStr(row.member_id) ?? asStr(payload?.memberId) ?? asStr(row.memberId),
 		displayName: asStr(row.display_name) ?? asStr(payload?.displayName) ?? asStr(row.displayName),
 		roleSummary: asStr(row.role_summary) ?? asStr(payload?.roleSummary) ?? asStr(row.roleSummary),
@@ -109,65 +106,6 @@ export function mergeMemberRow(row: Rec): Rec {
 		updatedAt: asStr(row.updated_at) ?? asStr(payload?.updatedAt) ?? asStr(row.updatedAt),
 		stoppedAt: asStr(row.stopped_at) ?? asStr(payload?.stoppedAt) ?? asStr(row.stoppedAt),
 		isolated: isMarkedIsolated(row) || isMarkedIsolated(payload),
-	};
-}
-
-interface MergedPostRow {
-	readonly post: ResearchSwarmBoardPostRecord;
-	readonly forceRedact: boolean;
-}
-
-function hasBlankExplicitTicket(obj: Rec | null, key: string): boolean {
-	if (!obj || !Object.hasOwn(obj, key)) return false;
-	const value = obj[key];
-	return value === null || (typeof value === "string" && !stripControlAndInvisible(value).trim());
-}
-
-function mergePostRow(row: Rec, planId: string, storageBackend: PlanDbBackendKind): MergedPostRow | null {
-	const payload = parsePayloadJson(row.payload_json);
-	const authorId = asStr(row.author_id) ?? asStr(payload?.authorId) ?? asStr(row.authorId);
-	if (!authorId) return null;
-	const rawKind = asStr(row.kind) ?? asStr(payload?.kind) ?? asStr(row.kind);
-	const kind: ResearchSwarmBoardPostKind = VALID_POST_KINDS.has(rawKind as ResearchSwarmBoardPostKind)
-		? (rawKind as ResearchSwarmBoardPostKind)
-		: "progress";
-	const isolated = isMarkedIsolated(row) || isMarkedIsolated(payload);
-	const candidates = collectStringCandidates(
-		row.ticket_id,
-		row.ticketId,
-		payload?.ticketId,
-		payload?.ticket_id,
-	);
-	const colTicketEmpty =
-		(storageBackend === "sqlite" || Object.hasOwn(row, "ticket_id")) &&
-		hasBlankExplicitTicket(row, "ticket_id");
-	const payloadTicketEmpty =
-		hasBlankExplicitTicket(payload, "ticketId") || hasBlankExplicitTicket(payload, "ticket_id");
-	const forceRedact =
-		new Set(candidates).size > 1 ||
-		(colTicketEmpty && (isolated || candidates.length > 0)) ||
-		(payloadTicketEmpty && candidates.length > 0);
-	const ticketId = candidates[0];
-	const targetIds = parseNonEmptyStrings(payload?.targetIds ?? row.targetIds ?? row.target_ids);
-	const artifacts = parseArtifactDigests(payload?.artifacts ?? row.artifacts);
-	const authorName = asStr(row.author_name ?? payload?.authorName ?? row.authorName);
-	const text =
-		typeof row.text === "string" ? row.text : typeof payload?.text === "string" ? payload.text : "";
-	return {
-		forceRedact,
-		post: {
-			seq: Math.max(0, Math.floor(asNum(row.seq ?? payload?.seq, 0))),
-			planId,
-			authorId,
-			...(authorName ? { authorName } : {}),
-			targetIds,
-			kind,
-			...(ticketId ? { ticketId } : {}),
-			text: stripControlAndInvisible(text).trim(),
-			...(artifacts.length > 0 ? { artifacts } : {}),
-			...(isolated ? { isolated: true } : {}),
-			createdAt: asStr(row.created_at ?? payload?.createdAt ?? row.createdAt) ?? new Date(0).toISOString(),
-		},
 	};
 }
 
@@ -298,32 +236,6 @@ function redactIsolatedMemberSessions(
 	});
 }
 
-function filterBoardPosts(
-	rawPosts: readonly Rec[],
-	planId: string,
-	storageBackend: PlanDbBackendKind,
-	isolatedAssigneeKeys: ReadonlySet<string>,
-	authorizedViewerId?: string,
-): { readonly posts: ResearchSwarmBoardPostRecord[]; readonly forceRedactedCount: number } {
-	const viewerKey = authorizedViewerId ? normKey(authorizedViewerId) : "";
-	let forceRedactedCount = 0;
-	const posts: ResearchSwarmBoardPostRecord[] = [];
-	for (const r of rawPosts) {
-		const merged = mergePostRow(r, planId, storageBackend);
-		if (!merged) continue;
-		const authorKey = normKey(merged.post.authorId);
-		if (
-			merged.forceRedact ||
-			(!merged.post.ticketId && isolatedAssigneeKeys.has(authorKey) && authorKey !== viewerKey)
-		) {
-			forceRedactedCount += 1;
-			continue;
-		}
-		posts.push(merged.post);
-	}
-	return { posts, forceRedactedCount };
-}
-
 export function assembleProjectedBoard(
 	planRow: Rec,
 	rawTickets: readonly Rec[],
@@ -349,7 +261,7 @@ export function assembleProjectedBoard(
 		rawPosts,
 		planId,
 		storageBackend,
-		iso.assigneeKeys,
+		iso.isolatedAuthorKeys,
 		options?.authorizedViewerId,
 	);
 	const redacted = redactBoardSnapshot(
