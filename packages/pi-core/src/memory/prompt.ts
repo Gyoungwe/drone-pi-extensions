@@ -60,6 +60,9 @@ function metaOf(entry: MemoryFile): string {
 	if (entry.host) meta.push(`host: ${escapePromptTags(entry.host)}`);
 	if (entry.author) meta.push(`author: ${escapePromptTags(entry.author)}`);
 	if (entry.claim) meta.push(`claim: ${entry.claim}`);
+	if (entry.sentAt) meta.push(`sentAt: ${escapePromptTags(entry.sentAt)}`);
+	if (entry.eventOrDueDate) meta.push(`eventOrDueDate: ${escapePromptTags(entry.eventOrDueDate)}`);
+	if (entry.completedAt) meta.push(`completedAt: ${escapePromptTags(entry.completedAt)}`);
 	return meta.join(", ");
 }
 

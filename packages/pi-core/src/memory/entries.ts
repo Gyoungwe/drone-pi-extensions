@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
+import { type MemoryChronology, parseChronologyFields, serializeChronologyLines } from "./chronology.js";
 
 /**
  * Long-term memory files: one Markdown entry per file with a small frontmatter, plus a generated
@@ -28,7 +29,7 @@ const hasControlChars = (s: string) => {
 	return false;
 };
 
-export interface MemoryEntry {
+export interface MemoryEntry extends MemoryChronology {
 	name: string;
 	description: string;
 	type: MemoryType;
@@ -111,6 +112,7 @@ export function serializeMemory(entry: MemoryEntry): string {
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
 		...(entry.type === "reference" && isValidMemoryHost(entry.host) ? [`host: ${entry.host}\n`] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
+		...serializeChronologyLines(entry),
 	];
 	return `---\nname: ${oneLine(entry.name)}\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
 }
@@ -135,6 +137,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 	const type = fields.type as MemoryType;
 	if (!fields.name || !MEMORY_TYPES.includes(type)) return null;
 	const sources = parseSourcesField(fields.sources);
+	const chronology = parseChronologyFields(fields);
 	return {
 		name: fields.name,
 		description: fields.description ?? "",
@@ -145,6 +148,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
 		...(type === "reference" && isValidMemoryHost(fields.host) ? { host: fields.host } : {}),
+		...chronology,
 	};
 }
 

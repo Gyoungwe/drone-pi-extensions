@@ -44,3 +44,77 @@ export default function piCore(pi: ExtensionAPI) {
 	registerMemoryMaintenance(pi);
 	registerProjectSpace(pi);
 }
+
+export {
+	ACCESS_STATS_DB_FILE,
+	type AccessHitInput,
+	type BatchAccessResult,
+	defaultAccessStatsDbPath,
+	getAccessStatsMap,
+	type MemoryAccessStat,
+	memoryAccessEntryKey,
+	recordAccessHits,
+} from "./memory/access-stats.js";
+export {
+	CHRONOLOGY_EXTRACTION_RULES,
+	earliestValidSentAt,
+	guardCompletedAt,
+	hasExplicitCompletionEvidence,
+	isExpiredMemory,
+	isIsoDateOrTimestamp,
+	isIsoTimestampWithTimezone,
+	isPromiseWithoutCompletion,
+	type MemoryChronology,
+	type MergeChronologyOptions,
+	mergeChronology,
+	mergeChronologyMany,
+	normalizeChronology,
+	parseChronologyEpoch,
+	parseChronologyFields,
+	serializeChronologyLines,
+} from "./memory/chronology.js";
+export {
+	type CreateExtractionStateOptions,
+	createExtractionState,
+	type DataBeforeIndexResult,
+	isMemoryExtractionStatus,
+	MEMORY_EXTRACTION_STATUSES,
+	type MemoryExtractionStateRecord,
+	type MemoryExtractionStatus,
+	saveMemoryDataBeforeIndex,
+	shouldRetryExtraction,
+	transitionExtractionState,
+} from "./memory/extraction-state.js";
+export {
+	comparePrimaryCandidate,
+	computeNextScheduledAt,
+	cosineSimilarity,
+	DEFAULT_CATCHUP_THRESHOLD_MS,
+	DEFAULT_SLEEP_WINDOW_HOUR,
+	type EmbeddingBatchResult,
+	type GrayZonePair,
+	L2_NEAR_DUPLICATE_THRESHOLD,
+	L3_GRAY_ZONE_MIN,
+	type PrimaryRankCandidate,
+	type RunSleepHygieneOptions,
+	readSleepHygieneState,
+	runSleepHygiene,
+	SLEEP_HYGIENE_STATE_FILE,
+	type SleepEmbedTextsFn,
+	type SleepGrayZoneReviewerFn,
+	type SleepHygieneReport,
+	type SleepHygieneScheduleState,
+	type SleepMergeProposal,
+	type SleepScheduleReason,
+	shouldRunSleepHygiene,
+	writeSleepHygieneState,
+} from "./memory/sleep-hygiene.js";
+export {
+	type ApplyMergeProposalInput,
+	type ApplyMergeProposalResult,
+	applyMergeProposalAtomic,
+	type MergedVectorRecord,
+	type MergeVectorWriter,
+	SleepMergeError,
+	type SleepMergeErrorCode,
+} from "./memory/sleep-merge.js";
