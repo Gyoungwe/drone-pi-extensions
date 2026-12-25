@@ -346,6 +346,7 @@ export function groomApply(
 					description: s.result.description,
 					body: s.result.body,
 					...meta,
+					...(meta.completedAt ? { completionConfirmed: true } : {}),
 				}),
 			);
 		}

@@ -23,7 +23,7 @@ const ISO_TZ_RE =
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
 
 const PROMISE_HINT_RE =
-	/(?:\b(?:will|plan(?:ning)?\s+to|going\s+to|promise(?:d)?\s+to|intend(?:s|ed)?\s+to|todo|to-do|scheduled\s+to|aim(?:ing)?\s+to|expect(?:ed)?\s+to|hope\s+to|want\s+to|need\s+to|would\s+like\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|待办|准备去|将会)/iu;
+	/(?:\b(?:will|shall|(?:i|we|you|they|he|she|it)'ll|plan(?:s|ned|ning)?\s+to|going\s+to|promise(?:s|d)?\s+to|intend(?:s|ed|ing)?\s+to|todo|to-do|scheduled\s+to|aim(?:s|ed|ing)?\s+to|expect(?:s|ed|ing)?\s+to|hope(?:s|d)?\s+to|want(?:s|ed)?\s+to|need(?:s|ed)?\s+to|would\s+like\s+to|must|should|have\s+to|has\s+to|ought\s+to|supposed\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|待办|准备去|将会|答应|争取|力争|希望|想要|需要|必须|应该)/iu;
 
 const COMPLETION_EVIDENCE_RE =
 	/(?:\b(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published)\b|已完成|完成了|已提交|已合并|已解决|已交付|已发布|搞定了)/iu;
@@ -31,6 +31,8 @@ const COMPLETION_EVIDENCE_RE =
 const NEGATED_COMPLETION_RE =
 	/(?:\b(?:(?:not|never)\s+(?:yet\s+)?(?:been\s+)?(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published)|(?:haven't|hasn't|hadn't|isn't|aren't|wasn't|weren't|didn't|won't|wouldn't|cannot|can't)\s+(?:yet\s+)?(?:been\s+)?(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published|complete|finish|merge|ship|submit|resolve|deliver|close|publish)|unfinished|incomplete|pending)\b|尚未(?:完成|提交|合并|解决|交付|发布|搞定)|还(?:没|没有|未)(?:完成|提交|合并|解决|交付|发布|搞定)|未(?:能)?(?:完成|提交|合并|解决|交付|发布|搞定)|没有(?:完成|提交|合并|解决|交付|发布|搞定))/iu;
 
+const ABBREVIATION_DOT_RE = /\b(?:e\.g|i\.e|etc|vs|dr|mr|mrs|ms|prof|fig|al)\./giu;
+const INTERNAL_DOT_RE = /(?<=[\p{L}\p{N}])\.(?=[\p{L}\p{N}])/gu;
 const CLAUSE_SPLIT_RE = /[.;!?\n；。！？]+/u;
 
 /** Prompt directive shared by extraction and observation pipelines. */
@@ -76,7 +78,8 @@ export function parseChronologyEpoch(value: string | undefined): number {
 }
 
 function hasStandaloneCompletionClause(text: string): boolean {
-	const clauses = text
+	const masked = text.replaceAll(ABBREVIATION_DOT_RE, "ABBR").replaceAll(INTERNAL_DOT_RE, "_DOT_");
+	const clauses = masked
 		.split(CLAUSE_SPLIT_RE)
 		.map((c) => c.trim())
 		.filter(Boolean);

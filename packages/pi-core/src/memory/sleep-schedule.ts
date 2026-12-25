@@ -3,7 +3,7 @@
  * merged-entry construction, and namespace-scoped vector clustering helpers (I627-M2).
  */
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { type MemoryAccessStat, memoryAccessEntryKey } from "./access-stats.js";
@@ -104,18 +104,27 @@ export function shouldRunSleepHygiene(
 	const catchUpMs = options.catchUpAfterMs ?? DEFAULT_CATCHUP_THRESHOLD_MS;
 	if (!state?.lastRunAt) return { due: true, reason: "catch-up-overdue" };
 	const lastMs = Date.parse(state.lastRunAt);
+	const nextMs = Date.parse(state.nextScheduledAt);
+	if (Number.isFinite(nextMs)) {
+		// Never fire early before `nextScheduledAt` (prevents 01:00 pre-window runs from drifting permanently).
+		if (now.getTime() < nextMs) return { due: false, reason: "not-due" };
+		const pastWindowMs = now.getTime() - nextMs;
+		if (!Number.isFinite(lastMs) || (pastWindowMs >= 60 * 60 * 1000 && now.getTime() - lastMs >= catchUpMs)) {
+			return { due: true, reason: "catch-up-overdue" };
+		}
+		return { due: true, reason: "scheduled-window" };
+	}
 	if (!Number.isFinite(lastMs) || now.getTime() - lastMs >= catchUpMs) {
 		return { due: true, reason: "catch-up-overdue" };
-	}
-	const nextMs = Date.parse(state.nextScheduledAt);
-	if (Number.isFinite(nextMs) && now.getTime() >= nextMs) {
-		return { due: true, reason: "scheduled-window" };
 	}
 	return { due: false, reason: "not-due" };
 }
 
 export function readSleepHygieneState(statePath: string): SleepHygieneScheduleState | null {
 	if (!existsSync(statePath)) return null;
+	if (lstatSync(statePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked sleep hygiene state file: ${statePath}`);
+	}
 	try {
 		const raw = JSON.parse(readFileSync(statePath, "utf8")) as Partial<SleepHygieneScheduleState>;
 		if (raw?.v !== 1 || typeof raw.nextScheduledAt !== "string") return null;
@@ -131,6 +140,9 @@ export function readSleepHygieneState(statePath: string): SleepHygieneScheduleSt
 }
 
 export function writeSleepHygieneState(statePath: string, state: SleepHygieneScheduleState): void {
+	if (lstatSync(statePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked sleep hygiene state file: ${statePath}`);
+	}
 	mkdirSync(dirname(statePath), { recursive: true });
 	atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
 }
@@ -232,8 +244,8 @@ export function makeSleepMergeProposal(
 	const baselineHashes = Object.fromEntries(cluster.map((m) => [m.file, contentHash(m.text)]));
 	const id = `sleep_${sha256Hex(`${tier}\0${layer}\0${primary.file}\0${secondaryFiles.join(",")}`).slice(0, 16)}`;
 	const proposalData = buildMemoryProposalData({
-		title: mergedEntry.name.slice(0, 80),
-		content: mergedEntry.body.slice(0, 2000),
+		title: mergedEntry.name,
+		content: mergedEntry.body,
 		basis: "user-stated",
 		suggestedType: mergedEntry.type,
 		suggestedLayer: layer,

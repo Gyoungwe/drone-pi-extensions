@@ -1,18 +1,27 @@
 /**
  * PM-508: Atomic merge-proposal applicator with zero partial-success data loss.
- * Strict order: (1) validate sources + ALL vectors against active fingerprint/dimension (0 disk writes),
- * (2) write merged memory + verify read-back + write vectors + verify count,
- * (3) archive source memories last; roll back files, history, and vectors on any failure.
+ * Strict order: (1) symlink/baseline checks + validate ALL vectors against active fingerprint/dimension (0 writes),
+ * (2) write merged memory + verify read-back + write vectors + verify count + verify target unchanged,
+ * (3) archive source memories (including primaryFile when writing to a new target); surgical rollback on failure.
  */
 
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { mergeChronologyMany } from "./chronology.js";
-import { contentHash, listMemoryDir, type MemoryEntry, type MemoryFile, readMemoryText } from "./entries.js";
-import { atomicWrite, restoreMemoryText } from "./files.js";
+import {
+	contentHash,
+	isEntryFile,
+	listMemoryDir,
+	type MemoryEntry,
+	type MemoryFile,
+	readMemoryText,
+} from "./entries.js";
+import { assertSafeMemoryFile } from "./files.js";
 import type { MemoryLocation } from "./locations.js";
-import { HISTORY_FILE } from "./revisions.js";
 import type { EmbeddingBatchResult, SleepMergeProposal } from "./sleep-hygiene.js";
+import {
+	type RollbackContext,
+	rollbackMergeTransaction,
+	snapshotMemoryDirSafe,
+} from "./sleep-merge-rollback.js";
 import { openMemoryLayer, USER_AUTHOR } from "./store.js";
 
 export type SleepMergeErrorCode =
@@ -71,15 +80,9 @@ export interface ApplyMergeProposalResult {
 }
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const makeError = (code: SleepMergeErrorCode, message: string) => new SleepMergeError(code, message);
 function fail(code: SleepMergeErrorCode, message: string): never {
 	throw new SleepMergeError(code, message);
-}
-
-interface RollbackContext {
-	readonly dir: string;
-	readonly snapshots: ReadonlyMap<string, string>;
-	readonly historySnapshot: string | null;
-	readonly writer?: MergeVectorWriter;
 }
 
 function validateVectors(
@@ -113,83 +116,47 @@ function verifySourcesAndBuildEntry(dir: string, proposal: SleepMergeProposal) {
 	const sourceFiles = [proposal.primaryFile, ...proposal.secondaryFiles];
 	const seen = new Set<string>();
 	for (const file of sourceFiles) {
+		if (!isEntryFile(file)) fail("SOURCE_MISSING", `invalid source memory filename: ${file}`);
 		if (seen.has(file)) fail("BASELINE_MISMATCH", `duplicate or colliding source memory: ${file}`);
 		seen.add(file);
 	}
+	const { snapshots, preTxFiles, beforeMaxRevisionId } = snapshotMemoryDirSafe(dir);
 	const allEntries = new Map(listMemoryDir(dir).map((entry) => [entry.file, entry]));
-	const snapshots = new Map<string, string>([...allEntries].map(([file, entry]) => [file, entry.text]));
 	const loadedSources: MemoryFile[] = [];
 	for (const file of sourceFiles) {
 		const entry = allEntries.get(file);
-		const raw = readMemoryText(dir, file);
+		const raw = snapshots.get(file);
 		if (!entry || raw === undefined) fail("SOURCE_MISSING", `source memory not found: ${file}`);
 		const expectedHash = proposal.baselineHashes[file];
 		if (!expectedHash || contentHash(raw) !== expectedHash)
 			fail("BASELINE_MISMATCH", `source memory ${file} changed or missing baseline hash`);
-		snapshots.set(file, raw);
 		loadedSources.push(entry);
 	}
-	const chronology = mergeChronologyMany([...loadedSources, proposal.mergedEntry]);
-	return {
-		sourceFiles,
-		snapshots,
-		canonicalMerged: { ...proposal.mergedEntry, ...chronology } as MemoryEntry,
-	};
+	// Derive chronology strictly from verified sources; strip any untrusted proposal chronology fields.
+	const {
+		sentAt: _s,
+		eventOrDueDate: _e,
+		completedAt: _c,
+		savedAt: _sv,
+		expiresAt: _ex,
+		...cleanMerged
+	} = proposal.mergedEntry;
+	const canonicalMerged: MemoryEntry = { ...cleanMerged, ...mergeChronologyMany(loadedSources) };
+	return { sourceFiles, snapshots, preTxFiles, beforeMaxRevisionId, canonicalMerged };
 }
 
 function assertBaselinesUnchanged(
 	dir: string,
 	files: readonly string[],
-	snapshots: ReadonlyMap<string, string>,
+	expectedTexts: ReadonlyMap<string, string>,
 ): void {
 	for (const file of files) {
+		assertSafeMemoryFile(dir, file);
 		const raw = readMemoryText(dir, file);
-		const expected = snapshots.get(file);
+		const expected = expectedTexts.get(file);
 		if (raw === undefined || expected === undefined || contentHash(raw) !== contentHash(expected))
 			fail("BASELINE_MISMATCH", `source memory ${file} changed concurrently during merge`);
 	}
-}
-
-function readHistorySnapshot(dir: string): string | null {
-	const path = join(dir, HISTORY_FILE);
-	return existsSync(path) ? readFileSync(path, "utf8") : null;
-}
-
-async function rollbackTransaction(
-	ctx: RollbackContext,
-	touchedFiles: readonly string[],
-	vectorFiles: readonly string[],
-	error: unknown,
-	fallbackCode: SleepMergeErrorCode,
-): Promise<never> {
-	const warnings: string[] = [];
-	const unique = [...new Set(touchedFiles)];
-	for (let i = unique.length - 1; i >= 0; i -= 1) {
-		const file = unique[i];
-		try {
-			restoreMemoryText(ctx.dir, file, ctx.snapshots.get(file) ?? null);
-		} catch (err) {
-			warnings.push(`file ${file}: ${errMessage(err)}`);
-		}
-	}
-	try {
-		const historyPath = join(ctx.dir, HISTORY_FILE);
-		if (ctx.historySnapshot === null) rmSync(historyPath, { force: true });
-		else atomicWrite(historyPath, ctx.historySnapshot);
-	} catch (err) {
-		warnings.push(`history: ${errMessage(err)}`);
-	}
-	if (ctx.writer?.rollbackVectors && vectorFiles.length > 0) {
-		try {
-			await ctx.writer.rollbackVectors(vectorFiles);
-		} catch (err) {
-			warnings.push(`vectors: ${errMessage(err)}`);
-		}
-	}
-	const base =
-		error instanceof SleepMergeError ? error : new SleepMergeError(fallbackCode, errMessage(error));
-	if (warnings.length === 0) throw base;
-	throw new SleepMergeError(base.code, `${base.message} (rollback warnings: ${warnings.join("; ")})`);
 }
 
 async function writeVectorsChecked(
@@ -229,31 +196,47 @@ async function writeMergedAndIndex(
 	try {
 		const saved = input.writeMergedEntry
 			? input.writeMergedEntry(canonicalMerged, input.proposal.primaryFile)
-			: store.save(USER_AUTHOR, { file: input.proposal.primaryFile, ...canonicalMerged });
+			: store.save(USER_AUTHOR, {
+					file: input.proposal.primaryFile,
+					...canonicalMerged,
+					...(canonicalMerged.completedAt ? { completionConfirmed: true } : {}),
+				});
+		if (!isEntryFile(saved.file)) fail("WRITE_FAILED", `invalid merged target filename: ${saved.file}`);
+		assertSafeMemoryFile(store.dir, saved.file);
 		writtenFiles.push(saved.file);
 		revisionIds.push(saved.revisionId);
-		if (saved.file !== input.proposal.primaryFile && rb.snapshots.has(saved.file))
+		rb.txRevisionIds.add(saved.revisionId);
+		if (saved.file !== input.proposal.primaryFile && rb.preTxFiles.has(saved.file))
 			fail("WRITE_FAILED", `merged entry target collides with existing memory: ${saved.file}`);
 		const readBack = store.read(saved.file);
+		const writtenRaw = readMemoryText(store.dir, saved.file);
 		if (
 			!readBack ||
+			writtenRaw === undefined ||
 			readBack.body.trim() !== canonicalMerged.body.trim() ||
 			readBack.name !== canonicalMerged.name ||
-			readBack.sentAt !== canonicalMerged.sentAt
+			readBack.sentAt !== canonicalMerged.sentAt ||
+			readBack.completedAt !== canonicalMerged.completedAt ||
+			readBack.expiresAt !== canonicalMerged.expiresAt
 		)
 			fail("WRITE_FAILED", `merged entry read-back verification failed: ${saved.file}`);
+		rb.writtenHashes.set(saved.file, contentHash(writtenRaw));
 		if (input.vectorWriter && vectorBatch) {
 			vectorWriteAttempted = true;
 			await writeVectorsChecked(input.vectorWriter, vectorBatch, writtenFiles);
+			const afterRaw = readMemoryText(store.dir, saved.file);
+			if (afterRaw === undefined || contentHash(afterRaw) !== rb.writtenHashes.get(saved.file))
+				fail("BASELINE_MISMATCH", `merged target ${saved.file} changed concurrently during vector write`);
 		}
 		return { writtenFiles, revisionIds, vectorWritten: vectorWriteAttempted };
 	} catch (error) {
-		return rollbackTransaction(
+		return rollbackMergeTransaction(
 			rb,
 			[input.proposal.primaryFile, ...writtenFiles],
 			vectorWriteAttempted ? writtenFiles : [],
 			error,
 			"WRITE_FAILED",
+			makeError,
 		);
 	}
 }
@@ -266,9 +249,9 @@ export async function applyMergeProposalAtomic(
 	input: ApplyMergeProposalInput,
 ): Promise<ApplyMergeProposalResult> {
 	const store = openMemoryLayer(input.location);
-	const { sourceFiles, snapshots, canonicalMerged } = verifySourcesAndBuildEntry(store.dir, input.proposal);
+	const { sourceFiles, snapshots, preTxFiles, beforeMaxRevisionId, canonicalMerged } =
+		verifySourcesAndBuildEntry(store.dir, input.proposal);
 
-	// Step 1: Validate all new vectors BEFORE touching disk.
 	let vectorBatch: EmbeddingBatchResult | undefined;
 	if (input.vectorWriter) {
 		try {
@@ -279,16 +262,17 @@ export async function applyMergeProposalAtomic(
 		validateVectors(vectorBatch, 1, input.vectorWriter.activeFingerprint, input.vectorWriter.activeDimension);
 	}
 
-	// Re-check baselines after async embedding before mutating disk.
 	assertBaselinesUnchanged(store.dir, sourceFiles, snapshots);
 	const rb: RollbackContext = {
 		dir: store.dir,
 		snapshots,
-		historySnapshot: readHistorySnapshot(store.dir),
+		preTxFiles,
+		beforeMaxRevisionId,
+		writtenHashes: new Map(),
+		txRevisionIds: new Set(),
 		writer: input.vectorWriter,
 	};
 
-	// Step 2: Write merged memory + vector index, verifying counts; roll back on any failure.
 	const { writtenFiles, revisionIds, vectorWritten } = await writeMergedAndIndex(
 		store,
 		input,
@@ -297,23 +281,28 @@ export async function applyMergeProposalAtomic(
 		rb,
 	);
 
-	// Step 3: Archive/remove obsolete source files ONLY after Steps 1 & 2 succeeded 100%.
+	// Step 3: Archive obsolete source files (including primaryFile when merged into a new target file).
+	const toArchive = writtenFiles.includes(input.proposal.primaryFile)
+		? input.proposal.secondaryFiles
+		: [input.proposal.primaryFile, ...input.proposal.secondaryFiles];
 	const archivedFiles: string[] = [];
 	try {
-		for (const secondary of input.proposal.secondaryFiles) {
-			assertBaselinesUnchanged(store.dir, [secondary], snapshots);
-			const change = store.forget(USER_AUTHOR, secondary);
-			if (!change) fail("ARCHIVE_FAILED", `failed to archive source memory: ${secondary}`);
-			archivedFiles.push(secondary);
+		for (const source of toArchive) {
+			assertBaselinesUnchanged(store.dir, [source], snapshots);
+			const change = store.forget(USER_AUTHOR, source);
+			if (!change) fail("ARCHIVE_FAILED", `failed to archive source memory: ${source}`);
+			archivedFiles.push(source);
 			revisionIds.push(change.revisionId);
+			rb.txRevisionIds.add(change.revisionId);
 		}
 	} catch (error) {
-		return rollbackTransaction(
+		return rollbackMergeTransaction(
 			rb,
 			[...archivedFiles, ...writtenFiles],
 			vectorWritten ? writtenFiles : [],
 			error,
 			"ARCHIVE_FAILED",
+			makeError,
 		);
 	}
 

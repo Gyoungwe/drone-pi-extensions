@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
 import { type MemoryChronology, parseChronologyFields, serializeChronologyLines } from "./chronology.js";
@@ -165,12 +165,28 @@ export function sortEntries<Entry extends MemoryEntry>(entries: readonly Entry[]
 		);
 }
 
+function safeEntryPath(dir: string, realDir: string, file: string): string | undefined {
+	const target = join(dir, file);
+	const st = lstatSync(target, { throwIfNoEntry: false });
+	if (!st) return undefined;
+	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked memory file: ${target}`);
+	if (!st.isFile()) return undefined;
+	const realTarget = realpathSync(target);
+	if (!realTarget.startsWith(`${realDir}${sep}`)) {
+		throw new Error(`Memory file escapes memory directory: ${target}`);
+	}
+	return target;
+}
+
 /** Every parseable entry of a directory with its raw text; a missing directory is empty. */
 export function listMemoryDir(dir: string): MemoryFile[] {
 	if (!existsSync(dir)) return [];
+	const realDir = realpathSync(dir);
 	const out: MemoryFile[] = [];
 	for (const file of readdirSync(dir).filter(isEntryFile).sort()) {
-		const text = readFileSync(join(dir, file), "utf8");
+		const target = safeEntryPath(dir, realDir, file);
+		if (!target) continue;
+		const text = readFileSync(target, "utf8");
 		const entry = parseMemory(text);
 		if (entry) out.push({ ...entry, file, text });
 	}
@@ -178,6 +194,7 @@ export function listMemoryDir(dir: string): MemoryFile[] {
 }
 
 export function readMemoryText(dir: string, file: string): string | undefined {
-	if (!isEntryFile(file) || !existsSync(join(dir, file))) return undefined;
-	return readFileSync(join(dir, file), "utf8");
+	if (!isEntryFile(file) || !existsSync(dir)) return undefined;
+	const target = safeEntryPath(dir, realpathSync(dir), file);
+	return target ? readFileSync(target, "utf8") : undefined;
 }

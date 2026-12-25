@@ -18,6 +18,7 @@ import { isExpiredMemory } from "./chronology.js";
 import { isActiveEntry, listMemoryDir, type MemoryFile } from "./entries.js";
 import type { MemoryExtractionStatus } from "./extraction-state.js";
 import type { MemoryLocation } from "./locations.js";
+import { isUserProtected, readRevisions } from "./revisions.js";
 import {
 	buildMergedSleepEntry,
 	clusterNearDuplicates,
@@ -37,7 +38,7 @@ import {
 	shouldRunSleepHygiene,
 	writeSleepHygieneState,
 } from "./sleep-schedule.js";
-import { openMemoryLayer, USER_AUTHOR } from "./store.js";
+import { MAIN_SESSION_AUTHOR, openMemoryLayer, USER_AUTHOR } from "./store.js";
 
 export {
 	comparePrimaryCandidate,
@@ -134,6 +135,9 @@ function runLayer1(
 		const key = `${memoryNamespaceKey(entry)}\0${normExact(entry.name)}\0${normExact(entry.body)}`;
 		buckets.set(key, [...(buckets.get(key) ?? []), entry]);
 	}
+	const rows = readRevisions(store.dir);
+	const isProtected = (m: MemoryFile) =>
+		m.edited === "user" || m.author === USER_AUTHOR || isUserProtected(store.dir, m.file, m.text, rows);
 	let exactDuplicatesFolded = 0;
 	const foldedGroups: { primaryFile: string; removedFiles: string[]; preservedSentAt?: string }[] = [];
 	for (const group of buckets.values()) {
@@ -148,10 +152,16 @@ function runLayer1(
 			);
 		const primary = sorted[0];
 		const merged = buildMergedSleepEntry(primary, sorted);
-		store.save(USER_AUTHOR, { file: primary.file, ...merged });
+		const saveActor = sorted.some(isProtected) ? USER_AUTHOR : (primary.author ?? MAIN_SESSION_AUTHOR);
+		store.save(saveActor, {
+			file: primary.file,
+			...merged,
+			...(merged.completedAt ? { completionConfirmed: true } : {}),
+		});
 		const removedFiles: string[] = [];
 		for (const dup of sorted.slice(1)) {
-			if (store.forget(USER_AUTHOR, dup.file)) {
+			const forgetActor = isProtected(dup) ? USER_AUTHOR : (dup.author ?? MAIN_SESSION_AUTHOR);
+			if (store.forget(forgetActor, dup.file)) {
 				removedFiles.push(dup.file);
 				exactDuplicatesFolded += 1;
 			}
@@ -186,18 +196,22 @@ async function buildLayer3Proposals(
 		const dedupKey = [primary.file, secondary.file].sort().join("\0");
 		if (seenPairs.has(dedupKey)) continue;
 		seenPairs.add(dedupKey);
-		out.push(
-			makeSleepMergeProposal(
-				"layer3",
-				options.location.layer,
-				primary,
-				[primary, secondary],
-				pair.similarity,
-				pair.similarity,
-				item.reason,
-				options.location.projectPath,
-			),
-		);
+		try {
+			out.push(
+				makeSleepMergeProposal(
+					"layer3",
+					options.location.layer,
+					primary,
+					[primary, secondary],
+					pair.similarity,
+					pair.similarity,
+					item.reason,
+					options.location.projectPath,
+				),
+			);
+		} catch {
+			// Skip individual incompatible pair without dropping sibling proposals.
+		}
 	}
 	return out;
 }
@@ -220,80 +234,61 @@ async function runLayer2And3(
 	stats: ReadonlyMap<string, MemoryAccessStat>,
 ): Promise<{ layer2: SleepHygieneReport["layer2"]; layer3: SleepHygieneReport["layer3"] }> {
 	const l3Enabled = options.enableL3GrayZone === true;
-	if (entries.length < 2) {
-		return {
-			layer2: { embedCalled: false, status: "nothing-to-keep", proposals: [] },
-			layer3: { enabled: l3Enabled, proposals: [] },
-		};
-	}
-	if (!options.embedTexts) {
-		return {
-			layer2: { embedCalled: false, status: "skipped-unavailable", proposals: [] },
-			layer3: { enabled: l3Enabled, proposals: [] },
-		};
-	}
+	const empty = (embedCalled: boolean, status: MemoryExtractionStatus, error?: string) => ({
+		layer2: { embedCalled, status, proposals: [] as SleepMergeProposal[], ...(error ? { error } : {}) },
+		layer3: { enabled: l3Enabled, proposals: [] as SleepMergeProposal[] },
+	});
+	if (entries.length < 2) return empty(false, "nothing-to-keep");
+	if (!options.embedTexts) return empty(false, "skipped-unavailable");
+	let batch: EmbeddingBatchResult;
 	try {
-		const batch = await options.embedTexts(
+		batch = await options.embedTexts(
 			entries.map((e) => `${e.name}\n${e.body}`),
 			{ role: "passage" },
 		);
-		if (!isValidEmbeddingBatch(batch, entries.length)) {
-			return {
-				layer2: {
-					embedCalled: true,
-					status: "skipped-unavailable",
-					proposals: [],
-					error: "embedding-batch-mismatch",
-				},
-				layer3: { enabled: l3Enabled, proposals: [] },
-			};
-		}
-		const { clusters, grayPairs } = clusterNearDuplicates(entries, batch.vectors);
-		const l2Proposals = clusters.map((cluster) => {
-			const ranked = cluster.members
-				.slice()
-				.sort((a, b) =>
-					comparePrimaryCandidate(
-						rankSleepCandidate(a, options.location.layer, stats, options.pinnedFiles),
-						rankSleepCandidate(b, options.location.layer, stats, options.pinnedFiles),
-					),
-				);
-			return makeSleepMergeProposal(
-				"layer2",
-				options.location.layer,
-				ranked[0],
-				ranked,
-				cluster.minSim,
-				cluster.maxSim,
-				`Near-duplicate cluster (cosine >= ${cluster.minSim.toFixed(3)}); keep ${ranked[0].file} and merge ${ranked.length - 1} item(s).`,
-				options.location.projectPath,
-			);
-		});
-		let l3Proposals: SleepMergeProposal[] = [];
-		try {
-			l3Proposals = await buildLayer3Proposals(entries, grayPairs, options);
-		} catch {
-			l3Proposals = [];
-		}
-		return {
-			layer2: {
-				embedCalled: true,
-				status: l2Proposals.length > 0 ? "extracted" : "nothing-to-keep",
-				proposals: l2Proposals,
-			},
-			layer3: { enabled: l3Enabled, proposals: l3Proposals },
-		};
 	} catch (error) {
-		return {
-			layer2: {
-				embedCalled: true,
-				status: "skipped-unavailable",
-				proposals: [],
-				error: error instanceof Error ? error.message : String(error),
-			},
-			layer3: { enabled: l3Enabled, proposals: [] },
-		};
+		return empty(true, "skipped-unavailable", error instanceof Error ? error.message : String(error));
 	}
+	if (!isValidEmbeddingBatch(batch, entries.length)) {
+		return empty(true, "skipped-unavailable", "embedding-batch-mismatch");
+	}
+	const { clusters, grayPairs } = clusterNearDuplicates(entries, batch.vectors);
+	const l2Proposals: SleepMergeProposal[] = [];
+	for (const cluster of clusters) {
+		const ranked = cluster.members
+			.slice()
+			.sort((a, b) =>
+				comparePrimaryCandidate(
+					rankSleepCandidate(a, options.location.layer, stats, options.pinnedFiles),
+					rankSleepCandidate(b, options.location.layer, stats, options.pinnedFiles),
+				),
+			);
+		try {
+			l2Proposals.push(
+				makeSleepMergeProposal(
+					"layer2",
+					options.location.layer,
+					ranked[0],
+					ranked,
+					cluster.minSim,
+					cluster.maxSim,
+					`Near-duplicate cluster (cosine >= ${cluster.minSim.toFixed(3)}); keep ${ranked[0].file} and merge ${ranked.length - 1} item(s).`,
+					options.location.projectPath,
+				),
+			);
+		} catch {
+			// Skip incompatible/oversized cluster without truncating body or poisoning sibling clusters.
+		}
+	}
+	const l3Proposals = await buildLayer3Proposals(entries, grayPairs, options).catch(() => []);
+	return {
+		layer2: {
+			embedCalled: true,
+			status: l2Proposals.length > 0 ? "extracted" : "nothing-to-keep",
+			proposals: l2Proposals,
+		},
+		layer3: { enabled: l3Enabled, proposals: l3Proposals },
+	};
 }
 
 /** Run circadian 3-layer sleep hygiene (Layer 1 deterministic, Layer 2 vector proposals, Layer 3 opt-in). */

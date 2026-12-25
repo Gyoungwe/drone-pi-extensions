@@ -9,7 +9,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { writeFileAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
 import {
 	indexLine,
@@ -101,8 +101,35 @@ export function ensureProjectMemoryGitignore(projectPath: string): void {
 	}
 }
 
+/** Refuse symlinked memory directory (both project and global layers) and return its realpath when present. */
+export function assertSafeMemoryDir(dir: string): string {
+	const resolved = resolve(dir);
+	const st = lstatSync(resolved, { throwIfNoEntry: false });
+	if (!st) return resolved;
+	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked memory directory: ${resolved}`);
+	if (!st.isDirectory()) throw new Error(`Expected directory for memory path: ${resolved}`);
+	return realpathSync(resolved);
+}
+
+/** Refuse symlinked or out-of-directory files inside `dir` (using `sep` to prevent prefix collision). */
+export function assertSafeMemoryFile(dir: string, fileName: string): string {
+	const realDir = assertSafeMemoryDir(dir);
+	const target = join(dir, fileName);
+	const st = lstatSync(target, { throwIfNoEntry: false });
+	if (!st) return target;
+	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked memory file: ${target}`);
+	if (!st.isFile()) throw new Error(`Expected regular file for memory path: ${target}`);
+	const realTarget = realpathSync(target);
+	if (!realTarget.startsWith(`${realDir}${sep}`)) {
+		throw new Error(`Memory file escapes memory directory: ${target}`);
+	}
+	return target;
+}
+
 /** Writes to a memory directory; kept apart so the read-only entry never bundles a write API. */
 export function atomicWrite(path: string, text: string): void {
+	const st = lstatSync(path, { throwIfNoEntry: false });
+	if (st?.isSymbolicLink()) throw new Error(`Refusing symlinked memory file: ${path}`);
 	writeFileAtomicSync(path, text, {
 		verify: true,
 		verifyError: `memory write did not read back: ${path}`,
@@ -110,16 +137,20 @@ export function atomicWrite(path: string, text: string): void {
 }
 
 export function rebuildMemoryIndex(dir: string): void {
+	assertSafeMemoryDir(dir);
+	const indexPath = assertSafeMemoryFile(dir, MEMORY_INDEX);
 	const lines = sortEntries(listMemoryDir(dir)).map(indexLine);
-	atomicWrite(join(dir, MEMORY_INDEX), `# Memory index\n\n${lines.join("\n")}\n`);
+	atomicWrite(indexPath, `# Memory index\n\n${lines.join("\n")}\n`);
 }
 
 /** Put an entry's text back (`null` deletes it) and rebuild the index. */
 export function restoreMemoryText(dir: string, file: string, text: string | null): void {
 	if (!isEntryFile(file)) throw new Error(`invalid memory file name: ${file}`);
+	assertSafeMemoryDir(dir);
 	mkdirSync(dir, { recursive: true });
-	if (text === null) rmSync(join(dir, file), { force: true });
-	else atomicWrite(join(dir, file), text);
+	const target = assertSafeMemoryFile(dir, file);
+	if (text === null) rmSync(target, { force: true });
+	else atomicWrite(target, text);
 	rebuildMemoryIndex(dir);
 }
 
