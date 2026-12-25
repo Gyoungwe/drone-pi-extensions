@@ -8,6 +8,7 @@ import { createLocalLayaInstaller, validateLocalLayaModelDir } from "./local-lay
 import {
 	assertAllowedLayaUrl,
 	buildLayaDownloadUrls,
+	isAllowedLayaHost,
 	isLayaPlatformSupported,
 	LOCAL_LAYA_MANIFEST,
 	type LocalLayaManifest,
@@ -142,33 +143,39 @@ describe("local-laya-manifest security and metadata", () => {
 		]);
 	});
 
-	it("enforces strict HTTPS domain allowlist and rejects HTTP, private IPs, and unknown hosts", () => {
-		for (const ok of [
+	it("enforces strict HTTPS allowlist (exact + regional HF Xet/LFS CDN) and rejects spoofed/invalid hosts", () => {
+		const okUrls = [
 			"https://huggingface.co/YoungweGao/drone-laya-zh-en-onnx/resolve/main/a",
 			"https://hf-mirror.com/YoungweGao/drone-laya-zh-en-onnx/resolve/main/a",
 			"https://github.com/Gyoungwe/drone-models/releases/download/v1/a",
-			"https://objects.githubusercontent.com/a",
-			"https://release-assets.githubusercontent.com/a",
-			"https://cdn-lfs.hf.co/a",
-			"https://cdn-lfs-us-1.hf.co/a",
-			"https://cas-bridge.xethub.hf.co/a",
-		]) {
-			expect(assertAllowedLayaUrl(ok).protocol).toBe("https:");
-		}
-		for (const bad of [
-			"http://huggingface.co/a",
-			"https://127.0.0.1/a",
-			"https://10.0.0.5/a",
-			"https://172.16.0.1/a",
-			"https://192.168.1.1/a",
-			"https://169.254.169.254/latest",
-			"https://[::1]/a",
-			"https://localhost/a",
-			"https://user:pass@huggingface.co/a",
-			"https://evil.example/a",
-		]) {
-			expect(() => assertAllowedLayaUrl(bad)).toThrow();
-		}
+			"https://objects.githubusercontent.com/a https://release-assets.githubusercontent.com/a",
+			"https://cdn-lfs.hf.co/a https://cdn-lfs-us-1.hf.co/a https://cdn-lfs-eu-1.hf.co/repos/a",
+			"https://cas-bridge.xethub.hf.co/a https://transfer.xethub.hf.co/v1/file",
+			"https://us.aws.cdn.hf.co/xet-bridge-us/621ffdc136468d709f17434d/model.onnx",
+			"https://eu.aws.cdn.hf.co/xet-bridge-eu/model.onnx https://ap.aws.cdn.hf.co/xet-bridge-ap/model.onnx",
+		].flatMap((s) => s.split(" "));
+		for (const ok of okUrls) expect(assertAllowedLayaUrl(ok).protocol).toBe("https:");
+
+		const badUrls = [
+			"http://huggingface.co/a http://us.aws.cdn.hf.co/a https://127.0.0.1/a https://10.0.0.5/a",
+			"https://172.16.0.1/a https://192.168.1.1/a https://169.254.169.254/latest https://[::1]/a",
+			"https://localhost/a https://user:pass@huggingface.co/a https://user@us.aws.cdn.hf.co/a",
+			"https://us.aws.cdn.hf.co:8443/a https://evil.example/a https://us.aws.cdn.hf.co.evil.com/a",
+			"https://evil-cdn.hf.co/a https://evilxethub.hf.co/a https://cdn.hf.co/a https://xethub.hf.co/a",
+			"https://evil.hf.co/a https://a..cdn.hf.co/a https://.cdn.hf.co/a https://us.aws.cdn.hf.co./a",
+			"https://us_aws.cdn.hf.co/a",
+		].flatMap((s) => s.split(" "));
+		for (const bad of badUrls) expect(() => assertAllowedLayaUrl(bad)).toThrow();
+
+		expect(isAllowedLayaHost("US.AWS.CDN.HF.CO")).toBe(true);
+		const badHosts = [
+			"",
+			..."us.aws.cdn.hf.co.evil.com evil-cdn.hf.co evilxethub.hf.co cdn.hf.co xethub.hf.co".split(" "),
+			..."evil.hf.co a..cdn.hf.co .cdn.hf.co us.aws.cdn.hf.co. us_aws.cdn.hf.co -us.cdn.hf.co".split(" "),
+			"cdn-lfs-.hf.co",
+			`${"a".repeat(61)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.cdn.hf.co`,
+		];
+		for (const host of badHosts) expect(isAllowedLayaHost(host)).toBe(false);
 	});
 });
 
