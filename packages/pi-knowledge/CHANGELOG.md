@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.3 (2026-12-25)
+
+- Added fail-closed `workspace_sources` support for Wiki update proposals, enabling controlled workspace source file ingestion with strict containment, TOCTOU, Unicode/sensitive-path, and review-integrity validation (#207).
+- Clarified `targetWikiPath` validation errors and flat path guidance for Wiki proposals (#207).
+
 ## 1.3.1 (2026-12-10)
 
 - Added explicit `scopeMode` (`project-only` | `project-first` | `all`), validated `projectAliases`, and hit `scope` / `matchedScope` / `projectId` / `lexicalScore` across lexical search, semantic candidates, hydration, graph expansion, and `pi-knowledge:read` (T925e, #168).
