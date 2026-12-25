@@ -1,5 +1,15 @@
 import { expandWithGraph, GRAPH_RETRIEVAL_DEFAULTS } from "./graph-retrieval.js";
 import {
+	buildSearchContextText,
+	buildSemanticResponseMeta,
+	buildTemporalArm,
+	capArmPerSource,
+	DEFAULT_CAP_PER_SOURCE,
+	detectTemporalIntent,
+	fuseHybridArms,
+	normalizeLegacyCandidates,
+} from "./hybrid-fusion.js";
+import {
 	scopeMode as normalizeScopeMode,
 	prioritizeGraphHits,
 	prioritizeSearchHits,
@@ -9,7 +19,6 @@ import { awaitSemanticDeadline, fingerprintFor, providerConfig } from "./service
 import {
 	diagnosticText,
 	type KnowledgeRetrievalMetrics,
-	type KnowledgeSearchContextObject,
 	type KnowledgeSearchHit,
 	type KnowledgeSearchOptions,
 	type KnowledgeSearchResponse,
@@ -20,42 +29,6 @@ import {
 	type KnowledgeTicketState,
 } from "./service-types.js";
 
-function buildSearchContextText(context: string | KnowledgeSearchContextObject | null | undefined): string {
-	if (typeof context === "string") return context.slice(0, 1000);
-	if (context && typeof context === "object")
-		return [
-			context.title,
-			context.summary,
-			Array.isArray(context.entities) ? context.entities.join(", ") : context.entities,
-		]
-			.filter((value): value is string => typeof value === "string")
-			.join(" ")
-			.slice(0, 1000);
-	return "";
-}
-
-function normalizeLegacyCandidates(candidates: unknown): KnowledgeSemanticCandidate[] {
-	if (!Array.isArray(candidates)) return [];
-	return candidates
-		.map((item, index): KnowledgeSemanticCandidate => {
-			const record =
-				item && typeof item === "object"
-					? (item as { path?: unknown; score?: unknown; hash?: unknown })
-					: null;
-			const path = typeof item === "string" ? item : typeof record?.path === "string" ? record.path : "";
-			const score = typeof record?.score === "number" && Number.isFinite(record.score) ? record.score : 0;
-			const hash = typeof record?.hash === "string" ? record.hash : undefined;
-			return { path, score, hash, rank: index + 1, legacyCandidate: true };
-		})
-		.filter(
-			(item) =>
-				typeof item.path === "string" &&
-				item.path.length > 0 &&
-				!/(?:^|\/)(?:Runs|Explainers)\//i.test(item.path),
-		)
-		.slice(0, 24);
-}
-
 async function fetchIndexSemanticCandidates(
 	service: KnowledgeServiceHost,
 	deps: KnowledgeServiceDependencies,
@@ -65,14 +38,28 @@ async function fetchIndexSemanticCandidates(
 	projectAliases: string[] | undefined,
 	controller: AbortController,
 	metrics: KnowledgeRetrievalMetrics,
+	lexicalTotalVectors: number | undefined,
 ): Promise<{ enabled: boolean; items: KnowledgeSemanticCandidate[] }> {
 	const settings = await deps.semantic.readSemanticSettings(service.binding.vaultId);
 	if (!settings.enabled) return { enabled: false, items: [] };
+	const fingerprint = fingerprintFor(settings);
+	// PM-417: zero-inference short-circuit when target Vault/scope has 0 vector chunks.
+	if (lexicalTotalVectors === 0) return { enabled: true, items: [] };
+	if (scopeMode !== "all" && !(projectAliases && projectAliases.length > 0)) {
+		const scopedStatus = await service.request("status", { fingerprint, project }).catch(() => null);
+		const scopedVectors = Number(
+			(scopedStatus?.semanticScoped as { vectors?: unknown } | undefined)?.vectors,
+		);
+		if (Number.isInteger(scopedVectors) && scopedVectors === 0) return { enabled: true, items: [] };
+	}
 	const embedded = await awaitSemanticDeadline(
-		embedTexts(providerConfig(settings), [semanticQuery], { signal: controller.signal }),
+		embedTexts(providerConfig(settings), [semanticQuery], {
+			signal: controller.signal,
+			role: "query",
+			localEmbedder: service.localEmbedder,
+		}),
 		controller,
 	);
-	const fingerprint = fingerprintFor(settings);
 	const candidateResult = await service.request("semanticCandidates", {
 		vector: embedded.vectors[0],
 		fingerprint,
@@ -116,6 +103,7 @@ async function collectSemanticCandidates(
 	metrics: KnowledgeRetrievalMetrics,
 	scopeMode: KnowledgeSearchOptions["scopeMode"],
 	projectAliases: string[] | undefined,
+	lexicalTotalVectors: number | undefined,
 ): Promise<{ enabled: boolean; items: KnowledgeSemanticCandidate[]; error: string | null }> {
 	let items: KnowledgeSemanticCandidate[] = [];
 	let semanticError: string | null = null;
@@ -152,6 +140,7 @@ async function collectSemanticCandidates(
 				projectAliases,
 				controller,
 				metrics,
+				lexicalTotalVectors,
 			);
 			semanticEnabled = fetched.enabled;
 			items = fetched.items;
@@ -178,6 +167,7 @@ async function applyHybridFusion(
 	scopeMode: KnowledgeSearchOptions["scopeMode"],
 	projectAliases: string[] | undefined,
 ): Promise<KnowledgeSearchResponse> {
+	const rawLexicalVectors = (lexical.semantic as { vectors?: unknown } | undefined)?.vectors;
 	const {
 		enabled: semanticEnabled,
 		items: semanticItems,
@@ -192,37 +182,36 @@ async function applyHybridFusion(
 		metrics,
 		scopeMode,
 		projectAliases,
+		typeof rawLexicalVectors === "number" ? rawLexicalVectors : undefined,
 	);
-	if (!semanticEnabled) metrics.mode = "lexical-only";
 	metrics.semanticCandidates = semanticItems.length;
 	const semanticCandidates = semanticItems.filter(
 		(item, index, all) => all.findIndex((other) => other.path === item.path) === index,
 	);
-	let hydrated: { hits: KnowledgeSearchHit[] } = { hits: [] };
-	if (semanticCandidates.length)
-		hydrated = await service.request("hydrateCandidates", {
-			candidates: semanticCandidates,
-			project: state.project,
-			scopeMode,
-			projectAliases,
-			limit: 24,
-		});
-	const lexicalRank = new Map(lexical.hits.map((hit, index) => [hit.path, index + 1]));
-	const semanticRank = new Map(semanticItems.map((item, index) => [item.path, item.rank || index + 1]));
-	const byPath = new Map([...lexical.hits, ...hydrated.hits].map((hit) => [hit.path, hit]));
-	const mergedCandidates = [...byPath.values()]
-		.map((hit) => {
-			const lr = lexicalRank.get(hit.path);
-			const sr = semanticRank.get(hit.path);
-			const score = (lr ? 1 / (60 + lr) : 0) + (sr ? 1 / (60 + sr) : 0);
-			const legacy = semanticItems.some((item) => item.path === hit.path && item.legacyCandidate);
-			return {
-				...hit,
-				retrieval: lr && sr ? "hybrid" : legacy ? "semantic-candidate" : sr ? "semantic" : "lexical",
-				fusionScore: score,
-			};
-		})
-		.sort((a, b) => b.fusionScore - a.fusionScore || a.path.localeCompare(b.path));
+	const hydrated: { hits: KnowledgeSearchHit[] } = semanticCandidates.length
+		? await service.request("hydrateCandidates", {
+				candidates: semanticCandidates,
+				project: state.project,
+				scopeMode,
+				projectAliases,
+				limit: 24,
+			})
+		: { hits: [] };
+	const temporalArm = buildTemporalArm(
+		semanticItems.map((item) => ({
+			path: item.path,
+			mtime: typeof item.mtime === "string" || typeof item.mtime === "number" ? item.mtime : null,
+		})),
+		{ capPerSource: DEFAULT_CAP_PER_SOURCE },
+	);
+	const mergedCandidates = fuseHybridArms({
+		lexical: lexical.hits,
+		semantic: semanticItems,
+		temporal: temporalArm,
+		hydratedByPath: new Map(hydrated.hits.map((hit) => [hit.path, hit])),
+		capPerSource: DEFAULT_CAP_PER_SOURCE,
+		weights: { temporal: detectTemporalIntent(semanticQuery).weight },
+	});
 	const merged = prioritizeSearchHits(
 		mergedCandidates,
 		normalizeScopeMode(scopeMode),
@@ -231,17 +220,14 @@ async function applyHybridFusion(
 		Math.max(1, Math.min(12, Number(limit) || 5)),
 	);
 	metrics.mergedCandidates = merged.length;
-	return {
-		...lexical,
-		hits: merged,
-		semantic: {
-			enabled: semanticEnabled,
-			candidateCount: semanticItems.length,
-			acceptedCount: hydrated.hits.length,
-			...(metrics.index.semantic ? { coverage: metrics.index.semantic } : {}),
-			...(semanticError ? { error: semanticError } : {}),
-		},
-	};
+	const semantic = buildSemanticResponseMeta(
+		semanticEnabled,
+		semanticItems.length,
+		hydrated.hits.length,
+		semanticError,
+		metrics,
+	);
+	return { ...lexical, hits: merged, semantic };
 }
 
 async function applyGraphExpansion(
@@ -263,7 +249,8 @@ async function applyGraphExpansion(
 			projectAliases,
 			perSeed: 8,
 		});
-		const expanded = expandWithGraph(result.hits, graph?.items || [], { limit: Number(limit) || 5 });
+		const cappedNeighbors = capArmPerSource(graph?.items || [], DEFAULT_CAP_PER_SOURCE);
+		const expanded = expandWithGraph(result.hits, cappedNeighbors, { limit: Number(limit) || 5 });
 		metrics.graphCandidates = (graph?.items || []).length;
 		metrics.graphAccepted = expanded.filter((hit) => hit.retrieval === "graph").length;
 		const hits = prioritizeGraphHits(expanded, result.hits, {

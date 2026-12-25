@@ -16,19 +16,37 @@ export async function relatedForMemory(
 	const lexical = await service.request("search", { query: text.slice(0, 200), limit: 8, project });
 	const byPath = new Map((lexical.hits || []).map((hit) => [hit.path, hit]));
 	const order: string[] = [];
+	const totalVectors = (lexical.semantic as { vectors?: unknown } | undefined)?.vectors;
 	try {
 		const settings = await deps.semantic.readSemanticSettings(service.binding.vaultId);
-		if (settings.enabled) {
+		const fingerprint = settings.enabled ? fingerprintFor(settings) : null;
+		const scopedStatus =
+			settings.enabled && totalVectors !== 0
+				? await service.request("status", { fingerprint, project }).catch(() => null)
+				: null;
+		const scopedVectors = Number(
+			(scopedStatus?.semanticScoped as { vectors?: unknown } | undefined)?.vectors,
+		);
+		if (
+			settings.enabled &&
+			fingerprint &&
+			totalVectors !== 0 &&
+			!(Number.isInteger(scopedVectors) && scopedVectors === 0)
+		) {
 			const controller = new AbortController();
 			const timer = setTimeout(() => controller.abort(new Error("semantic deadline exceeded")), 1500);
 			try {
 				const embedded = await awaitSemanticDeadline(
-					embedTexts(providerConfig(settings), [text], { signal: controller.signal }),
+					embedTexts(providerConfig(settings), [text], {
+						signal: controller.signal,
+						role: "query",
+						localEmbedder: service.localEmbedder,
+					}),
 					controller,
 				);
 				const result = await service.request("semanticCandidates", {
 					vector: embedded.vectors[0],
-					fingerprint: fingerprintFor(settings),
+					fingerprint,
 					project,
 					limit: 8,
 					minSimilarity: settings.minSimilarity,

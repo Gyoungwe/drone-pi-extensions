@@ -11,11 +11,26 @@ import {
 
 const BATCH_SIZE = 1000;
 const CHUNK_KEY = "chunks.path, chunks.chunk_index, chunks.hash, chunks.fingerprint";
-const SELECT_ELIGIBLE = `SELECT ${CHUNK_KEY}, chunks.vector, chunks.dimension, chunks.norm,
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+const hasMtimeCache = new WeakMap<DatabaseSync, boolean>();
+
+function hasChunkMtimeColumn(db: DatabaseSync): boolean {
+	const cached = hasMtimeCache.get(db);
+	if (cached !== undefined) return cached;
+	const cols = db.prepare("PRAGMA table_info(semantic_chunks)").all() as Array<{ name?: string }>;
+	const present = cols.some((c) => c.name === "mtime");
+	hasMtimeCache.set(db, present);
+	return present;
+}
+
+function buildSelectEligible(includeMtime: boolean): string {
+	const mtimeCol = includeMtime ? ", chunks.mtime" : "";
+	return `SELECT ${CHUNK_KEY}${mtimeCol}, chunks.vector, chunks.dimension, chunks.norm,
 		chunks.start_char, chunks.end_char, notes.title, notes.kind
 	FROM semantic_chunks AS chunks INDEXED BY sqlite_autoindex_semantic_chunks_1
 	CROSS JOIN notes ON notes.path = chunks.path AND notes.hash = chunks.hash
 	WHERE chunks.fingerprint = ? AND notes.kind != 'explainer'`;
+}
 const ORDER_BATCH = `ORDER BY ${CHUNK_KEY} LIMIT ?`;
 
 interface CandidateArgs {
@@ -41,6 +56,7 @@ type ChunkRow = {
 	chunk_index: number;
 	hash: string;
 	fingerprint: string;
+	mtime?: string;
 	vector: Uint8Array | string;
 	dimension: number;
 	norm: number | null;
@@ -59,6 +75,17 @@ function float32VectorNorm(vector: Float32Array): number {
 	return Math.sqrt(sum);
 }
 
+function fastCosineFloat32(
+	query: readonly number[],
+	querySquaredNorm: number,
+	stored: Float32Array,
+	storedNorm: number,
+): number {
+	let dot = 0;
+	for (let i = 0; i < query.length; i++) dot += query[i] * stored[i];
+	return Number.isFinite(dot) ? dot / Math.sqrt(querySquaredNorm * storedNorm * storedNorm) : Number.NaN;
+}
+
 function scoreChunk(
 	row: ChunkRow,
 	query: readonly number[],
@@ -70,6 +97,17 @@ function scoreChunk(
 	const stored = { bytes: row.vector, dimension: row.dimension };
 	try {
 		counter.decoded += 1;
+		if (
+			IS_LITTLE_ENDIAN &&
+			typeof row.vector !== "string" &&
+			row.vector.byteLength === row.dimension * 4 &&
+			row.vector.byteOffset % 4 === 0
+		) {
+			const view = new Float32Array(row.vector.buffer, row.vector.byteOffset, row.dimension);
+			const norm =
+				typeof row.norm === "number" && Number.isFinite(row.norm) ? row.norm : float32VectorNorm(view);
+			return fastCosineFloat32(query, querySquaredNorm, view, norm);
+		}
 		if (decodeVectorInto(stored, decodeBuffer)) {
 			const norm =
 				typeof row.norm === "number" && Number.isFinite(row.norm)
@@ -92,6 +130,7 @@ function toCandidate(row: ChunkRow, score: number) {
 		hash: row.hash,
 		kind: row.kind,
 		score,
+		...(row.mtime ? { mtime: row.mtime } : {}),
 		chunkIndex: row.chunk_index,
 		startChar: row.start_char,
 		endChar: row.end_char,
@@ -129,7 +168,7 @@ export function semanticCandidates(
 	const decodeBuffer = new Float32Array(query.length);
 	const limit = Math.max(1, Math.min(24, Math.floor(args.limit || 5)));
 	const scope = semanticScopePredicate(normalizeScopeMode(args.scopeMode), args.project, args.projectAliases);
-	const selectEligible = `${SELECT_ELIGIBLE} AND (${scope.where})`;
+	const selectEligible = `${buildSelectEligible(hasChunkMtimeColumn(db))} AND (${scope.where})`;
 	const first = db.prepare(`${selectEligible} ${ORDER_BATCH}`);
 	const next = db.prepare(`${selectEligible} AND (${CHUNK_KEY}) > (?, ?, ?, ?) ${ORDER_BATCH}`);
 	const best = new Map<string, ReturnType<typeof toCandidate>>();

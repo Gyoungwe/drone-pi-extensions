@@ -1,11 +1,19 @@
 import { chmod, mkdir, open, rm } from "node:fs/promises";
+import type { request as httpsRequest } from "node:https";
 import { dirname } from "node:path";
-import { followRedirects } from "@gyoungwe/node-runtime/https-download";
+import { type BoundedResponse, followRedirects } from "@gyoungwe/node-runtime/https-download";
+import {
+	type DnsLookupFn,
+	requestPinnedHttpsStream,
+	resolvePinnedAddress,
+	stripSensitiveRedirectHeaders,
+} from "@gyoungwe/node-runtime/url-guard";
 import type { LocalLayaInstallStage } from "../contracts.js";
 import { assertAllowedLayaUrl } from "./local-laya-manifest.js";
 import { fileSizeIfExists } from "./local-laya-tar.js";
 
 const MAX_REDIRECTS = 10;
+const MAX_UNBOUNDED_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 const CONTENT_RANGE_RE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
 
 export interface LayaDownloadTask {
@@ -20,6 +28,14 @@ export interface LayaDownloadTask {
 export interface LayaDownloadDeps {
 	readonly fetch?: typeof fetch;
 	readonly validateUrl?: (url: string | URL) => URL;
+	readonly lookup?: DnsLookupFn;
+	readonly requestImpl?: typeof httpsRequest;
+}
+
+function hasProxyEnv(): boolean {
+	return Boolean(
+		process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY || process.env.all_proxy,
+	);
 }
 
 /** 校验 206 响应的 Content-Range 与已下载偏移及预期总长一致，防止跨镜像拼出脏文件或截断漏回退。 */
@@ -62,6 +78,7 @@ async function streamBodyToFile(
 	await mkdir(dirname(destPath), { recursive: true, mode: 0o700 });
 	const handle = await open(destPath, append ? "a" : "w", 0o600);
 	const reader = body.getReader();
+	const maxBytes = expectedBytes > 0 ? expectedBytes : MAX_UNBOUNDED_DOWNLOAD_BYTES;
 	let fileBytes = initialBytes;
 	let exceeded = false;
 	try {
@@ -70,10 +87,10 @@ async function streamBodyToFile(
 			const { done, value } = await reader.read();
 			if (done) break;
 			const nextBytes = fileBytes + value.byteLength;
-			if (expectedBytes > 0 && nextBytes > expectedBytes) {
+			if (nextBytes > maxBytes) {
 				exceeded = true;
 				await reader.cancel().catch(() => undefined);
-				throw new Error(`Downloaded bytes exceeded expected limit (${expectedBytes}) for ${label}`);
+				throw new Error(`Downloaded bytes exceeded expected limit (${maxBytes}) for ${label}`);
 			}
 			await handle.write(value);
 			fileBytes = nextBytes;
@@ -134,20 +151,44 @@ async function validateMirrorResponse(
 	const rawLength = res.headers?.get("content-length");
 	const declaredLength = rawLength !== null && rawLength !== undefined ? Number(rawLength) : 0;
 	const initialBytes = append ? existing : 0;
+	const maxBytes = task.expectedBytes > 0 ? task.expectedBytes : MAX_UNBOUNDED_DOWNLOAD_BYTES;
 	if (
 		rawLength !== null &&
 		rawLength !== undefined &&
-		(!Number.isFinite(declaredLength) ||
-			declaredLength < 0 ||
-			(task.expectedBytes > 0 && initialBytes + declaredLength > task.expectedBytes))
+		(!Number.isFinite(declaredLength) || declaredLength < 0 || initialBytes + declaredLength > maxBytes)
 	) {
 		await res.body.cancel().catch(() => undefined);
 		await rm(task.destPath, { force: true });
 		throw new Error(
-			`Declared Content-Length invalid or exceeds expected limit (${task.expectedBytes}) for ${task.label}`,
+			`Declared Content-Length invalid or exceeds expected limit (${maxBytes}) for ${task.label}`,
 		);
 	}
 	return { body: res.body, append, initialBytes };
+}
+
+async function fetchPinnedWithRedirects(
+	startUrl: URL,
+	headers: Record<string, string>,
+	validateUrl: (url: string | URL) => URL,
+	deps: LayaDownloadDeps,
+	signal: AbortSignal,
+): Promise<BoundedResponse> {
+	let current = startUrl;
+	let currentHeaders = { ...headers };
+	for (let hop = 0; ; hop += 1) {
+		signal.throwIfAborted();
+		const pinned = await resolvePinnedAddress(current.hostname, deps.lookup);
+		const outcome = await requestPinnedHttpsStream(current, pinned, {
+			headers: currentHeaders,
+			signal,
+			requestImpl: deps.requestImpl,
+		});
+		if (outcome.kind === "ok") return outcome.response;
+		if (!outcome.location || hop >= MAX_REDIRECTS) throw new Error("Download redirect is invalid");
+		const nextUrl = validateUrl(new URL(outcome.location, current));
+		if (nextUrl.origin !== current.origin) currentHeaders = stripSensitiveRedirectHeaders(currentHeaders);
+		current = nextUrl;
+	}
 }
 
 async function downloadFromMirror(
@@ -157,7 +198,6 @@ async function downloadFromMirror(
 	signal: AbortSignal,
 	onFileBytes: (bytes: number) => void,
 ): Promise<void> {
-	const fetchFn = deps.fetch ?? globalThis.fetch;
 	const validateUrl = deps.validateUrl ?? assertAllowedLayaUrl;
 	const startUrl = validateUrl(rawUrl);
 	let existing = await fileSizeIfExists(task.destPath);
@@ -165,13 +205,27 @@ async function downloadFromMirror(
 		await rm(task.destPath, { force: true });
 		existing = 0;
 	}
-	const { response: res } = await followRedirects(startUrl, {
-		fetcher: (url, init) => fetchFn(url, init),
-		headers: existing > 0 ? { Range: `bytes=${existing}-` } : {},
-		signal,
-		maxRedirects: MAX_REDIRECTS,
-		validateRedirect: (location, currentUrl) => validateUrl(new URL(location, currentUrl)),
-	});
+	const headers: Record<string, string> = existing > 0 ? { Range: `bytes=${existing}-` } : {};
+	const usePinned = Boolean(deps.requestImpl) || (!deps.fetch && !hasProxyEnv());
+	let res: BoundedResponse;
+	if (usePinned) {
+		res = await fetchPinnedWithRedirects(startUrl, headers, validateUrl, deps, signal);
+	} else {
+		if (deps.lookup) await resolvePinnedAddress(startUrl.hostname, deps.lookup);
+		const fetchFn = deps.fetch ?? globalThis.fetch;
+		const followed = await followRedirects(startUrl, {
+			fetcher: (url, init) => fetchFn(url, init),
+			headers,
+			signal,
+			maxRedirects: MAX_REDIRECTS,
+			validateRedirect: async (location, currentUrl) => {
+				const next = validateUrl(new URL(location, currentUrl));
+				if (deps.lookup) await resolvePinnedAddress(next.hostname, deps.lookup);
+				return next;
+			},
+		});
+		res = followed.response;
+	}
 	const validated = await validateMirrorResponse(res, startUrl, task, existing, validateUrl, onFileBytes);
 	if (!validated) return;
 	onFileBytes(validated.initialBytes);

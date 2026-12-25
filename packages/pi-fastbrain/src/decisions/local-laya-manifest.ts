@@ -194,6 +194,9 @@ export function assertAllowedLayaUrl(input: string | URL): URL {
 	if (parsed.username || parsed.password) {
 		throw new Error("Disallowed credentials in Local Laya URL");
 	}
+	if (parsed.port !== "") {
+		throw new Error(`Disallowed non-default port in Local Laya URL: ${parsed.port}`);
+	}
 	const host = parsed.hostname.toLowerCase();
 	if (isPrivateOrLoopbackHost(host) || !ALLOWED_LAYA_HOSTS.has(host)) {
 		throw new Error(`Disallowed Local Laya download host: ${host}`);

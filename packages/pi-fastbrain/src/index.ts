@@ -14,11 +14,30 @@ export {
 	type CalibrationSample,
 	compareCalibrationReports,
 } from "./decisions/calibration.js";
+export {
+	applyEmbeddingRolePrefix,
+	createLocalEmbeddingService,
+	LOCAL_EMBED_ALIAS,
+	LOCAL_EMBED_DEFAULT_MODEL_ID,
+	type LocalEmbeddingResult,
+	type LocalEmbeddingRole,
+	type LocalEmbeddingService,
+	type LocalEmbeddingServiceOptions,
+	type LocalEmbeddingStatusView,
+	type LocalEmbedModelManifest,
+	type LocalEmbedRunner,
+	type LocalEmbedTextsOptions,
+	resolveLocalEmbedManifest,
+} from "./service.js";
 
 export default function fastbrain(pi: ExtensionAPI) {
 	let active: Parameters<ModelRuntime["completeSimple"]>[0] | undefined;
 	let teacher: Promise<ModelRuntime> | undefined;
-	const { decisionModel: point, localLaya } = openService(
+	const {
+		decisionModel: point,
+		localLaya,
+		localEmbedding,
+	} = openService(
 		getAgentDir,
 		createTeacherRunner({
 			getActiveModel: () => active,
@@ -55,7 +74,7 @@ export default function fastbrain(pi: ExtensionAPI) {
 		classifier.stop();
 		stop();
 		off();
-		await localLaya.dispose();
+		await Promise.allSettled([localLaya.dispose(), localEmbedding.dispose()]);
 	});
 }
 
