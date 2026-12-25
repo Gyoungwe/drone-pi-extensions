@@ -5,6 +5,6 @@
 	"outputs": {
 		"dist/index.mjs": "d9fdd28977f08a51febd230d3a64716c79c1f323183168949691c3a6e653738d",
 		"dist/index.readonly.mjs": "e8b6971f32c161b628106b600c5aa0f5c0c947e6721256462803aab9003dc98d",
-		"dist/extension.mjs": "b97f20f8fd0509ad90c5a0c78d9f6655a6a9615a9d812c452be8d1ea0d1bef88"
+		"dist/extension.mjs": "18a0f23907456239c442cd3a9b34b289c64a4900b42a5694aefa5a03df10ba92"
 	}
 }

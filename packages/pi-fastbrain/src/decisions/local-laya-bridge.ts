@@ -64,6 +64,17 @@ function bearerMatches(auth: string | undefined, expected: string): boolean {
 	return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
+// headersDistinct keeps every copy: req.headers.host silently drops repeated Host lines and
+// joins repeated Sec-Fetch-Site lines with ", ", which would let a second copy slip past.
+function isAllowedLoopbackHost(hosts: readonly string[] | undefined, port: number | null): boolean {
+	if (hosts?.length !== 1 || port === null) return false;
+	const normalized = hosts[0]?.toLowerCase();
+	return normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`;
+}
+
+const isCrossSiteFetch = (values: readonly string[] | undefined): boolean =>
+	(values ?? []).some((v) => v.split(",").some((token) => token.trim().toLowerCase() === "cross-site"));
+
 const writeJson = (res: ServerResponse, status: number, payload: unknown): void => {
 	res
 		.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" })
@@ -89,6 +100,7 @@ export class LocalLayaBridge {
 	private config: LocalLayaBridgeConfig;
 	private readonly token = randomBytes(32).toString("hex");
 	private server: Server | null = null;
+	private boundPort: number | null = null;
 	private serverStart: Promise<number> | null = null;
 	private worker: ChildProcess | null = null;
 	private workerStart: Promise<ChildProcess> | null = null;
@@ -116,6 +128,7 @@ export class LocalLayaBridge {
 					const addr = srv.address();
 					if (addr && typeof addr !== "string") {
 						this.server = srv;
+						this.boundPort = addr.port;
 						return ok(addr.port);
 					}
 					srv.close();
@@ -152,10 +165,16 @@ export class LocalLayaBridge {
 		await this.stopWorker();
 		const srv = this.server;
 		this.server = this.serverStart = null;
+		this.boundPort = null;
 		if (srv) await new Promise<void>((done) => srv.close(() => done()));
 	}
 	private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
 		if (!LOOPBACK.has(req.socket.remoteAddress ?? ""))
+			return writeJson(res, 403, { error: { message: "Forbidden" } });
+		if (
+			!isAllowedLoopbackHost(req.headersDistinct.host, this.boundPort) ||
+			isCrossSiteFetch(req.headersDistinct["sec-fetch-site"])
+		)
 			return writeJson(res, 403, { error: { message: "Forbidden" } });
 		if (!bearerMatches(req.headers.authorization, this.token))
 			return writeJson(res, 401, { error: { message: "Unauthorized" } });

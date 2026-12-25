@@ -1,4 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -261,5 +263,76 @@ describe("LocalLayaBridge worker idle exit & resource resolution", () => {
 		expect(() =>
 			resolveLayaWorkerRuntime({ resourcesPath: makeTempDir("missing-node-"), isPackaged: true }),
 		).toThrow(/plugin-runtime Node binary not found/);
+	});
+});
+
+describe("LocalLayaBridge Host & Sec-Fetch-Site guards", () => {
+	it("rejects spoofed Host and Sec-Fetch-Site: cross-site with 403 while allowing loopback Host", async () => {
+		const bridge = new LocalLayaBridge({
+			modelDir: "/tmp/model-a",
+			runtimeDir: "/tmp/runtime-a",
+			modelId: "jev-laya-local-1",
+			workerScriptPath: createFakeWorkerScript(),
+			nodeBinary: process.execPath,
+		});
+		bridges.push(bridge);
+
+		const endpoint = await bridge.getEndpoint();
+		const port = Number(new URL(endpoint.baseUrl).port);
+		const sendRaw = (headers: Record<string, string>) =>
+			new Promise<number>((resolve, reject) => {
+				const req = httpRequest(
+					{ host: "127.0.0.1", port, path: "/v1/models", method: "GET", headers },
+					(res) => {
+						res.resume();
+						resolve(res.statusCode ?? 0);
+					},
+				);
+				req.once("error", reject);
+				req.end();
+			});
+
+		const auth = `Bearer ${endpoint.apiKey}`;
+		expect(await sendRaw({ host: `evil.rebind:${port}`, authorization: auth })).toBe(403);
+		expect(await sendRaw({ host: `127.0.0.1:${port + 1}`, authorization: auth })).toBe(403);
+		expect(
+			await sendRaw({ host: `127.0.0.1:${port}`, "sec-fetch-site": "cross-site", authorization: auth }),
+		).toBe(403);
+		expect(
+			await sendRaw({ host: `127.0.0.1:${port}`, "sec-fetch-site": "Cross-Site", authorization: auth }),
+		).toBe(403);
+		expect(await sendRaw({ host: `127.0.0.1:${port}`, authorization: auth })).toBe(200);
+		expect(
+			await sendRaw({ host: `LocalHost:${port}`, "sec-fetch-site": "same-origin", authorization: auth }),
+		).toBe(200);
+	});
+
+	it("rejects repeated Host lines, look-alike hosts and repeated or joined cross-site values", async () => {
+		const bridge = new LocalLayaBridge({ modelDir: "/tmp/model-a", runtimeDir: "/tmp/runtime-a" });
+		bridges.push(bridge);
+		const endpoint = await bridge.getEndpoint();
+		const port = Number(new URL(endpoint.baseUrl).port);
+		const status = (lines: readonly string[]) =>
+			new Promise<string>((resolve, reject) => {
+				const head = [`GET /v1/models HTTP/1.1`, ...lines, `Authorization: Bearer ${endpoint.apiKey}`];
+				const socket = connect(port, "127.0.0.1", () =>
+					socket.end(`${head.join("\r\n")}\r\nConnection: close\r\n\r\n`),
+				);
+				let buf = "";
+				socket.on("data", (d: Buffer) => {
+					buf += d.toString("latin1");
+				});
+				socket.once("close", () => resolve(buf.slice(9, 12)));
+				socket.once("error", reject);
+			});
+		const host = `Host: 127.0.0.1:${port}`;
+		expect(await status([host, `Host: evil.rebind:${port}`])).toBe("403");
+		expect(await status([`Host: evil.rebind:${port}`, host])).toBe("403");
+		expect(await status([`Host: localhost.evil:${port}`])).toBe("403");
+		expect(await status([`Host: 127.0.0.1.evil:${port}`])).toBe("403");
+		expect(await status([`Host: [::1]:${port}`])).toBe("403");
+		expect(await status([host, "Sec-Fetch-Site: same-origin", "Sec-Fetch-Site: cross-site"])).toBe("403");
+		expect(await status([host, "Sec-Fetch-Site: none, CROSS-SITE"])).toBe("403");
+		expect(await status([host, "Sec-Fetch-Site: none"])).toBe("200");
 	});
 });

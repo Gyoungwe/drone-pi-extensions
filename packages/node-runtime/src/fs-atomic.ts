@@ -85,7 +85,7 @@ export async function writeFileAtomic(
 	const tmp = tempPath(filePath);
 	try {
 		await writeFile(tmp, content, optsFor(content, options));
-		if (options.exactMode && options.mode !== undefined) await chmod(tmp, options.mode);
+		if (options.mode !== undefined && process.platform !== "win32") await chmod(tmp, options.mode);
 		await options.beforeCommit?.();
 		await renameWithRetry(tmp, filePath, options);
 	} catch (error) {
@@ -111,7 +111,7 @@ export function writeFileAtomicSync(
 	const tmp = tempPath(filePath);
 	try {
 		writeFileSync(tmp, content, optsFor(content, options));
-		if (options.exactMode && options.mode !== undefined) chmodSync(tmp, options.mode);
+		if (options.mode !== undefined && process.platform !== "win32") chmodSync(tmp, options.mode);
 		renameSyncWithRetry(tmp, filePath, options);
 	} catch (error) {
 		try {
