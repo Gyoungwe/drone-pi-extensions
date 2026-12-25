@@ -1,10 +1,10 @@
 {
   "version": 1,
   "generator": "packages/pi-core/scripts/build.mjs",
-  "inputsSha256": "ca9cec7d26243a8725081eecd0de25d4e41a7de54ccf11aff61d02947c385c1c",
+  "inputsSha256": "468280be31a4f692b8dffc79b1551db800d1688124596fb41d45ebefdf472df1",
   "outputs": {
     "dist/chunks/chunk-IPFX4OO4.mjs": "be42b3c00d8513b448d75ef0b8e1329142d8102a3596ec97d661a276a4520dfb",
-    "dist/index.mjs": "b1e7668a8de0b18bfbf84adc5323eaf8b2525195aaa6875ac3467d038f2d371b",
+    "dist/index.mjs": "5f9df6e42162d7be8c77066a7af472bfe7eb8351a90499bc8f65a8a2f001b269",
     "dist/index.readonly.mjs": "1d90be4dfc5e4593cfd2dd04a4d4432426f525c3fa4f71bc28da6eb9cb11bab4",
     "dist/lib.mjs": "1ef4d87e09fc36285976ea3a56e5716f4f158d399000ca678c8dbf3ce3f28496"
   }
