@@ -50,8 +50,8 @@
 		]
 	},
 	"dependencies": {
-		"@gyoungwe/pi-core": "1.5.0",
-		"@gyoungwe/pi-knowledge": "1.4.3",
+		"@gyoungwe/pi-core": "1.6.0",
+		"@gyoungwe/pi-knowledge": "1.5.0",
 		"@gyoungwe/pi-research": "1.2.3"
 	},
 	"bundleDependencies": [

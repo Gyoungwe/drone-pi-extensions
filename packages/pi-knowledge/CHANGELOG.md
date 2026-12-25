@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.0] - 2026-12-25
+
+- Enabled zero-configuration `__local__` hybrid recall, temporal arm (`semantic_chunks.mtime`), and pre-fusion per-arm `cap_per_source` capping (#209).
+- Added persisted embedding dimension fingerprint isolation and PM-417 empty-vault zero-inference short-circuit (#209).
+- Added PM-474 Data-before-Index degradation semantics and blocked non-loopback plaintext HTTP semantic endpoints (#209).
+
 ## 1.4.3 (2026-12-25)
 
 - Added fail-closed `workspace_sources` support for Wiki update proposals, enabling controlled workspace source file ingestion with strict containment, TOCTOU, Unicode/sensitive-path, and review-integrity validation (#207).

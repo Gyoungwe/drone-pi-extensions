@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.0] - 2026-12-25
+
+- Added strict chronology anchors (`sentAt`, `eventOrDueDate`, `completedAt`, `savedAt`) and PM-474 strict three-state extraction semantics (#210).
+- Consolidated access-frequency statistics into single SQLite transactions and introduced three-tier circadian sleep hygiene (#210).
+- Added PM-508 atomic merge with exact rollback and full-path symlink escape protection (#210).
+
 ## 1.5.0 (2026-12-16)
 
 - **Hysteresis tiered injection**: `user`/`feedback` stay inline; `project`/`reference` switch to a tag-escaped index built from parsed active entries above 6,000 chars and back at ≤ 4,500 (tier kept per session in the Pi 1.10 prompt cache, so no flapping); `memoryIndexPrompt` no longer reads `MEMORY.md` from disk.

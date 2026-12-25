@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/pi-fastbrain",
-	"version": "0.2.3",
+	"version": "0.3.0",
 	"description": "Optional local Laya and hosted Jev decisions for Pi",
 	"keywords": [
 		"pi-package"
