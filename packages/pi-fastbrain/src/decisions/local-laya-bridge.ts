@@ -64,17 +64,16 @@ function bearerMatches(auth: string | undefined, expected: string): boolean {
 	return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
-function isAllowedLoopbackHost(host: string | undefined, port: number | null): boolean {
-	if (!host || port === null) return false;
-	const normalized = host.trim().toLowerCase();
+// headersDistinct keeps every copy: req.headers.host silently drops repeated Host lines and
+// joins repeated Sec-Fetch-Site lines with ", ", which would let a second copy slip past.
+function isAllowedLoopbackHost(hosts: readonly string[] | undefined, port: number | null): boolean {
+	if (hosts?.length !== 1 || port === null) return false;
+	const normalized = hosts[0]?.toLowerCase();
 	return normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`;
 }
 
-function isCrossSiteFetch(header: string | string[] | undefined): boolean {
-	if (typeof header === "string") return header.trim().toLowerCase() === "cross-site";
-	if (Array.isArray(header)) return header.some((v) => v.trim().toLowerCase() === "cross-site");
-	return false;
-}
+const isCrossSiteFetch = (values: readonly string[] | undefined): boolean =>
+	(values ?? []).some((v) => v.split(",").some((token) => token.trim().toLowerCase() === "cross-site"));
 
 const writeJson = (res: ServerResponse, status: number, payload: unknown): void => {
 	res
@@ -173,8 +172,8 @@ export class LocalLayaBridge {
 		if (!LOOPBACK.has(req.socket.remoteAddress ?? ""))
 			return writeJson(res, 403, { error: { message: "Forbidden" } });
 		if (
-			!isAllowedLoopbackHost(req.headers.host, this.boundPort) ||
-			isCrossSiteFetch(req.headers["sec-fetch-site"])
+			!isAllowedLoopbackHost(req.headersDistinct.host, this.boundPort) ||
+			isCrossSiteFetch(req.headersDistinct["sec-fetch-site"])
 		)
 			return writeJson(res, 403, { error: { message: "Forbidden" } });
 		if (!bearerMatches(req.headers.authorization, this.token))
