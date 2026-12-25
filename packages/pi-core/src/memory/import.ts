@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { guardCompletedAt, normalizeChronology } from "./chronology.js";
 import { contentHash, listMemoryDir, serializeMemory } from "./entries.js";
 import { atomicWrite, rebuildMemoryIndex } from "./files.js";
 import { type MemoryLocation, memoryDirs } from "./locations.js";
@@ -14,6 +15,12 @@ export interface ObservationRow {
 	author?: string | null;
 	claim?: string | null;
 	promoted_to?: string | null;
+	/** Original message/note timestamp with explicit timezone; never overwritten by `saved_at`. */
+	sent_at?: string | null;
+	event_or_due_date?: string | null;
+	completed_at?: string | null;
+	saved_at?: string | null;
+	expires_at?: string | null;
 }
 
 function checkPath(path: string) {
@@ -32,6 +39,14 @@ function render(source: string, row: ObservationRow) {
 		throw new Error("Invalid observation");
 	const ref = `sqlite:${contentHash(source)}:${row.id}`;
 	const file = `observation_${contentHash(ref)}.md`;
+	// Iron laws: keep original `sent_at` verbatim (never replaced by `saved_at`), and guard `completed_at`.
+	const chronology = normalizeChronology({
+		sentAt: row.sent_at ?? undefined,
+		eventOrDueDate: row.event_or_due_date ?? undefined,
+		completedAt: guardCompletedAt(row.completed_at, row.body),
+		savedAt: row.saved_at ?? undefined,
+		expiresAt: row.expires_at ?? undefined,
+	});
 	const text = serializeMemory({
 		name: row.title.trim() || `Observation ${row.id}`,
 		description: row.kind,
@@ -40,6 +55,7 @@ function render(source: string, row: ObservationRow) {
 		...(row.author ? { author: row.author } : {}),
 		...(row.claim === "fact" || row.claim === "judgment" ? { claim: row.claim } : {}),
 		sources: [{ kind: "note", ref, label: row.promoted_to ? "promoted" : "observation" }],
+		...chronology,
 	});
 	return { file, text };
 }

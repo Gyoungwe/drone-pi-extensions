@@ -1,3 +1,4 @@
+import { type MemoryChronology, mergeChronology } from "./chronology.js";
 import {
 	contentHash,
 	isValidMemoryHost,
@@ -45,7 +46,7 @@ export function canModify(actor: MemoryActor, author: string | null, edited = fa
 }
 
 /** One entry as tools and the library return it (`v: 1` contract, README). */
-export interface MemoryEntryView {
+export interface MemoryEntryView extends MemoryChronology {
 	file: string;
 	name: string;
 	description: string;
@@ -80,7 +81,7 @@ export interface MemoryChange {
 	renamed?: boolean;
 }
 
-export interface SaveInput {
+export interface SaveInput extends MemoryChronology {
 	type: MemoryEntry["type"];
 	name: string;
 	description?: string;
@@ -91,6 +92,8 @@ export interface SaveInput {
 	file?: string;
 	/** `reference` only: SSH alias; `""` clears it, `undefined` keeps an edited entry's host. */
 	host?: string;
+	/** Set true only when completion is explicitly confirmed by the user/system. */
+	completionConfirmed?: boolean;
 }
 
 function notYours(file: string, author: string | null, edited: boolean, userProtected = false): Error {
@@ -115,6 +118,11 @@ function buildEntryView(dir: string, entry: MemoryFile, rows = readRevisions(dir
 		claim: entry.claim ?? null,
 		sources: entry.sources ?? [],
 		host: entry.host ?? null,
+		...(entry.sentAt ? { sentAt: entry.sentAt } : {}),
+		...(entry.eventOrDueDate ? { eventOrDueDate: entry.eventOrDueDate } : {}),
+		...(entry.completedAt ? { completedAt: entry.completedAt } : {}),
+		...(entry.savedAt ? { savedAt: entry.savedAt } : {}),
+		...(entry.expiresAt ? { expiresAt: entry.expiresAt } : {}),
 		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
 		editedByUser: isUserProtected(dir, entry.file, entry.text, rows),
 		hash: contentHash(entry.text),
@@ -252,9 +260,15 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 			return canModify(actor, current.author ?? null, isUserProtected(dir, current.file, current.text, rows));
 		});
 	const before = readMemoryText(dir, file) ?? null;
+	const prior = existing ?? (before ? (parseMemory(before) ?? undefined) : undefined);
 	const author = existing ? existing.author : actor === null ? undefined : actor;
 	const edited = actor === USER_AUTHOR || existing?.edited === "user" ? ("user" as const) : undefined;
 	const sources = normalizeMemorySources(input.sources);
+	const chronology = mergeChronology(prior, input, {
+		savedAt: input.savedAt,
+		evidenceText: input.body,
+		completionConfirmed: input.completionConfirmed,
+	});
 	const entry: MemoryEntry = {
 		type: input.type,
 		name: input.name,
@@ -265,6 +279,7 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		claim: input.claim ?? "judgment",
 		...(sources.length ? { sources } : {}),
 		...(host ? { host } : {}),
+		...chronology,
 	};
 	const after = serializeMemory(entry);
 	restoreMemoryText(dir, file, after);

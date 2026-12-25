@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contentHash, parseMemory } from "./entries.js";
-import { atomicWrite } from "./files.js";
+import { assertSafeMemoryFile, atomicWrite } from "./files.js";
 import { containsCredential } from "./guard.js";
 import { withMemoryDirLock } from "./lock.js";
 
@@ -63,7 +63,7 @@ function isRevision(value: unknown): value is MemoryRevision {
 }
 
 export function readRevisions(dir: string): MemoryRevision[] {
-	const path = join(dir, HISTORY_FILE);
+	const path = assertSafeMemoryFile(dir, HISTORY_FILE);
 	if (!existsSync(path)) return [];
 	return readFileSync(path, "utf8")
 		.split("\n")

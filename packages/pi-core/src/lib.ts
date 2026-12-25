@@ -3,6 +3,7 @@
  * the same files as `memory_save`, needs no Pi session and registers nothing; every change here is
  * made as the user, who may change every entry. Contract: README "Contract with Drone".
  */
+import type { MemoryChronology } from "./memory/chronology.js";
 import type { MemoryClaim, MemorySource, MemoryType } from "./memory/entries.js";
 import { listMemorySummaryPage, type MemorySummaryPage, type MemorySummaryQuery } from "./memory/list.js";
 import type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
@@ -103,7 +104,7 @@ export interface MemoryHistory {
 	revisions: MemoryRevision[];
 }
 
-export interface UserMemoryInput {
+export interface UserMemoryInput extends MemoryChronology {
 	type: MemoryType;
 	name: string;
 	description?: string;
@@ -114,6 +115,8 @@ export interface UserMemoryInput {
 	file?: string;
 	/** `reference` only: SSH host alias; `""` clears it, omitted keeps an edited entry's host. */
 	host?: string;
+	/** Set true only when completion is explicitly confirmed. */
+	completionConfirmed?: boolean;
 }
 
 export function listMemories(location: MemoryLocation): MemoryList {
@@ -166,6 +169,46 @@ export function findMemoriesBySource(
 	return { v: 1, layer: location.layer, matches: openMemoryLayer(location).findBySource(query) };
 }
 
+export {
+	ACCESS_STATS_DB_FILE,
+	type AccessHitInput,
+	type BatchAccessResult,
+	defaultAccessStatsDbPath,
+	getAccessStatsMap,
+	type MemoryAccessStat,
+	memoryAccessEntryKey,
+	recordAccessHits,
+} from "./memory/access-stats.js";
+export {
+	CHRONOLOGY_EXTRACTION_RULES,
+	earliestValidSentAt,
+	guardCompletedAt,
+	hasExplicitCompletionEvidence,
+	isExpiredMemory,
+	isIsoDateOrTimestamp,
+	isIsoTimestampWithTimezone,
+	isPromiseWithoutCompletion,
+	type MemoryChronology,
+	type MergeChronologyOptions,
+	mergeChronology,
+	mergeChronologyMany,
+	normalizeChronology,
+	parseChronologyEpoch,
+	parseChronologyFields,
+	serializeChronologyLines,
+} from "./memory/chronology.js";
+export {
+	type CreateExtractionStateOptions,
+	createExtractionState,
+	type DataBeforeIndexResult,
+	isMemoryExtractionStatus,
+	MEMORY_EXTRACTION_STATUSES,
+	type MemoryExtractionStateRecord,
+	type MemoryExtractionStatus,
+	saveMemoryDataBeforeIndex,
+	shouldRetryExtraction,
+	transitionExtractionState,
+} from "./memory/extraction-state.js";
 export { copyProjectMemories, projectMemoryCount } from "./memory/migrate.js";
 export {
 	FASTBRAIN_DECIDE_TOPIC,
@@ -184,6 +227,39 @@ export {
 	type ResolveMemoryProposalResult,
 	resolveMemoryProposal,
 } from "./memory/proposals.js";
+export {
+	comparePrimaryCandidate,
+	computeNextScheduledAt,
+	cosineSimilarity,
+	DEFAULT_CATCHUP_THRESHOLD_MS,
+	DEFAULT_SLEEP_WINDOW_HOUR,
+	type EmbeddingBatchResult,
+	type GrayZonePair,
+	L2_NEAR_DUPLICATE_THRESHOLD,
+	L3_GRAY_ZONE_MIN,
+	type PrimaryRankCandidate,
+	type RunSleepHygieneOptions,
+	readSleepHygieneState,
+	runSleepHygiene,
+	SLEEP_HYGIENE_STATE_FILE,
+	type SleepEmbedTextsFn,
+	type SleepGrayZoneReviewerFn,
+	type SleepHygieneReport,
+	type SleepHygieneScheduleState,
+	type SleepMergeProposal,
+	type SleepScheduleReason,
+	shouldRunSleepHygiene,
+	writeSleepHygieneState,
+} from "./memory/sleep-hygiene.js";
+export {
+	type ApplyMergeProposalInput,
+	type ApplyMergeProposalResult,
+	applyMergeProposalAtomic,
+	type MergedVectorRecord,
+	type MergeVectorWriter,
+	SleepMergeError,
+	type SleepMergeErrorCode,
+} from "./memory/sleep-merge.js";
 export {
 	DAILY_RETENTION_DAYS,
 	emptyUsageSnapshot,

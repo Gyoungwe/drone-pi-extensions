@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
+import { type MemoryChronology, parseChronologyFields, serializeChronologyLines } from "./chronology.js";
 
 /**
  * Long-term memory files: one Markdown entry per file with a small frontmatter, plus a generated
@@ -28,7 +29,7 @@ const hasControlChars = (s: string) => {
 	return false;
 };
 
-export interface MemoryEntry {
+export interface MemoryEntry extends MemoryChronology {
 	name: string;
 	description: string;
 	type: MemoryType;
@@ -111,6 +112,7 @@ export function serializeMemory(entry: MemoryEntry): string {
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
 		...(entry.type === "reference" && isValidMemoryHost(entry.host) ? [`host: ${entry.host}\n`] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
+		...serializeChronologyLines(entry),
 	];
 	return `---\nname: ${oneLine(entry.name)}\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
 }
@@ -135,6 +137,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 	const type = fields.type as MemoryType;
 	if (!fields.name || !MEMORY_TYPES.includes(type)) return null;
 	const sources = parseSourcesField(fields.sources);
+	const chronology = parseChronologyFields(fields);
 	return {
 		name: fields.name,
 		description: fields.description ?? "",
@@ -145,6 +148,7 @@ export function parseMemory(text: string): MemoryEntry | null {
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
 		...(type === "reference" && isValidMemoryHost(fields.host) ? { host: fields.host } : {}),
+		...chronology,
 	};
 }
 
@@ -161,12 +165,36 @@ export function sortEntries<Entry extends MemoryEntry>(entries: readonly Entry[]
 		);
 }
 
+function safeEntryPath(dir: string, realDir: string, file: string): string | undefined {
+	const target = join(dir, file);
+	const st = lstatSync(target, { throwIfNoEntry: false });
+	if (!st) return undefined;
+	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked memory file: ${target}`);
+	if (!st.isFile()) return undefined;
+	const realTarget = realpathSync(target);
+	if (!realTarget.startsWith(`${realDir}${sep}`)) {
+		throw new Error(`Memory file escapes memory directory: ${target}`);
+	}
+	return target;
+}
+
+function assertDirNotSymlink(dir: string): void {
+	const resolved = resolve(dir);
+	if (lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked memory directory: ${resolved}`);
+	}
+}
+
 /** Every parseable entry of a directory with its raw text; a missing directory is empty. */
 export function listMemoryDir(dir: string): MemoryFile[] {
+	assertDirNotSymlink(dir);
 	if (!existsSync(dir)) return [];
+	const realDir = realpathSync(dir);
 	const out: MemoryFile[] = [];
 	for (const file of readdirSync(dir).filter(isEntryFile).sort()) {
-		const text = readFileSync(join(dir, file), "utf8");
+		const target = safeEntryPath(dir, realDir, file);
+		if (!target) continue;
+		const text = readFileSync(target, "utf8");
 		const entry = parseMemory(text);
 		if (entry) out.push({ ...entry, file, text });
 	}
@@ -174,6 +202,8 @@ export function listMemoryDir(dir: string): MemoryFile[] {
 }
 
 export function readMemoryText(dir: string, file: string): string | undefined {
-	if (!isEntryFile(file) || !existsSync(join(dir, file))) return undefined;
-	return readFileSync(join(dir, file), "utf8");
+	assertDirNotSymlink(dir);
+	if (!isEntryFile(file) || !existsSync(dir)) return undefined;
+	const target = safeEntryPath(dir, realpathSync(dir), file);
+	return target ? readFileSync(target, "utf8") : undefined;
 }

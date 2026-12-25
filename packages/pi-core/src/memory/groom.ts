@@ -1,4 +1,5 @@
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
+import { type MemoryChronology, mergeChronologyMany } from "./chronology.js";
 import {
 	contentHash,
 	isActiveEntry,
@@ -108,7 +109,7 @@ export function compressBody(body: string): string {
 		if (key) {
 			if (seen.has(key)) continue;
 			seen.add(key);
-		} else if (out.length === 0 || out[out.length - 1] === "") continue;
+		} else if (out.length === 0 || out.at(-1) === "") continue;
 		out.push(line);
 	}
 	return out.join("\n").trim();
@@ -187,9 +188,16 @@ function build(
 	};
 }
 
-function mergedMeta(members: readonly MemoryFile[]): { claim: "fact" | "judgment"; sources: MemorySource[] } {
+function mergedMeta(members: readonly MemoryFile[]): MemoryChronology & {
+	claim: "fact" | "judgment";
+	sources: MemorySource[];
+} {
 	const claim = members.every((m) => m.claim === "fact") ? "fact" : "judgment";
-	return { claim, sources: normalizeMemorySources(members.flatMap((m) => m.sources ?? [])) };
+	return {
+		claim,
+		sources: normalizeMemorySources(members.flatMap((m) => m.sources ?? [])),
+		...mergeChronologyMany(members),
+	};
 }
 
 /** Exactly what `groomApply` will write for the kept file (written as the user, so `edited: user`). */
@@ -338,6 +346,7 @@ export function groomApply(
 					description: s.result.description,
 					body: s.result.body,
 					...meta,
+					...(meta.completedAt ? { completionConfirmed: true } : {}),
 				}),
 			);
 		}
