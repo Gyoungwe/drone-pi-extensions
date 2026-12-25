@@ -160,6 +160,16 @@ describe("isLocalInferenceEndpoint & resolveSummaryTimeoutMs", () => {
 		expect(resolveSummaryTimeoutMs("https://api.openai.com/v1", -5_000)).toBe(20_000);
 		expect(resolveSummaryTimeoutMs("http://127.0.0.1:11434/v1", Number.NaN)).toBe(90_000);
 	});
+
+	it("ignores custom timeouts Node timers cannot honour or that abort instantly", () => {
+		for (const bad of [0.5, 999, 600_001, 2 ** 31, 3e9, 1e20, Number.POSITIVE_INFINITY, "65000"]) {
+			expect(resolveSummaryTimeoutMs("https://api.openai.com/v1", bad)).toBe(20_000);
+			expect(resolveSummaryTimeoutMs("http://127.0.0.1:11434/v1", bad)).toBe(90_000);
+		}
+		expect(resolveSummaryTimeoutMs("https://api.openai.com/v1", 1_000)).toBe(1_000);
+		expect(resolveSummaryTimeoutMs("https://api.openai.com/v1", 600_000)).toBe(600_000);
+		expect(resolveSummaryTimeoutMs("https://api.openai.com/v1", 1_500.9)).toBe(1_500);
+	});
 });
 
 describe("observations pipeline AbortSignal.timeout integration", () => {
@@ -174,6 +184,8 @@ describe("observations pipeline AbortSignal.timeout integration", () => {
 		{ baseUrl: "https://localhost.attacker.org/v1", expectedMs: 20_000 },
 		{ baseUrl: "https://172.32.0.1/v1", expectedMs: 20_000 },
 		{ baseUrl: "https://api.openai.com/v1", summaryTimeoutMs: 65_000, expectedMs: 65_000 },
+		{ baseUrl: "http://127.0.0.1:11434/v1", summaryTimeoutMs: 3e9, expectedMs: 90_000 },
+		{ baseUrl: "https://api.openai.com/v1", summaryTimeoutMs: 1e20, expectedMs: 20_000 },
 	];
 
 	for (const testCase of cases) {

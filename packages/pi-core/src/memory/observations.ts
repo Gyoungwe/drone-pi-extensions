@@ -152,10 +152,10 @@ async function askMemoryWriteGate(
 		: undefined;
 }
 
-function summaryTimeoutOverride(pi: ExtensionAPI): number | undefined {
+/** Raw `pi-core.summaryTimeoutMs`; `resolveSummaryTimeoutMs` owns validation. */
+function summaryTimeoutOverride(pi: ExtensionAPI): unknown {
 	const settings = pi.getSettings() as { "pi-core"?: { summaryTimeoutMs?: unknown } };
-	const raw = settings["pi-core"]?.summaryTimeoutMs;
-	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : undefined;
+	return settings["pi-core"]?.summaryTimeoutMs;
 }
 
 async function summarize(
@@ -163,7 +163,7 @@ async function summarize(
 	model: NonNullable<ReturnType<typeof summaryModel>>,
 	userPrompt: string,
 	signal: AbortSignal,
-	customTimeoutMs?: number,
+	customTimeoutMs?: unknown,
 ) {
 	const timeoutSignal = AbortSignal.timeout(resolveSummaryTimeoutMs(model.baseUrl, customTimeoutMs));
 	const combined = AbortSignal.any([signal, timeoutSignal]);

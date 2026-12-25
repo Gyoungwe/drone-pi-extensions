@@ -1,5 +1,8 @@
 export const REMOTE_SUMMARY_TIMEOUT_MS = 20_000;
 export const LOCAL_SUMMARY_TIMEOUT_MS = 90_000;
+/** Bounds for `pi-core.summaryTimeoutMs`; Node's timers fire after 1 ms above 2^31-1 and throw above 2^32-1. */
+export const MIN_CUSTOM_SUMMARY_TIMEOUT_MS = 1_000;
+export const MAX_CUSTOM_SUMMARY_TIMEOUT_MS = 600_000;
 
 function parseIpv4(host: string): readonly [number, number, number, number] | null {
 	const parts = host.split(".");
@@ -66,13 +69,17 @@ export function isLocalInferenceEndpoint(baseUrl: string | undefined | null): bo
 
 /**
  * Resolves the memory observation summary timeout:
- * explicit positive finite custom timeout > local/LAN 90s > remote cloud 20s.
+ * custom timeout within [1s, 10min] > local/LAN 90s > remote cloud 20s; out-of-range values are ignored.
  */
 export function resolveSummaryTimeoutMs(
 	baseUrl: string | undefined | null,
 	customTimeoutMs?: unknown,
 ): number {
-	if (typeof customTimeoutMs === "number" && Number.isFinite(customTimeoutMs) && customTimeoutMs > 0) {
+	if (
+		typeof customTimeoutMs === "number" &&
+		customTimeoutMs >= MIN_CUSTOM_SUMMARY_TIMEOUT_MS &&
+		customTimeoutMs <= MAX_CUSTOM_SUMMARY_TIMEOUT_MS
+	) {
 		return Math.trunc(customTimeoutMs);
 	}
 	return isLocalInferenceEndpoint(baseUrl) ? LOCAL_SUMMARY_TIMEOUT_MS : REMOTE_SUMMARY_TIMEOUT_MS;
