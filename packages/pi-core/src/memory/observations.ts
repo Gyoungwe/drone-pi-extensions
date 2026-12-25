@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { readCoreSettings } from "../settings.js";
 import { CHRONOLOGY_EXTRACTION_RULES } from "./chronology.js";
 import { requestMemoryIdentity } from "./context.js";
+import { resolveSummaryTimeoutMs } from "./endpoint-timeout.js";
 import { cleanObservationText, normalizeProposalText, parseProposalDraft } from "./proposal-meta.js";
 import {
 	FASTBRAIN_DECIDE_TOPIC,
@@ -15,7 +16,6 @@ import {
 	resolveMemoryProposal,
 } from "./proposals.js";
 
-const SUMMARY_TIMEOUT_MS = 20_000;
 const GATE_TIMEOUT_MS = 5_000;
 const SUMMARY_SYSTEM_PROMPT = [
 	"You extract ONLY durable preferences, project constraints, or environment facts explicitly stated by the user.",
@@ -152,13 +152,20 @@ async function askMemoryWriteGate(
 		: undefined;
 }
 
+function summaryTimeoutOverride(pi: ExtensionAPI): number | undefined {
+	const settings = pi.getSettings() as { "pi-core"?: { summaryTimeoutMs?: unknown } };
+	const raw = settings["pi-core"]?.summaryTimeoutMs;
+	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : undefined;
+}
+
 async function summarize(
 	ctx: ExtensionContext,
 	model: NonNullable<ReturnType<typeof summaryModel>>,
 	userPrompt: string,
 	signal: AbortSignal,
+	customTimeoutMs?: number,
 ) {
-	const timeoutSignal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
+	const timeoutSignal = AbortSignal.timeout(resolveSummaryTimeoutMs(model.baseUrl, customTimeoutMs));
 	const combined = AbortSignal.any([signal, timeoutSignal]);
 	const result = await ctx.modelRegistry.complete(
 		model,
@@ -227,7 +234,7 @@ async function runProposalPipeline(
 	if (!model) return;
 	const gateTraceId = await askMemoryWriteGate(pi, snapshot, signal);
 	if (!gateTraceId || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
-	const draft = await summarize(ctx, model, snapshot.prompt, signal);
+	const draft = await summarize(ctx, model, snapshot.prompt, signal, summaryTimeoutOverride(pi));
 	if (!draft || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
 	if (!(await writable(pi, ctx)).length) return;
 	if (signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
