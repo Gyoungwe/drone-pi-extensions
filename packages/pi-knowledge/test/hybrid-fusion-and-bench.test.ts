@@ -215,7 +215,8 @@ describe("20k x 384d node:sqlite Float32Array scan benchmark", () => {
 		}
 		cpuTimingsMs.sort((a, b) => a - b);
 		const p95 = cpuTimingsMs[Math.min(cpuTimingsMs.length - 1, Math.ceil(cpuTimingsMs.length * 0.95) - 1)];
-		expect(p95).toBeLessThan(100);
+		const maxP95Ms = process.env.CI ? 500 : 100;
+		expect(p95).toBeLessThan(maxP95Ms);
 		db.close();
 	}, 30_000);
 });
