@@ -37,6 +37,7 @@ Everything works without configuration. Optional settings (`~/.pi/agent/settings
 | `replyLanguage` | `PI_CORE_REPLY_LANGUAGE` | English | `zh` adds Chinese to pi-core's own messages. |
 | `containerRuntime` | `PI_CORE_CONTAINER_RUNTIME` | none | A registered container runtime; `/pi-core-example analysis` needs one. |
 | `summaryModel` | — | unset | Lightweight `provider/model` for a trusted turn’s optional proposal. Review with `/memory-review`, choose project, global or discard. The synchronous `pi-harness:summary-model/v1` request (`{ v: 1, answer({ summaryModel }) }`) takes precedence over this setting. Without a usable model, proposals contain redacted, length-limited conversation text and the UI explains this once per session. |
+| `summaryTimeoutMs` | — | 90000 local/LAN, 20000 remote | Proposal summary timeout in ms. Without it, `summaryModel` endpoints on loopback, RFC1918 or `100.64.0.0/10` (CGNAT/EasyTier) get 90 s and others 20 s. Values outside 1000–600000 are ignored. |
 | `globalMemoryDir` | `PI_CORE_GLOBAL_MEMORY_DIR` | `<agentDir>/pi-core/memory` | Global memory directory. |
 
 The 0.x names `DRONE_REPLY_LANGUAGE` and `DRONE_CONTAINER_RUNTIME` are
