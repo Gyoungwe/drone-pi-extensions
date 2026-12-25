@@ -54,6 +54,11 @@ const ALLOWED_LAYA_HOSTS: ReadonlySet<string> = new Set([
 	"cas-bridge.xethub.hf.co",
 ]);
 
+const MAX_DNS_HOSTNAME_LENGTH = 253;
+const HF_REGIONAL_CDN_HOST_RE =
+	/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:cdn|xethub)\.hf\.co$/;
+const HF_CDN_LFS_REGION_HOST_RE = /^cdn-lfs-[a-z0-9](?:[a-z0-9-]{0,53}[a-z0-9])?\.hf\.co$/;
+
 /** Locked 5-file metadata for clean-open `drone-laya-zh-en-v1` (zero personal data). */
 const LOCAL_LAYA_MODEL_FILES: readonly LocalLayaFileSpec[] = [
 	{
@@ -183,6 +188,17 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
 }
 
 /**
+ * Strict hostname allowlist for Local Laya / Local Embedding downloads and redirects.
+ * Matches exact official hosts plus regional Hugging Face Xet / LFS CDN subdomains.
+ */
+export function isAllowedLayaHost(host: string): boolean {
+	const normalized = host.toLowerCase();
+	if (!normalized || normalized.length > MAX_DNS_HOSTNAME_LENGTH) return false;
+	if (ALLOWED_LAYA_HOSTS.has(normalized)) return true;
+	return HF_REGIONAL_CDN_HOST_RE.test(normalized) || HF_CDN_LFS_REGION_HOST_RE.test(normalized);
+}
+
+/**
  * Strict URL allowlist check for Local Laya downloads and HTTP redirects.
  * Allows only HTTPS requests to official Hugging Face / HF Mirror / GitHub release CDN hosts.
  */
@@ -198,7 +214,7 @@ export function assertAllowedLayaUrl(input: string | URL): URL {
 		throw new Error(`Disallowed non-default port in Local Laya URL: ${parsed.port}`);
 	}
 	const host = parsed.hostname.toLowerCase();
-	if (isPrivateOrLoopbackHost(host) || !ALLOWED_LAYA_HOSTS.has(host)) {
+	if (isPrivateOrLoopbackHost(host) || !isAllowedLayaHost(host)) {
 		throw new Error(`Disallowed Local Laya download host: ${host}`);
 	}
 	return parsed;

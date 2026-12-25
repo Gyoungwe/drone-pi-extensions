@@ -10,7 +10,11 @@ import {
 } from "../decisions/local-laya-manifest.js";
 import { LocalEmbedBridge } from "./local-embed-bridge.js";
 import { createLocalEmbedInstaller } from "./local-embed-installer.js";
-import { MULTILINGUAL_E5_SMALL_MANIFEST } from "./local-embed-manifest.js";
+import {
+	BGE_SMALL_ZH_MANIFEST,
+	buildEmbedDownloadUrls,
+	MULTILINGUAL_E5_SMALL_MANIFEST,
+} from "./local-embed-manifest.js";
 import { createLocalEmbeddingService } from "./local-embed-service.js";
 
 const tempDirs: string[] = [];
@@ -232,6 +236,75 @@ describe("createLocalEmbedInstaller dual-mirror fallback + shared ORT runtime", 
 	});
 });
 
+describe("createLocalEmbedInstaller regional Xet CDN redirects", () => {
+	it("builds official HF/mirror URLs for built-in embedding manifests", () => {
+		expect(buildEmbedDownloadUrls("onnx/model_quantized.onnx", MULTILINGUAL_E5_SMALL_MANIFEST)).toEqual([
+			`https://huggingface.co/${MULTILINGUAL_E5_SMALL_MANIFEST.hfRepo}/resolve/${MULTILINGUAL_E5_SMALL_MANIFEST.pinnedRev}/onnx/model_quantized.onnx`,
+			`https://hf-mirror.com/${MULTILINGUAL_E5_SMALL_MANIFEST.hfRepo}/resolve/${MULTILINGUAL_E5_SMALL_MANIFEST.pinnedRev}/onnx/model_quantized.onnx`,
+		]);
+		expect(buildEmbedDownloadUrls("config.json", BGE_SMALL_ZH_MANIFEST)).toEqual([
+			`https://huggingface.co/${BGE_SMALL_ZH_MANIFEST.hfRepo}/resolve/${BGE_SMALL_ZH_MANIFEST.pinnedRev}/config.json`,
+			`https://hf-mirror.com/${BGE_SMALL_ZH_MANIFEST.hfRepo}/resolve/${BGE_SMALL_ZH_MANIFEST.pinnedRev}/config.json`,
+		]);
+	});
+
+	it("follows 302 redirects to regional Xet CDN (us.aws.cdn.hf.co) with SHA-256 verification", async () => {
+		const platformKey = resolveSupportedLayaPlatform();
+		if (!platformKey) return;
+		const dir = await makeTempDir();
+		const sharedRt = join(dir, "drone", "local-laya", "runtime");
+		await mkdir(sharedRt, { recursive: true });
+		await writeFile(
+			join(sharedRt, ".ready.json"),
+			JSON.stringify({ platformKey, ortVersion: LOCAL_LAYA_MANIFEST.runtimes[platformKey].ortVersion }),
+		);
+		const payloads: Record<string, Buffer> = {
+			"onnx/model_quantized.onnx": Buffer.from("xet-quantized-onnx"),
+			"tokenizer.json": Buffer.from('{"xet":true}'),
+			"config.json": Buffer.from('{"pad_token_id":1}'),
+		};
+		const manifest = {
+			...MULTILINGUAL_E5_SMALL_MANIFEST,
+			files: Object.entries(payloads).map(([relPath, buf]) => ({
+				relPath,
+				hfPath: relPath,
+				bytes: buf.byteLength,
+				sha256: createHash("sha256").update(buf).digest("hex"),
+			})),
+		};
+		const seenUrls: string[] = [];
+		const installer = createLocalEmbedInstaller({
+			agentDir: () => dir,
+			manifest,
+			minFreeBytes: 1024,
+			statfs: async () => ({ bavail: 1_000_000, bsize: 4096 }),
+			fetch: async (input) => {
+				const url = String(input);
+				seenUrls.push(url);
+				const match = Object.entries(payloads).find(([rel]) => url.endsWith(`/${rel}`));
+				if (!match) return new Response("not found", { status: 404 });
+				if (url.startsWith("https://huggingface.co/")) {
+					return new Response(null, {
+						status: 302,
+						headers: {
+							location: `https://us.aws.cdn.hf.co/xet-bridge-us/621ffdc136468d709f17434d/${match[0]}`,
+						},
+					});
+				}
+				return url.startsWith("https://us.aws.cdn.hf.co/xet-bridge-us/")
+					? new Response(new Uint8Array(match[1]), {
+							status: 200,
+							headers: { "content-length": String(match[1].byteLength) },
+						})
+					: new Response("unexpected host", { status: 500 });
+			},
+		});
+		const status = await installer.ensureInstalled();
+		expect(status.installed).toBe(true);
+		expect(seenUrls.some((u) => u.startsWith("https://us.aws.cdn.hf.co/xet-bridge-us/"))).toBe(true);
+	});
+});
+
 describe("createLocalEmbedInstaller security guardrails (SSRF, port, SHA-256, traversal)", () => {
 	it("blocks non-default ports, DNS SSRF to private/IPv4-mapped IPv6, missing SHA-256, and traversal modelId", async () => {
 		const platformKey = resolveSupportedLayaPlatform();
@@ -275,5 +348,32 @@ describe("createLocalEmbedInstaller security guardrails (SSRF, port, SHA-256, tr
 			fetch: async () => new Response("payload", { status: 200 }),
 		});
 		await expect(noHashInstaller.ensureInstalled()).rejects.toThrow(/Missing or invalid expected SHA-256/i);
+	});
+});
+
+describe("createLocalEmbedInstaller spoofed regional CDN redirect defense", () => {
+	it("rejects 302 redirects to spoofed regional CDN domains fail-closed", async () => {
+		const platformKey = resolveSupportedLayaPlatform();
+		if (!platformKey) return;
+		const dir = await makeTempDir();
+		const sharedRt = join(dir, "drone", "local-laya", "runtime");
+		await mkdir(sharedRt, { recursive: true });
+		await writeFile(
+			join(sharedRt, ".ready.json"),
+			JSON.stringify({ platformKey, ortVersion: LOCAL_LAYA_MANIFEST.runtimes[platformKey].ortVersion }),
+		);
+		const installer = createLocalEmbedInstaller({
+			agentDir: () => dir,
+			minFreeBytes: 1024,
+			statfs: async () => ({ bavail: 1_000_000, bsize: 4096 }),
+			fetch: async () =>
+				new Response(null, {
+					status: 302,
+					headers: { location: "https://us.aws.cdn.hf.co.evil.com/xet-bridge-us/model.onnx" },
+				}),
+		});
+		await expect(installer.ensureInstalled()).rejects.toThrow(
+			/Disallowed Local Laya download host: us\.aws\.cdn\.hf\.co\.evil\.com/i,
+		);
 	});
 });
