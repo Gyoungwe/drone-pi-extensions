@@ -5,8 +5,8 @@
  * to avoid N separate fsync calls, and degrades gracefully on DB errors without blocking recall.
  */
 
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const ACCESS_STATS_DB_FILE = ".memory-access-stats.sqlite";
@@ -61,7 +61,21 @@ export function memoryAccessEntryKey(namespace: string, file: string): string {
 	return `${namespace}:${file}`;
 }
 
+function assertSafeSqlitePath(dbPath: string): void {
+	if (dbPath === ":memory:") return;
+	const parentDir = resolve(dirname(dbPath));
+	if (lstatSync(parentDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked sqlite directory: ${parentDir}`);
+	}
+	for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+		if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink()) {
+			throw new Error(`Refusing symlinked sqlite file: ${candidate}`);
+		}
+	}
+}
+
 function openStatsDatabase(dbPath: string): DatabaseSync {
+	assertSafeSqlitePath(dbPath);
 	if (dbPath !== ":memory:") {
 		mkdirSync(dirname(dbPath), { recursive: true });
 	}

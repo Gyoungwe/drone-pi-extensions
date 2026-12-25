@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
 import { type MemoryChronology, parseChronologyFields, serializeChronologyLines } from "./chronology.js";
@@ -178,8 +178,16 @@ function safeEntryPath(dir: string, realDir: string, file: string): string | und
 	return target;
 }
 
+function assertDirNotSymlink(dir: string): void {
+	const resolved = resolve(dir);
+	if (lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`Refusing symlinked memory directory: ${resolved}`);
+	}
+}
+
 /** Every parseable entry of a directory with its raw text; a missing directory is empty. */
 export function listMemoryDir(dir: string): MemoryFile[] {
+	assertDirNotSymlink(dir);
 	if (!existsSync(dir)) return [];
 	const realDir = realpathSync(dir);
 	const out: MemoryFile[] = [];
@@ -194,6 +202,7 @@ export function listMemoryDir(dir: string): MemoryFile[] {
 }
 
 export function readMemoryText(dir: string, file: string): string | undefined {
+	assertDirNotSymlink(dir);
 	if (!isEntryFile(file) || !existsSync(dir)) return undefined;
 	const target = safeEntryPath(dir, realpathSync(dir), file);
 	return target ? readFileSync(target, "utf8") : undefined;

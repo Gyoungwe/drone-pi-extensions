@@ -23,7 +23,7 @@ const ISO_TZ_RE =
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
 
 const PROMISE_HINT_RE =
-	/(?:\b(?:will|shall|(?:i|we|you|they|he|she|it)'ll|plan(?:s|ned|ning)?\s+to|going\s+to|promise(?:s|d)?\s+to|intend(?:s|ed|ing)?\s+to|todo|to-do|scheduled\s+to|aim(?:s|ed|ing)?\s+to|expect(?:s|ed|ing)?\s+to|hope(?:s|d)?\s+to|want(?:s|ed)?\s+to|need(?:s|ed)?\s+to|would\s+like\s+to|must|should|have\s+to|has\s+to|ought\s+to|supposed\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|待办|准备去|将会|答应|争取|力争|希望|想要|需要|必须|应该)/iu;
+	/(?:\b(?:will|shall|gonna|about\s+to|[\p{L}]+['’]ll|plan(?:s|ned|ning)?\s+to|going\s+to|promise(?:s|d)?\s+to|intend(?:s|ed|ing)?\s+to|todo|to-do|scheduled\s+to|aim(?:s|ed|ing)?\s+to|expect(?:s|ed|ing)?\s+to|hope(?:s|d)?\s+to|want(?:s|ed)?\s+to|need(?:s|ed)?\s+to|would\s+like\s+to|must|should|have\s+to|has\s+to|ought\s+to|supposed\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|待办|准备去|将会|答应|争取|力争|希望|想要|需要|必须|应该)/iu;
 
 const COMPLETION_EVIDENCE_RE =
 	/(?:\b(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published)\b|已完成|完成了|已提交|已合并|已解决|已交付|已发布|搞定了)/iu;

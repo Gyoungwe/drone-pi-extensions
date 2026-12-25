@@ -63,9 +63,8 @@ function isRevision(value: unknown): value is MemoryRevision {
 }
 
 export function readRevisions(dir: string): MemoryRevision[] {
-	const path = join(dir, HISTORY_FILE);
+	const path = assertSafeMemoryFile(dir, HISTORY_FILE);
 	if (!existsSync(path)) return [];
-	assertSafeMemoryFile(dir, HISTORY_FILE);
 	return readFileSync(path, "utf8")
 		.split("\n")
 		.filter(Boolean)

@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { contentHash, isEntryFile, MEMORY_INDEX } from "./entries.js";
+import { contentHash, isEntryFile, MEMORY_INDEX, readMemoryText } from "./entries.js";
 import { assertSafeMemoryDir, assertSafeMemoryFile, atomicWrite, restoreMemoryText } from "./files.js";
 import { withMemoryDirLock } from "./lock.js";
 import { HISTORY_FILE, readRevisions } from "./revisions.js";
@@ -19,11 +19,33 @@ export interface RollbackContext {
 	readonly preTxFiles: ReadonlySet<string>;
 	readonly beforeMaxRevisionId: number;
 	readonly writtenHashes: Map<string, string>;
+	readonly txCreatedFiles: Set<string>;
 	readonly txRevisionIds: Set<number>;
 	readonly writer?: MergeVectorWriter;
 }
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export function listEntryFilesSafe(dir: string): Set<string> {
+	assertSafeMemoryDir(dir);
+	return new Set(existsSync(dir) ? readdirSync(dir).filter(isEntryFile) : []);
+}
+
+export function assertBaselinesUnchanged(
+	dir: string,
+	files: readonly string[],
+	expectedTexts: ReadonlyMap<string, string>,
+	makeError: (code: SleepMergeErrorCode, message: string) => SleepMergeError,
+): void {
+	for (const file of files) {
+		assertSafeMemoryFile(dir, file);
+		const raw = readMemoryText(dir, file);
+		const expected = expectedTexts.get(file);
+		if (raw === undefined || expected === undefined || contentHash(raw) !== contentHash(expected)) {
+			throw makeError("BASELINE_MISMATCH", `source memory ${file} changed concurrently during merge`);
+		}
+	}
+}
 
 /** Snapshot every existing entry file in `dir` after validating directory, entries, index, and history are non-symlinks. */
 export function snapshotMemoryDirSafe(dir: string): {
@@ -53,24 +75,29 @@ function rollbackEntryFiles(
 	rolledBackFiles: Set<string>,
 	warnings: string[],
 ): void {
-	// 1. Delete any brand-new entry files created during this transaction (even if writeMergedEntry threw).
-	if (existsSync(ctx.dir)) {
-		for (const file of readdirSync(ctx.dir).filter(isEntryFile)) {
-			if (ctx.preTxFiles.has(file)) continue;
-			try {
-				assertSafeMemoryFile(ctx.dir, file);
-				restoreMemoryText(ctx.dir, file, null);
-				rolledBackFiles.add(file);
-			} catch (err) {
-				warnings.push(`new file ${file}: ${errMessage(err)}`);
+	// 1. Delete ONLY files explicitly created by THIS transaction (never scan-delete concurrent user files).
+	for (const file of ctx.txCreatedFiles) {
+		try {
+			const target = assertSafeMemoryFile(ctx.dir, file);
+			const writtenHash = ctx.writtenHashes.get(file);
+			if (existsSync(target) && writtenHash !== undefined) {
+				const currHash = contentHash(readFileSync(target, "utf8"));
+				if (currHash !== writtenHash) {
+					warnings.push(`new file ${file}: skipped delete to preserve concurrent edit`);
+					continue;
+				}
 			}
+			restoreMemoryText(ctx.dir, file, null);
+			rolledBackFiles.add(file);
+		} catch (err) {
+			warnings.push(`new file ${file}: ${errMessage(err)}`);
 		}
 	}
 	// 2. Restore touched pre-existing files ONLY if not concurrently modified to an unrelated hash.
 	const unique = [...new Set(touchedFiles)];
 	for (let i = unique.length - 1; i >= 0; i -= 1) {
 		const file = unique[i];
-		if (!ctx.preTxFiles.has(file)) continue;
+		if (ctx.txCreatedFiles.has(file) || !ctx.preTxFiles.has(file)) continue;
 		try {
 			const target = assertSafeMemoryFile(ctx.dir, file);
 			const original = ctx.snapshots.get(file);

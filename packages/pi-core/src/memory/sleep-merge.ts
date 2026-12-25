@@ -16,8 +16,12 @@ import {
 } from "./entries.js";
 import { assertSafeMemoryFile } from "./files.js";
 import type { MemoryLocation } from "./locations.js";
+import { withMemoryDirLock } from "./lock.js";
+import { readRevisions } from "./revisions.js";
 import type { EmbeddingBatchResult, SleepMergeProposal } from "./sleep-hygiene.js";
 import {
+	assertBaselinesUnchanged,
+	listEntryFilesSafe,
 	type RollbackContext,
 	rollbackMergeTransaction,
 	snapshotMemoryDirSafe,
@@ -145,20 +149,6 @@ function verifySourcesAndBuildEntry(dir: string, proposal: SleepMergeProposal) {
 	return { sourceFiles, snapshots, preTxFiles, beforeMaxRevisionId, canonicalMerged };
 }
 
-function assertBaselinesUnchanged(
-	dir: string,
-	files: readonly string[],
-	expectedTexts: ReadonlyMap<string, string>,
-): void {
-	for (const file of files) {
-		assertSafeMemoryFile(dir, file);
-		const raw = readMemoryText(dir, file);
-		const expected = expectedTexts.get(file);
-		if (raw === undefined || expected === undefined || contentHash(raw) !== contentHash(expected))
-			fail("BASELINE_MISMATCH", `source memory ${file} changed concurrently during merge`);
-	}
-}
-
 async function writeVectorsChecked(
 	writer: MergeVectorWriter,
 	batch: EmbeddingBatchResult,
@@ -183,6 +173,47 @@ async function writeVectorsChecked(
 		);
 }
 
+function writeMergedLocked(
+	store: ReturnType<typeof openMemoryLayer>,
+	input: ApplyMergeProposalInput,
+	canonicalMerged: MemoryEntry,
+	rb: RollbackContext,
+): { readonly file: string; readonly revisionId: number } {
+	return withMemoryDirLock(store.dir, () => {
+		const beforeWriteFiles = listEntryFilesSafe(store.dir);
+		const beforeWriteRevId = readRevisions(store.dir).at(-1)?.id ?? 0;
+		let result: { readonly file: string; readonly revisionId: number } | undefined;
+		try {
+			result = input.writeMergedEntry
+				? input.writeMergedEntry(canonicalMerged, input.proposal.primaryFile)
+				: store.save(USER_AUTHOR, {
+						file: input.proposal.primaryFile,
+						...canonicalMerged,
+						...(canonicalMerged.completedAt ? { completionConfirmed: true } : {}),
+					});
+			if (!isEntryFile(result.file)) fail("WRITE_FAILED", `invalid merged target filename: ${result.file}`);
+			assertSafeMemoryFile(store.dir, result.file);
+			if (result.file !== input.proposal.primaryFile && beforeWriteFiles.has(result.file))
+				fail("WRITE_FAILED", `merged entry target collides with existing memory: ${result.file}`);
+			return result;
+		} finally {
+			for (const f of listEntryFilesSafe(store.dir)) {
+				if (!beforeWriteFiles.has(f)) rb.txCreatedFiles.add(f);
+			}
+			for (const row of readRevisions(store.dir)) {
+				if (
+					row.id > beforeWriteRevId &&
+					(rb.txCreatedFiles.has(row.file) ||
+						row.file === input.proposal.primaryFile ||
+						row.file === result?.file)
+				) {
+					rb.txRevisionIds.add(row.id);
+				}
+			}
+		}
+	});
+}
+
 async function writeMergedAndIndex(
 	store: ReturnType<typeof openMemoryLayer>,
 	input: ApplyMergeProposalInput,
@@ -194,20 +225,10 @@ async function writeMergedAndIndex(
 	const revisionIds: number[] = [];
 	let vectorWriteAttempted = false;
 	try {
-		const saved = input.writeMergedEntry
-			? input.writeMergedEntry(canonicalMerged, input.proposal.primaryFile)
-			: store.save(USER_AUTHOR, {
-					file: input.proposal.primaryFile,
-					...canonicalMerged,
-					...(canonicalMerged.completedAt ? { completionConfirmed: true } : {}),
-				});
-		if (!isEntryFile(saved.file)) fail("WRITE_FAILED", `invalid merged target filename: ${saved.file}`);
-		assertSafeMemoryFile(store.dir, saved.file);
+		const saved = writeMergedLocked(store, input, canonicalMerged, rb);
 		writtenFiles.push(saved.file);
 		revisionIds.push(saved.revisionId);
 		rb.txRevisionIds.add(saved.revisionId);
-		if (saved.file !== input.proposal.primaryFile && rb.preTxFiles.has(saved.file))
-			fail("WRITE_FAILED", `merged entry target collides with existing memory: ${saved.file}`);
 		const readBack = store.read(saved.file);
 		const writtenRaw = readMemoryText(store.dir, saved.file);
 		if (
@@ -262,13 +283,14 @@ export async function applyMergeProposalAtomic(
 		validateVectors(vectorBatch, 1, input.vectorWriter.activeFingerprint, input.vectorWriter.activeDimension);
 	}
 
-	assertBaselinesUnchanged(store.dir, sourceFiles, snapshots);
+	assertBaselinesUnchanged(store.dir, sourceFiles, snapshots, makeError);
 	const rb: RollbackContext = {
 		dir: store.dir,
 		snapshots,
 		preTxFiles,
 		beforeMaxRevisionId,
 		writtenHashes: new Map(),
+		txCreatedFiles: new Set(),
 		txRevisionIds: new Set(),
 		writer: input.vectorWriter,
 	};
@@ -288,7 +310,7 @@ export async function applyMergeProposalAtomic(
 	const archivedFiles: string[] = [];
 	try {
 		for (const source of toArchive) {
-			assertBaselinesUnchanged(store.dir, [source], snapshots);
+			assertBaselinesUnchanged(store.dir, [source], snapshots, makeError);
 			const change = store.forget(USER_AUTHOR, source);
 			if (!change) fail("ARCHIVE_FAILED", `failed to archive source memory: ${source}`);
 			archivedFiles.push(source);
