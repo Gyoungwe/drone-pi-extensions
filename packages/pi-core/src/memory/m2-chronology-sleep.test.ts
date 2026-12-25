@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -266,4 +266,82 @@ test("sleep-hygiene: archives expired temp memories, clusters L2 >=0.95 non-dest
 	expect(shouldRunSleepHygiene(report.state, new Date("2026-12-27T01:00:00+08:00")).reason).toBe(
 		"catch-up-overdue",
 	);
+});
+
+test("review regressions: prospective promises, legacy permanent merge, bot overwrite, schedule & L2/L3/DB faults", async () => {
+	// Prospective/negated promises containing completion words must NOT set completedAt.
+	for (const text of [
+		"I will get it finished by Friday",
+		"We plan to get this done next week",
+		"TODO: get PR merged",
+		"Scheduled to be published next month",
+		"计划明天把报告完成了",
+		"I haven't finished the QC run",
+		"The manuscript is not published yet",
+	]) {
+		expect(guardCompletedAt("2026-12-25", text)).toBeUndefined();
+	}
+	expect(guardCompletedAt("2026-12-25", "Completed migration; this will reduce latency.")).toBe("2026-12-25");
+	// Merging a temporary entry into a legacy permanent entry ({}) must stay permanent.
+	expect(mergeChronology({}, { expiresAt: "2026-12-20T00:00:00Z" }).expiresAt).toBeUndefined();
+
+	// Same-actor overwrite without `input.file` must preserve existing original sentAt.
+	const projectPath = makeTempProject();
+	const location = { layer: "project" as const, projectPath };
+	const store = openMemoryLayer(location);
+	const first = store.save("bot:researcher", {
+		type: "project",
+		name: "Pipeline config",
+		body: "Initial STAR config",
+		sentAt: "2024-01-15T08:00:00+08:00",
+	});
+	const second = store.save("bot:researcher", {
+		type: "project",
+		name: "Pipeline config",
+		body: "Updated STAR config",
+		sentAt: "2026-12-25T10:00:00+08:00",
+		savedAt: "2026-12-25T10:00:00+08:00",
+	});
+	expect(second.file).toBe(first.file);
+	expect(store.read(first.file)?.sentAt).toBe("2024-01-15T08:00:00+08:00");
+
+	// Pre-window run (01:00 local) must schedule tomorrow 03:00, not trigger at 00:05 next day.
+	const earlyRun = await runSleepHygiene({ location, now: new Date(2026, 11, 25, 1, 0, 0), force: true });
+	expect(earlyRun.state.nextScheduledAt).toBe(new Date(2026, 11, 26, 3, 0, 0).toISOString());
+	expect(shouldRunSleepHygiene(earlyRun.state, new Date(2026, 11, 26, 0, 5, 0))).toEqual({
+		due: false,
+		reason: "not-due",
+	});
+
+	// Layer 2 invalid/NaN batch -> skipped-unavailable; L3 rejects non-gray/self pairs & isolates errors.
+	store.save(USER_AUTHOR, { type: "project", name: "Second entry", body: "Different note body." });
+	const badEmbed = await runSleepHygiene({
+		location,
+		now: new Date(2026, 11, 27, 3, 0, 0),
+		force: true,
+		embedTexts: async (texts) => ({
+			vectors: texts.map(() => new Float32Array([1, Number.NaN])),
+			fingerprint: "test:2",
+			dimension: 2,
+		}),
+	});
+	expect(badEmbed.layer2.status).toBe("skipped-unavailable");
+
+	const g1 = new Float32Array([1, 0, 0]);
+	const g2 = new Float32Array([0.9, Math.sqrt(1 - 0.81), 0]);
+	const l3Checked = await runSleepHygiene({
+		location,
+		now: new Date(2026, 11, 28, 3, 0, 0),
+		force: true,
+		embedTexts: async () => ({ vectors: [g1, g2], fingerprint: "test:3", dimension: 3 }),
+		enableL3GrayZone: true,
+		reviewGrayZone: async () => [{ primaryFile: first.file, secondaryFile: first.file, reason: "self" }],
+	});
+	expect(l3Checked.layer3.proposals).toEqual([]);
+
+	// Corrupt SQLite DB degrades gracefully without throwing or leaking handles.
+	const corruptDb = join(projectPath, "corrupt.sqlite");
+	writeFileSync(corruptDb, "not a sqlite database");
+	expect(recordAccessHits(corruptDb, [{ entryKey: "project:a.md", namespace: "project" }]).ok).toBe(false);
+	expect(getAccessStatsMap(corruptDb, ["project:a.md"]).size).toBe(0);
 });

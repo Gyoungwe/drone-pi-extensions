@@ -16,19 +16,22 @@ export interface MemoryChronology {
 }
 
 /** ISO-8601 timestamp with an explicit timezone offset (`Z` or `±HH:MM`). */
-const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+const ISO_TZ_RE =
+	/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
 
 /** ISO-8601 calendar date (`YYYY-MM-DD`). */
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
 
 const PROMISE_HINT_RE =
-	/(?:\b(?:will|plan(?:ning)?\s+to|going\s+to|promise(?:d)?\s+to|intend(?:s|ed)?\s+to|todo|to-do|scheduled\s+to|aim(?:ing)?\s+to|expect(?:ed)?\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|准备去|将会)/iu;
+	/(?:\b(?:will|plan(?:ning)?\s+to|going\s+to|promise(?:d)?\s+to|intend(?:s|ed)?\s+to|todo|to-do|scheduled\s+to|aim(?:ing)?\s+to|expect(?:ed)?\s+to|hope\s+to|want\s+to|need\s+to|would\s+like\s+to)\b|计划|打算|准备|承诺|将要|预计|待完成|待办|准备去|将会)/iu;
 
 const COMPLETION_EVIDENCE_RE =
 	/(?:\b(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published)\b|已完成|完成了|已提交|已合并|已解决|已交付|已发布|搞定了)/iu;
 
 const NEGATED_COMPLETION_RE =
-	/(?:\b(?:not\s+(?:yet\s+)?(?:completed|finished|done|merged|submitted|resolved)|unfinished|incomplete|pending)\b|尚未完成|还没完成|未完成|还没有完成)/iu;
+	/(?:\b(?:(?:not|never)\s+(?:yet\s+)?(?:been\s+)?(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published)|(?:haven't|hasn't|hadn't|isn't|aren't|wasn't|weren't|didn't|won't|wouldn't|cannot|can't)\s+(?:yet\s+)?(?:been\s+)?(?:completed|finished|done|merged|shipped|submitted|resolved|delivered|closed|published|complete|finish|merge|ship|submit|resolve|deliver|close|publish)|unfinished|incomplete|pending)\b|尚未(?:完成|提交|合并|解决|交付|发布|搞定)|还(?:没|没有|未)(?:完成|提交|合并|解决|交付|发布|搞定)|未(?:能)?(?:完成|提交|合并|解决|交付|发布|搞定)|没有(?:完成|提交|合并|解决|交付|发布|搞定))/iu;
+
+const CLAUSE_SPLIT_RE = /[.;!?\n；。！？]+/u;
 
 /** Prompt directive shared by extraction and observation pipelines. */
 export const CHRONOLOGY_EXTRACTION_RULES = [
@@ -72,18 +75,26 @@ export function parseChronologyEpoch(value: string | undefined): number {
 	return isIsoTimestampWithTimezone(trimmed) ? Date.parse(trimmed) : Number.NaN;
 }
 
-/** True when `text` expresses a promise/plan without explicit completion evidence. */
+function hasStandaloneCompletionClause(text: string): boolean {
+	const clauses = text
+		.split(CLAUSE_SPLIT_RE)
+		.map((c) => c.trim())
+		.filter(Boolean);
+	if (clauses.some((clause) => NEGATED_COMPLETION_RE.test(clause))) return false;
+	return clauses.some((clause) => !PROMISE_HINT_RE.test(clause) && COMPLETION_EVIDENCE_RE.test(clause));
+}
+
+/** True when `text` expresses a promise/plan or negated completion without standalone completion evidence. */
 export function isPromiseWithoutCompletion(text: string): boolean {
 	if (!text.trim()) return false;
 	if (NEGATED_COMPLETION_RE.test(text)) return true;
-	return PROMISE_HINT_RE.test(text) && !COMPLETION_EVIDENCE_RE.test(text);
+	return PROMISE_HINT_RE.test(text) && !hasStandaloneCompletionClause(text);
 }
 
-/** True when `text` contains explicit, non-negated completion evidence. */
+/** True when `text` contains explicit, non-negated, non-prospective completion evidence. */
 export function hasExplicitCompletionEvidence(text: string): boolean {
 	if (!text.trim()) return false;
-	if (NEGATED_COMPLETION_RE.test(text)) return false;
-	return COMPLETION_EVIDENCE_RE.test(text);
+	return hasStandaloneCompletionClause(text);
 }
 
 /**
@@ -198,7 +209,7 @@ export function mergeChronology(
 		? guardCompletedAt(inc.completedAt, options.evidenceText ?? "", options.completionConfirmed === true)
 		: undefined;
 	const completedAt = b.completedAt ?? incomingCompleted;
-	const expiresAt = resolveMergedExpiresAt(b, inc);
+	const expiresAt = resolveMergedExpiresAt(b, inc, base !== undefined, incoming !== undefined);
 	return {
 		...(sentAt ? { sentAt } : {}),
 		...(eventOrDueDate ? { eventOrDueDate } : {}),
@@ -208,11 +219,15 @@ export function mergeChronology(
 	};
 }
 
-function resolveMergedExpiresAt(base: MemoryChronology, incoming: MemoryChronology): string | undefined {
+function resolveMergedExpiresAt(
+	base: MemoryChronology,
+	incoming: MemoryChronology,
+	hasBase: boolean,
+	hasIncoming: boolean,
+): string | undefined {
 	if (!base.expiresAt || !incoming.expiresAt) {
-		// If one side has no expiresAt (permanent) and both objects are present, permanent wins.
-		if (base.expiresAt && Object.keys(incoming).length === 0) return base.expiresAt;
-		if (incoming.expiresAt && Object.keys(base).length === 0) return incoming.expiresAt;
+		if (base.expiresAt && !hasIncoming) return base.expiresAt;
+		if (incoming.expiresAt && !hasBase) return incoming.expiresAt;
 		return undefined;
 	}
 	const baseMs = parseChronologyEpoch(base.expiresAt);

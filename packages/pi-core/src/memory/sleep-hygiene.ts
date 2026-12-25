@@ -25,7 +25,6 @@ import {
 	computeNextScheduledAt,
 	DEFAULT_SLEEP_WINDOW_HOUR,
 	type GrayZonePair,
-	L3_GRAY_ZONE_MIN,
 	localDateKey,
 	makeSleepMergeProposal,
 	memoryNamespaceKey,
@@ -172,31 +171,47 @@ async function buildLayer3Proposals(
 	if (options.enableL3GrayZone !== true || !options.reviewGrayZone || grayPairs.length === 0) return [];
 	const reviewed = await options.reviewGrayZone(grayPairs);
 	const byFile = new Map(entries.map((e) => [e.file, e]));
+	const seenPairs = new Set<string>();
 	const out: SleepMergeProposal[] = [];
 	for (const item of reviewed) {
 		const primary = byFile.get(item.primaryFile);
 		const secondary = byFile.get(item.secondaryFile);
-		if (!primary || !secondary) continue;
+		if (!primary || !secondary || primary.file === secondary.file) continue;
 		const pair = grayPairs.find(
 			(p) =>
 				(p.primary.file === primary.file && p.secondary.file === secondary.file) ||
 				(p.primary.file === secondary.file && p.secondary.file === primary.file),
 		);
-		const sim = pair?.similarity ?? L3_GRAY_ZONE_MIN;
+		if (!pair) continue;
+		const dedupKey = [primary.file, secondary.file].sort().join("\0");
+		if (seenPairs.has(dedupKey)) continue;
+		seenPairs.add(dedupKey);
 		out.push(
 			makeSleepMergeProposal(
 				"layer3",
 				options.location.layer,
 				primary,
 				[primary, secondary],
-				sim,
-				sim,
+				pair.similarity,
+				pair.similarity,
 				item.reason,
 				options.location.projectPath,
 			),
 		);
 	}
 	return out;
+}
+
+function isValidEmbeddingBatch(batch: EmbeddingBatchResult, expectedCount: number): boolean {
+	if (!Number.isInteger(batch.dimension) || batch.dimension <= 0) return false;
+	if (batch.vectors.length !== expectedCount) return false;
+	for (const vec of batch.vectors) {
+		if (!(vec instanceof Float32Array) || vec.length !== batch.dimension) return false;
+		for (let i = 0; i < vec.length; i += 1) {
+			if (!Number.isFinite(vec[i])) return false;
+		}
+	}
+	return true;
 }
 
 async function runLayer2And3(
@@ -222,7 +237,7 @@ async function runLayer2And3(
 			entries.map((e) => `${e.name}\n${e.body}`),
 			{ role: "passage" },
 		);
-		if (batch.vectors.length !== entries.length || batch.dimension <= 0) {
+		if (!isValidEmbeddingBatch(batch, entries.length)) {
 			return {
 				layer2: {
 					embedCalled: true,
@@ -254,7 +269,12 @@ async function runLayer2And3(
 				options.location.projectPath,
 			);
 		});
-		const l3Proposals = await buildLayer3Proposals(entries, grayPairs, options);
+		let l3Proposals: SleepMergeProposal[] = [];
+		try {
+			l3Proposals = await buildLayer3Proposals(entries, grayPairs, options);
+		} catch {
+			l3Proposals = [];
+		}
 		return {
 			layer2: {
 				embedCalled: true,
@@ -305,11 +325,14 @@ export async function runSleepHygiene(options: RunSleepHygieneOptions): Promise<
 	const layer1 = runLayer1(options.location, now.getTime(), stats, options.pinnedFiles);
 	const postL1 = listMemoryDir(store.dir).filter(isActiveEntry);
 	const { layer2, layer3 } = await runLayer2And3(postL1, options, stats);
+	const dateKey = localDateKey(now);
 	const state: SleepHygieneScheduleState = {
 		v: 1,
 		lastRunAt: now.toISOString(),
-		nextScheduledAt: computeNextScheduledAt(now, options.windowHour ?? DEFAULT_SLEEP_WINDOW_HOUR),
-		lastRunDateKey: localDateKey(now),
+		nextScheduledAt: computeNextScheduledAt(now, options.windowHour ?? DEFAULT_SLEEP_WINDOW_HOUR, 0, {
+			afterLocalDate: dateKey,
+		}),
+		lastRunDateKey: dateKey,
 	};
 	writeSleepHygieneState(statePath, state);
 	return { ran: true, scheduleReason: check.reason, state, layer1, layer2, layer3 };

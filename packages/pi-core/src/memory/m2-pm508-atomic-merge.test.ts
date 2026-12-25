@@ -160,8 +160,10 @@ test("PM-508 fault 2: merged memory write failure leaves 100% of sources intact"
 	expect(store.list().length).toBe(2);
 });
 
-test("PM-508 fault 3: vector index write failure rolls back merged memory and keeps all sources intact", async () => {
+test("PM-508 fault 3: vector index write failure rolls back merged memory, history, and vectors", async () => {
 	const { location, store, proposal, primaryBefore, secondaryBefore } = await setupProposalFixture();
+	const historyBefore = readFileSync(join(store.dir, ".history.jsonl"), "utf8");
+	const rollbackVectors = vi.fn(async () => undefined);
 
 	await expect(
 		applyMergeProposalAtomic({
@@ -178,12 +180,16 @@ test("PM-508 fault 3: vector index write failure rolls back merged memory and ke
 				writeVectors: async () => {
 					throw new Error("simulated sqlite vector index failure");
 				},
+				rollbackVectors,
 			},
 		}),
-	).rejects.toBeInstanceOf(SleepMergeError);
+	).rejects.toMatchObject({ name: "SleepMergeError", code: "INDEX_WRITE_FAILED" });
 
+	expect(rollbackVectors).toHaveBeenCalledWith([proposal.primaryFile]);
 	expect(readFileSync(join(store.dir, proposal.primaryFile), "utf8")).toBe(primaryBefore);
 	expect(readFileSync(join(store.dir, proposal.secondaryFiles[0]), "utf8")).toBe(secondaryBefore);
+	expect(readFileSync(join(store.dir, ".history.jsonl"), "utf8")).toBe(historyBefore);
+	expect(store.read(proposal.primaryFile)?.externallyModified).toBe(false);
 	expect(store.list().length).toBe(2);
 });
 
@@ -213,4 +219,87 @@ test("PM-508 fault 4: vector write count mismatch triggers full rollback", async
 	expect(readFileSync(join(store.dir, proposal.primaryFile), "utf8")).toBe(primaryBefore);
 	expect(readFileSync(join(store.dir, proposal.secondaryFiles[0]), "utf8")).toBe(secondaryBefore);
 	expect(store.list().length).toBe(2);
+});
+
+test("PM-508 fault 5a: rejects missing baselineHash and colliding or duplicate sources", async () => {
+	const { location, store, proposal, primaryBefore, secondaryBefore } = await setupProposalFixture();
+	await expect(
+		applyMergeProposalAtomic({ location, proposal: { ...proposal, baselineHashes: {} } }),
+	).rejects.toMatchObject({ code: "BASELINE_MISMATCH" });
+	await expect(
+		applyMergeProposalAtomic({
+			location,
+			proposal: { ...proposal, secondaryFiles: [proposal.primaryFile, ...proposal.secondaryFiles] },
+		}),
+	).rejects.toMatchObject({ code: "BASELINE_MISMATCH" });
+	await expect(
+		applyMergeProposalAtomic({
+			location,
+			proposal: { ...proposal, secondaryFiles: [proposal.secondaryFiles[0], proposal.secondaryFiles[0]] },
+		}),
+	).rejects.toMatchObject({ code: "BASELINE_MISMATCH" });
+	await expect(
+		applyMergeProposalAtomic({
+			location,
+			proposal,
+			writeMergedEntry: () => ({ file: proposal.secondaryFiles[0], revisionId: 999 }),
+		}),
+	).rejects.toMatchObject({ code: "WRITE_FAILED" });
+	expect(readFileSync(join(store.dir, proposal.primaryFile), "utf8")).toBe(primaryBefore);
+	expect(readFileSync(join(store.dir, proposal.secondaryFiles[0]), "utf8")).toBe(secondaryBefore);
+});
+
+test("PM-508 fault 5b: rolls back primary, archived secondaries, and vectors on mid-archive drift", async () => {
+	const { location, store } = await setupProposalFixture();
+	store.save(USER_AUTHOR, {
+		type: "project",
+		name: "Cluster A tertiary",
+		body: "Use GRCh38 reference genome for human alignments and STAR index v2.7.11a.",
+		sentAt: "2025-12-01T10:00:00+08:00",
+	});
+	const report = await runSleepHygiene({
+		location,
+		now: new Date("2026-12-25T03:00:00+08:00"),
+		force: true,
+		embedTexts: async (texts) => ({
+			vectors: texts.map((_, idx) => unitVec384(2.1, idx * 0.002)),
+			fingerprint: "local:multilingual-e5-small:384",
+			dimension: 384,
+		}),
+	});
+	const multi = report.layer2.proposals[0];
+	expect(multi.secondaryFiles.length).toBe(2);
+	const rollbackVectors = vi.fn(async () => undefined);
+	const sec0Before = readFileSync(join(store.dir, multi.secondaryFiles[0]), "utf8");
+	const priBefore = readFileSync(join(store.dir, multi.primaryFile), "utf8");
+	await expect(
+		applyMergeProposalAtomic({
+			location,
+			proposal: multi,
+			vectorWriter: {
+				activeFingerprint: "local:multilingual-e5-small:384",
+				activeDimension: 384,
+				embedMergedEntries: async (entries) => ({
+					vectors: entries.map(() => unitVec384(2.1)),
+					fingerprint: "local:multilingual-e5-small:384",
+					dimension: 384,
+				}),
+				writeVectors: async (records) => {
+					store.save(USER_AUTHOR, {
+						file: multi.secondaryFiles[1],
+						type: "project",
+						name: "Concurrent edit",
+						body: "User edited concurrently during vector write.",
+					});
+					return { written: records.length };
+				},
+				rollbackVectors,
+			},
+		}),
+	).rejects.toMatchObject({ code: "BASELINE_MISMATCH" });
+
+	expect(rollbackVectors).toHaveBeenCalledWith([multi.primaryFile]);
+	expect(readFileSync(join(store.dir, multi.primaryFile), "utf8")).toBe(priBefore);
+	expect(readFileSync(join(store.dir, multi.secondaryFiles[0]), "utf8")).toBe(sec0Before);
+	expect(store.read(multi.secondaryFiles[1])?.body).toContain("User edited concurrently");
 });

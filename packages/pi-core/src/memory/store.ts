@@ -260,10 +260,11 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 			return canModify(actor, current.author ?? null, isUserProtected(dir, current.file, current.text, rows));
 		});
 	const before = readMemoryText(dir, file) ?? null;
+	const prior = existing ?? (before ? (parseMemory(before) ?? undefined) : undefined);
 	const author = existing ? existing.author : actor === null ? undefined : actor;
 	const edited = actor === USER_AUTHOR || existing?.edited === "user" ? ("user" as const) : undefined;
 	const sources = normalizeMemorySources(input.sources);
-	const chronology = mergeChronology(existing, input, {
+	const chronology = mergeChronology(prior, input, {
 		savedAt: input.savedAt,
 		evidenceText: input.body,
 		completionConfirmed: input.completionConfirmed,

@@ -66,10 +66,19 @@ function openStatsDatabase(dbPath: string): DatabaseSync {
 		mkdirSync(dirname(dbPath), { recursive: true });
 	}
 	const db = new DatabaseSync(dbPath);
-	db.exec("PRAGMA busy_timeout = 3000;");
-	db.exec("PRAGMA journal_mode = WAL;");
-	db.exec(CREATE_TABLE_SQL);
-	return db;
+	try {
+		db.exec("PRAGMA busy_timeout = 3000;");
+		db.exec("PRAGMA journal_mode = WAL;");
+		db.exec(CREATE_TABLE_SQL);
+		return db;
+	} catch (error) {
+		try {
+			db.close();
+		} catch {
+			// Ignore close error after failed initialization.
+		}
+		throw error;
+	}
 }
 
 function aggregateHits(

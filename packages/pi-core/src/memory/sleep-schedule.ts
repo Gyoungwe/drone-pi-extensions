@@ -4,7 +4,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { sha256Hex } from "@gyoungwe/node-runtime/digest";
 import { type MemoryAccessStat, memoryAccessEntryKey } from "./access-stats.js";
 import { mergeChronologyMany, parseChronologyEpoch } from "./chronology.js";
@@ -75,10 +75,22 @@ export function computeNextScheduledAt(
 	now: Date,
 	windowHour = DEFAULT_SLEEP_WINDOW_HOUR,
 	windowMinute = 0,
+	options: { readonly afterLocalDate?: string } = {},
 ): string {
+	const hour =
+		Number.isInteger(windowHour) && windowHour >= 0 && windowHour <= 23
+			? windowHour
+			: DEFAULT_SLEEP_WINDOW_HOUR;
+	const minute = Number.isInteger(windowMinute) && windowMinute >= 0 && windowMinute <= 59 ? windowMinute : 0;
 	const next = new Date(now.getTime());
-	next.setHours(windowHour, windowMinute, 0, 0);
-	if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+	next.setHours(hour, minute, 0, 0);
+	if (
+		next.getTime() <= now.getTime() ||
+		(options.afterLocalDate && localDateKey(next) <= options.afterLocalDate)
+	) {
+		next.setDate(next.getDate() + 1);
+		next.setHours(hour, minute, 0, 0);
+	}
 	return next.toISOString();
 }
 
@@ -226,7 +238,7 @@ export function makeSleepMergeProposal(
 		suggestedType: mergedEntry.type,
 		suggestedLayer: layer,
 		...(mergedEntry.host ? { host: mergedEntry.host } : {}),
-		...(projectPath ? { sourceProjectCwd: projectPath } : {}),
+		...(projectPath ? { sourceProjectCwd: resolve(projectPath) } : {}),
 		traceId: id,
 	});
 	return {
