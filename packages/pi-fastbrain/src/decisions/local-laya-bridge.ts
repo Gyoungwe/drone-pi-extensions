@@ -64,6 +64,18 @@ function bearerMatches(auth: string | undefined, expected: string): boolean {
 	return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
+function isAllowedLoopbackHost(host: string | undefined, port: number | null): boolean {
+	if (!host || port === null) return false;
+	const normalized = host.trim().toLowerCase();
+	return normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`;
+}
+
+function isCrossSiteFetch(header: string | string[] | undefined): boolean {
+	if (typeof header === "string") return header.trim().toLowerCase() === "cross-site";
+	if (Array.isArray(header)) return header.some((v) => v.trim().toLowerCase() === "cross-site");
+	return false;
+}
+
 const writeJson = (res: ServerResponse, status: number, payload: unknown): void => {
 	res
 		.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" })
@@ -89,6 +101,7 @@ export class LocalLayaBridge {
 	private config: LocalLayaBridgeConfig;
 	private readonly token = randomBytes(32).toString("hex");
 	private server: Server | null = null;
+	private boundPort: number | null = null;
 	private serverStart: Promise<number> | null = null;
 	private worker: ChildProcess | null = null;
 	private workerStart: Promise<ChildProcess> | null = null;
@@ -116,6 +129,7 @@ export class LocalLayaBridge {
 					const addr = srv.address();
 					if (addr && typeof addr !== "string") {
 						this.server = srv;
+						this.boundPort = addr.port;
 						return ok(addr.port);
 					}
 					srv.close();
@@ -152,10 +166,16 @@ export class LocalLayaBridge {
 		await this.stopWorker();
 		const srv = this.server;
 		this.server = this.serverStart = null;
+		this.boundPort = null;
 		if (srv) await new Promise<void>((done) => srv.close(() => done()));
 	}
 	private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
 		if (!LOOPBACK.has(req.socket.remoteAddress ?? ""))
+			return writeJson(res, 403, { error: { message: "Forbidden" } });
+		if (
+			!isAllowedLoopbackHost(req.headers.host, this.boundPort) ||
+			isCrossSiteFetch(req.headers["sec-fetch-site"])
+		)
 			return writeJson(res, 403, { error: { message: "Forbidden" } });
 		if (!bearerMatches(req.headers.authorization, this.token))
 			return writeJson(res, 401, { error: { message: "Unauthorized" } });
