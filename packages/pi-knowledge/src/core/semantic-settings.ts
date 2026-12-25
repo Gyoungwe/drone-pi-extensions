@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { endpointHostScope } from "./endpoint-host-scope.js";
 
-export type SemanticProvider = "none" | "ollama" | "openai-compatible";
+export type SemanticProvider = "none" | "local" | "ollama" | "openai-compatible";
+
+export const LOCAL_SEMANTIC_DEFAULT_MODEL = "__local__";
+export const LOCAL_SEMANTIC_DEFAULT_DIMENSION = 384;
 
 export interface SemanticConfig {
 	enabled: boolean;
@@ -10,6 +13,7 @@ export interface SemanticConfig {
 	model: string;
 	credentialEnv: string;
 	remoteConsent: boolean;
+	dimension?: number;
 	timeoutMs?: number;
 	chunkChars?: number;
 	minSimilarity?: number;
@@ -33,10 +37,53 @@ const CONFIG_KEYS = new Set([
 	"model",
 	"credentialEnv",
 	"remoteConsent",
+	"dimension",
 	"timeoutMs",
 	"chunkChars",
 	"minSimilarity",
 ]);
+
+function validateLocalSemanticConfig(
+	input: Partial<SemanticConfig>,
+	enabled: boolean,
+	trimmedBase: string,
+	trimmedModel: string,
+	trimmedCredential: string,
+	dimension: number | undefined,
+): SemanticConfig {
+	if (input.remoteConsent === true) throw new Error("remoteConsent is not valid for the local provider");
+	if (trimmedCredential && !ENV_NAME.test(trimmedCredential))
+		throw new Error("credentialEnv must be a valid environment variable name");
+	let normalizedBase = "";
+	if (trimmedBase) {
+		if (trimmedBase.length > 500) throw new Error("Semantic provider base URL is invalid");
+		let url: URL;
+		try {
+			url = new URL(trimmedBase);
+		} catch {
+			throw new Error("Semantic provider base URL is invalid");
+		}
+		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+			throw new Error("Semantic provider URL must be plain http(s) without credentials, query, or fragment");
+		if (endpointHostScope(trimmedBase) === "remote")
+			throw new Error("Local semantic provider only allows loopback base URLs");
+		normalizedBase = url.toString().replace(/\/+$/, "");
+	}
+	const model = trimmedModel || LOCAL_SEMANTIC_DEFAULT_MODEL;
+	if (model.length > 200) throw new Error("Semantic provider model is invalid");
+	return {
+		enabled,
+		provider: "local",
+		baseUrl: normalizedBase,
+		model,
+		credentialEnv: trimmedCredential,
+		remoteConsent: false,
+		dimension: dimension ?? LOCAL_SEMANTIC_DEFAULT_DIMENSION,
+		timeoutMs: input.timeoutMs ?? 10_000,
+		chunkChars: input.chunkChars ?? 1200,
+		minSimilarity: input.minSimilarity ?? 0.45,
+	};
+}
 
 /** Sole semantic config validator: settings reads and provider requests both go through it. */
 export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): SemanticConfig {
@@ -48,11 +95,20 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 		throw new Error("enabled must be boolean");
 	if (input.provider !== undefined && typeof input.provider !== "string")
 		throw new Error("provider must be a string");
-	const provider = input.provider ?? "none";
-	if (!["none", "ollama", "openai-compatible"].includes(provider))
+	const inferredLocal =
+		input.provider === undefined &&
+		typeof input.model === "string" &&
+		(input.model.trim() === LOCAL_SEMANTIC_DEFAULT_MODEL || input.model.trim().startsWith("local:"));
+	const provider = input.provider ?? (inferredLocal ? "local" : "none");
+	if (!["none", "local", "ollama", "openai-compatible"].includes(provider))
 		throw new Error("Unknown semantic provider");
 	if (input.remoteConsent !== undefined && typeof input.remoteConsent !== "boolean")
 		throw new Error("remoteConsent must be boolean");
+	if (
+		input.dimension !== undefined &&
+		(!Number.isInteger(input.dimension) || input.dimension < 1 || input.dimension > 16_384)
+	)
+		throw new Error("dimension must be an integer between 1 and 16384");
 	if (
 		input.timeoutMs !== undefined &&
 		(!Number.isInteger(input.timeoutMs) || input.timeoutMs < 500 || input.timeoutMs > 30_000)
@@ -93,6 +149,16 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 			remoteConsent: false,
 		};
 	}
+	if (provider === "local") {
+		return validateLocalSemanticConfig(
+			input,
+			enabled,
+			trimmedBase,
+			trimmedModel,
+			trimmedCredential,
+			input.dimension,
+		);
+	}
 	if (!enabled && !trimmedBase && !trimmedModel)
 		return {
 			enabled: false,
@@ -101,6 +167,7 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 			model: "",
 			credentialEnv: trimmedCredential,
 			remoteConsent: input.remoteConsent === true,
+			...(input.dimension !== undefined ? { dimension: input.dimension } : {}),
 			timeoutMs: input.timeoutMs ?? 10_000,
 			chunkChars: input.chunkChars ?? 1200,
 			minSimilarity: input.minSimilarity ?? 0.45,
@@ -130,6 +197,7 @@ export function validateSemanticConfig(input: Partial<SemanticConfig> = {}): Sem
 		model: trimmedModel,
 		credentialEnv: trimmedCredential,
 		remoteConsent: input.remoteConsent === true,
+		...(input.dimension !== undefined ? { dimension: input.dimension } : {}),
 		timeoutMs: input.timeoutMs ?? 10_000,
 		chunkChars: input.chunkChars ?? 1200,
 		minSimilarity: input.minSimilarity ?? 0.45,

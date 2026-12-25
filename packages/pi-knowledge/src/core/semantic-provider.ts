@@ -20,6 +20,20 @@ const MAX_RESPONSE = 8 * 1024 * 1024;
 const MAX_VECTOR_COMPONENT = 1_000_000;
 const MAX_VECTOR_NORM = 1_000_000_000;
 
+export type LocalEmbeddingRole = "query" | "passage";
+
+export type LocalEmbeddingExecutor = (
+	texts: string[],
+	options: { model: string; role: LocalEmbeddingRole; signal?: AbortSignal },
+) => Promise<{ vectors: number[][]; dimension?: number; model?: string }>;
+
+export interface EmbedTextsOptions {
+	signal?: AbortSignal;
+	lookup?: DnsLookupFn;
+	role?: LocalEmbeddingRole;
+	localEmbedder?: LocalEmbeddingExecutor | null;
+}
+
 function endpoint(config: { provider: string; baseUrl: string }) {
 	const suffix = config.provider === "ollama" ? ["api/embed", "api"] : ["v1/embeddings", "v1"];
 	const base = config.baseUrl.replace(/\/+$/, "");
@@ -204,10 +218,77 @@ async function sendEmbeddingRequest(
 	}
 }
 
+function parseEmbeddingPayload(
+	config: SemanticConfig,
+	payload: { embeddings?: unknown; data?: Array<{ index?: unknown; embedding?: unknown }> } | null,
+	expectedCount: number,
+): unknown {
+	if (config.provider === "ollama") return payload?.embeddings;
+	if (!Array.isArray(payload?.data) || payload.data.length !== expectedCount) return null;
+	return [...payload.data]
+		.sort((a, b) => (Number(a?.index) || 0) - (Number(b?.index) || 0))
+		.map((item, index) => {
+			if (!Number.isInteger(item?.index) || item.index !== index || !Object.hasOwn(item, "embedding"))
+				throw new Error("Semantic provider returned invalid embedding indexes");
+			return item.embedding;
+		});
+}
+
+async function embedViaHttp(
+	config: SemanticConfig,
+	texts: string[],
+	role: LocalEmbeddingRole,
+	signal: AbortSignal,
+	lookup?: DnsLookupFn,
+) {
+	const headers: Record<string, string> = {
+		"content-type": "application/json",
+		accept: "application/json",
+	};
+	if (config.credentialEnv) {
+		const token = process.env[config.credentialEnv];
+		if (!token) throw new Error(`Credential environment variable ${config.credentialEnv} is not set`);
+		headers.authorization = `Bearer ${token}`;
+	}
+	const body =
+		config.provider === "ollama"
+			? { model: config.model, input: texts, truncate: false }
+			: config.provider === "local"
+				? { model: config.model, input: texts, encoding_format: "float", role }
+				: { model: config.model, input: texts, encoding_format: "float" };
+	const { status, ok, raw } = await sendEmbeddingRequest(
+		config,
+		headers,
+		JSON.stringify(body),
+		signal,
+		lookup,
+	);
+	let payload: any;
+	try {
+		payload = JSON.parse(raw);
+	} catch {
+		throw new Error(`Semantic provider returned HTTP ${status}`);
+	}
+	if (!ok) throw new Error(`Semantic provider returned HTTP ${status}`);
+	if (config.provider !== "local" && payload?.model !== undefined && payload.model !== config.model)
+		throw new Error("Semantic provider returned an unexpected model");
+	const validated = vectors(parseEmbeddingPayload(config, payload, texts.length), texts.length);
+	if (
+		config.provider === "local" &&
+		config.dimension !== undefined &&
+		validated.dimension !== config.dimension
+	) {
+		throw new Error(
+			`Local semantic provider returned dimension ${validated.dimension}, expected ${config.dimension}`,
+		);
+	}
+	return { ...validated, provider: config.provider, model: payload?.model || config.model };
+}
+
 export async function embedTexts(
 	rawConfig: Partial<SemanticConfig>,
 	texts: string[],
-	{ signal, lookup }: { signal?: AbortSignal; lookup?: DnsLookupFn } = {},
+	{ signal, lookup, role = "passage", localEmbedder }: EmbedTextsOptions = {},
 ) {
 	const config = validateSemanticConfig(rawConfig);
 	if (!config.enabled) throw new Error("Semantic embeddings are disabled");
@@ -219,16 +300,6 @@ export async function embedTexts(
 		texts.join("\n").length > MAX_CHARS
 	)
 		throw new Error("Semantic embedding batch is outside bounded limits");
-	const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
-	if (config.credentialEnv) {
-		const token = process.env[config.credentialEnv];
-		if (!token) throw new Error(`Credential environment variable ${config.credentialEnv} is not set`);
-		headers.authorization = `Bearer ${token}`;
-	}
-	const body =
-		config.provider === "ollama"
-			? { model: config.model, input: texts, truncate: false }
-			: { model: config.model, input: texts, encoding_format: "float" };
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new Error("Semantic provider timeout")), config.timeoutMs);
 	const onAbort = () => controller.abort(signal?.reason);
@@ -237,39 +308,26 @@ export async function embedTexts(
 		else signal.addEventListener("abort", onAbort, { once: true });
 	}
 	try {
-		const { status, ok, raw } = await sendEmbeddingRequest(
-			config,
-			headers,
-			JSON.stringify(body),
-			controller.signal,
-			lookup,
-		);
-		let payload: any;
-		try {
-			payload = JSON.parse(raw);
-		} catch {
-			throw new Error(`Semantic provider returned HTTP ${status}`);
+		if (config.provider === "local" && localEmbedder) {
+			const res = await localEmbedder(texts, {
+				model: config.model,
+				role,
+				signal: controller.signal,
+			});
+			const validated = vectors(res?.vectors, texts.length);
+			if (config.dimension !== undefined && validated.dimension !== config.dimension) {
+				throw new Error(
+					`Local semantic provider returned dimension ${validated.dimension}, expected ${config.dimension}`,
+				);
+			}
+			return { ...validated, provider: config.provider, model: res?.model || config.model };
 		}
-		if (!ok) throw new Error(`Semantic provider returned HTTP ${status}`);
-		if (payload?.model !== undefined && payload.model !== config.model)
-			throw new Error("Semantic provider returned an unexpected model");
-		const embeddings =
-			config.provider === "ollama"
-				? payload?.embeddings
-				: Array.isArray(payload?.data) && payload.data.length === texts.length
-					? [...payload.data]
-							.sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0))
-							.map((item, index) => {
-								if (
-									!Number.isInteger(item?.index) ||
-									item.index !== index ||
-									!Object.hasOwn(item, "embedding")
-								)
-									throw new Error("Semantic provider returned invalid embedding indexes");
-								return item.embedding;
-							})
-					: null;
-		return { ...vectors(embeddings, texts.length), provider: config.provider, model: config.model };
+		if (config.provider === "local" && !config.baseUrl) {
+			throw new Error(
+				"Local semantic embedding provider is not configured with a host localEmbedder or loopback baseUrl",
+			);
+		}
+		return await embedViaHttp(config, texts, role, controller.signal, lookup);
 	} finally {
 		clearTimeout(timer);
 		if (signal) signal.removeEventListener("abort", onAbort);

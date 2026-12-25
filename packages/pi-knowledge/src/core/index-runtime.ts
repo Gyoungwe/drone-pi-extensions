@@ -38,16 +38,12 @@ import { type ReconcileBatchSink, reconcileInBatches } from "./reconcile-batch.j
 import { buildKnowledgeSearchExpression } from "./search-policy.js";
 import { semanticCandidates } from "./semantic-candidates.js";
 import type { SemanticView } from "./semantic-model.js";
+import { handleSemanticStateOp } from "./semantic-rebuild-state.js";
 import { createSemanticScanState, scanSemanticBatch } from "./semantic-scan.js";
 import { encodeVector, vectorNorm } from "./vector-codec.js";
 import { createWriteBatcher } from "./write-batch.js";
 
-/**
- * The statement that writes one note row.
- *
- * KP4 — the cold path runs this once per note, so it is prepared once and
- * reused.
- */
+/** KP4 — the cold path runs this once per note, so it is prepared once and reused. */
 const UPSERT_NOTE = [
 	"INSERT INTO notes(path,title,body,hash,signature,scope,kind,bytes,filename) VALUES(?,?,?,?,?,?,?,?,?)",
 	"ON CONFLICT(path) DO UPDATE SET title=excluded.title,body=excluded.body,hash=excluded.hash,",
@@ -802,6 +798,7 @@ export async function createKnowledgeIndexRuntime(
 		if (op === "hydrateCandidates") return hydrateCandidates(args);
 		if (op === "semanticBatch") return semanticBatch(args);
 		if (op === "semanticStore") return semanticStore(args);
+		if (op === "semanticState") return handleSemanticStateOp(db, args as Record<string, unknown>);
 		if (op === "semanticCandidates") return semanticCandidates(db, args);
 		if (op === "warm") {
 			if (options.backgroundReconcile === false) await beginReconcile();

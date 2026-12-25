@@ -37,6 +37,25 @@ export async function semanticStatusForService(
 	};
 }
 
+export async function testSemanticProviderForService(
+	service: KnowledgeServiceHost,
+	deps: KnowledgeServiceDependencies,
+	input: Partial<SemanticConfig>,
+	expectedBindingRevision: number,
+	options: { signal?: AbortSignal } = {},
+) {
+	await assertCurrentBinding(deps.config, service.binding);
+	if (expectedBindingRevision !== service.binding.revision)
+		throw new Error("Semantic provider binding revision is stale");
+	const result = await embedTexts(input, ["drone semantic provider test"], {
+		...options,
+		role: "query",
+		localEmbedder: service.localEmbedder,
+	});
+	await assertCurrentBinding(deps.config, service.binding);
+	return { ok: true, provider: result.provider, model: result.model, dimension: result.dimension };
+}
+
 export async function getSemanticSettingsForService(
 	service: KnowledgeServiceHost,
 	deps: KnowledgeServiceDependencies,
@@ -58,19 +77,48 @@ export async function rebuildSemanticIndexForService(
 	const settings = await deps.semantic.readSemanticSettings(service.binding.vaultId);
 	if (!settings.enabled) return { enabled: false, status: await service.request("status") };
 	const fingerprint = fingerprintFor(settings);
+	const dimension = settings.dimension ?? (settings.provider === "local" ? 384 : 0);
+	const syncState = (
+		action: "sync" | "mark",
+		state?: "rebuilding" | "ready" | "error",
+		dim = dimension,
+		error?: string,
+	) =>
+		service
+			.request("semanticState", {
+				action,
+				state,
+				fingerprint,
+				provider: settings.provider,
+				model: settings.model,
+				dimension: dim,
+				...(error ? { error } : {}),
+			})
+			.catch(() => undefined);
+	await syncState("sync");
 	const batch = await service.request("semanticBatch", {
 		fingerprint,
 		project,
 		limit,
 		chunkChars: settings.chunkChars,
 	});
-	if (!batch.items.length)
+	if (!batch.items.length) {
+		await syncState("mark", "ready");
 		return { enabled: true, processed: 0, partial: batch.partial, status: await service.request("status") };
-	const embedded = await embedTexts(
-		providerConfig(settings),
-		batch.items.map((item) => item.text),
-		{ signal },
-	);
+	}
+	await syncState("mark", "rebuilding");
+	let embedded: Awaited<ReturnType<typeof embedTexts>>;
+	try {
+		embedded = await embedTexts(
+			providerConfig(settings),
+			batch.items.map((item) => item.text),
+			{ signal, role: "passage", localEmbedder: service.localEmbedder },
+		);
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error);
+		await syncState("mark", "error", dimension, msg.slice(0, 500));
+		throw error;
+	}
 	await assertCurrentBinding(deps.config, service.binding);
 	const latest = await deps.semantic.readSemanticSettings(service.binding.vaultId);
 	if (!latest.enabled || fingerprintFor(latest) !== fingerprint)
@@ -79,6 +127,7 @@ export async function rebuildSemanticIndexForService(
 		fingerprint,
 		items: batch.items.map((item, index) => ({ ...item, vector: embedded.vectors[index] })),
 	});
+	if (!batch.partial) await syncState("mark", "ready", embedded.dimension);
 	return {
 		enabled: true,
 		processed: batch.items.length,
@@ -183,6 +232,7 @@ export function providerConfig(settings: SemanticSettings): SemanticConfig {
 		model: settings.model,
 		credentialEnv: settings.credentialEnv,
 		remoteConsent: settings.remoteConsent,
+		...(settings.dimension !== undefined ? { dimension: settings.dimension } : {}),
 		timeoutMs: settings.timeoutMs,
 		chunkChars: settings.chunkChars,
 		minSimilarity: settings.minSimilarity,
@@ -190,9 +240,11 @@ export function providerConfig(settings: SemanticSettings): SemanticConfig {
 }
 
 export function fingerprintFor(settings: SemanticSettings): string {
-	return createHash("sha256")
-		.update(`${settings.provider}\0${settings.baseUrl}\0${settings.model}\0${settings.chunkChars || 1200}`)
-		.digest("hex");
+	const hasDim = settings.provider === "local" || settings.dimension !== undefined;
+	const raw = hasDim
+		? `${settings.provider}\0${settings.baseUrl}\0${settings.model}\0${settings.dimension ?? 384}\0${settings.chunkChars || 1200}`
+		: `${settings.provider}\0${settings.baseUrl}\0${settings.model}\0${settings.chunkChars || 1200}`;
+	return createHash("sha256").update(raw).digest("hex");
 }
 
 export function awaitSemanticDeadline<T>(operation: Promise<T> | T, controller: AbortController): Promise<T> {

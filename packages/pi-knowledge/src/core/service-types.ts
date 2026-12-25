@@ -4,6 +4,7 @@ import { canRead, noteScope } from "./files.js";
 import type { GraphNeighbor } from "./graph-retrieval.js";
 import type { KnowledgeScopeMode } from "./index-search-scope.js";
 import type { KnowledgeRuntimeHost, KnowledgeWorkerMetadata, ProcessEventEmitter } from "./runtime-host.js";
+import type { LocalEmbeddingExecutor } from "./semantic-provider.js";
 import type { SemanticSettingsApi } from "./semantic-settings.js";
 import type { KnowledgeServiceTransportFactory } from "./service-transport.js";
 
@@ -193,6 +194,9 @@ export interface KnowledgeRetrievalMetrics {
 	query: string;
 	elapsedMs: number;
 	fallbackReason: string | null;
+	degradedToLexical?: boolean;
+	embeddingUnavailableReason?: string;
+	downloadError?: string;
 	graphCandidates?: number;
 	graphAccepted?: number;
 	graphError?: string;
@@ -235,6 +239,7 @@ export type KnowledgeSemanticCandidateProvider = (input: {
 
 export interface KnowledgeServiceOptions {
 	semanticCandidateProvider?: KnowledgeSemanticCandidateProvider | null;
+	localEmbedder?: LocalEmbeddingExecutor | null;
 	workerVersion?: string;
 }
 
@@ -263,6 +268,7 @@ export interface KnowledgeServiceHost extends KnowledgeWorkerRequestOverloads {
 	readonly binding: KnowledgeBinding;
 	readonly tickets: Map<string, KnowledgeTicketState>;
 	readonly semanticCandidateProvider: KnowledgeSemanticCandidateProvider | null;
+	readonly localEmbedder: LocalEmbeddingExecutor | null;
 	check(ticket: string, cwd: string): Promise<KnowledgeTicketState>;
 	read(
 		ticket: string,

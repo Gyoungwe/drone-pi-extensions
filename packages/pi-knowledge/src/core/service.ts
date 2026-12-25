@@ -4,7 +4,7 @@ import type {
 	KnowledgeWorkerLifecycleStage,
 	ProcessEventEmitter,
 } from "./runtime-host.js";
-import { embedTexts } from "./semantic-provider.js";
+import type { LocalEmbeddingExecutor } from "./semantic-provider.js";
 import type { SemanticConfig, SemanticSettingsApi } from "./semantic-settings.js";
 import {
 	currentReadEvidenceForService,
@@ -13,6 +13,7 @@ import {
 	getSemanticSettingsForService,
 	rebuildSemanticIndexForService,
 	semanticStatusForService,
+	testSemanticProviderForService,
 } from "./service-evidence.js";
 import { relatedForMemory } from "./service-memory.js";
 import {
@@ -20,7 +21,6 @@ import {
 	closePoolServices,
 	createPoolCompatibilityHandler,
 	notifyPoolKnowledgeChange,
-	SERVICE_EVENT,
 } from "./service-pool.js";
 import {
 	checkKnowledgeTicket,
@@ -36,7 +36,6 @@ import { searchKnowledgeNotes } from "./service-search.js";
 import type { KnowledgeServiceTransport, KnowledgeServiceTransportFactory } from "./service-transport.js";
 import type {
 	KnowledgeCheckedTicket,
-	KnowledgeDeliveryReceipt,
 	KnowledgePooledService,
 	KnowledgeSearchOptions,
 	KnowledgeSemanticCandidateProvider,
@@ -47,15 +46,14 @@ import type {
 	KnowledgeServicePoolRecord,
 	KnowledgeTicketState,
 } from "./service-types.js";
-import { assertCurrentBinding } from "./service-types.js";
 import type { KnowledgeWorkerResponse } from "./service-worker-responses.js";
-import { createKnowledgeWorkerTransportFactory } from "./worker-transport.js";
 
 export type { KnowledgeServiceConfig } from "./service-types.js";
 
 class KnowledgeServiceImpl {
 	readonly binding: KnowledgeBinding;
 	readonly semanticCandidateProvider: KnowledgeSemanticCandidateProvider | null;
+	readonly localEmbedder: LocalEmbeddingExecutor | null;
 	readonly tickets = new Map<string, KnowledgeTicketState>();
 	readonly deps: KnowledgeServiceDependencies;
 	readonly transport: KnowledgeServiceTransport;
@@ -71,6 +69,7 @@ class KnowledgeServiceImpl {
 		this.binding = binding;
 		this.semanticCandidateProvider =
 			typeof options.semanticCandidateProvider === "function" ? options.semanticCandidateProvider : null;
+		this.localEmbedder = typeof options.localEmbedder === "function" ? options.localEmbedder : null;
 		this.transport = deps.transportFactory.create({ binding, workerVersion: options.workerVersion });
 	}
 	get closed() {
@@ -143,18 +142,12 @@ class KnowledgeServiceImpl {
 	getSemanticSettings() {
 		return getSemanticSettingsForService(this, this.deps);
 	}
-	async testSemanticProvider(
+	testSemanticProvider(
 		input: Partial<SemanticConfig>,
 		expectedBindingRevision: number,
 		options: { signal?: AbortSignal } = {},
 	) {
-		await assertCurrentBinding(this.deps.config, this.binding);
-		if (expectedBindingRevision !== this.binding.revision)
-			throw new Error("Semantic provider binding revision is stale");
-		// embedTexts runs the single semantic config validator before any request.
-		const result = await embedTexts(input, ["drone semantic provider test"], options);
-		await assertCurrentBinding(this.deps.config, this.binding);
-		return { ok: true, provider: result.provider, model: result.model, dimension: result.dimension };
+		return testSemanticProviderForService(this, this.deps, input, expectedBindingRevision, options);
 	}
 	rebuildSemanticIndex(options: { limit?: number; project?: string | null; signal?: AbortSignal } = {}) {
 		return rebuildSemanticIndexForService(this, this.deps, options);

@@ -23,7 +23,11 @@ export async function relatedForMemory(
 			const timer = setTimeout(() => controller.abort(new Error("semantic deadline exceeded")), 1500);
 			try {
 				const embedded = await awaitSemanticDeadline(
-					embedTexts(providerConfig(settings), [text], { signal: controller.signal }),
+					embedTexts(providerConfig(settings), [text], {
+						signal: controller.signal,
+						role: "query",
+						localEmbedder: service.localEmbedder,
+					}),
 					controller,
 				);
 				const result = await service.request("semanticCandidates", {

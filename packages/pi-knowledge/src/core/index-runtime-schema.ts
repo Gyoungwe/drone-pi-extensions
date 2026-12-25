@@ -134,6 +134,7 @@ export function initializeIndexSchema(db: DatabaseSync) {
 	);
 	CREATE INDEX IF NOT EXISTS semantic_chunks_lookup ON semantic_chunks(fingerprint,hash,path);
 	CREATE TABLE IF NOT EXISTS semantic_meta(fingerprint TEXT PRIMARY KEY, dimension INTEGER NOT NULL);
+	CREATE TABLE IF NOT EXISTS semantic_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 	`);
 	if (priorSchemaVersion < 1) db.exec("PRAGMA user_version=1;");
 	// Node titles now prefer an ingestion topic / frontmatter title over a file-name H1.
