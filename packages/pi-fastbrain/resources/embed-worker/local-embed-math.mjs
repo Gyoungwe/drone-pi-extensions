@@ -3,11 +3,22 @@
  */
 
 const QUANTIZED_ONNX_RE = /(?:^|\/)[^/]*(?:quantized|q8|int8)[^/]*\.onnx$/i;
+const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/;
 
 export function assertQuantizedOnnxPath(onnxFile) {
-	const clean = String(onnxFile || "")
-		.replaceAll("\\", "/")
-		.replace(/^\/+/, "");
+	const raw = String(onnxFile || "");
+	if (!raw || raw.includes("\0")) {
+		throw new Error(`Unsafe ONNX path for local embedding: ${JSON.stringify(onnxFile)}`);
+	}
+	const normalized = raw.replaceAll("\\", "/");
+	if (normalized.startsWith("/") || WINDOWS_DRIVE_RE.test(normalized)) {
+		throw new Error(`Absolute ONNX path is not allowed for local embedding: ${onnxFile}`);
+	}
+	const segments = normalized.split("/");
+	if (segments.some((s) => !s || s === "." || s === "..")) {
+		throw new Error(`Path traversal is not allowed in local embedding ONNX path: ${onnxFile}`);
+	}
+	const clean = segments.join("/");
 	if (!QUANTIZED_ONNX_RE.test(clean)) {
 		throw new Error(`Refusing non-quantized ONNX model for local embedding: ${onnxFile}`);
 	}
@@ -74,10 +85,15 @@ export function validateEmbeddingVectors(vectors, expectedCount, expectedDimensi
 				`Embedding dimension mismatch at index ${i}: expected ${expectedDimension}, got ${Array.isArray(vec) ? vec.length : "invalid"}`,
 			);
 		}
+		let sqNorm = 0;
 		for (let d = 0; d < vec.length; d++) {
 			if (typeof vec[d] !== "number" || !Number.isFinite(vec[d])) {
 				throw new Error(`Embedding contains NaN or Infinity at [${i}, ${d}]`);
 			}
+			sqNorm += vec[d] * vec[d];
+		}
+		if (!(sqNorm > 0)) {
+			throw new Error(`Embedding contains zero-norm vector at index ${i}`);
 		}
 	}
 	return vectors;

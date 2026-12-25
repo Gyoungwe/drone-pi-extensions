@@ -50,6 +50,8 @@ type Pending = {
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
+const abortReason = (signal: AbortSignal): Error =>
+	signal.reason instanceof Error ? signal.reason : new Error("Local embed worker request aborted");
 
 function workerKey(c: LocalEmbedBridgeConfig): string {
 	return [
@@ -103,6 +105,10 @@ export class LocalEmbedBridge {
 				embed: (texts) => this.embed(texts),
 			}).then(
 				({ server, port }) => {
+					if (this.disposed) {
+						server.close();
+						throw new Error("LocalEmbedBridge has been disposed");
+					}
 					this.server = server;
 					return port;
 				},
@@ -160,11 +166,7 @@ export class LocalEmbedBridge {
 		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
 	): Promise<unknown> {
 		if (this.disposed) throw new Error("LocalEmbedBridge has been disposed");
-		if (opts.signal?.aborted) {
-			throw opts.signal.reason instanceof Error
-				? opts.signal.reason
-				: new Error("Local embed worker request aborted");
-		}
+		if (opts.signal?.aborted) throw abortReason(opts.signal);
 		this.resetIdleTimer(false);
 		this.inFlight += 1;
 		try {
@@ -179,6 +181,7 @@ export class LocalEmbedBridge {
 			}
 			const child = alive ?? (await this.workerStart);
 			if (!child) throw new Error("Local embed worker unavailable");
+			if (opts.signal?.aborted) throw abortReason(opts.signal);
 			return await this.sendIpcRequest(child, type, payload, opts);
 		} finally {
 			this.inFlight = Math.max(0, this.inFlight - 1);
@@ -269,6 +272,7 @@ export class LocalEmbedBridge {
 		payload: unknown,
 		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
 	): Promise<unknown> {
+		if (opts.signal?.aborted) return Promise.reject(abortReason(opts.signal));
 		const id = `embed-${++this.seq}`;
 		const ms = opts.timeoutMs ?? this.config.requestTimeoutMs ?? 30_000;
 		const timeout = new Error(`Local embed worker request timed out after ${ms}ms`);
@@ -278,11 +282,10 @@ export class LocalEmbedBridge {
 			};
 			const onAbort = () => {
 				cancelOnWorker();
-				const reason =
-					opts.signal?.reason instanceof Error
-						? opts.signal.reason
-						: new Error("Local embed worker request aborted");
-				this.rejectPending(reason, (_, key) => key === id);
+				this.rejectPending(
+					opts.signal ? abortReason(opts.signal) : new Error("Local embed worker request aborted"),
+					(_, key) => key === id,
+				);
 			};
 			const timer = setTimeout(() => {
 				cancelOnWorker();

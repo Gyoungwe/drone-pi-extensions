@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyEmbeddingDegradation } from "../src/core/hybrid-fusion.js";
 import { validateSemanticConfig } from "../src/core/semantic-settings.js";
+import { relatedForMemory } from "../src/core/service-memory.js";
 import { searchKnowledgeNotes } from "../src/core/service-search.js";
 import type {
 	KnowledgeServiceDependencies,
@@ -100,6 +101,38 @@ describe("PM-417 empty-target zero-inference short-circuit", () => {
 		const res = await searchKnowledgeNotes(service, deps, "t1", "/tmp/proj", { query: "IH involution" });
 		expect(embedCalls).toBe(0);
 		expect(res.hits).toHaveLength(1);
+	});
+
+	it("does not falsely short-circuit cross-project scopeMode='all' when current project has 0 vectors", async () => {
+		let embedCalls = 0;
+		const { service, deps } = makeMockService({
+			totalVectors: 50,
+			scopedVectors: 0,
+			localEmbedder: async () => {
+				embedCalls += 1;
+				return { vectors: [new Array(384).fill(1)], dimension: 384 };
+			},
+		});
+		await searchKnowledgeNotes(service, deps, "t1", "/tmp/proj", {
+			query: "IH involution",
+			scopeMode: "all",
+		});
+		expect(embedCalls).toBe(1);
+	});
+
+	it("short-circuits relatedForMemory with 0 embed calls when vault has 0 vectors", async () => {
+		let embedCalls = 0;
+		const { service, deps } = makeMockService({
+			totalVectors: 0,
+			scopedVectors: 0,
+			localEmbedder: async () => {
+				embedCalls += 1;
+				return { vectors: [new Array(384).fill(1)], dimension: 384 };
+			},
+		});
+		const items = await relatedForMemory(service, deps, { query: "血管瘤消退" });
+		expect(embedCalls).toBe(0);
+		expect(items).toHaveLength(1);
 	});
 });
 

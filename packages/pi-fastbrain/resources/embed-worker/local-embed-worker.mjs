@@ -102,24 +102,48 @@ async function runSingleEmbedBatch(ctx, texts) {
 	if (!hidden?.data || !Array.isArray(hidden.dims) || hidden.dims.length !== 3) {
 		throw new Error("ONNX embedding session did not return a 3D last_hidden_state tensor");
 	}
+	if (hidden.dims[0] !== batchSize || hidden.dims[1] !== maxSeqLen) {
+		throw new Error(
+			`ONNX embedding tensor shape mismatch: expected [${batchSize}, ${maxSeqLen}, *], got [${hidden.dims.join(", ")}]`,
+		);
+	}
 	const pooled = meanPoolAndNormalize(hidden.data, attentionMask, batchSize, maxSeqLen, hidden.dims[2]);
 	validateEmbeddingVectors(pooled, batchSize, ctx.expectedDimension);
 	return { vectors: pooled, dimension: ctx.expectedDimension };
 }
 
+function resolveContainedModelFile(modelDir, realModelDir, relPath) {
+	const target = path.resolve(modelDir, relPath);
+	if (!target.startsWith(modelDir + path.sep)) {
+		throw new Error(`Local embedding file escapes model directory: ${relPath}`);
+	}
+	if (existsSync(target)) {
+		const realTarget = realpathSync(target);
+		if (!realTarget.startsWith(realModelDir + path.sep)) {
+			throw new Error(`Local embedding symlink escapes model directory: ${relPath}`);
+		}
+	}
+	return target;
+}
+
 export async function createLocalEmbedRunner(options) {
 	const t0 = performance.now();
 	const modelDir = path.resolve(options.modelDir);
+	const realModelDir = existsSync(modelDir) ? realpathSync(modelDir) : modelDir;
 	const onnxFile = assertQuantizedOnnxPath(options.onnxFile || DEFAULT_ONNX_FILE);
+	const onnxPath = resolveContainedModelFile(modelDir, realModelDir, onnxFile);
+	const configPath = resolveContainedModelFile(modelDir, realModelDir, "config.json");
+	const tokenizerPath = resolveContainedModelFile(modelDir, realModelDir, "tokenizer.json");
+	const tokCfgPath = resolveContainedModelFile(modelDir, realModelDir, "tokenizer_config.json");
 	const expectedDimension = Number.isInteger(options.dimension) ? options.dimension : DEFAULT_DIMENSION;
 	const maxLength = Number.isInteger(options.maxLength) ? options.maxLength : DEFAULT_MAX_LENGTH;
 	const ort = options.ortModule ?? loadOrtModule(options.runtimeDir);
 	const TokenizerClass =
 		options.TokenizerClass ?? loadTokenizerClass(options.tokenizersEntry, options.runtimeDir);
 
-	const config = await readOptionalJson(path.join(modelDir, "config.json"), {});
-	const tokJson = JSON.parse(await readFile(path.join(modelDir, "tokenizer.json"), "utf8"));
-	const tokCfg = await readOptionalJson(path.join(modelDir, "tokenizer_config.json"), {});
+	const config = await readOptionalJson(configPath, {});
+	const tokJson = JSON.parse(await readFile(tokenizerPath, "utf8"));
+	const tokCfg = await readOptionalJson(tokCfgPath, {});
 	const tokenizer = new TokenizerClass(tokJson, tokCfg);
 	const padId =
 		typeof config.pad_token_id === "number"
@@ -130,7 +154,7 @@ export async function createLocalEmbedRunner(options) {
 		Math.max(1, Number.isFinite(options.threads) ? Math.floor(options.threads) : resolveDefaultThreads()),
 		MAX_CPU_THREADS,
 	);
-	const session = await ort.InferenceSession.create(path.join(modelDir, onnxFile), {
+	const session = await ort.InferenceSession.create(onnxPath, {
 		executionProviders: ["cpu"],
 		graphOptimizationLevel: "all",
 		intraOpNumThreads: threads,
@@ -177,7 +201,14 @@ export async function handleEmbedIpcMessage(runner, msg, state, reply = sendIpc)
 	if (type === "ping") return reply({ id, ok: true, result: { pid: process.pid, ready: true } });
 	if (type === "shutdown") return state.shutdown(id);
 	if (type === "cancel") {
-		if (typeof payload?.taskId === "string" && state.cancelled) state.cancelled.add(payload.taskId);
+		if (typeof payload?.taskId === "string" && state.cancelled) {
+			state.cancelled.add(payload.taskId);
+			while (state.cancelled.size > 512) {
+				const oldest = state.cancelled.values().next().value;
+				if (oldest === undefined) break;
+				state.cancelled.delete(oldest);
+			}
+		}
 		return;
 	}
 	if (type !== "embed") return reply({ id, ok: false, error: `Unknown message type: ${String(type)}` });

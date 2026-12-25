@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
 	MULTILINGUAL_E5_SMALL_MANIFEST,
 	resolveLocalEmbedManifest,
 	validateLocalEmbedModelDir,
+	verifyEmbedDownloadTasks,
 } from "./local-embed-manifest.js";
 
 const WORKER_MODULE_URL = new URL("../../resources/embed-worker/local-embed-worker.mjs", import.meta.url);
@@ -39,29 +40,38 @@ describe("local-embed-manifest", () => {
 		expect(() => resolveLocalEmbedManifest("unknown/model")).toThrow(/Unsupported local embedding model/);
 	});
 
-	it("strictly locks q8 quantized ONNX files and rejects fp32 model.onnx", () => {
+	it("strictly locks q8 quantized ONNX files and rejects fp32 model.onnx and path traversal", () => {
 		expect(assertQuantizedOnnxFile("onnx/model_quantized.onnx")).toBe("onnx/model_quantized.onnx");
 		expect(assertQuantizedOnnxFile("onnx/model_q8.onnx")).toBe("onnx/model_q8.onnx");
 		expect(() => assertQuantizedOnnxFile("onnx/model.onnx")).toThrow(/q8 quantized/);
 		expect(() => assertQuantizedOnnxFile("model_fp16.onnx")).toThrow(/q8 quantized/);
+		expect(() => assertQuantizedOnnxFile("../../evil_q8.onnx")).toThrow(/traversal/i);
+		expect(() => assertQuantizedOnnxFile("/tmp/evil_q8.onnx")).toThrow(/absolute/i);
+		expect(() => buildEmbedDownloadUrls("../../other/repo/model_q8.onnx")).toThrow(/traversal/i);
 	});
 
-	it("applies E5 query/passage prefixes idempotently", () => {
+	it("applies E5 query/passage prefixes idempotently across case and whitespace variants", () => {
 		expect(applyEmbeddingRolePrefix("血管瘤消退机制", "query")).toBe("query: 血管瘤消退机制");
 		expect(applyEmbeddingRolePrefix("query: 血管瘤消退机制", "query")).toBe("query: 血管瘤消退机制");
+		expect(applyEmbeddingRolePrefix("  QUERY: 血管瘤消退机制", "query")).toBe("query: 血管瘤消退机制");
+		expect(applyEmbeddingRolePrefix("query:血管瘤消退机制", "query")).toBe("query: 血管瘤消退机制");
 		expect(applyEmbeddingRolePrefix("IH involution pathways", "passage")).toBe(
 			"passage: IH involution pathways",
 		);
 		expect(applyEmbeddingRolePrefix("passage: IH involution pathways", "passage")).toBe(
 			"passage: IH involution pathways",
 		);
+		expect(applyEmbeddingRolePrefix("  PASSAGE: IH involution pathways", "passage")).toBe(
+			"passage: IH involution pathways",
+		);
 	});
 
 	it("builds Hugging Face -> hf-mirror.com fallback URLs and extracts host proxy/CA env", () => {
+		const rev = MULTILINGUAL_E5_SMALL_MANIFEST.pinnedRev;
 		const urls = buildEmbedDownloadUrls("onnx/model_quantized.onnx");
 		expect(urls).toEqual([
-			"https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx",
-			"https://hf-mirror.com/Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx",
+			`https://huggingface.co/Xenova/multilingual-e5-small/resolve/${rev}/onnx/model_quantized.onnx`,
+			`https://hf-mirror.com/Xenova/multilingual-e5-small/resolve/${rev}/onnx/model_quantized.onnx`,
 		]);
 		const env = collectHostNetworkEnv({
 			HTTPS_PROXY: "http://127.0.0.1:7890",
@@ -88,6 +98,48 @@ describe("local-embed-manifest", () => {
 		await writeFile(join(dir, "config.json"), "{}");
 		const ok = await validateLocalEmbedModelDir(dir);
 		expect(ok.ok).toBe(true);
+	});
+});
+
+describe("local-embed-manifest security fail-closed checks", () => {
+	it("pins built-in manifests to 40-char HF commit SHAs with valid 64-char SHA-256 and positive bytes", () => {
+		for (const manifest of [MULTILINGUAL_E5_SMALL_MANIFEST, BGE_SMALL_ZH_MANIFEST]) {
+			expect(manifest.pinnedRev).toMatch(/^[0-9a-f]{40}$/);
+			expect(manifest.files.length).toBeGreaterThanOrEqual(3);
+			for (const file of manifest.files) {
+				expect(file.bytes).toBeGreaterThan(0);
+				expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
+			}
+		}
+	});
+
+	it("fails closed on missing/invalid SHA-256 and rejects symlink escape out of modelDir", async () => {
+		const dir = await makeTempDir();
+		const outside = await makeTempDir();
+		const outsideFile = join(outside, "secret.onnx");
+		await writeFile(outsideFile, "outside-secret");
+		await expect(
+			verifyEmbedDownloadTasks(
+				[
+					{
+						stage: "downloading-model",
+						label: "onnx/model_quantized.onnx",
+						urls: [],
+						destPath: outsideFile,
+						expectedBytes: 14,
+						expectedSha256: "",
+					},
+				],
+				0,
+				async () => undefined,
+			),
+		).rejects.toThrow(/Missing or invalid expected SHA-256/i);
+
+		await mkdir(join(dir, "onnx"), { recursive: true });
+		await symlink(outsideFile, join(dir, "onnx", "model_quantized.onnx"));
+		await writeFile(join(dir, "tokenizer.json"), "{}");
+		await writeFile(join(dir, "config.json"), "{}");
+		await expect(validateLocalEmbedModelDir(dir)).rejects.toThrow(/symlink escapes/i);
 	});
 });
 
@@ -149,7 +201,9 @@ describe("local-embed-worker contract", () => {
 		expect(pooled[0][0]).toBeCloseTo(0.6, 6);
 		expect(pooled[0][1]).toBeCloseTo(0.8, 6);
 		expect(() => worker.validateEmbeddingVectors([[Number.NaN, 1]], 1, 2)).toThrow(/NaN/);
+		expect(() => worker.validateEmbeddingVectors([[0, 0]], 1, 2)).toThrow(/zero-norm/i);
 		expect(() => worker.validateEmbeddingVectors([[1, 2]], 1, 384)).toThrow(/dimension mismatch/i);
+		expect(() => worker.assertQuantizedOnnxPath("../../evil_q8.onnx")).toThrow(/traversal/i);
 	});
 
 	it("creates ONNX session with CPU EP, interOpNumThreads=1, allow_spinning=0, and 384d output", async () => {

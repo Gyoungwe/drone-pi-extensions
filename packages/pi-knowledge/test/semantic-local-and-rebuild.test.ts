@@ -89,6 +89,12 @@ describe("zero-config local (__local__) settings", () => {
 		expect(() =>
 			validateSemanticConfig({ provider: "local", baseUrl: "https://api.example.com/v1" }),
 		).toThrow(/loopback/i);
+		expect(() =>
+			validateSemanticConfig({ provider: "local", baseUrl: "http://192.168.1.10:8080/v1" }),
+		).toThrow(/loopback/i);
+		expect(() => validateSemanticConfig({ provider: "local", baseUrl: "http://10.0.0.5:8080/v1" })).toThrow(
+			/loopback/i,
+		);
 		expect(() => validateSemanticConfig({ provider: "local", remoteConsent: true })).toThrow(
 			/remoteConsent/i,
 		);

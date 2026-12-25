@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LOCAL_LAYA_MANIFEST, resolveSupportedLayaPlatform } from "../decisions/local-laya-manifest.js";
+import {
+	assertAllowedLayaUrl,
+	LOCAL_LAYA_MANIFEST,
+	resolveSupportedLayaPlatform,
+} from "../decisions/local-laya-manifest.js";
 import { LocalEmbedBridge } from "./local-embed-bridge.js";
 import { createLocalEmbedInstaller } from "./local-embed-installer.js";
 import { MULTILINGUAL_E5_SMALL_MANIFEST } from "./local-embed-manifest.js";
@@ -225,5 +229,51 @@ describe("createLocalEmbedInstaller dual-mirror fallback + shared ORT runtime", 
 		expect(status.runtimeDir).toBe(sharedRt);
 		expect(requestedUrls.some((u) => u.startsWith("https://huggingface.co/"))).toBe(true);
 		expect(requestedUrls.some((u) => u.startsWith("https://hf-mirror.com/"))).toBe(true);
+	});
+});
+
+describe("createLocalEmbedInstaller security guardrails (SSRF, port, SHA-256, traversal)", () => {
+	it("blocks non-default ports, DNS SSRF to private/IPv4-mapped IPv6, missing SHA-256, and traversal modelId", async () => {
+		const platformKey = resolveSupportedLayaPlatform();
+		if (!platformKey) return;
+		expect(() => assertAllowedLayaUrl("https://huggingface.co:8443/Xenova/a")).toThrow(/port/i);
+
+		const dir = await makeTempDir();
+		const sharedRt = join(dir, "drone", "local-laya", "runtime");
+		await mkdir(sharedRt, { recursive: true });
+		await writeFile(
+			join(sharedRt, ".ready.json"),
+			JSON.stringify({ platformKey, ortVersion: LOCAL_LAYA_MANIFEST.runtimes[platformKey].ortVersion }),
+		);
+
+		expect(() =>
+			createLocalEmbedInstaller({
+				agentDir: () => dir,
+				manifest: { ...MULTILINGUAL_E5_SMALL_MANIFEST, modelId: "../escape" },
+			}),
+		).toThrow(/Unsafe local embedding modelId/i);
+
+		// SSRF via DNS resolving allowlisted host to IPv4-mapped loopback
+		const ssrfInstaller = createLocalEmbedInstaller({
+			agentDir: () => dir,
+			minFreeBytes: 1024,
+			statfs: async () => ({ bavail: 1_000_000, bsize: 4096 }),
+			lookup: async () => [{ address: "::ffff:127.0.0.1", family: 6 }],
+			fetch: async () => new Response("should-not-connect", { status: 200 }),
+		});
+		await expect(ssrfInstaller.ensureInstalled()).rejects.toThrow(/private\/reserved IP/i);
+
+		// Fail-closed when manifest omits SHA-256 even if mirror returns HTTP 200
+		const noHashInstaller = createLocalEmbedInstaller({
+			agentDir: () => dir,
+			manifest: {
+				...MULTILINGUAL_E5_SMALL_MANIFEST,
+				files: MULTILINGUAL_E5_SMALL_MANIFEST.files.map((f) => ({ ...f, bytes: 0, sha256: "" })),
+			},
+			minFreeBytes: 1024,
+			statfs: async () => ({ bavail: 1_000_000, bsize: 4096 }),
+			fetch: async () => new Response("payload", { status: 200 }),
+		});
+		await expect(noHashInstaller.ensureInstalled()).rejects.toThrow(/Missing or invalid expected SHA-256/i);
 	});
 });

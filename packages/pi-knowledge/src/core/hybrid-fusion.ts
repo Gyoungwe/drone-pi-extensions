@@ -88,7 +88,9 @@ export function capArmPerSource<T extends { readonly path: string }>(
 	items: readonly T[],
 	capPerSource: number = DEFAULT_CAP_PER_SOURCE,
 ): T[] {
-	const cap = Math.max(1, Math.floor(capPerSource));
+	const resolvedCap = Number.isNaN(capPerSource) ? DEFAULT_CAP_PER_SOURCE : capPerSource;
+	if (resolvedCap <= 0) return [];
+	const cap = Number.isFinite(resolvedCap) ? Math.floor(resolvedCap) : Number.POSITIVE_INFINITY;
 	const seen = new Map<string, number>();
 	const kept: T[] = [];
 	for (const item of items) {
@@ -143,7 +145,8 @@ function accumulateArm(
 export function fuseHybridArms<THit extends { path: string }>(
 	options: HybridFusionOptions<THit>,
 ): Array<THit & FusedHybridHit> {
-	const k = options.k ?? DEFAULT_RRF_K;
+	const k =
+		typeof options.k === "number" && Number.isFinite(options.k) && options.k > 0 ? options.k : DEFAULT_RRF_K;
 	const capPerSource = options.capPerSource ?? DEFAULT_CAP_PER_SOURCE;
 	const weights: HybridFusionWeights = {
 		lexical: options.weights?.lexical ?? 1,
@@ -220,8 +223,8 @@ export function classifyEmbeddingDegradation(errorMessage: string | null | undef
 	readonly embeddingUnavailableReason?: string;
 	readonly downloadError?: string;
 } {
-	if (!errorMessage) return { degradedToLexical: false };
-	const msg = String(errorMessage).trim();
+	const msg = typeof errorMessage === "string" ? errorMessage.trim() : "";
+	if (!msg) return { degradedToLexical: false };
 	if (/download|mirror|sha-?256|checksum|enotfound|fetch/i.test(msg)) {
 		return {
 			degradedToLexical: true,

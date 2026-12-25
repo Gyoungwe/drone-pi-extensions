@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { LocalEmbedCoordinator } from "./local-embed-queue.js";
 import { createLocalEmbeddingService } from "./local-embed-service.js";
 
 const tempDirs: string[] = [];
@@ -95,7 +96,43 @@ describe("PM-417 concurrent in-flight dedup & reference-counted cancellation", (
 		expect(diag.embedCallCount).toBe(1);
 		expect(diag.embedTimeoutCount).toBe(1);
 		expect(diag.embedTimeoutRate).toBe(1);
+
+		// Multi-text batch timeout counts once per call (rate stays <= 1) and increments on 2nd+ timeout
+		await expect(
+			svc.embedTexts(["slow-a", "slow-b", "slow-c"], { role: "query", timeoutMs: 25 }),
+		).rejects.toThrow(/timed out/i);
+		const diag2 = svc.getDiagnostics();
+		expect(diag2.embedCallCount).toBe(2);
+		expect(diag2.embedTimeoutCount).toBe(2);
+		expect(diag2.embedTimeoutRate).toBe(1);
 		await svc.dispose();
+	});
+});
+
+describe("PM-417 coordinator synchronous throw cleanup", () => {
+	it("does not leak inFlight entry when compute throws synchronously", async () => {
+		const coord = new LocalEmbedCoordinator(64);
+		let calls = 0;
+		await expect(
+			coord.resolveKey(
+				"sync-boom",
+				() => {
+					calls += 1;
+					throw new Error("sync boom");
+				},
+				{},
+			),
+		).rejects.toThrow(/sync boom/);
+		const recovered = await coord.resolveKey(
+			"sync-boom",
+			async () => {
+				calls += 1;
+				return [1, 0];
+			},
+			{},
+		);
+		expect(calls).toBe(2);
+		expect(recovered.vector).toEqual([1, 0]);
 	});
 });
 

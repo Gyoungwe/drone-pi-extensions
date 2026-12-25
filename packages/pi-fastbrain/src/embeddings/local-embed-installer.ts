@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, statfs, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { LocalLayaInstallProgress, LocalLayaInstallStage } from "../contracts.js";
-import { downloadWithFallback, type LayaDownloadTask } from "../decisions/local-laya-download.js";
+import {
+	downloadWithFallback,
+	type LayaDownloadDeps,
+	type LayaDownloadTask,
+} from "../decisions/local-laya-download.js";
 import {
 	buildLayaDownloadUrls,
 	LOCAL_LAYA_MANIFEST,
@@ -18,11 +22,13 @@ import {
 } from "../decisions/local-laya-tar.js";
 import {
 	assertQuantizedOnnxFile,
+	assertSafeEmbedModelId,
 	buildEmbedDownloadUrls,
 	type LocalEmbeddingStatusView,
 	type LocalEmbedModelManifest,
 	type LocalEmbedRuntimeState,
 	MULTILINGUAL_E5_SMALL_MANIFEST,
+	resolveSafeEmbedPath,
 	validateLocalEmbedModelDir,
 	verifyEmbedDownloadTasks,
 } from "./local-embed-manifest.js";
@@ -32,18 +38,16 @@ export type { LocalEmbeddingStatusView, LocalEmbedRuntimeState };
 const MIN_FREE_BYTES = 512 * 1024 * 1024;
 const PROGRESS_THROTTLE_MS = 100;
 
-export interface LocalEmbedInstallerOptions {
+export interface LocalEmbedInstallerOptions extends LayaDownloadDeps {
 	readonly agentDir: () => string;
 	readonly rootDir?: string;
 	readonly sharedRuntimeDir?: string;
 	readonly manifest?: LocalEmbedModelManifest;
 	readonly layaManifest?: LocalLayaManifest;
-	readonly fetch?: typeof fetch;
 	readonly statfs?: (path: string) => Promise<{ bavail: number | bigint; bsize: number | bigint }>;
 	readonly platform?: NodeJS.Platform;
 	readonly arch?: string;
 	readonly minFreeBytes?: number;
-	readonly validateUrl?: (url: string | URL) => URL;
 	readonly isWorkerRunning?: () => boolean;
 }
 
@@ -92,10 +96,9 @@ async function resolveReadyRuntimeDir(ctx: EmbedInstallerCtx): Promise<string | 
 	const ownRuntime = join(ctx.rootDir(), "runtime");
 	if (await isCompatibleRuntime(ownRuntime, ctx)) return ownRuntime;
 	const sharedRuntime = ctx.sharedRuntimeDir();
-	if (sharedRuntime !== ownRuntime && (await isCompatibleRuntime(sharedRuntime, ctx))) {
-		return sharedRuntime;
-	}
-	return null;
+	return sharedRuntime !== ownRuntime && (await isCompatibleRuntime(sharedRuntime, ctx))
+		? sharedRuntime
+		: null;
 }
 
 async function readEmbedInstallerStatus(ctx: EmbedInstallerCtx): Promise<LocalEmbeddingStatusView> {
@@ -159,13 +162,14 @@ function buildInstallTasks(
 	rtArchive: string,
 	includeRuntime: boolean,
 ): LayaDownloadTask[] {
-	const stagedModelDir = join(stagingDir, "models", ctx.manifest.modelId);
+	const modelId = assertSafeEmbedModelId(ctx.manifest.modelId);
+	const stagedModelDir = join(stagingDir, "models", modelId);
 	const rt = includeRuntime && ctx.platformKey ? ctx.layaManifest.runtimes[ctx.platformKey] : null;
 	const modelTasks: LayaDownloadTask[] = ctx.manifest.files.map((f) => ({
 		stage: "downloading-model",
 		label: f.relPath,
 		urls: buildEmbedDownloadUrls(f.hfPath, ctx.manifest),
-		destPath: join(stagedModelDir, f.relPath),
+		destPath: resolveSafeEmbedPath(stagedModelDir, f.relPath),
 		expectedBytes: f.bytes,
 		expectedSha256: f.sha256,
 	}));
@@ -203,7 +207,7 @@ async function finalizeStagedEmbedInstall(
 		);
 		await atomicReplaceDir(stagedRt, join(ctx.rootDir(), "runtime"));
 	}
-	const modelSub = join("models", ctx.manifest.modelId);
+	const modelSub = join("models", assertSafeEmbedModelId(ctx.manifest.modelId));
 	await atomicReplaceDir(join(stagingDir, modelSub), join(ctx.rootDir(), modelSub));
 	ctx.state.customModelDir = null;
 }
@@ -216,8 +220,7 @@ async function runEmbedInstallFlow(ctx: EmbedInstallerCtx, controller: AbortCont
 		);
 	const existingRuntime = await resolveReadyRuntimeDir(ctx);
 	const rt = ctx.layaManifest.runtimes[ctx.platformKey];
-	const totalBytes =
-		(existingRuntime ? 0 : rt.bytes) + ctx.manifest.files.reduce((sum, f) => sum + f.bytes, 0);
+	const totalBytes = (existingRuntime ? 0 : rt.bytes) + ctx.manifest.files.reduce((s, f) => s + f.bytes, 0);
 	const push = async (stage: LocalLayaInstallStage, bytes: number, file?: string, force = false) => {
 		ctx.state.progress = { stage, downloadedBytes: bytes, totalBytes, ...(file ? { file } : {}) };
 		if (!force && Date.now() - ctx.state.lastEmitAt < PROGRESS_THROTTLE_MS) return;
@@ -325,9 +328,11 @@ export function createLocalEmbedInstaller(options: LocalEmbedInstallerOptions): 
 		customModelDir: null,
 		lastEmitAt: 0,
 	};
+	const manifest = options.manifest ?? MULTILINGUAL_E5_SMALL_MANIFEST;
+	assertSafeEmbedModelId(manifest.modelId);
 	const ctx: EmbedInstallerCtx = {
 		opts: options,
-		manifest: options.manifest ?? MULTILINGUAL_E5_SMALL_MANIFEST,
+		manifest,
 		layaManifest: options.layaManifest ?? LOCAL_LAYA_MANIFEST,
 		platformKey: resolveSupportedLayaPlatform(options.platform, options.arch),
 		rootDir: () => options.rootDir ?? join(options.agentDir(), "drone", "local-embed"),

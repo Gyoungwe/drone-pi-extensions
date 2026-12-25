@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildTemporalArm,
 	capArmPerSource,
+	classifyEmbeddingDegradation,
 	detectTemporalIntent,
 	fuseHybridArms,
 	parseChunkMtimeMs,
@@ -60,6 +61,18 @@ describe("temporal arm + pre-fusion cap_per_source", () => {
 		});
 		expect(fused[0].path).toBe("Library/FocusedFinding.md");
 		expect(fused[0].armRanks.semantic).toBe(2);
+
+		// Boundary values for capPerSource, k, and whitespace degradation
+		expect(capArmPerSource(longNoteChunks, 0)).toEqual([]);
+		expect(capArmPerSource(longNoteChunks, -2)).toEqual([]);
+		expect(capArmPerSource(longNoteChunks, Number.NaN)).toHaveLength(2);
+		expect(capArmPerSource(longNoteChunks, Number.POSITIVE_INFINITY)).toHaveLength(10);
+		const invalidK = fuseHybridArms({
+			lexical: [{ path: "Library/FocusedFinding.md", title: "Focused" }],
+			k: -1,
+		});
+		expect(Number.isFinite(invalidK[0].fusionScore)).toBe(true);
+		expect(classifyEmbeddingDegradation("   ")).toEqual({ degradedToLexical: false });
 	});
 
 	it("boosts fresher notes when query carries temporal intent via semantic_chunks.mtime", () => {

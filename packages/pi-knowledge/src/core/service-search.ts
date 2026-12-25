@@ -45,9 +45,13 @@ async function fetchIndexSemanticCandidates(
 	const fingerprint = fingerprintFor(settings);
 	// PM-417: zero-inference short-circuit when target Vault/scope has 0 vector chunks.
 	if (lexicalTotalVectors === 0) return { enabled: true, items: [] };
-	const scopedStatus = await service.request("status", { fingerprint, project }).catch(() => null);
-	const scopedVectors = Number((scopedStatus?.semanticScoped as { vectors?: unknown } | undefined)?.vectors);
-	if (Number.isInteger(scopedVectors) && scopedVectors === 0) return { enabled: true, items: [] };
+	if (scopeMode !== "all" && !(projectAliases && projectAliases.length > 0)) {
+		const scopedStatus = await service.request("status", { fingerprint, project }).catch(() => null);
+		const scopedVectors = Number(
+			(scopedStatus?.semanticScoped as { vectors?: unknown } | undefined)?.vectors,
+		);
+		if (Number.isInteger(scopedVectors) && scopedVectors === 0) return { enabled: true, items: [] };
+	}
 	const embedded = await awaitSemanticDeadline(
 		embedTexts(providerConfig(settings), [semanticQuery], {
 			signal: controller.signal,

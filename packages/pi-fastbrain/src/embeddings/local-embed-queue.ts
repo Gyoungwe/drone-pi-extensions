@@ -123,10 +123,13 @@ export class LocalEmbedCoordinator {
 	async resolveKey(
 		key: string,
 		compute: (signal: AbortSignal) => Promise<number[]>,
-		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
+		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly countTimeout?: boolean },
 	): Promise<{ vector: number[]; fromCache: boolean }> {
 		if (opts.signal?.aborted) {
-			throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error("Local embedding aborted");
+			const reason =
+				opts.signal.reason instanceof Error ? opts.signal.reason : new Error("Local embedding aborted");
+			if (opts.countTimeout !== false && isTimeoutError(reason)) this.embedTimeoutCount += 1;
+			throw reason;
 		}
 		const cached = this.cache.get(key);
 		if (cached) {
@@ -152,34 +155,36 @@ export class LocalEmbedCoordinator {
 		task: SharedTask,
 		compute: (signal: AbortSignal) => Promise<number[]>,
 	): void {
-		void compute(task.controller.signal).then(
-			(vector) => {
-				if (this.inFlight.get(key) === task) this.inFlight.delete(key);
-				task.settled = true;
-				this.cache.set(key, vector);
-				for (const waiter of task.waiters) {
-					waiter.cleanup();
-					waiter.resolve(vector);
-				}
-				task.waiters.clear();
-			},
-			(error: unknown) => {
-				if (this.inFlight.get(key) === task) this.inFlight.delete(key);
-				task.settled = true;
-				const err = error instanceof Error ? error : new Error(String(error));
-				for (const waiter of task.waiters) {
-					waiter.cleanup();
-					waiter.reject(err);
-				}
-				task.waiters.clear();
-			},
-		);
+		void Promise.resolve()
+			.then(() => compute(task.controller.signal))
+			.then(
+				(vector) => {
+					if (this.inFlight.get(key) === task) this.inFlight.delete(key);
+					task.settled = true;
+					this.cache.set(key, vector);
+					for (const waiter of task.waiters) {
+						waiter.cleanup();
+						waiter.resolve(vector);
+					}
+					task.waiters.clear();
+				},
+				(error: unknown) => {
+					if (this.inFlight.get(key) === task) this.inFlight.delete(key);
+					task.settled = true;
+					const err = error instanceof Error ? error : new Error(String(error));
+					for (const waiter of task.waiters) {
+						waiter.cleanup();
+						waiter.reject(err);
+					}
+					task.waiters.clear();
+				},
+			);
 	}
 
 	private attachWaiter(
 		key: string,
 		task: SharedTask,
-		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
+		opts: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly countTimeout?: boolean },
 	): Promise<number[]> {
 		return new Promise<number[]>((resolve, reject) => {
 			let timer: ReturnType<typeof setTimeout> | null = null;
@@ -187,7 +192,7 @@ export class LocalEmbedCoordinator {
 				if (!task.waiters.has(waiter)) return;
 				task.waiters.delete(waiter);
 				waiter.cleanup();
-				if (timedOut) this.embedTimeoutCount += 1;
+				if (timedOut && opts.countTimeout !== false) this.embedTimeoutCount += 1;
 				reject(err);
 				if (task.waiters.size === 0 && !task.settled) {
 					if (this.inFlight.get(key) === task) this.inFlight.delete(key);

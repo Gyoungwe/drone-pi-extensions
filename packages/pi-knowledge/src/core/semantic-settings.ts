@@ -65,7 +65,7 @@ function validateLocalSemanticConfig(
 		}
 		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 			throw new Error("Semantic provider URL must be plain http(s) without credentials, query, or fragment");
-		if (endpointHostScope(trimmedBase) === "remote")
+		if (endpointHostScope(trimmedBase) !== "loopback")
 			throw new Error("Local semantic provider only allows loopback base URLs");
 		normalizedBase = url.toString().replace(/\/+$/, "");
 	}

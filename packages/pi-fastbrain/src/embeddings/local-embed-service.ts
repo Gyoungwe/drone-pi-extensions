@@ -144,6 +144,19 @@ async function embedWithCoordinator(
 	coordinator.recordCall();
 	const role: LocalEmbeddingRole = embedOpts.role ?? "passage";
 	const timeoutMs = embedOpts.timeoutMs ?? defaultTimeoutMs;
+	const batchController = new AbortController();
+	const onCallerAbort = () => batchController.abort(embedOpts.signal?.reason);
+	if (embedOpts.signal) {
+		if (embedOpts.signal.aborted) batchController.abort(embedOpts.signal.reason);
+		else embedOpts.signal.addEventListener("abort", onCallerAbort, { once: true });
+	}
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	if (typeof timeoutMs === "number" && timeoutMs > 0) {
+		timer = setTimeout(() => {
+			batchController.abort(new Error(`Local embedding request timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+		timer.unref?.();
+	}
 	let cachedCount = 0;
 	try {
 		const resolved = await Promise.all(
@@ -152,24 +165,21 @@ async function embedWithCoordinator(
 				const prefixed = applyEmbeddingRolePrefix(normalized, role, manifest);
 				const cacheKey = `${manifest.modelId}\0${role}\0${prefixed}`;
 				const entry = await coordinator.resolveKey(cacheKey, (sig) => runSingle(prefixed, sig), {
-					signal: embedOpts.signal,
-					timeoutMs,
+					signal: batchController.signal,
+					countTimeout: false,
 				});
 				if (entry.fromCache) cachedCount += 1;
 				return entry.vector;
 			}),
 		);
-		return {
-			vectors: resolved,
-			dimension: manifest.dimension,
-			model: manifest.modelId,
-			cachedCount,
-		};
+		return { vectors: resolved, dimension: manifest.dimension, model: manifest.modelId, cachedCount };
 	} catch (error) {
-		if (isTimeoutError(error) && coordinator.getDiagnostics().embedTimeoutCount === 0) {
-			coordinator.recordTimeout();
-		}
+		if (!batchController.signal.aborted) batchController.abort(error);
+		if (isTimeoutError(error)) coordinator.recordTimeout();
 		throw error;
+	} finally {
+		if (timer) clearTimeout(timer);
+		embedOpts.signal?.removeEventListener("abort", onCallerAbort);
 	}
 }
 
