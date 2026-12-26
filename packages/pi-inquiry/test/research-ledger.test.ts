@@ -3,20 +3,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { SessionLiteratureCache } from "./citation-grounding.js";
-import inquiryExtension from "./index.js";
-import inquiryReadOnlyExtension from "./index.readonly.js";
+import { SessionLiteratureCache } from "../src/citation-grounding.js";
+import inquiryExtension from "../src/index.js";
+import inquiryReadOnlyExtension from "../src/index.readonly.js";
 import {
 	RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE,
 	RESEARCH_LEDGER_SUMMARY_TOPIC,
 	RESEARCH_LEDGER_UPDATED_TOPIC,
-} from "./research-ledger-schema.js";
+	validateLedgerRelativePath,
+} from "../src/research-ledger-schema.js";
 import {
 	clearResearchLedgerCache,
 	formatResearchLedgerContext,
 	readResearchLedger,
-} from "./research-ledger-store.js";
-import { createResearchLedgerTool } from "./research-ledger-tool.js";
+	resolveResearchLedgerPath,
+} from "../src/research-ledger-store.js";
+import { createResearchLedgerTool } from "../src/research-ledger-tool.js";
 
 function createFakePi() {
 	const tools = new Map<string, ToolDefinition>();
@@ -77,12 +79,19 @@ afterEach(() => {
 
 it("manages hypothesis state machine and rejects missing rejectionReason", async () => {
 	const fake = createFakePi();
-	const tool = createResearchLedgerTool({ pi: fake.pi, sessionCache: new SessionLiteratureCache() });
+	const tool = createResearchLedgerTool({
+		pi: fake.pi,
+		sessionCache: new SessionLiteratureCache(),
+	});
 	const ctx = fakeCtx(testEnv.workspaceDir);
 
 	const h1 = (await tool.execute(
 		"t1",
-		{ action: "add_hypothesis", statement: "Gene X expression increases", independentUnit: "n=6 donors" },
+		{
+			action: "add_hypothesis",
+			statement: "Gene X expression increases",
+			independentUnit: "n=6 donors",
+		},
 		undefined,
 		undefined,
 		ctx,
@@ -114,7 +123,18 @@ it("manages hypothesis state machine and rejects missing rejectionReason", async
 	expect(rejected.details.hypothesis.status).toBe("rejected");
 });
 
-it("rejects path traversal, verifies citations synchronously, and enforces verdict gate", async () => {
+it("rejects path traversal and ASCII control characters, and verifies citations synchronously", async () => {
+	for (const bad of [
+		"scripts/a\nb.py",
+		"scripts/a\rb.py",
+		"scripts/a\tb.py",
+		"scripts/a\u001bb.py",
+		"scripts/a\u0000b.py",
+		"scripts/a\u007fb.py",
+	]) {
+		expect(() => validateLedgerRelativePath(bad, "scriptPath")).toThrow(/control characters/);
+	}
+
 	const fake = createFakePi();
 	const cache = new SessionLiteratureCache();
 	cache.set("doi:10.1000/test", "Gene X increased 2.1-fold in donor cohort.");
@@ -163,7 +183,7 @@ it("rejects path traversal, verifies citations synchronously, and enforces verdi
 	expect(finding.details.citationWarnings).toHaveLength(1);
 });
 
-it("enforces verdict gate requiring null check or verdictRationale", async () => {
+it("enforces verdict gate requiring null check or verdictRationale and evicts cache on deletion", async () => {
 	const fake = createFakePi();
 	const tool = createResearchLedgerTool({
 		pi: fake.pi,
@@ -207,11 +227,16 @@ it("enforces verdict gate requiring null check or verdictRationale", async () =>
 	const persisted = await readResearchLedger(testEnv.workspaceDir);
 	expect(persisted?.currentVerdict).toBe("signal_detected");
 	expect(persisted?.nullChecks[0]?.id).toBe("N001");
+
+	rmSync(resolveResearchLedgerPath(testEnv.workspaceDir));
+	expect(await readResearchLedger(testEnv.workspaceDir)).toBeNull();
 });
 
 it("blocks all write actions on read-only entry and supports concurrent locked writes", async () => {
 	const fakeRo = createFakePi();
-	await inquiryReadOnlyExtension(fakeRo.pi, { stateDirectory: join(testEnv.workspaceDir, "state-ro") });
+	await inquiryReadOnlyExtension(fakeRo.pi, {
+		stateDirectory: join(testEnv.workspaceDir, "state-ro"),
+	});
 	const roTool = fakeRo.tools.get("research_ledger_read");
 	const ctx = fakeCtx(testEnv.workspaceDir);
 
@@ -226,7 +251,10 @@ it("blocks all write actions on read-only entry and supports concurrent locked w
 	).rejects.toThrow(/read-only/);
 
 	const fakeRw = createFakePi();
-	const rwTool = createResearchLedgerTool({ pi: fakeRw.pi, sessionCache: new SessionLiteratureCache() });
+	const rwTool = createResearchLedgerTool({
+		pi: fakeRw.pi,
+		sessionCache: new SessionLiteratureCache(),
+	});
 	await Promise.all(
 		Array.from({ length: 6 }, (_, i) =>
 			rwTool.execute(

@@ -7,8 +7,8 @@ import {
 	SessionLiteratureCache,
 	verifyCitationSnippet,
 	verifySnippetAgainstSources,
-} from "./citation-grounding.js";
-import { LITERATURE_LOOKUP_TEXT_TOPIC } from "./research-ledger-schema.js";
+} from "../src/citation-grounding.js";
+import { LITERATURE_LOOKUP_TEXT_TOPIC } from "../src/research-ledger-schema.js";
 
 describe("normalizeRefId & normalizeForQuoteMatch", () => {
 	it("normalizes DOI, PMID, PMCID, vault, and URL identifiers", () => {
@@ -27,9 +27,38 @@ describe("normalizeRefId & normalizeForQuoteMatch", () => {
 		const raw = "“Dif\u00ADferen-\n  tial expres-\r\nsion” of\u200B gene\u2014X was\u2019 observed.";
 		expect(normalizeForQuoteMatch(raw)).toBe('"differential expression" of gene-x was\' observed.');
 	});
+
+	it("avoids O(N^2) ReDoS on pathological newline sequences (< 50ms)", () => {
+		const evil = `a-${"\n".repeat(30000)}!`;
+		const start = performance.now();
+		const out = normalizeForQuoteMatch(evil);
+		const elapsedMs = performance.now() - start;
+		expect(out).toBe("a- !");
+		expect(elapsedMs).toBeLessThan(50);
+	});
 });
 
 describe("verifySnippetAgainstSources (three-stage deterministic grounding)", () => {
+	it("rejects empty, single-char, punctuation-only, and sub-threshold snippets as mismatch", () => {
+		const sources = [
+			{
+				source: "session_cache" as const,
+				text: "In cohort A, a... short text and 基因上调 with median survival improved by 4.2 months.",
+			},
+		];
+		for (const bad of ["", "   ", "a", "...", "short text", "基因上调"]) {
+			expect(verifySnippetAgainstSources(bad, sources)).toEqual({
+				validationStatus: "mismatch",
+				overlapHint: 0,
+			});
+		}
+		expect(
+			verifySnippetAgainstSources("基因表达显著上调", [
+				{ source: "session_cache", text: "本研究发现处理组中基因表达显著上调。" },
+			]),
+		).toEqual({ validationStatus: "verified", matchedSource: "session_cache" });
+	});
+
 	it("Stage 1: exact substring match returns verified with source and 1-based page", () => {
 		const res = verifySnippetAgainstSources("median survival improved by 4.2 months", [
 			{
@@ -72,8 +101,8 @@ describe("verifySnippetAgainstSources (three-stage deterministic grounding)", ()
 		).toBeGreaterThan(0.9);
 	});
 
-	it("returns unchecked when no local sources exist", () => {
-		expect(verifySnippetAgainstSources("any quote", [])).toEqual({
+	it("returns unchecked when no local sources exist for a valid-length snippet", () => {
+		expect(verifySnippetAgainstSources("Uncached scientific claim with sufficient length", [])).toEqual({
 			validationStatus: "unchecked",
 		});
 	});
@@ -99,17 +128,27 @@ describe("SessionLiteratureCache & host Literature Vault bridge", () => {
 		expect(cache.get("doi:10.1000/p69")?.text).toBe("Paper 69 body");
 	});
 
-	it("queries drone:literature/lookup-text/v1 bridge, returns matchedPage, and degrades safely without host", async () => {
+	it("queries drone:literature/lookup-text/v1 bridge, returns matchedPage, and degrades safely on missing/throwing host", async () => {
 		const cache = new SessionLiteratureCache();
 		const degraded = await verifyCitationSnippet({
 			refId: "doi:10.1000/unknown",
-			snippet: "Not cached anywhere",
+			snippet: "Not cached anywhere in local sources",
 			sessionCache: cache,
 			events: { emit: () => undefined },
 			now: "2026-12-26T00:00:00.000Z",
 		});
 		expect(degraded.validationStatus).toBe("unchecked");
 		expect(await lookupHostLiteratureText(undefined, "doi:10.1000/unknown")).toBeNull();
+		expect(
+			await lookupHostLiteratureText(
+				{
+					emit: () => {
+						throw new Error("host listener boom");
+					},
+				},
+				"doi:10.1000/unknown",
+			),
+		).toBeNull();
 
 		const bridgeEvents = {
 			emit(topic: string, payload: unknown) {

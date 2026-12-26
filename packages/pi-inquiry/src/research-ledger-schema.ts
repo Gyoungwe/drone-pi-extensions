@@ -101,6 +101,14 @@ const LEDGER_VERDICT_SET = new Set<string>(RESEARCH_LEDGER_VERDICTS);
 const SHA256_RE = /^[a-f0-9]{64}$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 
+function hasAsciiControlChar(text: string): boolean {
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
@@ -121,12 +129,14 @@ export function validateLedgerRelativePath(raw: unknown, label: string): string 
 	if (typeof raw !== "string" || !raw.trim()) throw new Error(`${label} must be a non-empty relative path`);
 	const trimmed = raw.trim();
 	if (
-		trimmed.includes("\u0000") ||
+		hasAsciiControlChar(trimmed) ||
 		trimmed.includes("\\") ||
 		trimmed.startsWith("/") ||
 		DRIVE_PREFIX_RE.test(trimmed)
 	) {
-		throw new Error(`${label} must be a workspace-relative path without absolute prefixes or backslashes`);
+		throw new Error(
+			`${label} must be a workspace-relative path without control characters, absolute prefixes, or backslashes`,
+		);
 	}
 	const segments = trimmed.split("/");
 	if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
@@ -187,53 +197,3 @@ export function validateResearchLedger(raw: unknown): ResearchLedger {
 	}
 	return raw as unknown as ResearchLedger;
 }
-
-export const researchLedgerParameters = {
-	type: "object",
-	properties: {
-		action: {
-			type: "string",
-			enum: [
-				"add_hypothesis",
-				"update_hypothesis",
-				"record_finding",
-				"record_null_check",
-				"set_verdict",
-				"list",
-				"summary",
-			],
-		},
-		hypothesisId: { type: "string" },
-		id: { type: "string" },
-		statement: { type: "string" },
-		status: { type: "string", enum: [...HYPOTHESIS_STATUSES] },
-		independentUnit: { type: "string" },
-		rejectionReason: { type: "string" },
-		planSha256: { type: "string" },
-		experimentAttemptIds: { type: "array", items: { type: "string" } },
-		claim: { type: "string" },
-		verdictClass: { type: "string", enum: [...FINDING_VERDICT_CLASSES] },
-		statisticalSummary: { type: "string" },
-		scriptPaths: { type: "array", items: { type: "string" } },
-		figurePaths: { type: "array", items: { type: "string" } },
-		citations: {
-			type: "array",
-			items: {
-				type: "object",
-				properties: { refId: { type: "string" }, snippet: { type: "string" } },
-				required: ["refId", "snippet"],
-			},
-		},
-		method: { type: "string" },
-		permutations: { type: "integer", minimum: 0 },
-		empiricalP: { type: "number" },
-		mdeSummary: { type: "string" },
-		passed: { type: "boolean" },
-		scriptPath: { type: "string" },
-		currentVerdict: { type: "string", enum: [...RESEARCH_LEDGER_VERDICTS] },
-		verdictRationale: { type: "string" },
-		linkedPlanId: { type: "string" },
-		reviewHandoffId: { type: "string" },
-	},
-	required: ["action"],
-};

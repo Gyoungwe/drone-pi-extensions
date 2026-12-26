@@ -9,6 +9,10 @@ import {
 const MAX_CACHE_ENTRIES = 64;
 const MAX_CACHE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_LOOKUP_TIMEOUT_MS = 150;
+const MIN_EFFECTIVE_QUOTE_CHARS = 12;
+const MIN_CJK_QUOTE_CHARS = 6;
+const EFFECTIVE_CHAR_RE = /[\p{L}\p{N}]/gu;
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 const LITERATURE_TOOL_NAMES = new Set([
 	"literature_search",
@@ -67,13 +71,20 @@ export function normalizeForQuoteMatch(text: string): string {
 	return text
 		.normalize("NFKC")
 		.replaceAll(/[\u00AD\u200B-\u200D\uFEFF]/gu, "")
-		.replaceAll(/([A-Za-z])-\s*\r?\n\s*([A-Za-z])/g, "$1$2")
+		.replaceAll(/([A-Za-z])-[ \t]*\r?\n[ \t]*([A-Za-z])/g, "$1$2")
 		.replaceAll(/[\u2018\u2019]/gu, "'")
 		.replaceAll(/[\u201C\u201D]/gu, '"')
 		.replaceAll(/[\u2013\u2014\u2212]/gu, "-")
 		.replaceAll(/\s+/gu, " ")
 		.trim()
 		.toLowerCase();
+}
+
+function hasMinimumQuoteLength(normText: string): boolean {
+	const effectiveCount = normText.match(EFFECTIVE_CHAR_RE)?.length ?? 0;
+	if (effectiveCount >= MIN_EFFECTIVE_QUOTE_CHARS) return true;
+	const cjkCount = normText.match(CJK_CHAR_RE)?.length ?? 0;
+	return cjkCount >= MIN_CJK_QUOTE_CHARS;
 }
 
 function tokenShingles(normText: string): Set<string> {
@@ -119,15 +130,16 @@ export function verifySnippetAgainstSources(
 	snippet: string,
 	candidates: readonly GroundingTextCandidate[],
 ): GroundingMatchResult {
+	const normNeedle = normalizeForQuoteMatch(snippet);
+	if (!hasMinimumQuoteLength(normNeedle)) {
+		return { validationStatus: "mismatch", overlapHint: 0 };
+	}
 	if (candidates.length === 0) return { validationStatus: "unchecked" };
 	const exactNeedle = snippet.trim();
 	const exactHit = scanCandidates(candidates, (src) => src.includes(exactNeedle));
 	if (exactHit) return { validationStatus: "verified", ...exactHit };
 
-	const normNeedle = normalizeForQuoteMatch(snippet);
-	const normHit = normNeedle
-		? scanCandidates(candidates, (src) => normalizeForQuoteMatch(src).includes(normNeedle))
-		: null;
+	const normHit = scanCandidates(candidates, (src) => normalizeForQuoteMatch(src).includes(normNeedle));
 	if (normHit) return { validationStatus: "verified_normalized", ...normHit };
 
 	let maxOverlap = 0;
@@ -260,12 +272,22 @@ export async function lookupHostLiteratureText(
 	const reply = Object.freeze((value: unknown) => {
 		replies.push(value);
 	});
-	events.emit(LITERATURE_LOOKUP_TEXT_TOPIC, Object.freeze({ v: 1, refId: normalizeRefId(refId), reply }));
+	try {
+		events.emit(LITERATURE_LOOKUP_TEXT_TOPIC, Object.freeze({ v: 1, refId: normalizeRefId(refId), reply }));
+	} catch {
+		return null;
+	}
 	if (replies.length === 0) return null;
-	const resolved = await Promise.race([
-		Promise.resolve(replies[0]),
-		new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-	]).catch(() => null);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeoutPromise = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), timeoutMs);
+		timer.unref?.();
+	});
+	const resolved = await Promise.race([Promise.resolve(replies[0]), timeoutPromise])
+		.catch(() => null)
+		.finally(() => {
+			if (timer !== undefined) clearTimeout(timer);
+		});
 	if (!isPlainObject(resolved)) return null;
 	const abstractText =
 		typeof resolved.abstractText === "string" && resolved.abstractText.trim()

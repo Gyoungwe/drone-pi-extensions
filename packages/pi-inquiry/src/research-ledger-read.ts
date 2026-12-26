@@ -67,7 +67,7 @@ export async function readLedgerFromDisk(cwd: string, useCache: boolean): Promis
 		maxBytes: RESEARCH_LEDGER_MAX_BYTES,
 	});
 	if (!safePath) {
-		readCache.delete(cwd);
+		readCache.delete(resolveResearchLedgerPath(cwd));
 		return null;
 	}
 	const info = await lstat(safePath);

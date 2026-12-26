@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type SessionLiteratureCache, verifyCitationSnippet } from "./citation-grounding.js";
+import { researchLedgerParameters } from "./research-ledger-params.js";
 import { createResearchLedgerReadTool, executeResearchLedgerRead } from "./research-ledger-readonly-tool.js";
 import {
 	type FindingCitation,
@@ -12,7 +13,6 @@ import {
 	type ResearchFinding,
 	type ResearchHypothesis,
 	type ResearchLedger,
-	researchLedgerParameters,
 	validateBoundedText,
 	validateFindingVerdictClass,
 	validateHypothesisStatus,
