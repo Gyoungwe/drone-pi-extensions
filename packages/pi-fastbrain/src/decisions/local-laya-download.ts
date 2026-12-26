@@ -1,9 +1,12 @@
 import { chmod, mkdir, open, rm } from "node:fs/promises";
 import type { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { type BoundedResponse, followRedirects } from "@gyoungwe/node-runtime/https-download";
 import {
 	type DnsLookupFn,
+	FAKE_IP_CIDR,
+	normalizeHostname,
 	requestPinnedHttpsStream,
 	resolvePinnedAddress,
 	stripSensitiveRedirectHeaders,
@@ -15,6 +18,13 @@ import { fileSizeIfExists } from "./local-laya-tar.js";
 const MAX_REDIRECTS = 10;
 const MAX_UNBOUNDED_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 const CONTENT_RANGE_RE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
+const LAYA_FAKE_IP_ALLOW_RANGES = [FAKE_IP_CIDR] as const;
+
+/** 仅对含点号的真实域名放行 RFC 2544 TUN Fake-IP（198.18.0.0/15），拒绝直接 IP 字面量与单标签主机名。 */
+function allowFakeIpRangesForHostname(rawHostname: string): readonly [typeof FAKE_IP_CIDR] | readonly [] {
+	const clean = normalizeHostname(rawHostname);
+	return clean && isIP(clean) === 0 && clean.includes(".") ? LAYA_FAKE_IP_ALLOW_RANGES : [];
+}
 
 export interface LayaDownloadTask {
 	readonly stage: LocalLayaInstallStage;
@@ -177,7 +187,11 @@ async function fetchPinnedWithRedirects(
 	let currentHeaders = { ...headers };
 	for (let hop = 0; ; hop += 1) {
 		signal.throwIfAborted();
-		const pinned = await resolvePinnedAddress(current.hostname, deps.lookup);
+		const pinned = await resolvePinnedAddress(
+			current.hostname,
+			deps.lookup,
+			allowFakeIpRangesForHostname(current.hostname),
+		);
 		const outcome = await requestPinnedHttpsStream(current, pinned, {
 			headers: currentHeaders,
 			signal,
@@ -211,7 +225,13 @@ async function downloadFromMirror(
 	if (usePinned) {
 		res = await fetchPinnedWithRedirects(startUrl, headers, validateUrl, deps, signal);
 	} else {
-		if (deps.lookup) await resolvePinnedAddress(startUrl.hostname, deps.lookup);
+		if (deps.lookup) {
+			await resolvePinnedAddress(
+				startUrl.hostname,
+				deps.lookup,
+				allowFakeIpRangesForHostname(startUrl.hostname),
+			);
+		}
 		const fetchFn = deps.fetch ?? globalThis.fetch;
 		const followed = await followRedirects(startUrl, {
 			fetcher: (url, init) => fetchFn(url, init),
@@ -220,7 +240,9 @@ async function downloadFromMirror(
 			maxRedirects: MAX_REDIRECTS,
 			validateRedirect: async (location, currentUrl) => {
 				const next = validateUrl(new URL(location, currentUrl));
-				if (deps.lookup) await resolvePinnedAddress(next.hostname, deps.lookup);
+				if (deps.lookup) {
+					await resolvePinnedAddress(next.hostname, deps.lookup, allowFakeIpRangesForHostname(next.hostname));
+				}
 				return next;
 			},
 		});
