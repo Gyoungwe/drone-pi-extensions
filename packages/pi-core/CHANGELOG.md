@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.1] - 2026-12-26
+
+- Relaxed memory observation summary timeout to 90s for local/LAN/EasyTier/CGNAT endpoints and enforced `[1000, 600000]` ms bounds validation (#213).
+- Explicitly enforced `0600` file permissions in `fs-atomic` writes (#212).
+
 ## [1.6.0] - 2026-12-25
 
 - Added strict chronology anchors (`sentAt`, `eventOrDueDate`, `completedAt`, `savedAt`) and PM-474 strict three-state extraction semantics (#210).
