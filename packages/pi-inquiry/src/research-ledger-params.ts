@@ -1,0 +1,55 @@
+import {
+	FINDING_VERDICT_CLASSES,
+	HYPOTHESIS_STATUSES,
+	RESEARCH_LEDGER_VERDICTS,
+} from "./research-ledger-schema.js";
+
+export const researchLedgerParameters = {
+	type: "object",
+	properties: {
+		action: {
+			type: "string",
+			enum: [
+				"add_hypothesis",
+				"update_hypothesis",
+				"record_finding",
+				"record_null_check",
+				"set_verdict",
+				"list",
+				"summary",
+			],
+		},
+		hypothesisId: { type: "string" },
+		id: { type: "string" },
+		statement: { type: "string" },
+		status: { type: "string", enum: [...HYPOTHESIS_STATUSES] },
+		independentUnit: { type: "string" },
+		rejectionReason: { type: "string" },
+		planSha256: { type: "string" },
+		experimentAttemptIds: { type: "array", items: { type: "string" } },
+		claim: { type: "string" },
+		verdictClass: { type: "string", enum: [...FINDING_VERDICT_CLASSES] },
+		statisticalSummary: { type: "string" },
+		scriptPaths: { type: "array", items: { type: "string" } },
+		figurePaths: { type: "array", items: { type: "string" } },
+		citations: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: { refId: { type: "string" }, snippet: { type: "string" } },
+				required: ["refId", "snippet"],
+			},
+		},
+		method: { type: "string" },
+		permutations: { type: "integer", minimum: 0 },
+		empiricalP: { type: "number" },
+		mdeSummary: { type: "string" },
+		passed: { type: "boolean" },
+		scriptPath: { type: "string" },
+		currentVerdict: { type: "string", enum: [...RESEARCH_LEDGER_VERDICTS] },
+		verdictRationale: { type: "string" },
+		linkedPlanId: { type: "string" },
+		reviewHandoffId: { type: "string" },
+	},
+	required: ["action"],
+};

@@ -29,6 +29,8 @@ await withPackedInstall(
 			"inquiry_rerun",
 			"provenance_graph_query",
 			"provenance_graph_record",
+			"research_ledger",
+			"research_ledger_read",
 		]);
 		await checkTypeScriptConsumer({
 			installRoot,

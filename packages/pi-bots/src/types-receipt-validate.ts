@@ -129,6 +129,46 @@ const OPT_STR_KEYS = [
 	"lastOutput",
 ] as const;
 const OPT_NUM_KEYS = ["tokenUsage", "elapsedMs", "stepCount"] as const;
+const SCIENTIFIC_VERDICTS = new Set([
+	"signal_detected",
+	"no_signal_detected",
+	"not_tested",
+	"not_applicable",
+]);
+
+function isValidNullComparison(value: unknown): boolean {
+	if (!isRecord(value)) return false;
+	return (
+		typeof value.method === "string" &&
+		value.method.trim().length > 0 &&
+		isNonNegInt(value.permutations) &&
+		typeof value.passed === "boolean" &&
+		isOptStr(value.mdeSummary) &&
+		isOptStr(value.note)
+	);
+}
+
+function validScientificOptionalFields(record: Record<string, unknown>): boolean {
+	if (
+		record.scientificVerdict !== undefined &&
+		(typeof record.scientificVerdict !== "string" || !SCIENTIFIC_VERDICTS.has(record.scientificVerdict))
+	) {
+		return false;
+	}
+	if (
+		record.independentUnit !== undefined &&
+		(typeof record.independentUnit !== "string" || record.independentUnit.trim().length === 0)
+	) {
+		return false;
+	}
+	if (record.testsExaminedCount !== undefined && !isNonNegInt(record.testsExaminedCount)) {
+		return false;
+	}
+	if (record.nullComparison !== undefined && !isValidNullComparison(record.nullComparison)) {
+		return false;
+	}
+	return true;
+}
 
 export function validHandoffOptionalFields(record: Record<string, unknown>): boolean {
 	if (
@@ -171,6 +211,7 @@ export function validHandoffOptionalFields(record: Record<string, unknown>): boo
 	if (record.generation !== undefined && !isNonNegInt(record.generation)) return false;
 	for (const key of OPT_STR_KEYS) if (!isOptStr(record[key])) return false;
 	for (const key of OPT_NUM_KEYS) if (record[key] !== undefined && !isNonNegNum(record[key])) return false;
+	if (!validScientificOptionalFields(record)) return false;
 	return (
 		record.trustTier === undefined ||
 		record.trustTier === "internal" ||

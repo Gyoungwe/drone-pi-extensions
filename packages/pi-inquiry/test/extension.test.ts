@@ -44,6 +44,7 @@ it("splits read and write tools across the two entries with Pi annotations", asy
 		"inquiry_read",
 		"experiment_ledger_read",
 		"provenance_graph_query",
+		"research_ledger_read",
 	]);
 	expect(pi.loaded.index).toEqual([
 		"inquiry_bind",
@@ -54,8 +55,14 @@ it("splits read and write tools across the two entries with Pi annotations", asy
 		"inquiry_recover",
 		"experiment_ledger_record",
 		"provenance_graph_record",
+		"research_ledger",
 	]);
-	const readOnlyNames = new Set(["inquiry_read", "experiment_ledger_read", "provenance_graph_query"]);
+	const readOnlyNames = new Set([
+		"inquiry_read",
+		"experiment_ledger_read",
+		"provenance_graph_query",
+		"research_ledger_read",
+	]);
 	for (const tool of pi.tools.values()) {
 		expect(tool.exposure).toBe("deferred");
 		expect(tool.namespace?.name).toBe("domain.research-planning");

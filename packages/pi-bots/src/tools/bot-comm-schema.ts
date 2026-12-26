@@ -30,7 +30,6 @@ const compactEvidenceSchema = {
 		note: { type: "string" },
 	},
 	required: ["path"],
-	additionalProperties: true,
 } as const;
 
 const compactFindingSchema = {
@@ -38,10 +37,9 @@ const compactFindingSchema = {
 	properties: {
 		message: { type: "string", minLength: 1 },
 		severity: { type: "string", enum: ["info", "minor", "warning", "major", "error", "critical"] },
-		evidence: { type: "array", items: compactEvidenceSchema },
+		evidence: { type: "array", items: { type: "object" } },
 	},
 	required: ["message"],
-	additionalProperties: true,
 } as const;
 
 const compactCandidateSchema = {
@@ -52,10 +50,9 @@ const compactCandidateSchema = {
 		title: { type: "string", minLength: 1 },
 		summary: { type: "string", minLength: 1 },
 		payload: { type: "object" },
-		evidence: { type: "array", items: compactEvidenceSchema },
+		evidence: { type: "array", items: { type: "object" } },
 	},
 	required: ["title", "summary"],
-	additionalProperties: true,
 } as const;
 
 const compactStepSchema = {
@@ -66,7 +63,19 @@ const compactStepSchema = {
 		note: { type: "string" },
 	},
 	required: ["n", "status"],
-	additionalProperties: true,
+} as const;
+
+const compactNullComparisonSchema = {
+	type: "object",
+	properties: {
+		method: { type: "string", minLength: 1 },
+		permutations: { type: "integer", minimum: 0 },
+		passed: { type: "boolean" },
+		mdeSummary: { type: "string" },
+		note: { type: "string" },
+	},
+	required: ["method", "permutations", "passed"],
+	additionalProperties: false,
 } as const;
 
 export const botSendParameters = {
@@ -121,6 +130,13 @@ export const botReportParameters = {
 		steps: { type: "array", items: compactStepSchema },
 		expectedSteps: { type: "integer" },
 		itemId: { type: "string" },
+		scientificVerdict: {
+			type: "string",
+			enum: ["signal_detected", "no_signal_detected", "not_tested", "not_applicable"],
+		},
+		independentUnit: { type: "string", minLength: 1 },
+		nullComparison: compactNullComparisonSchema,
+		testsExaminedCount: { type: "integer", minimum: 0 },
 	},
 	required: ["outcome", "summary"],
 	additionalProperties: false,

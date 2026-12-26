@@ -47,6 +47,32 @@ export interface HandoffReceiptFields {
 
 export type HandoffVerdict = "pass" | "issue" | "blocked";
 
+export type ScientificVerdict = "signal_detected" | "no_signal_detected" | "not_tested" | "not_applicable";
+
+export interface NullComparisonAudit {
+	readonly method: string;
+	readonly permutations: number;
+	readonly passed: boolean;
+	readonly mdeSummary?: string;
+	readonly note?: string;
+}
+
+export interface ScientificAuditFields {
+	scientificVerdict?: ScientificVerdict;
+	independentUnit?: string;
+	nullComparison?: NullComparisonAudit;
+	testsExaminedCount?: number;
+}
+
+export function pickScientificAuditFields(source: ScientificAuditFields): ScientificAuditFields {
+	return {
+		...(source.scientificVerdict !== undefined ? { scientificVerdict: source.scientificVerdict } : {}),
+		...(source.independentUnit !== undefined ? { independentUnit: source.independentUnit } : {}),
+		...(source.nullComparison !== undefined ? { nullComparison: source.nullComparison } : {}),
+		...(source.testsExaminedCount !== undefined ? { testsExaminedCount: source.testsExaminedCount } : {}),
+	};
+}
+
 export interface EvidencePointer {
 	path: string;
 	lineStart?: number;
@@ -98,7 +124,7 @@ export interface HandoffStepsSummary {
 	incompleteReason?: string;
 }
 
-export interface HandoffRecordBase extends HandoffReceiptFields {
+export interface HandoffRecordBase extends HandoffReceiptFields, ScientificAuditFields {
 	id: string;
 	runId: string;
 	rootRunId: string;

@@ -11,6 +11,12 @@ import type {
 	ReviewedFileDigest,
 } from "../types.js";
 
+export {
+	type ScientificAuditContext,
+	type ScientificAuditValidationResult,
+	validateScientificAudit,
+} from "./scientific-audit-validate.js";
+
 const VALID_CHECK_STATUSES = new Set(["passed", "failed", "skipped"]);
 const VALID_FINDING_SEVERITIES = new Set(["info", "minor", "warning", "major", "error", "critical"]);
 
