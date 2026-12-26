@@ -320,7 +320,7 @@ export function createResearchLedgerTool(options: CreateResearchLedgerToolOption
 		name: toolName,
 		label: "Inquiry · research ledger",
 		description:
-			"Manage workspace hypotheses (H001..), findings with deterministic verbatim citation verification (F001..), null-first permutation checks (N001..), and top-level scientific verdict.",
+			"Manage workspace hypotheses (H001..), findings with deterministic verbatim citation verification (F001..), null-first permutation checks (N001..), and top-level scientific verdict. 科研假说账本、发现记录、零假设检验、引用逐字核验。",
 		parameters: researchLedgerParameters,
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		namespace,

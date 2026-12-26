@@ -52,7 +52,7 @@ export function createResearchLedgerReadTool(name = "research_ledger_read"): Too
 		name,
 		label: "Inquiry · research ledger read",
 		description:
-			"Read-only access to the workspace hypothesis-finding-citation research ledger (list, summary). Write actions are rejected.",
+			"Read-only access to the workspace hypothesis-finding-citation research ledger (list, summary). Write actions are rejected. 科研假说账本只读查询、发现记录、零假设检验、引用逐字核验。",
 		parameters: {
 			type: "object",
 			properties: { action: { type: "string", enum: ["list", "summary"] } },
