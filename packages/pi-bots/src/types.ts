@@ -64,7 +64,10 @@ export type {
 	HandoffStepStatus,
 	HandoffStepsSummary,
 	HandoffVerdict,
+	NullComparisonAudit,
 	ReviewedFileDigest,
+	ScientificAuditFields,
+	ScientificVerdict,
 } from "./types-receipt.js";
 
 import type { HandoffOutcome, HandoffRecord, HandoffVerdict } from "./types-receipt.js";

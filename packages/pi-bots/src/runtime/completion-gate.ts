@@ -13,10 +13,16 @@ import type {
 	HandoffStep,
 	HandoffStepsSummary,
 	HandoffVerdict,
+	NullComparisonAudit,
 	ReviewedFileDigest,
+	ScientificVerdict,
 } from "../types.js";
 import { mergeTaint } from "../types-envelope.js";
-import { handoffSignaturePayload, normalizeHandoffRecord } from "../types-receipt.js";
+import {
+	handoffSignaturePayload,
+	normalizeHandoffRecord,
+	pickScientificAuditFields,
+} from "../types-receipt.js";
 import { sanitizeActivityText } from "./child-activity.js";
 import { findLiveDispatch, type LiveDispatch, settleDispatch } from "./dispatch-coordinator.js";
 import { getRuntimeState } from "./state.js";
@@ -46,6 +52,10 @@ export interface ChildReceiptInput {
 	reviewedFiles?: ReviewedFileDigest[];
 	steps?: HandoffStep[];
 	stepsSummary?: HandoffStepsSummary;
+	scientificVerdict?: ScientificVerdict;
+	independentUnit?: string;
+	nullComparison?: NullComparisonAudit;
+	testsExaminedCount?: number;
 }
 
 function elapsedMs(startedAt: string): number {
@@ -100,6 +110,7 @@ function baseRecord(options: {
 		reviewedFiles: options.input.reviewedFiles ?? [],
 		...(options.input.steps ? { steps: options.input.steps } : {}),
 		...(options.input.stepsSummary ? { stepsSummary: options.input.stepsSummary } : {}),
+		...pickScientificAuditFields(options.input),
 		...(options.input.artifacts ? { artifacts: options.input.artifacts } : {}),
 		...(options.input.checksRun ? { checksRun: options.input.checksRun } : {}),
 		...(options.input.reportPath ? { reportPath: options.input.reportPath } : {}),

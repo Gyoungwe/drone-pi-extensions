@@ -12,6 +12,7 @@ import {
 	sanitizeBotArtifacts,
 	sanitizeBotText,
 } from "../types-envelope.js";
+import { pickScientificAuditFields } from "../types-receipt.js";
 import { assertNotForgedSender, resolveCallerBotId } from "./bot-comm.js";
 import {
 	asRecord,
@@ -22,6 +23,7 @@ import {
 	validateChecks,
 	validateEvidence,
 	validateFindings,
+	validateScientificAudit,
 } from "./bot-comm-parse.js";
 import { botReportParameters } from "./bot-comm-schema.js";
 import { parseHandoffSteps } from "./handoff-steps.js";
@@ -43,6 +45,7 @@ function emitBotReceiptEvent(pi: ExtensionAPI, handoff: HandoffRecord, envelope:
 		to: envelope.to,
 		outcome: handoff.outcome,
 		verdict: handoff.verdict,
+		...pickScientificAuditFields(handoff),
 		summary: envelope.summary,
 		createdAt: handoff.createdAt,
 		envelope,
@@ -194,6 +197,45 @@ function buildReportEnvelope(
 	});
 }
 
+function validateReportInputs(
+	params: Record<string, unknown>,
+	callerBotId: string,
+	mode: UnifiedReportMode,
+	verdict: HandoffVerdict,
+) {
+	const evidenceRes = validateEvidence(params.evidence, "evidence");
+	const checksRes = validateChecks(params.checksRun);
+	const requireEvidence = mode === "handoff_report" || callerBotId === "review";
+	const findingsRes = validateFindings(params.findings, requireEvidence);
+	const scientificRes = validateScientificAudit(params, {
+		isReview: callerBotId === "review",
+		verdict,
+		checksRun: checksRes.checks,
+	});
+	const validationIssues = [
+		...checksRes.issues,
+		...evidenceRes.issues,
+		...findingsRes.issues,
+		...scientificRes.issues,
+	];
+	if (validationIssues.length > 0) throw new Error(formatReportValidationError(validationIssues));
+	if (
+		mode === "handoff_report" &&
+		evidenceRes.evidence.length === 0 &&
+		verdict !== "blocked" &&
+		params.outcome === undefined
+	) {
+		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
+	}
+	return {
+		evidence: evidenceRes.evidence,
+		checks: checksRes.checks,
+		findings: findingsRes.findings,
+		dropped: findingsRes.dropped,
+		scientificFields: scientificRes.fields,
+	};
+}
+
 export async function executeUnifiedReport(
 	pi: ExtensionAPI,
 	raw: unknown,
@@ -202,7 +244,8 @@ export async function executeUnifiedReport(
 ) {
 	const params = asRecord(raw);
 	const sessionId = ctx.sessionManager.getSessionId();
-	assertNotForgedSender(params, resolveCallerBotId(sessionId), mode);
+	const callerBotId = resolveCallerBotId(sessionId);
+	assertNotForgedSender(params, callerBotId, mode);
 	const { outcome, verdict } = resolveModeOutcomeAndVerdict(mode, params);
 	const rawSummary = typeof params.summary === "string" ? params.summary.trim() : "";
 	if (!rawSummary) {
@@ -222,25 +265,12 @@ export async function executeUnifiedReport(
 			: typeof params.blockingReason === "string"
 				? params.blockingReason
 				: undefined;
-	const evidenceRes = validateEvidence(params.evidence, "evidence");
-	const checksRes = validateChecks(params.checksRun);
-	const callerBotId = resolveCallerBotId(sessionId);
-	const requireEvidence = mode === "handoff_report" || callerBotId === "review";
-	const findingsRes = validateFindings(params.findings, requireEvidence);
-	const validationIssues = [...checksRes.issues, ...evidenceRes.issues, ...findingsRes.issues];
-	if (validationIssues.length > 0) {
-		throw new Error(formatReportValidationError(validationIssues));
-	}
-	const { evidence } = evidenceRes;
-	if (
-		mode === "handoff_report" &&
-		evidence.length === 0 &&
-		verdict !== "blocked" &&
-		params.outcome === undefined
-	) {
-		throw new Error("handoff_report requires at least one evidence pointer with a non-empty path.");
-	}
-	const { findings, dropped } = findingsRes;
+	const { evidence, checks, findings, dropped, scientificFields } = validateReportInputs(
+		params,
+		callerBotId,
+		mode,
+		verdict,
+	);
 	const candidates = parseCandidates(params.candidates);
 	const itemId = typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : undefined;
 	const { steps, stepsSummary } = parseHandoffSteps(params.steps, params.expectedSteps);
@@ -254,7 +284,8 @@ export async function executeUnifiedReport(
 		droppedWithoutEvidence: dropped,
 		candidates,
 		...parseReceiptFields(params, ctx.cwd),
-		checksRun: checksRes.checks,
+		...scientificFields,
+		checksRun: checks,
 		...(blockingReason ? { blockingReason } : {}),
 		...(openQuestions.length > 0 ? { openQuestions } : {}),
 		...(itemId ? { itemId } : {}),
