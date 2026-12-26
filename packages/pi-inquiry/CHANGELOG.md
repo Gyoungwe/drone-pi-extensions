@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (2026-12-26)
+
+- Added the `research_ledger` and `research_ledger_read` tools for structured hypothesis, finding, and verbatim citation-grounding ledger tracking in pure Pi sessions (#642, #218).
+- Implemented the three-stage deterministic citation-grounding verification engine (`citation-grounding.ts`) with exact/normalized/fuzzy quote checks and minimum quote-length enforcement (#642, #218).
+- Added bounded (`<=1200` chars) anti-repeat context injection and the M4 compaction summary bridge in `index.ts` so verified hypotheses, dead-end attempts, and grounded findings survive session compaction without re-running failed paths (#642, #218).
+
 ## 1.1.4 (2026-12-08)
 
 - Hardened SQLite storage PRAGMA configuration, pruned unused event-schema exports, and pre-split `service.ts` into `service-helpers.ts` (T891, #158, #159).

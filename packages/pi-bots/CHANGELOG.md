@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2026-12-26)
+
+- Added four structured scientific audit fields (`scientificVerdict`, `independentUnit`, `nullComparison`, `testsExaminedCount`) to `bot_report` / `HandoffRecord` (#642, #218).
+- Enforced the `review` hard gate via `validateScientificAuditFields` so review handoffs must report valid statistical audit metadata, permutation null-comparison checks, and consistent verdicts before completion (#642, #218).
+- Extended Ed25519 v2 handoff receipt canonical signing and verification (`types-receipt.ts` / `types-receipt-validate.ts`) to cover the new scientific audit fields end-to-end (#642, #218).
+
 ## 0.4.5 (2026-12-23)
 
 - Added transactional Swarm ticket auto-settlement (`settleEphemeralTicketDoneTx`, `reconcilePlanTerminalStateTx`, `persistMemberUpdateWithSettle`) on ephemeral member `done` transitions, advancing dependent tickets, releasing tickets on `failed`/`stopped` via `releaseEphemeralMemberTicketsTx`, and reporting remaining unbound ticket IDs (#573, #196).
