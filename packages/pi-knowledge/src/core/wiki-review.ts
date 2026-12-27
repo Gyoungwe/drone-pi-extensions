@@ -6,20 +6,24 @@ import * as drafts from "./wiki-review-draft.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 import { createWikiReviewReader } from "./wiki-review-reader.js";
 import {
+	assertAutoApplyAllowed,
 	type BoundService,
 	checkReviewAuthority,
 	errorCode,
 	errorMessage,
-	hasNonVaultSource,
+	finalizeAppliedProposal,
 	type IndexedService,
 	requireTicketProject,
+	resolveProposalTier,
 	type StagingService,
 	verifyProposalSources,
 	type WikiHistoryItem,
 	type WikiMergeInput,
 	type WikiReviewAuthority,
 	type WikiStageInput,
+	writeWithK2Snapshot,
 } from "./wiki-review-support.js";
+import { type KnowledgeProposalTier, normalizeBatchId } from "./wiki-tier.js";
 import { collectWorkspaceSourceReceipts } from "./wiki-workspace-sources.js";
 
 export function createKnowledgeWikiReview(
@@ -33,12 +37,9 @@ export function createKnowledgeWikiReview(
 	const readReviewMode = () => config.settings().reviewMode;
 	const { invalidateKnowledgeUi } = ui;
 	const AUTOMATIC_AUTHORITY = Symbol("host-automatic-wiki");
-	async function exclusive<T>(key: string, operation: () => Promise<T>) {
-		return runRuntimeExclusive("wiki-review", key, operation);
-	}
-	function rootFor(service: BoundService) {
-		return `${service.binding.vaultId}/wiki-review`;
-	}
+	const exclusive = <T>(key: string, operation: () => Promise<T>) =>
+		runRuntimeExclusive("wiki-review", key, operation);
+	const rootFor = (service: BoundService) => `${service.binding.vaultId}/wiki-review`;
 	async function atomicJson(path: string, value: unknown) {
 		const current = await io.state.read(path);
 		await io.state.write(path, value, current?.version ?? null);
@@ -78,7 +79,11 @@ export function createKnowledgeWikiReview(
 			const draft = drafts.readWikiDraft(input, sources, path);
 			const original = await currentNote(service, path);
 			if (original) await service.evidenceReceipts(ticket, cwd, [path]);
-			const proposal = drafts.buildWikiDraft(service.binding, project, path, draft, original, sources);
+			const proposal = drafts.buildWikiDraft(service.binding, project, path, draft, original, sources, {
+				reviewMode: readReviewMode(),
+				batchId: normalizeBatchId(input.batchId),
+				multiFile: input.multiFile === true,
+			});
 			if (Buffer.byteLength(JSON.stringify(proposal, null, 2)) + 1 > 256 * 1024)
 				throw new Error("Wiki proposal exceeds the bounded review storage size");
 			const root = rootFor(service);
@@ -101,6 +106,8 @@ export function createKnowledgeWikiReview(
 				status: "pending",
 				path,
 				project,
+				tier: proposal.tier,
+				...(proposal.batchId ? { batchId: proposal.batchId } : {}),
 				proposalHash: proposal.proposalHash,
 				sources,
 				vaultWritten: false,
@@ -138,7 +145,7 @@ export function createKnowledgeWikiReview(
 				if ((target?.hash ?? null) !== p.beforeHash)
 					throw new Error("Wiki changed since the pending candidate was created");
 				await verifySources(service, p);
-				const updated = drafts.mergeWikiDraft(p, newSources, markdown, rationale);
+				const updated = drafts.mergeWikiDraft(p, newSources, markdown, rationale, readReviewMode());
 				if (Buffer.byteLength(JSON.stringify(updated, null, 2)) + 1 > 256 * 1024)
 					throw new Error("Merged Wiki proposal exceeds the bounded review storage size");
 				await exclusive(rootFor(service), () =>
@@ -170,15 +177,19 @@ export function createKnowledgeWikiReview(
 		verifyProposalSources(currentNote, service, p);
 	async function finish(
 		service: BoundService,
-		p: { id: string; proposalHash: string },
+		p: { id: string; proposalHash: string; tier?: KnowledgeProposalTier },
 		status: string,
 		review: WikiReviewAuthority = { actor: "human" },
+		tier?: KnowledgeProposalTier,
 	) {
+		const effectiveTier = tier ?? p.tier;
 		const updated = {
 			...p,
+			...(effectiveTier ? { tier: effectiveTier } : {}),
 			status,
 			reviewedAt: Date.now(),
 			reviewMethod: review.actor,
+			autoApplied: review.actor === "automatic",
 			humanReviewed: review.actor === "human",
 			scientificallyVerified: false,
 		};
@@ -205,7 +216,11 @@ export function createKnowledgeWikiReview(
 	): Promise<any> {
 		wikiPolicy.checkWikiProposalId(id);
 		checkReviewAuthority(review, AUTOMATIC_AUTHORITY);
-		return exclusive(`${rootFor(service)}:${id}`, () =>
+		if (decision !== "apply" && decision !== "reject") {
+			throw new Error("Unknown review decision");
+		}
+		const lockKey = `${rootFor(service)}:${id}`;
+		return exclusive(lockKey, () =>
 			withKnowledgeBinding(service.binding, async () => {
 				const p = await loadProposal(service, id, project);
 				if (expectedHash !== p.proposalHash)
@@ -215,7 +230,6 @@ export function createKnowledgeWikiReview(
 					await finish(service, p, "rejected", review);
 					return { id, status: "rejected", vaultWritten: false };
 				}
-				if (decision !== "apply") throw new Error("Unknown review decision");
 				if (service.binding.depositMode === "run-only")
 					throw new Error("Wiki writes are disabled by run-only mode");
 				if (Date.now() - p.createdAt > wikiPolicy.WIKI_PROPOSAL_MAX_AGE)
@@ -223,56 +237,51 @@ export function createKnowledgeWikiReview(
 				return exclusive(`${service.binding.vault}:wiki:${p.path}`, async () => {
 					const current = await currentNote(service, p.path);
 					const recovered = current?.hash === p.afterHash;
+					const liveTier = resolveProposalTier(
+						p,
+						recovered ? p.before : (current?.text ?? null),
+						readReviewMode(),
+					);
 					if (review.actor === "automatic") {
-						if (readReviewMode() !== "automatic") throw new Error("Strict review requires confirmation");
-						if (hasNonVaultSource(p.sources))
-							throw new Error("Workspace-sourced Wiki proposals require human review");
-						if (
-							!recovered &&
-							current &&
-							!(await knownGeneratedPage(service, p.project, p.path, current.hash))
-						)
-							throw new Error("Existing or human-edited page requires confirmation");
+						assertAutoApplyAllowed(readReviewMode(), liveTier, p.after, recovered, Boolean(current));
 					}
 					if (!recovered) {
 						if ((current?.hash ?? null) !== p.beforeHash)
 							throw new Error("Wiki changed after preview; no user edits were overwritten");
 						await verifySources(service, p);
-						await io.files.write(service.binding, p.path, p.after, p.beforeHash, async () => {
-							await withKnowledgeBinding(service.binding, async () => {});
-							await verifySources(service, p);
-						});
+						const snapshotK2 = liveTier.tier === "K2" && review.actor === "automatic";
+						await writeWithK2Snapshot(io, rootFor(service), p, snapshotK2, review, () =>
+							io.files.write(service.binding, p.path, p.after, p.beforeHash, async () => {
+								await withKnowledgeBinding(service.binding, async () => {});
+								await verifySources(service, p);
+							}),
+						);
 					}
 					let reviewRecorded = true,
-						recordError: string | null = null,
-						indexed = true,
-						indexError: string | null = null;
+						recordError: string | null = null;
 					try {
-						await finish(service, p, "applied", review);
+						await finish(service, p, "applied", review, liveTier.tier);
 					} catch (error) {
 						reviewRecorded = false;
 						recordError = errorMessage(error);
 					}
-					try {
-						await service.request("changed", { paths: [p.path] });
-					} catch (error) {
-						indexed = false;
-						indexError = errorMessage(error);
-					}
+					const settled = await finalizeAppliedProposal(service, p, review, liveTier.tier, recovered, () =>
+						Promise.resolve(),
+					);
 					return {
+						...settled,
 						id,
 						status: "applied",
 						path: p.path,
+						tier: liveTier.tier,
+						...(p.batchId ? { batchId: p.batchId } : {}),
+						autoApplied: review.actor === "automatic",
 						vaultWritten: true,
 						recovered,
 						reviewRecorded,
 						recordError,
-						indexed,
-						indexError,
-						scientificallyVerified: false,
 						humanReviewed: review.actor === "human",
 						reviewMethod: review.actor,
-						maintenance: "queued",
 					};
 				});
 			}),
@@ -308,13 +317,11 @@ export function createKnowledgeWikiReview(
 	// not by a marker a human may have typed into a page.
 	async function wikiHistory(service: BoundService, project: string) {
 		return withKnowledgeBinding(service.binding, async () => {
-			let names: string[];
-			try {
-				names = await io.state.list(`${rootFor(service)}/reviewed`);
-			} catch (error) {
-				if (errorCode(error) === "ENOENT") return [];
+			const names = await io.state.list(`${rootFor(service)}/reviewed`).catch((error) => {
+				if (errorCode(error) === "ENOENT") return null;
 				throw error;
-			}
+			});
+			if (!names) return [];
 			const items: WikiHistoryItem[] = [];
 			for (const name of names.filter((n) => /^[0-9a-f-]{36}\.json$/.test(n))) {
 				const record = await io.state.read(`${rootFor(service)}/reviewed/${name}`);
@@ -330,13 +337,13 @@ export function createKnowledgeWikiReview(
 					afterHash: p.afterHash,
 					reviewedAt: p.reviewedAt,
 					reviewMethod: p.reviewMethod,
+					...(p.tier ? { tier: p.tier } : {}),
+					...(p.batchId ? { batchId: p.batchId } : {}),
+					...(typeof p.autoApplied === "boolean" ? { autoApplied: p.autoApplied } : {}),
 				});
 			}
 			return items.sort((a, b) => b.reviewedAt - a.reviewedAt);
 		});
-	}
-	async function knownGeneratedPage(service: BoundService, project: string, path: string, hash: string) {
-		return (await wikiHistory(service, project)).some((p) => p.path === path && p.afterHash === hash);
 	}
 	// Host UI only; compare-and-swap protects edits made after the saved version.
 	async function undoWikiUpdate(
@@ -354,7 +361,10 @@ export function createKnowledgeWikiReview(
 				return exclusive(`${service.binding.vault}:wiki:${p.path}`, async () => {
 					const current = await currentNote(service, p.path);
 					if (current?.hash !== p.afterHash)
-						throw new Error("Wiki changed since saving; undo would overwrite edits");
+						throw Object.assign(
+							new Error("CONFLICT: Wiki changed since saving; undo would overwrite edits"),
+							{ code: "CONFLICT" },
+						);
 					const check = () => withKnowledgeBinding(service.binding, async () => {});
 					if (p.before === null) await io.files.remove(service.binding, p.path, p.afterHash, check);
 					else await io.files.write(service.binding, p.path, p.before, p.afterHash, check);

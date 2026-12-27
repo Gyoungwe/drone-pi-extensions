@@ -81,11 +81,20 @@ export function validateWikiSourcePaths(paths: unknown): asserts paths is string
 	});
 }
 
+const PROTECTED_NAV_NAMES_RE = /^(?:_?index|home|moc|context|readme)\.md$/i;
+const ALLOWED_CATEGORIZED_PREFIXES = [
+	"Library/Papers/",
+	"Library/Methods/",
+	"Library/Tools/",
+	"Library/Datasets/",
+	"Library/Concepts/",
+] as const;
+
 function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
-	const example = `Wiki/<slug>.md or Projects/${project}/Wiki/<slug>.md (for example Wiki/nature-volcano.md)`;
+	const example = `Wiki/<slug>.md, Inbox/<slug>.md, or Projects/${project}/Wiki/<slug>.md (for example Wiki/nature-volcano.md)`;
 	const message = nestedSubdir
-		? `Target must be a flat shared or current-project Wiki page, not navigation or a nested subdirectory. Use ${example}.`
-		: `Target must be a shared or current-project Wiki page, not navigation. Use ${example}.`;
+		? `Target must be a flat shared or current-project Wiki/Inbox page, not navigation or a nested subdirectory. Use ${example}.`
+		: `Target must be a shared or current-project Wiki/Inbox page, not navigation. Use ${example}.`;
 	return Object.assign(new Error(message), {
 		code: "invalid-wiki-target",
 		field: "path",
@@ -93,24 +102,34 @@ function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
 	});
 }
 
+function matchTargetTail(path: string, project: string): string | null {
+	const allowedPrefixes = [
+		"Wiki/",
+		"Inbox/",
+		`Projects/${project}/Wiki/`,
+		`Projects/${project}/Inbox/`,
+		...ALLOWED_CATEGORIZED_PREFIXES,
+	];
+	for (const prefix of allowedPrefixes) {
+		if (path.startsWith(prefix)) return path.slice(prefix.length);
+	}
+	return null;
+}
+
 export function targetWikiPath(path: unknown, project: string): string {
 	if (typeof path !== "string") throw invalidWikiTargetError(project);
 	const parts = path.split("/");
 	if (
 		!path.endsWith(".md") ||
+		path.startsWith("/") ||
 		path.includes("\\") ||
 		parts.some((part) => !part || part === "." || part === ".." || part.startsWith("."))
 	)
 		throw invalidWikiTargetError(project);
-	const prefix = `Projects/${project}/Wiki/`;
-	const tail = path.startsWith("Wiki/")
-		? path.slice(5)
-		: path.startsWith(prefix)
-			? path.slice(prefix.length)
-			: null;
+	const tail = matchTargetTail(path, project);
 	if (!tail) throw invalidWikiTargetError(project);
 	if (tail.includes("/")) throw invalidWikiTargetError(project, true);
-	if (/^Index\.md$/i.test(tail) || /[[\]#|\r\n]/.test(tail)) throw invalidWikiTargetError(project);
+	if (PROTECTED_NAV_NAMES_RE.test(tail) || /[[\]#|\r\n]/.test(tail)) throw invalidWikiTargetError(project);
 	return path;
 }
 

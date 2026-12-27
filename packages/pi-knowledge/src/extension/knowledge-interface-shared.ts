@@ -89,6 +89,8 @@ export interface WikiProposalInput {
 	rationale?: string;
 	source_paths?: readonly unknown[];
 	workspace_sources?: readonly unknown[];
+	batchId?: string;
+	multiFile?: boolean;
 }
 
 /** Host delivery contracts are opaque `unknown`; only their optional guidance is read. */

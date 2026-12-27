@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { KnowledgeBinding } from "./config.js";
 import { type ReadNoteResult, validateNote } from "./files.js";
 import * as policy from "./wiki-policy.js";
+import {
+	classifyKnowledgeProposalTier,
+	decorateK1AutoNote,
+	type KnowledgeProposalTier,
+} from "./wiki-tier.js";
 import { MAX_WORKSPACE_SOURCES, validateWorkspaceSourcePaths } from "./wiki-workspace-sources.js";
 
 export interface DraftSource {
@@ -107,6 +112,12 @@ function sealWikiDraft<Proposal extends policy.WikiProposalShape & { after: stri
 	};
 }
 
+export interface BuildWikiDraftOptions {
+	reviewMode?: "automatic" | "strict";
+	batchId?: string;
+	multiFile?: boolean;
+}
+
 export function buildWikiDraft(
 	binding: KnowledgeBinding,
 	project: string,
@@ -114,15 +125,32 @@ export function buildWikiDraft(
 	{ title, markdown, rationale }: ReturnType<typeof readWikiDraft>,
 	original: ReadNoteResult | null,
 	sources: DraftSource[],
+	options: BuildWikiDraftOptions = {},
 ) {
 	if (original && original.bytes > 64 * 1024)
 		throw new Error("Existing Wiki exceeds the bounded review size; split it before editing");
 	if (original && policy.managedParts(original.text).body.length > 24000)
 		throw new Error("Existing generated block exceeds the review size");
+	const id = randomUUID();
 	const refs = sourceReferences(sources);
-	const after = proposedText(original?.text ?? null, title.trim(), policy.stripManagedHeader(markdown), refs);
+	const rawAfter = proposedText(
+		original?.text ?? null,
+		title.trim(),
+		policy.stripManagedHeader(markdown),
+		refs,
+	);
+	const { tier } = classifyKnowledgeProposalTier({
+		originalContent: original?.text ?? null,
+		proposedContent: rawAfter,
+		path,
+		project,
+		reviewMode: options.reviewMode,
+		multiFile: options.multiFile,
+		sources,
+	});
+	const after = tier === "K1" ? decorateK1AutoNote(rawAfter, id) : rawAfter;
 	return sealWikiDraft({
-		id: randomUUID(),
+		id,
 		status: "pending",
 		vaultId: binding.vaultId,
 		bindingRevision: binding.revision,
@@ -135,6 +163,9 @@ export function buildWikiDraft(
 		before: original?.text ?? null,
 		beforeHash: original?.hash ?? null,
 		after,
+		tier,
+		...(options.batchId ? { batchId: options.batchId } : {}),
+		...(options.multiFile ? { multiFile: true } : {}),
 	});
 }
 
@@ -143,6 +174,7 @@ export function mergeWikiDraft(
 	newSources: DraftSource[],
 	markdown: unknown,
 	rationale: unknown,
+	reviewMode: "automatic" | "strict" = "automatic",
 ) {
 	const sourceKey = (source: DraftSource) =>
 		`${source.kind === "workspace" ? "workspace" : "vault"}:${source.path}`;
@@ -166,12 +198,23 @@ export function mergeWikiDraft(
 	if (merged.length > 22000)
 		throw new Error("Pending topic synthesis is too large; review it before adding another round");
 	const refs = sourceReferences(sources);
-	const after = proposedText(proposal.before, proposal.title, merged, refs);
+	const rawAfter = proposedText(proposal.before, proposal.title, merged, refs);
+	const tier: KnowledgeProposalTier = classifyKnowledgeProposalTier({
+		originalContent: proposal.before,
+		proposedContent: rawAfter,
+		path: proposal.path,
+		project: proposal.project,
+		reviewMode,
+		multiFile: proposal.multiFile === true,
+		sources,
+	}).tier;
+	const after = tier === "K1" ? decorateK1AutoNote(rawAfter, proposal.id) : rawAfter;
 	return sealWikiDraft({
 		...proposal,
 		createdAt: Date.now(),
 		rationale: `${proposal.rationale}\n\nAccumulated research round: ${rationale.trim()}`.slice(0, 1000),
 		sources,
 		after,
+		tier,
 	});
 }

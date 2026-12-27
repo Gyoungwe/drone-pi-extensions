@@ -93,6 +93,8 @@ export function createWikiReviewReader(
 			canApply: p.status === "pending" && !expired && !targetChanged && !sources.some((s) => s.changed),
 			expiresAt: p.createdAt + wikiPolicy.WIKI_PROPOSAL_MAX_AGE,
 			scientificallyVerified: false as const,
+			...(p.tier ? { tier: p.tier } : {}),
+			...(p.batchId ? { batchId: p.batchId } : {}),
 		};
 	}
 	async function listWikiProposals(service: { binding: KnowledgeBinding }, project: string) {
@@ -144,6 +146,8 @@ export function createWikiReviewReader(
 					expiresAt: p.createdAt + wikiPolicy.WIKI_PROPOSAL_MAX_AGE,
 					expired: Date.now() > p.createdAt + wikiPolicy.WIKI_PROPOSAL_MAX_AGE,
 					bindingChanged: p.bindingRevision !== service.binding.revision,
+					...(p.tier ? { tier: p.tier } : {}),
+					...(p.batchId ? { batchId: p.batchId } : {}),
 				});
 			} catch (error) {
 				problems.push({ id: name.slice(0, -5), error: (error as Error).message });

@@ -197,6 +197,10 @@ export interface KnowledgeRecentByCategoryResult extends KnowledgeReadScope {
 	counts: Record<string, number>;
 }
 
+import type { KnowledgeProposalTier } from "../core/wiki-tier.js";
+
+export type { KnowledgeProposalTier };
+
 export interface KnowledgeReviewsInput {
 	revision: number;
 	offset?: number;
@@ -211,6 +215,8 @@ export interface KnowledgeReviewItem {
 	expiresAt: number;
 	expired: boolean;
 	bindingChanged: boolean;
+	tier?: KnowledgeProposalTier;
+	batchId?: string;
 }
 export interface KnowledgeReviewsResult {
 	bindingRevision: number;
@@ -257,6 +263,8 @@ export interface KnowledgePreviewReviewResult {
 	canApply: boolean;
 	expiresAt: number;
 	scientificallyVerified: false;
+	tier?: KnowledgeProposalTier;
+	batchId?: string;
 }
 export interface KnowledgeRejectReviewInput {
 	revision: number;
@@ -284,6 +292,9 @@ export interface KnowledgeApplyReviewResult {
 	recovered: boolean;
 	recordError: string | null;
 	indexError: string | null;
+	tier?: KnowledgeProposalTier;
+	batchId?: string;
+	autoApplied?: boolean;
 }
 export interface KnowledgeReviewHistoryInput {
 	revision: number;
@@ -297,6 +308,9 @@ export interface KnowledgeReviewHistoryResult {
 		afterHash: string;
 		reviewedAt: number;
 		reviewMethod: string;
+		tier?: KnowledgeProposalTier;
+		batchId?: string;
+		autoApplied?: boolean;
 	}[];
 }
 export interface KnowledgeUndoReviewInput {

@@ -96,7 +96,7 @@ async function createWikiFixture(reviewMode: "strict" | "automatic" = "automatic
 	return { root, vault, cwd, outside, binding, io, wiki, service, ...files };
 }
 
-it("stages, previews, refuses auto-apply, and completes human apply lifecycle", async () => {
+it("stages, previews, auto-applies K1 pure-new workspace-sourced note, and requires human review in strict mode", async () => {
 	const f = await createWikiFixture("automatic");
 	const staged = await f.wiki.stageWikiProposal(f.service, "ticket-1", f.cwd, {
 		path: "Wiki/nature-volcano.md",
@@ -110,6 +110,7 @@ it("stages, previews, refuses auto-apply, and completes human apply lifecycle", 
 		],
 	});
 	expect(staged.status).toBe("pending");
+	expect(staged.tier).toBe("K1");
 	expect(staged.vaultWritten).toBe(false);
 	expect(staged.sources).toEqual([
 		expect.objectContaining({
@@ -131,27 +132,52 @@ it("stages, previews, refuses auto-apply, and completes human apply lifecycle", 
 			hash: sha256(f.rScript),
 		}),
 	]);
+	const preview = await f.wiki.previewWikiProposal(f.service, staged.id, "alpha");
+	expect(preview.canApply).toBe(true);
+	expect(preview.tier).toBe("K1");
+	expect(preview.after).toContain("`[workspace] _e2e_fixtures/paper_snippet.md`");
+	expect(preview.sources.every((s: { kind?: string }) => s.kind === "workspace")).toBe(true);
 	const autoAttempt = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
 	expect(autoAttempt).toMatchObject({
 		id: staged.id,
-		status: "pending",
-		reason: expect.stringContaining("human review"),
+		status: "applied",
+		tier: "K1",
+		autoApplied: true,
+		vaultWritten: true,
 	});
-	const preview = await f.wiki.previewWikiProposal(f.service, staged.id, "alpha");
-	expect(preview.canApply).toBe(true);
-	expect(preview.after).toContain("`[workspace] _e2e_fixtures/paper_snippet.md`");
-	expect(preview.sources.every((s: { kind?: string }) => s.kind === "workspace")).toBe(true);
-	const applied = await f.wiki.decideWikiProposal(
-		f.service,
-		staged.id,
+	const written = await readFile(join(f.vault, "Wiki/nature-volcano.md"), "utf8");
+	expect(written).toContain("origin: drone-auto");
+	expect(written).toContain("status: draft");
+	expect(written).toContain(`proposal_id: ${staged.id}`);
+	expect(written).toContain("`[workspace] figures/volcano_ref.png`");
+	expect(written).toContain(sha256(f.pngBytes));
+});
+
+it("refuses auto-apply in strict mode and completes human apply lifecycle", async () => {
+	const strict = await createWikiFixture("strict");
+	const strictStaged = await strict.wiki.stageWikiProposal(strict.service, "ticket-1", strict.cwd, {
+		path: "Wiki/nature-volcano-strict.md",
+		title: "Nature Volcano Strict",
+		markdown: "Strict mode check.",
+		rationale: "Ensure strict review requires confirmation.",
+		workspace_sources: ["_e2e_fixtures/paper_snippet.md"],
+	});
+	expect(strictStaged.tier).toBe("K3");
+	const strictAuto = await strict.wiki.autoApplyWikiProposal(
+		strict.service,
+		strictStaged.id,
 		"alpha",
-		staged.proposalHash,
+		strictStaged.proposalHash,
+	);
+	expect(strictAuto).toMatchObject({ id: strictStaged.id, status: "pending", reason: "strict-review" });
+	const applied = await strict.wiki.decideWikiProposal(
+		strict.service,
+		strictStaged.id,
+		"alpha",
+		strictStaged.proposalHash,
 		"apply",
 	);
 	expect(applied).toMatchObject({ status: "applied", vaultWritten: true, humanReviewed: true });
-	const written = await readFile(join(f.vault, "Wiki/nature-volcano.md"), "utf8");
-	expect(written).toContain("`[workspace] figures/volcano_ref.png`");
-	expect(written).toContain(sha256(f.pngBytes));
 });
 
 it("supports empty source_paths with workspace_sources and human reject without writing Vault", async () => {
@@ -191,8 +217,9 @@ it("allows combining verified Vault source_paths with workspace_sources up to 12
 	expect(staged.sources).toHaveLength(2);
 	expect(staged.sources[0].path).toBe("Library/Papers/verified.md");
 	expect(staged.sources[1]).toMatchObject({ kind: "workspace", path: "figures/volcano_ref.png" });
+	expect(staged.tier).toBe("K1");
 	const autoAttempt = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
-	expect(autoAttempt.status).toBe("pending");
+	expect(autoAttempt).toMatchObject({ status: "applied", tier: "K1", autoApplied: true });
 });
 
 it("rejects traversal, absolute paths, hidden/sensitive paths, control chars, disallowed extensions, and over-limit inputs", () => {
