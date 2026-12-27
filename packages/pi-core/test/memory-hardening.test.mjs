@@ -196,12 +196,13 @@ describe("P0-3: UI hand-edit protection against bot and main-session overwrite/f
 			name: "QC threshold",
 			body: "User corrected mt% < 10 for liver tissue",
 			file,
+			locked: true,
 		});
 		const memPath = join(listMemories(project(h)).dir, file);
 		const userBytes = readFileSync(memPath, "utf8");
 
 		// Same bot cannot forget or overwrite in place
-		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow(/edited by the user/i);
+		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow(/locked by the user/i);
 		const botRetry = await h.call("memory_save", {
 			type: "project",
 			name: "QC threshold",
@@ -213,7 +214,7 @@ describe("P0-3: UI hand-edit protection against bot and main-session overwrite/f
 
 		// Main session (actor: null) also cannot forget or overwrite in place
 		stopBot();
-		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow(/edited by the user/i);
+		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow(/locked by the user/i);
 		const mainRetry = await h.call("memory_save", {
 			type: "project",
 			name: "QC threshold",
@@ -224,12 +225,7 @@ describe("P0-3: UI hand-edit protection against bot and main-session overwrite/f
 		expect(readFileSync(memPath, "utf8")).toBe(userBytes);
 
 		// User can still edit and forget normally
-		saveMemoryAsUser(project(h), {
-			type: "project",
-			name: "QC threshold",
-			body: "User updated again",
-			file,
-		});
+		saveMemoryAsUser(project(h), { type: "project", name: "QC threshold", body: "User updated again", file });
 		expect(readMemory(project(h), file).entry.body).toBe("User updated again");
 		expect(forgetMemoryAsUser(project(h), file)).toMatchObject({ action: "forget", actor: "user" });
 	});
@@ -252,7 +248,7 @@ describe("P0-3: undo protection after user deletion", () => {
 
 		await expect(
 			h.call("memory_save", { action: "undo", revision: botForget.details.revisionId }),
-		).rejects.toThrow(/edited by the user/i);
+		).rejects.toThrow(/changed after revision/i);
 		expect(existsSync(join(listMemories(project(h)).dir, file))).toBe(false);
 
 		const recreated = saveMemoryAsUser(project(h), {
@@ -299,7 +295,8 @@ function makeObsHarness({ summaryModel = "openai/gpt-4o-mini", completeImpl } = 
 	const pi = {
 		on: (name, fn) => listeners.set(name, [...(listeners.get(name) ?? []), fn]),
 		events,
-		getSettings: () => (summaryModel ? { "pi-core": { summaryModel } } : {}),
+		getSettings: () =>
+			summaryModel ? { "pi-core": { summaryModel, memoryPolicyMode: "strict_approval" } } : {},
 		appendEntry: (customType, data) =>
 			branch.push({ id: `e-${branch.length + 1}`, type: "custom", customType, data }),
 		registerCommand: () => undefined,

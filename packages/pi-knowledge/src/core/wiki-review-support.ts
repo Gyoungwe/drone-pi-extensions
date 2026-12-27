@@ -2,6 +2,14 @@
 import type { KnowledgeBinding } from "./config.js";
 import { canRead, validateNote } from "./files.js";
 import type { KnowledgeService } from "./service.js";
+import type { WikiReviewPorts } from "./wiki-review-ports.js";
+import {
+	classifyKnowledgeProposalTier,
+	hasK1AutoFrontmatter,
+	hasWikiContentRisk,
+	type KnowledgeProposalTier,
+	type KnowledgeProposalTierResult,
+} from "./wiki-tier.js";
 import { MAX_WORKSPACE_SOURCES, validateWorkspaceSourceReceipt } from "./wiki-workspace-sources.js";
 
 export type BoundService = { binding: KnowledgeBinding };
@@ -18,6 +26,8 @@ export type WikiStageInput = {
 	rationale?: unknown;
 	source_paths?: unknown;
 	workspace_sources?: unknown;
+	batchId?: unknown;
+	multiFile?: unknown;
 };
 export interface WikiReviewAuthority {
 	actor: string;
@@ -32,6 +42,135 @@ export interface WikiHistoryItem {
 	afterHash: string;
 	reviewedAt: number;
 	reviewMethod: string;
+	tier?: KnowledgeProposalTier;
+	batchId?: string;
+	autoApplied?: boolean;
+}
+
+export function resolveProposalTier(
+	p: {
+		path: string;
+		project: string;
+		before: string | null;
+		after: string;
+		sources: readonly { kind?: unknown }[];
+		multiFile?: boolean;
+	},
+	liveOriginal: string | null,
+	reviewMode: "automatic" | "strict",
+): KnowledgeProposalTierResult {
+	return classifyKnowledgeProposalTier({
+		originalContent: liveOriginal,
+		proposedContent: p.after,
+		path: p.path,
+		project: p.project,
+		reviewMode,
+		multiFile: p.multiFile === true,
+		sources: p.sources,
+	});
+}
+
+export function assertAutoApplyAllowed(
+	reviewMode: "automatic" | "strict",
+	liveTier: KnowledgeProposalTierResult,
+	afterText: string,
+	recovered: boolean,
+	hasCurrent: boolean,
+): void {
+	if (reviewMode !== "automatic") throw new Error("Strict review requires confirmation");
+	if (hasWikiContentRisk(afterText))
+		throw new Error("Wiki proposal content failed safety guard; human review required");
+	if (liveTier.tier === "K3") {
+		throw new Error(
+			liveTier.reason === "workspace-source-existing-note"
+				? "Workspace-sourced updates to existing Wiki pages require human review"
+				: "Existing prose rewrite or multi-file change requires confirmation",
+		);
+	}
+	if (liveTier.tier === "K1" && !recovered && hasCurrent)
+		throw new Error("Existing page cannot be auto-written as K1; confirmation required");
+	if (liveTier.tier === "K1" && !recovered && !hasK1AutoFrontmatter(afterText))
+		throw new Error("K1 auto-apply requires drone-auto draft frontmatter; human review required");
+}
+
+export async function writeWithK2Snapshot(
+	io: WikiReviewPorts,
+	root: string,
+	p: { id: string; before: string | null; beforeHash: string | null },
+	snapshotK2: boolean,
+	review: WikiReviewAuthority,
+	writeOp: () => Promise<void>,
+): Promise<void> {
+	const reviewPath = `${root}/reviewed/${p.id}.json`;
+	if (snapshotK2) {
+		const current = await io.state.read(reviewPath);
+		await io.state.write(
+			reviewPath,
+			{
+				...p,
+				tier: "K2",
+				status: "applying",
+				autoApplied: true,
+				reviewMethod: review.actor,
+				humanReviewed: false,
+				scientificallyVerified: false,
+			},
+			current?.version ?? null,
+		);
+	}
+	try {
+		await writeOp();
+	} catch (writeErr) {
+		if (snapshotK2) {
+			const snap = await io.state.read(reviewPath).catch(() => null);
+			if (snap) await io.state.remove(reviewPath, snap.version).catch(() => undefined);
+		}
+		throw writeErr;
+	}
+}
+
+export async function finalizeAppliedProposal(
+	service: IndexedService,
+	p: { id: string; path: string; proposalHash: string; tier?: KnowledgeProposalTier; batchId?: string },
+	review: WikiReviewAuthority,
+	tier: KnowledgeProposalTier,
+	recovered: boolean,
+	recordFinish: () => Promise<void>,
+) {
+	let reviewRecorded = true,
+		recordError: string | null = null,
+		indexed = true,
+		indexError: string | null = null;
+	try {
+		await recordFinish();
+	} catch (error) {
+		reviewRecorded = false;
+		recordError = errorMessage(error);
+	}
+	try {
+		await service.request("changed", { paths: [p.path] });
+	} catch (error) {
+		indexed = false;
+		indexError = errorMessage(error);
+	}
+	return {
+		id: p.id,
+		status: "applied",
+		path: p.path,
+		tier,
+		...(p.batchId ? { batchId: p.batchId } : {}),
+		autoApplied: review.actor === "automatic",
+		vaultWritten: true,
+		recovered,
+		reviewRecorded,
+		recordError,
+		indexed,
+		indexError,
+		scientificallyVerified: false,
+		humanReviewed: review.actor === "human",
+		reviewMethod: review.actor,
+		maintenance: "queued",
+	};
 }
 export interface WikiMergeInput {
 	markdown?: unknown;

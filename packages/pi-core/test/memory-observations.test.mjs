@@ -81,6 +81,7 @@ function createHarness(opts) {
 			"pi-core": {
 				...(opts.summaryModel ? { summaryModel: opts.summaryModel } : {}),
 				globalMemoryDir: opts.globalMemoryDir,
+				memoryPolicyMode: opts.memoryPolicyMode ?? "strict_approval",
 			},
 		}),
 		appendEntry: (customType, data) =>

@@ -230,6 +230,7 @@ it("rejects kind-tampering bypass of immutableWikiProposalHash and preserves wor
 	});
 	expect(merged.sources).toHaveLength(2);
 	expect(merged.sources.some((s: { kind?: string }) => s.kind === "workspace")).toBe(true);
+	// Pure-new K1 note with validated workspace + Vault sources auto-applies
 	const autoAfterMerge = await f.wiki.autoApplyWikiProposal(
 		f.service,
 		merged.id,
@@ -237,6 +238,47 @@ it("rejects kind-tampering bypass of immutableWikiProposalHash and preserves wor
 		merged.proposalHash,
 	);
 	expect(autoAfterMerge).toMatchObject({
+		status: "applied",
+		tier: "K1",
+		autoApplied: true,
+	});
+});
+
+it("keeps workspace-sourced updates to existing Wiki pages as K3 requiring human review", async () => {
+	const f = await createSecurityFixture("automatic");
+	const existing = "# Existing Guard\n\nHuman notes.\n";
+	await writeFile(join(f.vault, "Wiki/hash-guard.md"), existing, "utf8");
+	const existingService = {
+		...f.service,
+		async evidenceReceipts(_ticket: string, _cwd: string, paths: string[]) {
+			return {
+				project: "alpha",
+				sources: paths.map((p) => ({
+					path: p,
+					hash: sha256(p === "Wiki/hash-guard.md" ? existing : "# Vault Paper\nVerified note.\n"),
+					startLine: 1,
+					endLine: 2,
+					excerptHash: sha256(p === "Wiki/hash-guard.md" ? existing : "# Vault Paper\nVerified note.\n"),
+					paperDois: [] as string[],
+				})),
+			};
+		},
+	};
+	const existingStaged = await f.wiki.stageWikiProposal(existingService, "ticket-1", f.cwd, {
+		path: "Wiki/hash-guard.md",
+		title: "Hash Guard",
+		markdown: "Attempted workspace-sourced overwrite of existing page.",
+		rationale: "Existing page + workspace_sources must stay K3.",
+		workspace_sources: ["Library/Papers/verified.md"],
+	});
+	expect(existingStaged.tier).toBe("K3");
+	const existingAuto = await f.wiki.autoApplyWikiProposal(
+		existingService,
+		existingStaged.id,
+		"alpha",
+		existingStaged.proposalHash,
+	);
+	expect(existingAuto).toMatchObject({
 		status: "pending",
 		reason: expect.stringContaining("human review"),
 	});

@@ -11,6 +11,11 @@ import { type MemoryChronology, parseChronologyFields, serializeChronologyLines 
 export const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
 export type MemoryClaim = "fact" | "judgment";
+export const MEMORY_ORIGINS = ["auto_chat", "sleep_tidy", "user_manual", "tool_save", "ask_user"] as const;
+export type MemoryOrigin = (typeof MEMORY_ORIGINS)[number];
+const ORIGIN_SET = new Set<string>(MEMORY_ORIGINS);
+export const isMemoryOrigin = (value: unknown): value is MemoryOrigin =>
+	typeof value === "string" && ORIGIN_SET.has(value);
 export const MEMORY_SOURCE_KINDS = ["doi", "zotero", "wiki", "handoff", "artifact", "url", "note"] as const;
 export type MemorySourceKind = (typeof MEMORY_SOURCE_KINDS)[number];
 export interface MemorySource {
@@ -19,6 +24,7 @@ export interface MemorySource {
 	label?: string;
 }
 export const MEMORY_INDEX = "MEMORY.md";
+export const CORE_PROFILE_FILE = "core-profile.md";
 const MAX_MEMORY_SOURCES = 16;
 const SOURCE_KIND_SET = new Set<string>(MEMORY_SOURCE_KINDS);
 const hasControlChars = (s: string) => {
@@ -44,6 +50,14 @@ export interface MemoryEntry extends MemoryChronology {
 	sources?: MemorySource[];
 	/** `reference` only: the compute host (pi-lab-tools SSH alias) the pointer applies to. */
 	host?: string;
+	/** Provenance of how this entry entered memory; omitted when absent. */
+	origin?: MemoryOrigin;
+	/** Shared group id for atomic batch undo (e.g. sleep consolidation or multi-item turn). */
+	undoGroupId?: string;
+	/** Points to the archiveId or file this entry superseded. */
+	supersedesId?: string;
+	/** Explicit user lock: when true, AI auto-modification and grooming are blocked (L3). */
+	locked?: boolean;
 }
 
 /** SSH-alias shaped host label: no spaces, slashes, quotes, control chars or option-like leading `-`. */
@@ -89,7 +103,7 @@ export type MemoryFile = MemoryEntry & { file: string; text: string };
 export const isClaim = (value: unknown): value is MemoryClaim => value === "fact" || value === "judgment";
 export const contentHash = (text: string) => sha256Hex(text);
 export const isEntryFile = (file: string) =>
-	!file.startsWith(".") && /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
+	!file.startsWith(".") && /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX && file !== CORE_PROFILE_FILE;
 
 export function memorySlug(name: string): string {
 	const slug = name
@@ -111,6 +125,10 @@ export function serializeMemory(entry: MemoryEntry): string {
 		...(entry.edited === "user" ? ["edited: user\n"] : []),
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
 		...(entry.type === "reference" && isValidMemoryHost(entry.host) ? [`host: ${entry.host}\n`] : []),
+		...(isMemoryOrigin(entry.origin) ? [`origin: ${entry.origin}\n`] : []),
+		...(entry.undoGroupId ? [`undoGroupId: ${oneLine(entry.undoGroupId)}\n`] : []),
+		...(entry.supersedesId ? [`supersedesId: ${oneLine(entry.supersedesId)}\n`] : []),
+		...(entry.locked === true ? ["locked: true\n"] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 		...serializeChronologyLines(entry),
 	];
@@ -148,6 +166,10 @@ export function parseMemory(text: string): MemoryEntry | null {
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
 		...(type === "reference" && isValidMemoryHost(fields.host) ? { host: fields.host } : {}),
+		...(isMemoryOrigin(fields.origin) ? { origin: fields.origin } : {}),
+		...(fields.undoGroupId ? { undoGroupId: fields.undoGroupId } : {}),
+		...(fields.supersedesId ? { supersedesId: fields.supersedesId } : {}),
+		...(fields.locked === "true" ? { locked: true } : {}),
 		...chronology,
 	};
 }

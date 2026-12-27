@@ -185,13 +185,23 @@ describe("P0-3 counterexamples: undo, slug collision, and case-insensitive histo
 			name: "MT% < 10",
 			body: "User edited",
 			file,
+			locked: true,
 		});
 		const store = openMemoryLayer(project(h));
 		// Even if user undoes their own edit back to rev 1's hash, bot cannot undo rev 1
 		store.undo("user", userEdit.revisionId);
 		await expect(
 			h.call("memory_save", { action: "undo", revision: saved.details.revisionId }),
-		).rejects.toThrow(/edited by the user/i);
+		).rejects.toThrow(/changed after revision/i);
+
+		// Lock the file and verify colliding slug cannot overwrite locked file
+		saveMemoryAsUser(project(h), {
+			type: "project",
+			name: "MT% < 10",
+			body: "User locked",
+			file,
+			locked: true,
+		});
 
 		// Different title with same slug ("mt-10") cannot overwrite user-protected file
 		const memPath = join(listMemories(project(h)).dir, file);
@@ -264,7 +274,9 @@ function makeObsCounterexampleHarness(drafts) {
 	const pi = {
 		on: (name, fn) => listeners.set(name, [...(listeners.get(name) ?? []), fn]),
 		events,
-		getSettings: () => ({ "pi-core": { summaryModel: "openai/gpt-4o-mini" } }),
+		getSettings: () => ({
+			"pi-core": { summaryModel: "openai/gpt-4o-mini", memoryPolicyMode: "strict_approval" },
+		}),
 		appendEntry: (customType, data) =>
 			branch.push({ id: `e-${branch.length + 1}`, type: "custom", customType, data }),
 		registerCommand: () => undefined,

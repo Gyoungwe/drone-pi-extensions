@@ -143,13 +143,14 @@ describe("Review counterexamples: edited: user forgery & undo blocking", () => {
 			name: "Protected pref",
 			body: "user v2",
 			file: target.details.file,
+			locked: true,
 		});
 		for (let i = 0; i < MAX_REVISIONS + 10; i += 1) {
 			layer.save("bot:analyst", { type: "project", name: "Rollover", body: `roll-${i}` });
 		}
 		expect(() => layer.undo("bot:analyst", editedByUser.revisionId)).toThrow();
 		await expect(h.call("memory_save", { action: "forget", file: target.details.file })).rejects.toThrow(
-			"edited by the user",
+			"locked by the user",
 		);
 		expect(readMemory(project(h), target.details.file).entry?.body).toBe("user v2");
 	});

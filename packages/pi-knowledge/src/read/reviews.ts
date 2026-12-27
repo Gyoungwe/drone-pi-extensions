@@ -139,6 +139,9 @@ export function createKnowledgeReviewModel(owner: KnowledgeReviewOwner) {
 					recovered,
 					recordError,
 					indexError,
+					tier,
+					batchId,
+					autoApplied,
 				} = result;
 				return {
 					id,
@@ -150,6 +153,9 @@ export function createKnowledgeReviewModel(owner: KnowledgeReviewOwner) {
 					recovered,
 					recordError,
 					indexError,
+					...(tier ? { tier } : {}),
+					...(batchId ? { batchId } : {}),
+					...(typeof autoApplied === "boolean" ? { autoApplied } : {}),
 				};
 			});
 		},

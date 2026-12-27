@@ -130,6 +130,7 @@ function saveDurable({ params: p, ctx, identity, layer, open }: Call) {
 		body,
 		claim: claimResult.claim,
 		sources: p.sources,
+		...(p.file ? { file: p.file } : {}),
 		...(p.host !== undefined ? { host: p.host } : {}),
 	});
 	const notes = [

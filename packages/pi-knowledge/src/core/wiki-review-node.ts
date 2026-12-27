@@ -77,7 +77,9 @@ export function createLocalWikiReviewPorts(
 			try {
 				await check();
 				if (((await files.read(binding, path))?.hash ?? null) !== expectedHash)
-					throw new Error("Wiki changed during review; no overwrite applied");
+					throw Object.assign(new Error("Wiki changed during review; no overwrite applied"), {
+						code: "CONFLICT",
+					});
 				if (expectedHash === null) await link(temporary, full);
 				else await renameWithRetry(temporary, full);
 			} finally {
@@ -89,7 +91,7 @@ export function createLocalWikiReviewPorts(
 		async remove(binding, path, expectedHash, check) {
 			await check();
 			if ((await files.read(binding, path))?.hash !== expectedHash)
-				throw new Error("Wiki changed during undo");
+				throw Object.assign(new Error("Wiki changed during undo"), { code: "CONFLICT" });
 			await unlink(await containedVaultFile(binding.vault, path));
 			if (await files.read(binding, path)) throw new Error("Wiki removal could not be read back");
 		},

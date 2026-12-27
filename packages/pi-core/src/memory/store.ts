@@ -1,3 +1,4 @@
+import { type ArchiveReason, appendArchiveEntry } from "./archive.js";
 import { type MemoryChronology, mergeChronology } from "./chronology.js";
 import {
 	contentHash,
@@ -6,6 +7,7 @@ import {
 	type MemoryClaim,
 	type MemoryEntry,
 	type MemoryFile,
+	type MemoryOrigin,
 	type MemorySource,
 	type MemorySourceKind,
 	memorySlug,
@@ -36,11 +38,14 @@ import {
 export const USER_AUTHOR = "user";
 /** Explicit non-empty pseudo-author for main-session writes (replaces ambiguous `null`). */
 export const MAIN_SESSION_AUTHOR = "session:main";
+/** Non-user system actor for autonomous sleep-hygiene consolidation (enforces lock & hand-edit guards). */
+export const SLEEP_HYGIENE_AUTHOR = "system:sleep-hygiene";
 export type MemoryActor = string | null;
 
 export function canModify(actor: MemoryActor, author: string | null, edited = false): boolean {
 	if (actor === USER_AUTHOR) return true;
 	if (edited || actor === null) return false;
+	if (actor === SLEEP_HYGIENE_AUTHOR) return true;
 	if (author === null) return actor === MAIN_SESSION_AUTHOR;
 	return actor === author;
 }
@@ -57,8 +62,12 @@ export interface MemoryEntryView extends MemoryChronology {
 	sources: MemorySource[];
 	/** `reference` entries only: the compute host (SSH alias) the pointer applies to. */
 	host: string | null;
+	origin?: MemoryOrigin;
+	undoGroupId?: string;
+	supersedesId?: string;
+	locked: boolean;
 	externallyModified: boolean;
-	/** `edited: user`, a user revision, an external edit or an unknown origin: never overwritten by bots or groom. */
+	/** Provenance (`edited: user` or user revision). Does not block AI/grooming unless `locked: true`. */
 	editedByUser: boolean;
 	hash: string;
 }
@@ -79,6 +88,13 @@ export interface MemoryChange {
 	revisionId: number;
 	hash: string | null;
 	renamed?: boolean;
+	archiveId?: string;
+}
+
+export interface ForgetOptions {
+	readonly reason?: ArchiveReason;
+	readonly replacedBy?: string;
+	readonly undoGroupId?: string;
 }
 
 export interface SaveInput extends MemoryChronology {
@@ -88,19 +104,20 @@ export interface SaveInput extends MemoryChronology {
 	body: string;
 	claim?: MemoryClaim;
 	sources?: readonly MemorySource[];
-	/** Update this exact file (the library's "edit"); without it the entry gets its own name. */
 	file?: string;
-	/** `reference` only: SSH alias; `""` clears it, `undefined` keeps an edited entry's host. */
 	host?: string;
-	/** Set true only when completion is explicitly confirmed by the user/system. */
+	origin?: MemoryOrigin;
+	undoGroupId?: string;
+	supersedesId?: string;
+	locked?: boolean;
 	completionConfirmed?: boolean;
 }
 
-function notYours(file: string, author: string | null, edited: boolean, userProtected = false): Error {
-	const owner = edited
-		? "was changed by hand outside pi-core"
-		: userProtected
-			? "was edited by the user or has an unverified history"
+function notYours(file: string, author: string | null, edited: boolean, locked = false): Error {
+	const owner = locked
+		? "is locked by the user"
+		: edited
+			? "was changed by hand outside pi-core"
 			: `belongs to ${author ?? "an entry without author"}`;
 	return new Error(
 		`${file} ${owner}; only its author or the user can change it. Write a new entry that refers to it instead.`,
@@ -123,6 +140,10 @@ function buildEntryView(dir: string, entry: MemoryFile, rows = readRevisions(dir
 		...(entry.completedAt ? { completedAt: entry.completedAt } : {}),
 		...(entry.savedAt ? { savedAt: entry.savedAt } : {}),
 		...(entry.expiresAt ? { expiresAt: entry.expiresAt } : {}),
+		...(entry.origin ? { origin: entry.origin } : {}),
+		...(entry.undoGroupId ? { undoGroupId: entry.undoGroupId } : {}),
+		...(entry.supersedesId ? { supersedesId: entry.supersedesId } : {}),
+		locked: entry.locked === true,
 		externallyModified: externallyModified(dir, entry.file, entry.text, rows),
 		editedByUser: isUserProtected(dir, entry.file, entry.text, rows),
 		hash: contentHash(entry.text),
@@ -133,7 +154,7 @@ function buildMemoryChange(
 	layer: MemoryLocation["layer"],
 	revision: MemoryRevision,
 	actor: MemoryActor,
-	extra: { renamed?: boolean; claim?: MemoryClaim | null } = {},
+	extra: { renamed?: boolean; claim?: MemoryClaim | null; archiveId?: string } = {},
 ): MemoryChange {
 	const after = revision.after ?? revision.before;
 	const { claim, ...rest } = extra;
@@ -157,14 +178,12 @@ function buildMemoryChange(
 export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {}) {
 	const { dir, legacy } = memoryDirs(location);
 	const assertProjectSafe = () => {
-		if (location.layer === "project" && location.projectPath) {
+		if (location.layer === "project" && location.projectPath)
 			assertSafeProjectMemoryPaths(location.projectPath);
-		}
 	};
 	const ensureGitignore = () => {
-		if (location.layer === "project" && location.projectPath) {
+		if (location.layer === "project" && location.projectPath)
 			ensureProjectMemoryGitignore(location.projectPath);
-		}
 	};
 	if (migrate) {
 		assertProjectSafe();
@@ -176,10 +195,10 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 	const change: Change = (revision, actor, extra) => buildMemoryChange(layer, revision, actor, extra);
 	const guard = (actor: MemoryActor, existing: MemoryFile) => {
 		const rows = readRevisions(dir);
-		const edited = externallyModified(dir, existing.file, existing.text, rows);
-		const protectedByUser = isUserProtected(dir, existing.file, existing.text, rows);
-		if (!canModify(actor, existing.author ?? null, edited || protectedByUser))
-			throw notYours(existing.file, existing.author ?? null, edited, protectedByUser);
+		const editedOutside = externallyModified(dir, existing.file, existing.text, rows);
+		const isLocked = existing.locked === true;
+		if (!canModify(actor, existing.author ?? null, editedOutside || isLocked))
+			throw notYours(existing.file, existing.author ?? null, editedOutside, isLocked);
 	};
 	return {
 		layer,
@@ -197,18 +216,16 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 			if (!ref) return [];
 			const rows = readRevisions(dir);
 			return listMemoryDir(dir)
-				.filter((entry) =>
-					entry.sources?.some((source) => source.ref === ref && (!query.kind || source.kind === query.kind)),
-				)
-				.map((entry) => view(entry, rows));
+				.filter((e) => e.sources?.some((s) => s.ref === ref && (!query.kind || s.kind === query.kind)))
+				.map((e) => view(e, rows));
 		},
 		save: (actor: MemoryActor, input: SaveInput): MemoryChange => {
 			ensureGitignore();
 			return withMemoryDirLock(dir, () => save(dir, actor, input, guard, change));
 		},
-		forget: (actor: MemoryActor, file: string): MemoryChange | null => {
+		forget: (actor: MemoryActor, file: string, options?: ForgetOptions): MemoryChange | null => {
 			assertProjectSafe();
-			return withMemoryDirLock(dir, () => forget(dir, actor, file, guard, change));
+			return withMemoryDirLock(dir, () => forget(dir, actor, file, guard, change, options));
 		},
 		undo: (actor: MemoryActor, revisionId: number): MemoryChange => {
 			assertProjectSafe();
@@ -223,7 +240,7 @@ type Guard = (actor: MemoryActor, existing: MemoryFile) => void;
 type Change = (
 	revision: MemoryRevision,
 	actor: MemoryActor,
-	extra?: { renamed?: boolean; claim?: MemoryClaim | null },
+	extra?: { renamed?: boolean; claim?: MemoryClaim | null; archiveId?: string },
 ) => MemoryChange;
 
 function forget(
@@ -232,17 +249,26 @@ function forget(
 	file: string,
 	guard: Guard,
 	change: Change,
+	options: ForgetOptions = {},
 ): MemoryChange | null {
 	const existing = listMemoryDir(dir).find((item) => item.file === file);
 	if (!existing) return null;
 	guard(actor, existing);
+	const archive = appendArchiveEntry(dir, {
+		originalFile: file,
+		originalContent: existing.text,
+		entrySnapshot: existing,
+		reason: options.reason ?? (actor === USER_AUTHOR ? "user_forgot" : "superseded"),
+		...(options.replacedBy ? { replacedBy: options.replacedBy } : {}),
+		...(options.undoGroupId ? { undoGroupId: options.undoGroupId } : {}),
+	});
 	restoreMemoryText(dir, file, null);
 	const revision = recordRevision(
 		dir,
 		{ actor, action: "forget", file, before: existing.text, after: null },
 		{ purgeCredentials: true },
 	);
-	return change(revision, actor, { claim: existing.claim ?? null });
+	return change(revision, actor, { claim: existing.claim ?? null, archiveId: archive.archiveId });
 }
 
 function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, change: Change): MemoryChange {
@@ -252,17 +278,18 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 	const host = resolveHost(input, existing);
 	const rows = readRevisions(dir);
 	const base = `${input.type}_${memorySlug(input.name)}`;
-	// A same-named entry is updated only when this actor may change it; otherwise the new one gets its own name.
 	const file =
 		existing?.file ??
 		chooseFile(dir, base, (current) => {
 			if (actor === USER_AUTHOR) return false;
-			return canModify(actor, current.author ?? null, isUserProtected(dir, current.file, current.text, rows));
+			const blocked = current.locked === true || externallyModified(dir, current.file, current.text, rows);
+			return canModify(actor, current.author ?? null, blocked);
 		});
 	const before = readMemoryText(dir, file) ?? null;
 	const prior = existing ?? (before ? (parseMemory(before) ?? undefined) : undefined);
 	const author = existing ? existing.author : actor === null ? undefined : actor;
 	const edited = actor === USER_AUTHOR || existing?.edited === "user" ? ("user" as const) : undefined;
+	const locked = input.locked !== undefined ? input.locked : prior?.locked;
 	const sources = normalizeMemorySources(input.sources);
 	const chronology = mergeChronology(prior, input, {
 		savedAt: input.savedAt,
@@ -279,12 +306,30 @@ function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, c
 		claim: input.claim ?? "judgment",
 		...(sources.length ? { sources } : {}),
 		...(host ? { host } : {}),
+		...((input.origin ?? prior?.origin) ? { origin: input.origin ?? prior?.origin } : {}),
+		...(input.undoGroupId ? { undoGroupId: input.undoGroupId } : {}),
+		...(input.supersedesId ? { supersedesId: input.supersedesId } : {}),
+		...(locked === true ? { locked: true } : {}),
 		...chronology,
 	};
 	const after = serializeMemory(entry);
+	const archiveId =
+		before !== null && before !== after && !input.supersedesId
+			? appendArchiveEntry(dir, {
+					originalFile: file,
+					originalContent: before,
+					entrySnapshot: prior ?? null,
+					reason: "superseded",
+					replacedBy: file,
+					...(input.undoGroupId ? { undoGroupId: input.undoGroupId } : {}),
+				}).archiveId
+			: undefined;
 	restoreMemoryText(dir, file, after);
 	const revision = recordRevision(dir, { actor, action: "save", file, before, after });
-	return change(revision, actor, { renamed: !existing && file !== `${base}.md` });
+	return change(revision, actor, {
+		renamed: !existing && file !== `${base}.md`,
+		...(archiveId ? { archiveId } : {}),
+	});
 }
 
 function resolveHost(input: SaveInput, existing: MemoryFile | undefined): string | undefined {
@@ -312,18 +357,22 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 			`revision ${revisionId} was made by ${revision.actor ?? "no identity"}; only it or the user can undo it.`,
 		);
 	const current = readMemoryText(dir, revision.file) ?? null;
-	if (actor !== USER_AUTHOR && isUserProtected(dir, revision.file, current, rows))
-		throw notYours(revision.file, null, externallyModified(dir, revision.file, current, rows), true);
-	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
+	const currentLocked = current !== null && parseMemory(current)?.locked === true;
+	const editedOutside = externallyModified(dir, revision.file, current, rows);
+	if (actor !== USER_AUTHOR && (currentLocked || editedOutside))
+		throw notYours(revision.file, null, editedOutside, currentLocked);
+	if (
+		(current === null ? null : contentHash(current)) !== revision.afterHash ||
+		rows.some((r) => r.file === revision.file && r.id > revision.id)
+	)
 		throw new Error(`${revision.file} changed after revision ${revisionId}; undo the later change first.`);
 	if (
 		revision.before !== null &&
 		(isPurgedCredentialText(revision.before) || contentHash(revision.before) !== revision.beforeHash)
-	) {
+	)
 		throw new Error(
 			`cannot undo revision ${revisionId} of ${revision.file}: historical content was purged because it contained a credential.`,
 		);
-	}
 	restoreMemoryText(dir, revision.file, revision.before);
 	return change(
 		recordRevision(dir, {
@@ -337,3 +386,5 @@ function undo(dir: string, actor: MemoryActor, revisionId: number, change: Chang
 		actor,
 	);
 }
+
+export { supersedeMemoryEntry, toggleMemoryLock } from "./store-ops.js";

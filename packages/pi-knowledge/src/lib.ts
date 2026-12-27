@@ -87,6 +87,23 @@ export {
 	noteCategory,
 } from "./core/note-category.js";
 export { SETTINGS_KEY, UNCONFIGURED_HINT } from "./core/settings.js";
+export { targetWikiPath } from "./core/wiki-policy.js";
+export { createKnowledgeWikiReview } from "./core/wiki-review.js";
+export type {
+	WikiHistoryItem,
+	WikiReviewAuthority,
+	WikiStageInput,
+} from "./core/wiki-review-support.js";
+export {
+	classifyKnowledgeProposalTier,
+	decorateK1AutoNote,
+	hasWikiContentRisk,
+	isStrictAppendOnly,
+	type KnowledgeProposalTier,
+	type KnowledgeProposalTierInput,
+	type KnowledgeProposalTierResult,
+	normalizeBatchId,
+} from "./core/wiki-tier.js";
 export {
 	CATEGORIES_TOPIC,
 	READ_TOPIC,

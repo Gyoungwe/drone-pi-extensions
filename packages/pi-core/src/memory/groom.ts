@@ -16,7 +16,7 @@ import { assertSafeProjectMemoryPaths } from "./files.js";
 import { validateMemoryWrite } from "./guard.js";
 import type { MemoryLayer, MemoryLocation } from "./locations.js";
 import { withMemoryDirLock } from "./lock.js";
-import { isUserProtected, type MemoryRevision, readRevisions } from "./revisions.js";
+import { externallyModified, type MemoryRevision, readRevisions } from "./revisions.js";
 import { type MemoryChange, openMemoryLayer, USER_AUTHOR } from "./store.js";
 
 /** Closed set: grooming never does anything else. */
@@ -278,7 +278,9 @@ function computeSuggestions(dir: string): GroomSuggestion[] {
 	const entries = sortEntries(listMemoryDir(dir).filter(isActiveEntry));
 	const rows = readRevisions(dir);
 	const protectedFiles = new Set(
-		entries.filter((e) => isUserProtected(dir, e.file, e.text, rows)).map((e) => e.file),
+		entries
+			.filter((e) => e.locked === true || externallyModified(dir, e.file, e.text, rows))
+			.map((e) => e.file),
 	);
 	const ctx: Ctx = { rows, protectedFiles };
 	const used = new Set<string>();
