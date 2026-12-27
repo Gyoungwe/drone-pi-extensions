@@ -121,6 +121,22 @@ async function createSdkHarness({
 	return { session, project, agentDir, recordedCalls };
 }
 
+function emitCompact(h, id) {
+	return h.session.extensionRunner.emit({
+		type: "session_compact",
+		compactionEntry: {
+			type: "compaction",
+			id,
+			parentId: null,
+			timestamp: new Date().toISOString(),
+			summary: "compacted",
+			firstKeptEntryId: id,
+			tokensBefore: 100,
+		},
+		fromExtension: false,
+	});
+}
+
 async function verifyFreezeThenUserRefresh(h, globalDir, initial) {
 	// Turn 1: initial injection
 	await h.session.prompt("Turn 1");
@@ -144,25 +160,26 @@ async function verifyFreezeThenUserRefresh(h, globalDir, initial) {
 	expect(h.recordedCalls[2].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
 	expect(h.recordedCalls[2].collapsedHead).toContain("Initial GRCh37");
 
-	// Scenario B1: User edits existing entry -> refreshes once on Turn 4, stabilizes on Turn 5
+	// Scenario B1: User edits existing entry -> strict Prefix freeze keeps Turn 4 & 5 byte-identical (zero cache bust!)
 	saveMemoryAsUser(
 		{ layer: "global", globalDir },
 		{ type: "user", name: "Genome ref", body: "Corrected GRCh38", file: initial.file },
 	);
 	await h.session.prompt("Turn 4");
-	expect(h.recordedCalls[3].systemMessages).toHaveLength(2);
-	expect(h.recordedCalls[3].collapsedHead).toContain("Corrected GRCh38");
-	expect(h.recordedCalls[3].collapsedHead).not.toContain("Initial GRCh37");
+	expect(h.recordedCalls[3].systemMessages).toHaveLength(1);
+	expect(h.recordedCalls[3].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
 
-	await h.session.prompt("Turn 5");
-	expect(h.recordedCalls[4].systemMessages).toHaveLength(2);
-	expect(h.recordedCalls[4].collapsedHead).toBe(h.recordedCalls[3].collapsedHead);
-
-	// Scenario B2: Direct file deletion of an injected entry -> refreshes immediately on Turn 6
+	// Scenario B2: Direct file deletion of an injected entry -> stays frozen until explicit session_compact
 	const filePath = join(listMemories({ layer: "global", globalDir }).dir, initial.file);
 	rmSync(filePath);
+	await h.session.prompt("Turn 5");
+	expect(h.recordedCalls[4].systemMessages).toHaveLength(1);
+	expect(h.recordedCalls[4].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+
+	// Explicit session_compact resets the frozen snapshot and picks up latest disk state
+	await emitCompact(h, "cmp-b2");
 	await h.session.prompt("Turn 6");
-	expect(h.recordedCalls[5].systemMessages).toHaveLength(3);
+	expect(h.recordedCalls[5].collapsedHead).not.toContain("Initial GRCh37");
 	expect(h.recordedCalls[5].collapsedHead).not.toContain("Corrected GRCh38");
 }
 
@@ -188,19 +205,7 @@ async function runCompactAndTrustRevocationScenario() {
 		expect(h.recordedCalls[1].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
 		expect(h.recordedCalls[1].collapsedHead).not.toContain("Picked up after session_compact");
 
-		await h.session.extensionRunner.emit({
-			type: "session_compact",
-			compactionEntry: {
-				type: "compaction",
-				id: "cmp-1",
-				parentId: null,
-				timestamp: new Date().toISOString(),
-				summary: "compacted",
-				firstKeptEntryId: "cmp-1",
-				tokensBefore: 100,
-			},
-			fromExtension: false,
-		});
+		await emitCompact(h, "cmp-1");
 		await h.session.prompt("Turn 3 after compact");
 		expect(h.recordedCalls[2].collapsedHead).toContain("Use GRCh38");
 		expect(h.recordedCalls[2].collapsedHead).toContain("Picked up after session_compact");
@@ -251,15 +256,19 @@ async function runEmptyTurnAndAccessRevocationScenario() {
 			{ layer: "global", globalDir },
 			{ type: "user", name: "First user rule", body: "Always report FDR" },
 		);
-		await h.session.prompt("Turn 3 user ice-break");
-		expect(h.recordedCalls[2].systemMessages).toHaveLength(2);
-		expect(h.recordedCalls[2].collapsedHead).toContain("Always report FDR");
+		await h.session.prompt("Turn 3 still strictly frozen");
+		expect(h.recordedCalls[2].systemMessages).toHaveLength(1);
+		expect(h.recordedCalls[2].collapsedHead).toBe(h.recordedCalls[0].collapsedHead);
+
+		await emitCompact(h, "cmp-d");
+		await h.session.prompt("Turn 4 after compact");
+		expect(h.recordedCalls[3].collapsedHead).toContain("Always report FDR");
 
 		accessState.project = "off";
 		accessState.global = "off";
-		await h.session.prompt("Turn 4 access revoked");
-		expect(h.recordedCalls[3].collapsedHead).not.toContain("Always report FDR");
-		expect(h.recordedCalls[3].collapsedHead).not.toContain(DURABLE_MEMORY_MARKER);
+		await h.session.prompt("Turn 5 access revoked");
+		expect(h.recordedCalls[4].collapsedHead).not.toContain("Always report FDR");
+		expect(h.recordedCalls[4].collapsedHead).not.toContain(DURABLE_MEMORY_MARKER);
 	} finally {
 		h.session.dispose();
 	}

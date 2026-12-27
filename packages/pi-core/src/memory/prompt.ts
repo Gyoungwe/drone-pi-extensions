@@ -1,6 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryIdentity } from "./context.js";
+import {
+	CORE_PROFILE_FILE,
+	CORE_PROFILE_MAX_GLOBAL,
+	CORE_PROFILE_MAX_PROJECT,
+	mergeCoreProfiles,
+	readCoreProfileFromDir,
+} from "./core-profile.js";
 import { contentHash, isActiveEntry, listMemoryDir, type MemoryFile, sortEntries } from "./entries.js";
 import { DURABLE_MEMORY_MARKER, escapePromptTags } from "./guard.js";
 import { type MemoryLocation, MIGRATION_MARKER, memoryDirs } from "./locations.js";
@@ -189,10 +196,42 @@ function itemsFor(rendered: readonly Rendered[], mode: MemoryTierMode): string[]
 	return [...full, `Index (bodies: memory_save action "read" with file, or "list"):\n${indexed.join("\n")}`];
 }
 
+const CORE_PROFILE_TOOL_HINT =
+	'Memory tool: use memory_save (action "list"/"read") for full project & long-term memories.';
+
+function renderCoreProfileSnapshot(
+	projectDir: string,
+	globalDir: string,
+	identity: MemoryIdentity | null,
+	tier: MemoryTierMode,
+): MemoryBulkSnapshot | null {
+	const access = identity?.access ?? {};
+	const projectItems =
+		access.project === "off" ? [] : readCoreProfileFromDir(projectDir, CORE_PROFILE_MAX_PROJECT).items;
+	const globalItems =
+		access.global === "off" ? [] : readCoreProfileFromDir(globalDir, CORE_PROFILE_MAX_GLOBAL).items;
+	const merged = mergeCoreProfiles(globalItems, projectItems);
+	if (merged.length === 0) return null;
+	const lines = merged.map((item) => {
+		const tag = item.locked ? `${item.category}, locked` : item.category;
+		return `- [${escapePromptTags(tag)}] ${escapePromptTags(item.text)}`;
+	});
+	const files: string[] = [];
+	if (projectItems.length > 0) files.push(join(projectDir, CORE_PROFILE_FILE));
+	if (globalItems.length > 0) files.push(join(globalDir, CORE_PROFILE_FILE));
+	const header = `${DURABLE_MEMORY_MARKER}\n## Core Profile (${merged.length} ${merged.length === 1 ? "item" : "items"})`;
+	return {
+		text: `${header}\n${lines.join("\n")}\n\n${CORE_PROFILE_TOOL_HINT}`,
+		files,
+		tier,
+	};
+}
+
 /**
- * Tiered durable memory snapshot for the system prompt: `user`/`feedback` always in full;
- * `project`/`reference` in full until their size crosses the hysteresis band, then as a safe
- * index generated from the parsed entries (active only, every field tag-escaped).
+ * Static Prefix memory snapshot for the system prompt:
+ * - When Layer 0 `core-profile.md` has items, renders the lean merged Core Profile (<=30 lines,
+ *   <=500 tokens) + 1-line tool hint.
+ * - On legacy setups with an empty Core Profile, falls back to the tiered Layer 1 snapshot.
  */
 export function renderMemoryBulkSnapshot(
 	projectPath: string,
@@ -202,10 +241,12 @@ export function renderMemoryBulkSnapshot(
 ): MemoryBulkSnapshot {
 	const projectDir = readableMemoryDir({ layer: "project", projectPath });
 	const resolvedGlobalDir = readableMemoryDir({ layer: "global", globalDir });
+	const initialTier = options?.tier ? decideTierMode(0, options.tier) : "full";
+	const coreSnapshot = renderCoreProfileSnapshot(projectDir, resolvedGlobalDir, identity, initialTier);
+	if (coreSnapshot) return coreSnapshot;
 	const { project, global } = layerEntries(identity, projectDir, resolvedGlobalDir);
 	const total = project.length + global.length;
-	if (total === 0)
-		return { text: "", files: [], tier: options?.tier ? decideTierMode(0, options.tier) : "full" };
+	if (total === 0) return { text: "", files: [], tier: initialTier };
 
 	const projectRendered = renderLayer(project, projectDir);
 	const globalRendered = renderLayer(global, resolvedGlobalDir);

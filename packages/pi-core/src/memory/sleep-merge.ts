@@ -66,6 +66,8 @@ export interface ApplyMergeProposalInput {
 	readonly location: MemoryLocation;
 	readonly proposal: SleepMergeProposal;
 	readonly vectorWriter?: MergeVectorWriter;
+	/** Shared undo group id persisted into Layer 2 `.archive.jsonl` and merged entry frontmatter. */
+	readonly undoGroupId?: string;
 	/** Optional override hook for testing/custom persistence of the merged entry. */
 	readonly writeMergedEntry?: (
 		entry: MemoryEntry,
@@ -78,7 +80,9 @@ export interface ApplyMergeProposalResult {
 	readonly proposalId: string;
 	readonly mergedFiles: readonly string[];
 	readonly archivedFiles: readonly string[];
+	readonly archiveIds: readonly string[];
 	readonly revisionIds: readonly number[];
+	readonly undoGroupId?: string;
 	readonly preservedSentAt?: string;
 	readonly vectorCount: number;
 }
@@ -189,6 +193,8 @@ function writeMergedLocked(
 				: store.save(USER_AUTHOR, {
 						file: input.proposal.primaryFile,
 						...canonicalMerged,
+						origin: canonicalMerged.origin ?? "sleep_tidy",
+						...(input.undoGroupId ? { undoGroupId: input.undoGroupId } : {}),
 						...(canonicalMerged.completedAt ? { completionConfirmed: true } : {}),
 					});
 			if (!isEntryFile(result.file)) fail("WRITE_FAILED", `invalid merged target filename: ${result.file}`);
@@ -262,6 +268,45 @@ async function writeMergedAndIndex(
 	}
 }
 
+async function archiveMergedSources(
+	store: ReturnType<typeof openMemoryLayer>,
+	toArchive: readonly string[],
+	writtenFiles: readonly string[],
+	snapshots: ReadonlyMap<string, string>,
+	revisionIds: number[],
+	vectorWritten: boolean,
+	rb: RollbackContext,
+	undoGroupId?: string,
+): Promise<{ readonly archivedFiles: string[]; readonly archiveIds: string[] }> {
+	const archivedFiles: string[] = [];
+	const archiveIds: string[] = [];
+	try {
+		for (const source of toArchive) {
+			assertBaselinesUnchanged(store.dir, [source], snapshots, makeError);
+			const change = store.forget(USER_AUTHOR, source, {
+				reason: "consolidated",
+				replacedBy: writtenFiles[0],
+				...(undoGroupId ? { undoGroupId } : {}),
+			});
+			if (!change) fail("ARCHIVE_FAILED", `failed to archive source memory: ${source}`);
+			archivedFiles.push(source);
+			if (change.archiveId) archiveIds.push(change.archiveId);
+			revisionIds.push(change.revisionId);
+			rb.txRevisionIds.add(change.revisionId);
+		}
+		return { archivedFiles, archiveIds };
+	} catch (error) {
+		return rollbackMergeTransaction(
+			rb,
+			[...archivedFiles, ...writtenFiles],
+			vectorWritten ? writtenFiles : [],
+			error,
+			"ARCHIVE_FAILED",
+			makeError,
+		);
+	}
+}
+
 /**
  * Apply a sleep-hygiene merge proposal atomically under PM-508 rules:
  * validate vectors -> write merged memory + vectors & verify counts -> archive sources last.
@@ -302,38 +347,28 @@ export async function applyMergeProposalAtomic(
 		vectorBatch,
 		rb,
 	);
-
-	// Step 3: Archive obsolete source files (including primaryFile when merged into a new target file).
 	const toArchive = writtenFiles.includes(input.proposal.primaryFile)
 		? input.proposal.secondaryFiles
 		: [input.proposal.primaryFile, ...input.proposal.secondaryFiles];
-	const archivedFiles: string[] = [];
-	try {
-		for (const source of toArchive) {
-			assertBaselinesUnchanged(store.dir, [source], snapshots, makeError);
-			const change = store.forget(USER_AUTHOR, source);
-			if (!change) fail("ARCHIVE_FAILED", `failed to archive source memory: ${source}`);
-			archivedFiles.push(source);
-			revisionIds.push(change.revisionId);
-			rb.txRevisionIds.add(change.revisionId);
-		}
-	} catch (error) {
-		return rollbackMergeTransaction(
-			rb,
-			[...archivedFiles, ...writtenFiles],
-			vectorWritten ? writtenFiles : [],
-			error,
-			"ARCHIVE_FAILED",
-			makeError,
-		);
-	}
+	const { archivedFiles, archiveIds } = await archiveMergedSources(
+		store,
+		toArchive,
+		writtenFiles,
+		snapshots,
+		revisionIds,
+		vectorWritten,
+		rb,
+		input.undoGroupId,
+	);
 
 	return {
 		ok: true,
 		proposalId: input.proposal.id,
 		mergedFiles: writtenFiles,
 		archivedFiles,
+		archiveIds,
 		revisionIds,
+		...(input.undoGroupId ? { undoGroupId: input.undoGroupId } : {}),
 		...(canonicalMerged.sentAt ? { preservedSentAt: canonicalMerged.sentAt } : {}),
 		vectorCount: vectorBatch?.vectors.length ?? 0,
 	};

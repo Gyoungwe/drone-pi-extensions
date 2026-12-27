@@ -4,6 +4,11 @@ import { readCoreSettings } from "../settings.js";
 import { CHRONOLOGY_EXTRACTION_RULES } from "./chronology.js";
 import { requestMemoryIdentity } from "./context.js";
 import { resolveSummaryTimeoutMs } from "./endpoint-timeout.js";
+import {
+	MEMORY_ACTIVITY_TOPIC,
+	type MemoryAutoActivityEvent,
+	routeAndApplyObservationDraft,
+} from "./observation-apply.js";
 import { cleanObservationText, normalizeProposalText, parseProposalDraft } from "./proposal-meta.js";
 import {
 	FASTBRAIN_DECIDE_TOPIC,
@@ -15,6 +20,13 @@ import {
 	type PendingMemoryProposal,
 	resolveMemoryProposal,
 } from "./proposals.js";
+import type { MemoryPolicyMode } from "./risk-router.js";
+
+export { MEMORY_ACTIVITY_TOPIC, type MemoryAutoActivityEvent };
+
+export interface RegisterObservationsOptions {
+	readonly onAutoApplied?: (event: MemoryAutoActivityEvent) => void;
+}
 
 const GATE_TIMEOUT_MS = 5_000;
 const SUMMARY_SYSTEM_PROMPT = [
@@ -220,12 +232,18 @@ function contextStillMatches(ctx: ExtensionContext, snapshot: TurnSnapshot): boo
 	);
 }
 
+function readPolicyMode(pi: ExtensionAPI): MemoryPolicyMode {
+	const settings = pi.getSettings() as { "pi-core"?: { memoryPolicyMode?: unknown } };
+	return settings["pi-core"]?.memoryPolicyMode === "strict_approval" ? "strict_approval" : "auto_reversible";
+}
+
 async function runProposalPipeline(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	snapshot: TurnSnapshot,
 	signal: AbortSignal,
 	isCurrent: () => boolean,
+	options?: RegisterObservationsOptions,
 ): Promise<void> {
 	if (signal.aborted || !isCurrent()) return;
 	if (!(await writable(pi, ctx)).length) return;
@@ -236,8 +254,23 @@ async function runProposalPipeline(
 	if (!gateTraceId || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
 	const draft = await summarize(ctx, model, snapshot.prompt, signal, summaryTimeoutOverride(pi));
 	if (!draft || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
-	if (!(await writable(pi, ctx)).length) return;
-	if (signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
+	const layers = await writable(pi, ctx);
+	if (!layers.length || signal.aborted || !isCurrent() || !contextStillMatches(ctx, snapshot)) return;
+	const routed = await routeAndApplyObservationDraft({
+		draft,
+		writableLayers: layers,
+		projectCwd: snapshot.cwd,
+		globalDir: readCoreSettings(pi.getSettings()).globalMemoryDir,
+		sessionId: snapshot.sessionId,
+		policyMode: readPolicyMode(pi),
+	});
+	if (routed.outcome === "rejected") return;
+	if (routed.outcome === "applied") {
+		pi.events.emit(MEMORY_ACTIVITY_TOPIC, routed.activity);
+		options?.onAutoApplied?.(routed.activity);
+		return;
+	}
+	const { decision } = routed;
 	const existing = listPendingMemoryProposals(ctx.sessionManager.getBranch());
 	const titleKey = normalizeProposalText(draft.suggestedTitle);
 	const bodyKey = normalizeProposalText(draft.suggestedContent);
@@ -261,6 +294,8 @@ async function runProposalPipeline(
 		userQuote: draft.userQuote,
 		sourceSessionId: snapshot.sessionId,
 		sourceProjectCwd: snapshot.cwd,
+		riskReason: decision.reason,
+		...(decision.conflictWithId ? { conflictWithId: decision.conflictWithId } : {}),
 	});
 }
 
@@ -307,7 +342,7 @@ async function review(pi: ExtensionAPI, ctx: ExtensionContext) {
 	}
 }
 
-export function registerObservations(pi: ExtensionAPI) {
+export function registerObservations(pi: ExtensionAPI, options?: RegisterObservationsOptions) {
 	const snapshots = new Map<string, TurnSnapshot>();
 	const inFlight = new Map<string, InFlightJob>();
 	let nextGeneration = 0;
@@ -342,7 +377,7 @@ export function registerObservations(pi: ExtensionAPI) {
 		const controller = new AbortController();
 		inFlight.set(sessionId, { generation, controller });
 		const isCurrent = () => inFlight.get(sessionId)?.generation === generation;
-		void runProposalPipeline(pi, ctx, snapshot, controller.signal, isCurrent)
+		void runProposalPipeline(pi, ctx, snapshot, controller.signal, isCurrent, options)
 			.catch(() => undefined)
 			.finally(() => {
 				if (inFlight.get(sessionId)?.generation === generation) inFlight.delete(sessionId);

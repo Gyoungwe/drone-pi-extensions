@@ -17,6 +17,8 @@ await buildPackageEntries({
 	readOnlyOptions: {
 		// Only the memory store modules (T758) may import fs write APIs in the read-only entry.
 		allowWriters: new Set([
+			"src/memory/archive.ts",
+			"src/memory/core-profile.ts",
 			"src/memory/files.ts",
 			"src/memory/lock.ts",
 			"src/memory/migrate.ts",

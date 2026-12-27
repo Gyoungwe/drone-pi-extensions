@@ -7,6 +7,7 @@
  * - Layer 3 (default OFF, gray zone 0.85–0.95): opt-in only when explicitly enabled + reviewer injected.
  */
 
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
 	defaultAccessStatsDbPath,
@@ -19,6 +20,15 @@ import { isActiveEntry, listMemoryDir, type MemoryFile } from "./entries.js";
 import type { MemoryExtractionStatus } from "./extraction-state.js";
 import type { MemoryLocation } from "./locations.js";
 import { isUserProtected, readRevisions } from "./revisions.js";
+import type { MemoryPolicyMode } from "./risk-router.js";
+import {
+	buildSleepActivitySummary,
+	type ConsolidationConflict,
+	runSemanticAndRoute,
+	type SleepAutoAppliedRecord,
+	type SleepSemanticConsolidatorFn,
+} from "./sleep-consolidate.js";
+import type { MergeVectorWriter } from "./sleep-merge.js";
 import {
 	buildMergedSleepEntry,
 	clusterNearDuplicates,
@@ -88,12 +98,19 @@ export interface RunSleepHygieneOptions {
 	readonly embedTexts?: SleepEmbedTextsFn;
 	readonly enableL3GrayZone?: boolean;
 	readonly reviewGrayZone?: SleepGrayZoneReviewerFn;
+	/** Reply-Only semantic consolidator (zero tool access; strict JSON plan validated before apply). */
+	readonly consolidateSemantic?: SleepSemanticConsolidatorFn;
+	readonly policyMode?: MemoryPolicyMode;
+	/** Auto-apply L1/L2 merge proposals via PM-508 (default true when `consolidateSemantic` is set). */
+	readonly autoApply?: boolean;
+	readonly vectorWriter?: MergeVectorWriter;
 }
 
 export interface SleepHygieneReport {
 	readonly ran: boolean;
 	readonly scheduleReason: SleepScheduleReason;
 	readonly state: SleepHygieneScheduleState;
+	readonly undoGroupId?: string;
 	readonly layer1: {
 		readonly exactDuplicatesFolded: number;
 		readonly expiredArchived: readonly string[];
@@ -109,10 +126,10 @@ export interface SleepHygieneReport {
 		readonly proposals: readonly SleepMergeProposal[];
 		readonly error?: string;
 	};
-	readonly layer3: {
-		readonly enabled: boolean;
-		readonly proposals: readonly SleepMergeProposal[];
-	};
+	readonly layer3: { readonly enabled: boolean; readonly proposals: readonly SleepMergeProposal[] };
+	readonly autoApplied?: readonly SleepAutoAppliedRecord[];
+	readonly conflicts?: readonly ConsolidationConflict[];
+	readonly activitySummary?: string;
 }
 
 const normExact = (text: string) => text.replaceAll(/\r\n?/gu, "\n").trim();
@@ -122,16 +139,22 @@ function runLayer1(
 	nowMs: number,
 	stats: ReadonlyMap<string, MemoryAccessStat>,
 	pinnedFiles?: ReadonlySet<string>,
+	undoGroupId?: string,
 ) {
 	const store = openMemoryLayer(location);
 	const expiredArchived: string[] = [];
 	for (const entry of listMemoryDir(store.dir).filter(isActiveEntry)) {
-		if (isExpiredMemory(entry, nowMs) && store.forget(USER_AUTHOR, entry.file)) {
+		if (
+			entry.locked !== true &&
+			isExpiredMemory(entry, nowMs) &&
+			store.forget(USER_AUTHOR, entry.file, { reason: "expired", undoGroupId })
+		) {
 			expiredArchived.push(entry.file);
 		}
 	}
 	const buckets = new Map<string, MemoryFile[]>();
 	for (const entry of listMemoryDir(store.dir).filter(isActiveEntry)) {
+		if (entry.locked === true) continue;
 		const key = `${memoryNamespaceKey(entry)}\0${normExact(entry.name)}\0${normExact(entry.body)}`;
 		buckets.set(key, [...(buckets.get(key) ?? []), entry]);
 	}
@@ -161,7 +184,9 @@ function runLayer1(
 		const removedFiles: string[] = [];
 		for (const dup of sorted.slice(1)) {
 			const forgetActor = isProtected(dup) ? USER_AUTHOR : (dup.author ?? MAIN_SESSION_AUTHOR);
-			if (store.forget(forgetActor, dup.file)) {
+			if (
+				store.forget(forgetActor, dup.file, { reason: "consolidated", replacedBy: primary.file, undoGroupId })
+			) {
 				removedFiles.push(dup.file);
 				exactDuplicatesFolded += 1;
 			}
@@ -317,9 +342,20 @@ export async function runSleepHygiene(options: RunSleepHygieneOptions): Promise<
 		dbPath,
 		initial.map((e) => memoryAccessEntryKey(options.location.layer, e.file)),
 	);
-	const layer1 = runLayer1(options.location, now.getTime(), stats, options.pinnedFiles);
+	const undoGroupId = `ug_sleep_${randomUUID().slice(0, 12)}`;
+	const layer1 = runLayer1(options.location, now.getTime(), stats, options.pinnedFiles, undoGroupId);
 	const postL1 = listMemoryDir(store.dir).filter(isActiveEntry);
 	const { layer2, layer3 } = await runLayer2And3(postL1, options, stats);
+	const routed = await runSemanticAndRoute({
+		postL1,
+		proposals: layer2.proposals,
+		location: options.location,
+		consolidateSemantic: options.consolidateSemantic,
+		autoApply: options.autoApply,
+		policyMode: options.policyMode,
+		undoGroupId,
+		vectorWriter: options.vectorWriter,
+	});
 	const dateKey = localDateKey(now);
 	const state: SleepHygieneScheduleState = {
 		v: 1,
@@ -330,5 +366,20 @@ export async function runSleepHygiene(options: RunSleepHygieneOptions): Promise<
 		lastRunDateKey: dateKey,
 	};
 	writeSleepHygieneState(statePath, state);
-	return { ran: true, scheduleReason: check.reason, state, layer1, layer2, layer3 };
+	const activitySummary = buildSleepActivitySummary(
+		layer1,
+		routed?.autoApplied ?? [],
+		routed?.conflicts ?? [],
+	);
+	return {
+		ran: true,
+		scheduleReason: check.reason,
+		state,
+		undoGroupId,
+		layer1,
+		layer2,
+		layer3,
+		...(routed ? { autoApplied: routed.autoApplied, conflicts: routed.conflicts } : {}),
+		...(activitySummary ? { activitySummary } : {}),
+	};
 }

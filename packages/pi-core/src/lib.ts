@@ -16,10 +16,65 @@ import {
 	USER_AUTHOR,
 } from "./memory/store.js";
 
+export {
+	type AppendArchiveInput,
+	ARCHIVE_FILE,
+	ARCHIVE_REASONS,
+	type ArchiveReason,
+	appendArchiveEntry,
+	type ListArchiveOptions,
+	listArchiveEntries,
+	type MemoryArchiveEntry,
+	MemoryArchiveError,
+	type MemoryArchiveErrorCode,
+	type RestoreArchiveGroupResult,
+	type RestoreArchiveResult,
+	restoreArchiveEntry,
+	restoreArchiveGroup,
+} from "./memory/archive.js";
 export type { MemoryAccess, MemoryIdentity } from "./memory/context.js";
 export { MEMORY_CHANGED_TOPIC, MEMORY_CONTEXT_BRAND, MEMORY_CONTEXT_TOPIC } from "./memory/context.js";
-export type { MemoryClaim, MemorySource, MemorySourceKind, MemoryType } from "./memory/entries.js";
-export { isValidMemoryHost, MEMORY_SOURCE_KINDS, MEMORY_TYPES } from "./memory/entries.js";
+export {
+	CORE_PROFILE_FILE,
+	CORE_PROFILE_MAX_GLOBAL,
+	CORE_PROFILE_MAX_ITEM_CHARS,
+	CORE_PROFILE_MAX_MERGED,
+	CORE_PROFILE_MAX_PROJECT,
+	CORE_PROFILE_MAX_TOKENS,
+	type CoreProfileDocument,
+	CoreProfileError,
+	type CoreProfileErrorCode,
+	type CoreProfileItem,
+	type DemotedCoreItem,
+	estimateProfileTokens,
+	formatCoreProfileLine,
+	maxItemsForLocation,
+	mergeCoreProfiles,
+	parseCoreProfile,
+	readCoreProfile,
+	readCoreProfileFromDir,
+	removeCoreProfileItem,
+	serializeCoreProfile,
+	toggleCoreProfileLock,
+	type UpsertCoreProfileInput,
+	type UpsertCoreProfileOptions,
+	type UpsertCoreProfileResult,
+	upsertCoreProfile,
+} from "./memory/core-profile.js";
+export type {
+	MemoryClaim,
+	MemoryOrigin,
+	MemorySource,
+	MemorySourceKind,
+	MemoryType,
+} from "./memory/entries.js";
+export {
+	isMemoryOrigin,
+	isValidMemoryHost,
+	MEMORY_ORIGINS,
+	MEMORY_SOURCE_KINDS,
+	MEMORY_TYPES,
+} from "./memory/entries.js";
 export {
 	GROOM_ACTIONS,
 	type GroomAction,
@@ -52,6 +107,7 @@ export {
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export { MEMORY_LOCK_FILE, type MemoryLockOptions, withMemoryDirLock } from "./memory/lock.js";
 export { GROOM_PREVIEW_TOPIC, GROOM_SUGGESTED_TOPIC } from "./memory/maintenance.js";
+export { MEMORY_ACTIVITY_TOPIC, type MemoryAutoActivityEvent } from "./memory/observation-apply.js";
 export { buildMemoryProposalData, type MemoryProposalDraftInput } from "./memory/proposal-build.js";
 export {
 	buildProposalResolutionKey,
@@ -62,11 +118,26 @@ export {
 } from "./memory/proposal-meta.js";
 export type { MemoryRevision } from "./memory/revisions.js";
 export {
+	AUTO_MERGE_MIN_SIMILARITY,
+	BULK_ARCHIVE_CONFIRM_THRESHOLD,
+	classifyMemoryMutationRisk,
+	type MemoryMutationKind,
+	type MemoryPolicyMode,
+	type MemoryRiskDecision,
+	type MemoryRiskInput,
+	type MemoryRiskReason,
+	type MemoryRiskTier,
+	type RiskTargetEntry,
+} from "./memory/risk-router.js";
+export {
 	canModify,
+	type ForgetOptions,
 	MAIN_SESSION_AUTHOR,
 	type MemoryChange,
 	type MemoryEntryView,
 	type MemorySourceQuery,
+	supersedeMemoryEntry,
+	toggleMemoryLock,
 	USER_AUTHOR,
 } from "./memory/store.js";
 export const TASK_STATUS_MESSAGE = "pi-core.task-status";
@@ -115,6 +186,7 @@ export interface UserMemoryInput extends MemoryChronology {
 	file?: string;
 	/** `reference` only: SSH host alias; `""` clears it, omitted keeps an edited entry's host. */
 	host?: string;
+	locked?: boolean;
 	/** Set true only when completion is explicitly confirmed. */
 	completionConfirmed?: boolean;
 }
@@ -227,6 +299,19 @@ export {
 	type ResolveMemoryProposalResult,
 	resolveMemoryProposal,
 } from "./memory/proposals.js";
+export {
+	buildSleepReadOnlySnapshot,
+	type ConsolidationConflict,
+	type ConsolidationCorePromotion,
+	type ConsolidationMergeAction,
+	type ConsolidationSupersedeAction,
+	type SleepAutoAppliedRecord,
+	type SleepReadOnlyEntrySnapshot,
+	type SleepReadOnlySnapshot,
+	type SleepSemanticConsolidatorFn,
+	type StrictConsolidationPlan,
+	validateConsolidationPlan,
+} from "./memory/sleep-consolidate.js";
 export {
 	comparePrimaryCandidate,
 	computeNextScheduledAt,

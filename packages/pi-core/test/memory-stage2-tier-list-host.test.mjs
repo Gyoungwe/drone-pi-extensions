@@ -99,9 +99,11 @@ it("Stage 2: hysteresis tiered injection: prompt cache holds the tier across ref
 	};
 	const first = cache.resolve(input);
 	expect(first).not.toContain("step 3 yyyy");
-	// User forgets 3 of 10 (~70%, inside the band): a user revision forces a refresh, tier must hold.
+	// User forgets 3 of 10 (~70%, inside the band): after compaction reset, tier must hold.
 	const store = openMemoryLayer(project(h));
 	for (const e of store.list().slice(0, 3)) store.forget("user", e.file);
+	expect(cache.resolve(input)).toBe(first);
+	cache.reset("s1");
 	const second = cache.resolve(input);
 	expect(second).not.toBe(first);
 	expect(second).not.toContain("step 9 yyyy");

@@ -14,7 +14,9 @@ async function setup(trusted = true) {
 	const h = await memoryHost({ trusted });
 	const commands = new Map();
 	h.pi.registerCommand = (name, c) => commands.set(name, c);
-	h.pi.getSettings = () => ({ "pi-core": { summaryModel: "local/small" } });
+	h.pi.getSettings = () => ({
+		"pi-core": { summaryModel: "local/small", memoryPolicyMode: "strict_approval" },
+	});
 	h.events.on("pi-fastbrain:decide/v1", (req) => {
 		if (req.question === "memory-write-gate.v1") {
 			req.answer(

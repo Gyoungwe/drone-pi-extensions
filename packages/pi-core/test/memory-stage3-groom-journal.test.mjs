@@ -110,9 +110,14 @@ it("Track 4: /memory-groom closed-set preview: applies one item by id+baselineHa
 	expect(listMemories(project(h)).entries.map((e) => e.file)).toContain(merge.removes[0]);
 });
 
-it("Track 4: /memory-groom closed-set preview: never rewrites edited:user / hand-edited entries (USER_PROTECTED) and never writes them", async () => {
+it("Track 4: /memory-groom closed-set preview: never rewrites locked / hand-edited entries (USER_PROTECTED) and never writes them", async () => {
 	const h = await memoryHost();
-	saveMemoryAsUser(project(h), { type: "user", name: "Style", body: `${"Okabe-Ito palette\n".repeat(6)}` });
+	saveMemoryAsUser(project(h), {
+		type: "user",
+		name: "Style",
+		body: `${"Okabe-Ito palette\n".repeat(6)}`,
+		locked: true,
+	});
 	const store = openMemoryLayer(project(h));
 	const hand = store.save(bot, { type: "feedback", name: "Hand", body: `${"same line\n".repeat(6)}` });
 	const handPath = join(store.dir, hand.file);

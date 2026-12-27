@@ -125,12 +125,15 @@ describe("Stage 1: frontmatter edited: user persistence across 200+ rollovers", 
 			name: "Genome build",
 			body: "Use GRCh38 only.",
 			file,
+			locked: true,
 		});
 
 		const layer = openMemoryLayer(project(h));
 		const rawOnDisk = readFileSync(join(layer.dir, file), "utf8");
 		expect(rawOnDisk).toContain("edited: user\n");
+		expect(rawOnDisk).toContain("locked: true\n");
 		expect(parseMemory(rawOnDisk)?.edited).toBe("user");
+		expect(parseMemory(rawOnDisk)?.locked).toBe(true);
 
 		for (let i = 0; i < MAX_REVISIONS + 15; i += 1) {
 			layer.save("bot:analyst", { type: "project", name: "Churn entry", body: `churn-${i}` });
@@ -140,7 +143,7 @@ describe("Stage 1: frontmatter edited: user persistence across 200+ rollovers", 
 		expect(rows.some((r) => r.actor === USER_AUTHOR)).toBe(false);
 
 		expect(isUserProtected(layer.dir, file, rawOnDisk, rows)).toBe(true);
-		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow("edited by the user");
+		await expect(h.call("memory_save", { action: "forget", file })).rejects.toThrow("locked by the user");
 		const overwriteAttempt = await h.call("memory_save", note("Genome build", { body: "Revert to GRCh37" }));
 		expect(overwriteAttempt.details.renamed).toBe(true);
 		expect(readMemory(project(h), file).entry.body).toBe("Use GRCh38 only.");
@@ -191,6 +194,17 @@ describe("Stage 1: prompt-freeze P2 closure after 200+ non-user writes", () => {
 		}
 		expect(readRevisions(layer.dir).some((r) => r.actor === USER_AUTHOR)).toBe(false);
 
+		// Strict session-lifetime Prefix immutability: mid-session user edit stays frozen until explicit reset()
+		const stillFrozen = cache.resolve({
+			sessionId: "sess-1",
+			cwd: h.project,
+			globalDir: h.global,
+			identity: null,
+			trusted: true,
+		});
+		expect(stillFrozen).toBe(firstPrompt);
+
+		cache.reset("sess-1");
 		const refreshedPrompt = cache.resolve({
 			sessionId: "sess-1",
 			cwd: h.project,
