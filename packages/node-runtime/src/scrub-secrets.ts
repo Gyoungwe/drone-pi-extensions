@@ -44,20 +44,31 @@ const TOKENS = [
 	"ya29\\.[A-Za-z0-9._-]+|1\\/\\/[A-Za-z0-9._-]{10,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*",
 ].join("|");
 
+const AUTH_QUOTED = `${ESC_DQ_VALUE}|${ESC_SQ_VALUE}|${DOUBLE_QUOTED}|${SINGLE_QUOTED}`;
+const BASIC_CREDENTIAL = [
+	AUTH_QUOTED,
+	"(?=[A-Za-z0-9+/=_-]*[0-9+/=])[A-Za-z0-9+/=_-]{4,}",
+	"(?=[A-Za-z0-9+/=_-]*[a-z])(?=[A-Za-z0-9+/=_-]+[A-Z])[A-Za-z0-9+/=_-]{12,}",
+].join("|");
+
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["privateKey", PRIVATE_KEY_RE],
 	[
 		"authHeader",
-		new RegExp(`\\b((?:bearer|basic)\\s+)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s,;"']+)`, "gi"),
+		new RegExp(
+			`\\b(Authorization[ \\t]*:[ \\t]*(?:(?:${AUTH_HEADER_SCHEMES})[ \\t]+)?)(${AUTH_QUOTED}|[^\\s"']+)`,
+			"gi",
+		),
 	],
 	[
 		"authHeader",
 		new RegExp(
-			`\\b(Authorization[ \\t]*:[ \\t]*(?!(?:Bearer|Basic)[ \\t])(?:(?:${AUTH_HEADER_SCHEMES})[ \\t]+)?)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"']+)`,
+			`\\b(bearer\\s+)(${AUTH_QUOTED}|(?!tokens?(?=$|[\\s,;"']|[.!?:)\\]}](?=$|[\\s,;"').!?\\]}])))[^\\s,;"']+)`,
 			"gi",
 		),
 	],
+	["authHeader", new RegExp(`\\b([Bb][Aa][Ss][Ii][Cc][ \\t]+)(${BASIC_CREDENTIAL})`, "g")],
 	["authHeader", new RegExp(`\\b(${SECRET_HEADER}\\s*:\\s*)[^\\s"']+`, "gi")],
 	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	[
