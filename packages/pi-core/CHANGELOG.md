@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.1] - 2026-12-27
+
+- Checked both global and project `core-profile.md` `locked: true` rules during automatic observation writeback via normalized Latin token, CJK bigram, and bidirectional override-cue matching, routing conflicts to `L3_CONFIRM` (`touches_locked_rule`) without mutating locked rules (Item #650).
+- Emitted sanitized `drone:memory-conflict/v1` events on `L3_CONFIRM` observation conflicts with subscriber error isolation and suppressed non-conflict `strict_approval` emissions (Item #650).
+- Included `.test.ts` suites in `@gyoungwe/pi-core` workspace Vitest config so `observation-locked-conflict.test.ts` and lifecycle suites run under `npm test` (Item #650).
+
 ## [1.7.0] - 2026-12-27
 
 - Added 4-layer memory storage with Core Profile `<=30` capacity cap and Layer 2 `.archive.jsonl` cold archive (#220).
