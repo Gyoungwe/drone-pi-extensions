@@ -104,11 +104,35 @@ export type MemoryFile = MemoryEntry & { file: string; text: string };
 
 export const isClaim = (value: unknown): value is MemoryClaim => value === "fact" || value === "judgment";
 export const contentHash = (text: string) => sha256Hex(text);
+function hasUnsafeFilenameChars(s: string): boolean {
+	for (let i = 0; i < s.length; ) {
+		const cp = s.codePointAt(i);
+		if (cp === undefined) break;
+		i += cp > 0xffff ? 2 : 1;
+		if (
+			cp <= 0x1f ||
+			(cp >= 0x7f && cp <= 0x9f) ||
+			cp === 0x061c ||
+			(cp >= 0x200b && cp <= 0x200f) ||
+			(cp >= 0x202a && cp <= 0x202e) ||
+			cp === 0x2060 ||
+			(cp >= 0x2066 && cp <= 0x2069) ||
+			cp === 0xfeff ||
+			(cp >= 0xe0000 && cp <= 0xe007f)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 export const isEntryFile = (file: string): boolean => {
 	const normalized = file.normalize("NFC");
 	const lower = normalized.toLowerCase();
 	return (
 		!normalized.startsWith(".") &&
+		!normalized.includes("..") &&
+		!hasUnsafeFilenameChars(normalized) &&
 		/^[^\\/]+\.md$/u.test(normalized) &&
 		lower !== MEMORY_INDEX_LOWER &&
 		lower !== CORE_PROFILE_FILE_LOWER
@@ -126,11 +150,21 @@ export function memorySlug(name: string): string {
 	return slug || "memory";
 }
 
-const oneLine = (s: string) => s.replaceAll(/\s+/g, " ").trim();
+const oneLine = (s: string) => s.replaceAll(/[\s\u0085]+/gu, " ").trim();
+const YAML_RESERVED_LITERAL_RE = /^(?:true|false|yes|no|on|off|null|~|---|\.\.\.|[-?])$/iu;
 const YAML_NEEDS_QUOTE_RE = /(?:^[-?]\s|[:#"'\\[\]{},&*!|>%@`])/u;
+const YAML_META_NEEDS_QUOTE_RE = /(?:^[-?]\s|:(?:\s|$)|(?:^|\s)#|["'\\[\]{},&*!|>%@`])/u;
 const yamlScalar = (s: string) => {
 	const clean = oneLine(s);
-	return YAML_NEEDS_QUOTE_RE.test(clean) ? JSON.stringify(clean) : clean;
+	return YAML_NEEDS_QUOTE_RE.test(clean) || YAML_RESERVED_LITERAL_RE.test(clean)
+		? JSON.stringify(clean)
+		: clean;
+};
+const yamlMetaScalar = (s: string) => {
+	const clean = oneLine(s);
+	return YAML_META_NEEDS_QUOTE_RE.test(clean) || YAML_RESERVED_LITERAL_RE.test(clean)
+		? JSON.stringify(clean)
+		: clean;
 };
 
 function decodeYamlScalar(raw: string): string {
@@ -153,13 +187,13 @@ function decodeYamlScalar(raw: string): string {
 export function serializeMemory(entry: MemoryEntry): string {
 	const sources = normalizeMemorySources(entry.sources);
 	const extra = [
-		...(entry.author ? [`author: ${oneLine(entry.author)}\n`] : []),
+		...(entry.author ? [`author: ${yamlMetaScalar(entry.author)}\n`] : []),
 		...(entry.edited === "user" ? ["edited: user\n"] : []),
 		...(entry.claim ? [`claim: ${entry.claim}\n`] : []),
 		...(entry.type === "reference" && isValidMemoryHost(entry.host) ? [`host: ${entry.host}\n`] : []),
 		...(isMemoryOrigin(entry.origin) ? [`origin: ${entry.origin}\n`] : []),
-		...(entry.undoGroupId ? [`undoGroupId: ${oneLine(entry.undoGroupId)}\n`] : []),
-		...(entry.supersedesId ? [`supersedesId: ${oneLine(entry.supersedesId)}\n`] : []),
+		...(entry.undoGroupId ? [`undoGroupId: ${yamlMetaScalar(entry.undoGroupId)}\n`] : []),
+		...(entry.supersedesId ? [`supersedesId: ${yamlMetaScalar(entry.supersedesId)}\n`] : []),
 		...(entry.locked === true ? ["locked: true\n"] : []),
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 		...serializeChronologyLines(entry),
@@ -194,14 +228,14 @@ export function parseMemory(text: string): MemoryEntry | null {
 		description: fields.description ? decodeYamlScalar(fields.description) : "",
 		type,
 		body,
-		...(fields.author ? { author: fields.author } : {}),
+		...(fields.author ? { author: decodeYamlScalar(fields.author) } : {}),
 		...(fields.edited === "user" ? { edited: "user" as const } : {}),
 		...(isClaim(fields.claim) ? { claim: fields.claim } : {}),
 		...(sources.length ? { sources } : {}),
 		...(type === "reference" && isValidMemoryHost(fields.host) ? { host: fields.host } : {}),
 		...(isMemoryOrigin(fields.origin) ? { origin: fields.origin } : {}),
-		...(fields.undoGroupId ? { undoGroupId: fields.undoGroupId } : {}),
-		...(fields.supersedesId ? { supersedesId: fields.supersedesId } : {}),
+		...(fields.undoGroupId ? { undoGroupId: decodeYamlScalar(fields.undoGroupId) } : {}),
+		...(fields.supersedesId ? { supersedesId: decodeYamlScalar(fields.supersedesId) } : {}),
 		...(fields.locked === "true" ? { locked: true } : {}),
 		...chronology,
 	};
@@ -240,17 +274,32 @@ function assertDirNotSymlink(dir: string): void {
 	}
 }
 
+/** Resolve the actual on-disk filename matching `file` under NFC normalization (handles APFS/Linux NFD). */
+export function findExistingEntryDiskName(dir: string, file: string): string | undefined {
+	const normalized = file.normalize("NFC");
+	if (!isEntryFile(normalized) || !existsSync(dir)) return undefined;
+	if (lstatSync(join(dir, normalized), { throwIfNoEntry: false })) return normalized;
+	if (file !== normalized && lstatSync(join(dir, file), { throwIfNoEntry: false })) return file;
+	for (const raw of readdirSync(dir)) {
+		if (raw.normalize("NFC") === normalized) return raw;
+	}
+	return undefined;
+}
+
 /** Every parseable entry of a directory with its raw text; a missing directory is empty. */
 export function listMemoryDir(dir: string): MemoryFile[] {
 	assertDirNotSymlink(dir);
 	if (!existsSync(dir)) return [];
 	const realDir = realpathSync(dir);
+	const byNfc = new Map<string, string>();
+	for (const rawFile of readdirSync(dir)) {
+		const file = rawFile.normalize("NFC");
+		if (!isEntryFile(file)) continue;
+		if (!byNfc.has(file) || rawFile === file) byNfc.set(file, rawFile);
+	}
 	const out: MemoryFile[] = [];
-	const entries = readdirSync(dir)
-		.map((rawFile) => ({ rawFile, file: rawFile.normalize("NFC") }))
-		.filter(({ file }) => isEntryFile(file))
-		.sort((a, b) => a.file.localeCompare(b.file));
-	for (const { rawFile, file } of entries) {
+	const entries = [...byNfc.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+	for (const [file, rawFile] of entries) {
 		const target = safeEntryPath(dir, realDir, rawFile);
 		if (!target) continue;
 		const text = readFileSync(target, "utf8");
@@ -265,6 +314,7 @@ export function readMemoryText(dir: string, file: string): string | undefined {
 	const normalized = file.normalize("NFC");
 	if (!isEntryFile(normalized) || !existsSync(dir)) return undefined;
 	const realDir = realpathSync(dir);
-	const target = safeEntryPath(dir, realDir, normalized) ?? safeEntryPath(dir, realDir, file);
+	const diskName = findExistingEntryDiskName(dir, file);
+	const target = diskName ? safeEntryPath(dir, realDir, diskName) : undefined;
 	return target ? readFileSync(target, "utf8") : undefined;
 }

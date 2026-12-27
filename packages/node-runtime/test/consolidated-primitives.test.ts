@@ -118,12 +118,14 @@ describe("scrub-secrets synced Drone rules", () => {
 		expect(largeOut).toBe(REDACTED);
 	});
 
-	it("redacts double- and single-quoted Bearer and Authorization header values", () => {
+	it("redacts double- and single-quoted Bearer and Authorization header values including mixed case and spaces", () => {
 		const quoted = [
 			'Authorization: Bearer "tok_double_quoted_123"',
 			"Authorization: Bearer 'tok_single_quoted_456'",
 			'Authorization: "raw_double_quoted_789"',
 			"Authorization: 'raw_single_quoted_012'",
+			'bEaReR "mixed_case_tok 345"',
+			"aUtHoRiZaTiOn: Token 'scheme_tok_678'",
 		].join("\n");
 		const scrubbed = redactSecrets(quoted, undefined, REDACTED, { highEntropy: false });
 		for (const leaked of [
@@ -131,10 +133,14 @@ describe("scrub-secrets synced Drone rules", () => {
 			"tok_single_quoted_456",
 			"raw_double_quoted_789",
 			"raw_single_quoted_012",
+			"mixed_case_tok",
+			"345",
+			"scheme_tok_678",
 		]) {
 			expect(scrubbed).not.toContain(leaked);
 		}
 		expect(scrubbed).toContain("Bearer [REDACTED]");
+		expect(scrubbed).toContain("aUtHoRiZaTiOn: Token [REDACTED]");
 	});
 });
 

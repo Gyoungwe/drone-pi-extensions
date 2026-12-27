@@ -2,6 +2,7 @@ import { appendArchiveEntry } from "./archive.js";
 import type { CoreProfileItem } from "./core-profile.js";
 import { CORE_PROFILE_FILE, type MemoryEntry, memorySlug, serializeMemory } from "./entries.js";
 import { assertSafeMemoryFile, atomicWrite, chooseFile, restoreMemoryText } from "./files.js";
+import { assertSafeMemoryWrite } from "./guard.js";
 import { recordRevision } from "./revisions.js";
 
 export interface DemotedCoreItem {
@@ -29,9 +30,11 @@ export function stageDemotedLayer1(
 	undoGroupId?: string,
 	customName?: string,
 ): StagedDemotion {
+	const trimmedCustom = customName?.trim();
+	if (trimmedCustom) assertSafeMemoryWrite({ name: trimmedCustom, body: "ok" });
 	const entry: MemoryEntry = {
 		type: "user",
-		name: customName?.trim() || `Core profile (${victim.category})`,
+		name: trimmedCustom || `Core profile (${victim.category})`,
 		description: victim.text.slice(0, 120),
 		body: victim.text,
 		author: actor,
@@ -43,7 +46,16 @@ export function stageDemotedLayer1(
 	};
 	const file = chooseFile(dir, `user_${memorySlug(`${victim.category}-${victim.id}`)}`, () => false);
 	const serialized = serializeMemory(entry);
-	restoreMemoryText(dir, file, serialized);
+	try {
+		restoreMemoryText(dir, file, serialized);
+	} catch (error) {
+		try {
+			restoreMemoryText(dir, file, null);
+		} catch {
+			// Best-effort cleanup if index rebuild failed after writing the staged file.
+		}
+		throw error;
+	}
 	return { entry, file, serialized };
 }
 

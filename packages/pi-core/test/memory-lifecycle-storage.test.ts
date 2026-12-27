@@ -298,26 +298,27 @@ it("Core Profile demoteCoreProfileItem: preserves lock, quotes YAML special char
 });
 
 it("Entries: blocks case-insensitive reserved filenames and normalizes NFD filenames/slugs to NFC", async () => {
-	expect(isEntryFile("memory.md")).toBe(false);
-	expect(isEntryFile("MEMORY.md")).toBe(false);
-	expect(isEntryFile("Memory.md")).toBe(false);
-	expect(isEntryFile("core-profile.md")).toBe(false);
-	expect(isEntryFile("CORE-PROFILE.MD")).toBe(false);
-	expect(isEntryFile("Core-Profile.md")).toBe(false);
+	for (const bad of [
+		"memory.md",
+		"MEMORY.md",
+		"Memory.md",
+		"core-profile.md",
+		"CORE-PROFILE.MD",
+		"Core-Profile.md",
+	]) {
+		expect(isEntryFile(bad)).toBe(false);
+	}
 	const nfdName = "caf\u0065\u0301";
 	const nfcName = "caf\u00e9";
 	expect(memorySlug(nfdName)).toBe(memorySlug(nfcName));
 	expect(isEntryFile(`user_${nfdName}.md`)).toBe(true);
-
 	const dir = await tempDir("pi-core-nfc-");
 	writeFileSync(
 		join(dir, `user_${nfdName}.md`),
 		"---\nname: Cafe\ndescription: Cafe note\ntype: user\n---\n\nEspresso.\n",
 		"utf8",
 	);
-	const listed = listMemoryDir(dir);
-	expect(listed).toHaveLength(1);
-	expect(listed[0]?.file).toBe(`user_${nfcName}.md`);
+	expect(listMemoryDir(dir).map((e) => e.file)).toEqual([`user_${nfcName}.md`]);
 	expect(readMemoryText(dir, `user_${nfcName}.md`)).toContain("Espresso.");
 	expect(readMemoryText(dir, `user_${nfdName}.md`)).toContain("Espresso.");
 });

@@ -112,7 +112,7 @@ it("sanitizes JSON-quoted secrets and chunk-split secrets on disk and on task_re
 		if (rec && rec.status !== "running") break;
 		await new Promise((r) => setTimeout(r, 25));
 	}
-	expect(readTaskRecord(taskId, testDirs.agentDir)?.status).not.toBe("running");
+	expect(readTaskRecord(taskId, testDirs.agentDir)?.status).toBe("completed");
 	const initialPage = await readTool.execute(
 		"r-sec-initial",
 		{ taskId, cursor: 0, tailBytes: 512 },
@@ -120,6 +120,7 @@ it("sanitizes JSON-quoted secrets and chunk-split secrets on disk and on task_re
 		undefined,
 		makeCtx(),
 	);
+	expect(initialPage.details.output).toContain('"api_key"');
 	expect(initialPage.details.output).not.toContain("supersecret999");
 
 	// Also simulate a chunk-split secret landing on disk to verify read-time redaction defense-in-depth.

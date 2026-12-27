@@ -208,7 +208,8 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 			return listMemoryDir(dir).map((entry) => view(entry, rows));
 		},
 		read: (file: string): MemoryEntryView | null => {
-			const entry = listMemoryDir(dir).find((item) => item.file === file);
+			const normalized = file.normalize("NFC");
+			const entry = listMemoryDir(dir).find((item) => item.file === normalized);
 			return entry ? view(entry) : null;
 		},
 		findBySource: (query: MemorySourceQuery): MemoryEntryView[] => {
@@ -231,8 +232,10 @@ export function openMemoryLayer(location: MemoryLocation, { migrate = true } = {
 			assertProjectSafe();
 			return withMemoryDirLock(dir, () => undo(dir, actor, revisionId, change));
 		},
-		history: (file?: string): MemoryRevision[] =>
-			readRevisions(dir).filter((row) => !file || row.file === file),
+		history: (file?: string): MemoryRevision[] => {
+			const normalized = file?.normalize("NFC");
+			return readRevisions(dir).filter((row) => !normalized || row.file.normalize("NFC") === normalized);
+		},
 	};
 }
 
@@ -251,28 +254,30 @@ function forget(
 	change: Change,
 	options: ForgetOptions = {},
 ): MemoryChange | null {
-	const existing = listMemoryDir(dir).find((item) => item.file === file);
+	const normalized = file.normalize("NFC");
+	const existing = listMemoryDir(dir).find((item) => item.file === normalized);
 	if (!existing) return null;
 	guard(actor, existing);
 	const archive = appendArchiveEntry(dir, {
-		originalFile: file,
+		originalFile: existing.file,
 		originalContent: existing.text,
 		entrySnapshot: existing,
 		reason: options.reason ?? (actor === USER_AUTHOR ? "user_forgot" : "superseded"),
 		...(options.replacedBy ? { replacedBy: options.replacedBy } : {}),
 		...(options.undoGroupId ? { undoGroupId: options.undoGroupId } : {}),
 	});
-	restoreMemoryText(dir, file, null);
+	restoreMemoryText(dir, existing.file, null);
 	const revision = recordRevision(
 		dir,
-		{ actor, action: "forget", file, before: existing.text, after: null },
+		{ actor, action: "forget", file: existing.file, before: existing.text, after: null },
 		{ purgeCredentials: true },
 	);
 	return change(revision, actor, { claim: existing.claim ?? null, archiveId: archive.archiveId });
 }
 
 function save(dir: string, actor: MemoryActor, input: SaveInput, guard: Guard, change: Change): MemoryChange {
-	const existing = input.file ? listMemoryDir(dir).find((item) => item.file === input.file) : undefined;
+	const targetFile = input.file?.normalize("NFC");
+	const existing = targetFile ? listMemoryDir(dir).find((item) => item.file === targetFile) : undefined;
 	if (input.file && !existing) throw new Error(`memory entry not found: ${input.file}`);
 	if (existing) guard(actor, existing);
 	const host = resolveHost(input, existing);

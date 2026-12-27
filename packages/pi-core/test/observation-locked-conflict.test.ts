@@ -197,11 +197,10 @@ it("P2-C adversarial: handles multiple locked/unlocked rules, userQuote catch, s
 	expect((event.existingText ?? "").length).toBeLessThanOrEqual(500);
 });
 
-it("P0-1 regression: emits v:1 and core_profile layer for locked core conflicts", async () => {
+it("P0-1 regression: emits v:1, core_profile layer, existingFile, category, and scope-accurate projectCwd for locked core conflicts", async () => {
 	const root = await tempDir("pi-core-p0-1-core-");
-	const cwd = join(root, "proj");
-	const globalDir = join(root, "global");
-	const locked = upsertCoreProfile(
+	const [cwd, globalDir] = [join(root, "proj"), join(root, "global")];
+	const lockedGlobal = upsertCoreProfile(
 		{ layer: "global", globalDir },
 		{ category: "stats", text: "统计显著性阈值采用 FDR < 0.05", locked: true },
 	);
@@ -211,7 +210,7 @@ it("P0-1 regression: emits v:1 and core_profile layer for locked core conflicts"
 		suggestedType: "project" as const,
 		suggestedLayer: "project" as const,
 	};
-	const coreHit = await routeAndApplyObservationDraft({
+	const hit = await routeAndApplyObservationDraft({
 		draft,
 		writableLayers: ["project", "global"],
 		projectCwd: cwd,
@@ -219,16 +218,33 @@ it("P0-1 regression: emits v:1 and core_profile layer for locked core conflicts"
 		sessionId: "sess-p01",
 		policyMode: "auto_reversible",
 	});
-	expect(coreHit.outcome).toBe("confirm");
-	if (coreHit.outcome !== "confirm") throw new Error("Expected core confirm");
-	const coreEvent = buildObservationConflictEvent({
-		conflict: coreHit.conflict,
+	expect(hit.outcome).toBe("confirm");
+	if (hit.outcome !== "confirm") throw new Error("Expected global core confirm");
+	const ev = buildObservationConflictEvent({
+		conflict: hit.conflict,
 		projectCwd: cwd,
 		sessionId: "sess-p01",
-		traceId: "tr-core",
+		traceId: "tr-core-global",
 		draft,
 	});
-	expect(coreEvent).toMatchObject({ v: 1, layer: "core_profile", existingId: locked.item.id });
+	expect(ev).toMatchObject({
+		v: 1,
+		layer: "core_profile",
+		reason: "touches_locked_rule",
+		existingId: lockedGlobal.item.id,
+		existingFile: CORE_PROFILE_FILE,
+		existingText: lockedGlobal.item.text,
+		existingLocked: true,
+		candidateOrigin: "observation",
+		candidateMeta: {
+			title: draft.suggestedTitle,
+			type: draft.suggestedType,
+			category: "stats",
+			traceId: "tr-core-global",
+			sessionId: "sess-p01",
+		},
+	});
+	expect(ev.projectCwd).toBeUndefined();
 });
 
 it("P0-1 regression: emits v:1 and existingFile for Layer 1 conflicts", async () => {

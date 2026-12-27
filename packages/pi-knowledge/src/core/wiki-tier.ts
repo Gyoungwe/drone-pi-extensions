@@ -1,4 +1,5 @@
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+import { parse as parseYaml } from "yaml";
 import { managedParts, targetWikiPath } from "./wiki-policy.js";
 
 export type KnowledgeProposalTier = "K1" | "K2" | "K3";
@@ -73,10 +74,28 @@ function extractFrontmatter(content: string): string | null {
 	return yaml;
 }
 
-function hasDroneAutoOrigin(content: string): boolean {
+function parseStrictFrontmatter(
+	content: string,
+): { readonly yaml: string; readonly record: Record<string, unknown> } | null {
 	const yaml = extractFrontmatter(content);
-	if (yaml === null) return false;
-	return /^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(yaml);
+	if (yaml === null) return null;
+	try {
+		const parsed: unknown = parseYaml(yaml);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		return { yaml, record: parsed as Record<string, unknown> };
+	} catch {
+		return null;
+	}
+}
+
+function hasDroneAutoOrigin(content: string): boolean {
+	const fm = parseStrictFrontmatter(content);
+	if (!fm) return false;
+	return (
+		Object.hasOwn(fm.record, "origin") &&
+		fm.record.origin === "drone-auto" &&
+		/^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(fm.yaml)
+	);
 }
 
 function hasValidManagedMarkers(content: string): boolean {
@@ -190,11 +209,21 @@ export function decorateK1AutoNote(content: string, proposalId: string): string 
 
 /** Verifies K1 auto-write frontmatter carries origin: drone-auto, status: draft, and proposal_id. */
 export function hasK1AutoFrontmatter(content: string): boolean {
-	const yaml = extractFrontmatter(content);
-	if (yaml === null) return false;
+	const fm = parseStrictFrontmatter(content);
+	if (!fm) return false;
+	const proposalId = Object.hasOwn(fm.record, "proposal_id") ? fm.record.proposal_id : undefined;
+	const validProposalId =
+		(typeof proposalId === "string" || (typeof proposalId === "number" && Number.isFinite(proposalId))) &&
+		String(proposalId).trim().length > 0 &&
+		!/\s/u.test(String(proposalId));
 	return (
-		/^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(yaml) &&
-		/^status:[ \t]*(?:draft|"draft"|'draft')[ \t]*$/mu.test(yaml) &&
-		/^proposal_id:[ \t]*\S+[ \t]*$/mu.test(yaml)
+		Object.hasOwn(fm.record, "origin") &&
+		fm.record.origin === "drone-auto" &&
+		Object.hasOwn(fm.record, "status") &&
+		fm.record.status === "draft" &&
+		validProposalId &&
+		/^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(fm.yaml) &&
+		/^status:[ \t]*(?:draft|"draft"|'draft')[ \t]*$/mu.test(fm.yaml) &&
+		/^proposal_id:[ \t]*\S+[ \t]*$/mu.test(fm.yaml)
 	);
 }
