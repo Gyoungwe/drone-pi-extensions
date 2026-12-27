@@ -163,7 +163,7 @@ type WikiPorts = KnowledgeInterfaceApiDependencies["wiki"];
 export const LOCAL_FIRST_GUIDANCE =
 	"Knowledge loop: (1) search the local Vault first with knowledge_search and read the best hits; " +
 	"(2) only if local notes do not answer the question, use the literature or web tools this session provides; if there are none, say so; " +
-	"(3) keep durable findings only through a write tool that is actually available (for example knowledge_wiki action='propose' from Vault notes read this turn), and never claim a save that no tool reported; " +
+	"(3) keep durable findings or workspace drafts only through a write tool that is actually available (for example knowledge_wiki action='propose' targeting Inbox/<slug>.md or Wiki/<slug>.md from Vault/workspace sources read this turn), and never claim a save that no tool reported; " +
 	"(4) answer citing the Vault note paths you used and the web sources. Say plainly which parts came from local knowledge and which from the web.";
 
 /** Wiki 候选卡：applied = 已保存（带历史），pending = 尚未进入正式知识。 */
@@ -292,6 +292,6 @@ async function stageWikiUpdate(
 ) {
 	const staged = await api.stageWikiProposal(service, ticket, cwd, input);
 	const applied = await api.autoApplyWikiProposal(service, staged.id, staged.project, staged.proposalHash);
-	if (applied.status !== "applied") return { ...staged, pendingReason: applied.reason };
+	if (applied.status !== "applied") return { ...staged, autoApplied: false, pendingReason: applied.reason };
 	return { ...staged, ...applied, status: "applied", vaultWritten: true };
 }

@@ -45,7 +45,7 @@ const sourcePaths = () => ({
 const workspaceSources = () => ({
 	type: "array",
 	description:
-		"Project-workspace-relative reference files inside the current project cwd (e.g. _e2e_fixtures/paper_snippet.md, figures/ref.png, scripts/plot.R). Allowed extensions: .md, .txt, .png, .jpg, .jpeg, .webp, .pdf, .py, .r, .R, .json, .yaml, .yml, .csv, .tsv. Proposals using workspace_sources always stage as pending for human review.",
+		"Project-workspace-relative reference files inside the current project cwd (e.g. _e2e_fixtures/paper_snippet.md, figures/ref.png, scripts/plot.R). Allowed extensions: .md, .txt, .png, .jpg, .jpeg, .webp, .pdf, .py, .r, .R, .json, .yaml, .yml, .csv, .tsv. New drafts in Inbox/<slug>.md or Wiki/<slug>.md auto-land under K1 with reversible CAS history; updates to existing pages using workspace_sources always stage as pending for human review.",
 	items: { type: "string", maxLength: 240 },
 	minItems: 1,
 	maxItems: 12,
@@ -101,7 +101,7 @@ export const KNOWLEDGE_WIKI_SPEC = {
 	name: "knowledge_wiki",
 	label: "Obsidian · Wiki 更新与候选审核",
 	description:
-		"Propose a Wiki update from current-turn read Vault source_paths and/or project workspace_sources (reference figures, literature snippets, scripts in cwd), or list/preview pending Wiki review candidates. Target path must be a flat Wiki/<slug>.md or Projects/<project>/Wiki/<slug>.md page (no nested subdirectories). Pending candidates are not live knowledge until accepted; workspace_sources proposals always require human review.（提议更新Wiki或查看待审核候选）",
+		"Propose a Wiki or Inbox note update from current-turn read Vault source_paths and/or project workspace_sources (reference figures, literature snippets, scripts in cwd), or list/preview pending Wiki review candidates. Supported flat target paths (no nested subdirectories): Inbox/<slug>.md, Projects/<project>/Inbox/<slug>.md, Wiki/<slug>.md, or Projects/<project>/Wiki/<slug>.md. For workspace experiment materials or drafts, prefer Inbox/<slug>.md (or Projects/<project>/Inbox/<slug>.md) via knowledge_wiki so they land automatically under K1 with reversible CAS history instead of bypassing with generic file write. Pending K3 candidates (such as edits to existing core Wiki pages or workspace_sources updates to existing notes) are not live knowledge until accepted.（提议更新Wiki/Inbox或查看待审核候选）",
 	parameters: {
 		type: "object",
 		properties: {
@@ -110,7 +110,7 @@ export const KNOWLEDGE_WIKI_SPEC = {
 			path: {
 				type: "string",
 				description:
-					"Flat target Wiki Markdown path: Wiki/<slug>.md or Projects/<project>/Wiki/<slug>.md (no subdirectories, not Index.md); distinct from source_paths.",
+					"Flat target Markdown path: Inbox/<slug>.md, Projects/<project>/Inbox/<slug>.md, Wiki/<slug>.md, or Projects/<project>/Wiki/<slug>.md (no subdirectories, not Index.md); distinct from source_paths. Prefer Inbox/<slug>.md for workspace materials/drafts.",
 			},
 			title: { type: "string" },
 			markdown: { type: "string", maxLength: 24000 },

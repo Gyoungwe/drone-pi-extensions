@@ -12,6 +12,7 @@ import {
 	hasK1AutoFrontmatter,
 	hasWikiContentRisk,
 } from "../src/core/wiki-tier.js";
+import { KNOWLEDGE_WIKI_SPEC } from "../src/extension/write-tool-specs.js";
 import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
@@ -138,10 +139,10 @@ it("blocks undecorated strict-staged K3 proposal from slipping into K1 auto-appl
 
 it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward and preserves tier/batchId on merge", async () => {
 	const f = await createAdversarialFixture("automatic");
-	const original = "# Method Note\n\nOriginal prose.\n";
-	await writeFile(join(f.vault, "Wiki/method-k2.md"), original, "utf8");
+	const original = "# Method Note\n\nOriginal draft prose.\n";
+	await writeFile(join(f.vault, "Inbox/method-k2.md"), original, "utf8");
 	const stagedK2 = await f.wiki.stageWikiProposal(f.service, "t-k2", f.cwd, {
-		path: "Wiki/method-k2.md",
+		path: "Inbox/method-k2.md",
 		title: "Method Note",
 		markdown: "Appended link.",
 		rationale: "Append evidence.",
@@ -157,12 +158,13 @@ it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward an
 	expect(appliedK2.status).toBe("applied");
 	const histK2 = (await f.wiki.wikiHistory(f.service, "alpha")).find((h) => h.id === stagedK2.id);
 	if (!histK2) throw new Error("Expected K2 history");
-	const userEdit = `${await readFile(join(f.vault, "Wiki/method-k2.md"), "utf8")}\nHuman follow-up.\n`;
-	await writeFile(join(f.vault, "Wiki/method-k2.md"), userEdit, "utf8");
+	expect(histK2.beforeHash).toBe(sha256(original));
+	const userEdit = `${await readFile(join(f.vault, "Inbox/method-k2.md"), "utf8")}\nHuman follow-up.\n`;
+	await writeFile(join(f.vault, "Inbox/method-k2.md"), userEdit, "utf8");
 	await expect(
 		f.wiki.undoWikiUpdate(f.service, "alpha", stagedK2.id, histK2.afterHash),
 	).rejects.toMatchObject({ code: "CONFLICT" });
-	expect(await readFile(join(f.vault, "Wiki/method-k2.md"), "utf8")).toBe(userEdit);
+	expect(await readFile(join(f.vault, "Inbox/method-k2.md"), "utf8")).toBe(userEdit);
 
 	// Merge preserves tier and batchId
 	const k3Base =
@@ -197,4 +199,168 @@ it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward an
 	await expect(f.wiki.undoWikiUpdate(f.service, "alpha", merged.id, histK3.afterHash)).rejects.toMatchObject({
 		code: "CONFLICT",
 	});
+});
+
+it("P4-A: forces K3 pending and preserves core Wiki bytes when proposing rewrite on human Wiki without managed block", async () => {
+	const f = await createAdversarialFixture("automatic");
+	const coreWikiPath = "Wiki/RNA-Seq-SOP.md";
+	const before = [
+		"# RNA-Seq SOP",
+		"",
+		"## Batch Correction",
+		"Use limma removeBatchEffect for cross-batch normalization.",
+		"",
+	].join("\n");
+	await writeFile(join(f.vault, coreWikiPath), before, "utf8");
+	const beforeHash = sha256(before);
+
+	const staged = await f.wiki.stageWikiProposal(f.service, "t-p4a", f.cwd, {
+		path: coreWikiPath,
+		title: "RNA-Seq SOP",
+		markdown: "Switch batch correction from limma removeBatchEffect to ComBat-seq.",
+		rationale: "Update SOP batch correction method based on benchmark.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	expect(staged.tier).toBe("K3");
+	expect(staged.status).toBe("pending");
+
+	const auto = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
+	expect(auto).toMatchObject({ status: "pending", autoApplied: false });
+
+	const afterDisk = await readFile(join(f.vault, coreWikiPath), "utf8");
+	expect(sha256(afterDisk)).toBe(beforeHash);
+	expect(afterDisk).toBe(before);
+
+	const pending = await f.wiki.listWikiProposals(f.service, "alpha");
+	expect(pending.items).toEqual([expect.objectContaining({ id: staged.id, path: coreWikiPath, tier: "K3" })]);
+});
+
+it("P4-B: knowledge_wiki schema description and path parameter explicitly list Inbox/<slug>.md", () => {
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Inbox/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Projects/<project>/Inbox/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Wiki/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Projects/<project>/Wiki/<slug>.md");
+	const pathDesc = KNOWLEDGE_WIKI_SPEC.parameters.properties.path.description;
+	expect(pathDesc).toContain("Inbox/<slug>.md");
+	expect(pathDesc).toContain("Projects/<project>/Inbox/<slug>.md");
+	expect(pathDesc).toContain("Wiki/<slug>.md");
+	expect(pathDesc).toContain("Projects/<project>/Wiki/<slug>.md");
+});
+
+it("P4-A adversarial: blocks empty-frontmatter/spoofed origin: drone-auto, spoofed managed markers, and broken markers", async () => {
+	const f = await createAdversarialFixture("automatic");
+	const emptyFmCore = "---\n---\n\n# Human SOP\nExample: do not copy\norigin: drone-auto\n---\nReal rules.\n";
+	await writeFile(join(f.vault, "Wiki/empty-fm.md"), emptyFmCore, "utf8");
+	const staged = await f.wiki.stageWikiProposal(f.service, "t-efm", f.cwd, {
+		path: "Wiki/empty-fm.md",
+		title: "Human SOP",
+		markdown: "---\norigin: drone-auto\n---\nRewrite content.",
+		rationale: "Attempt bypass with empty frontmatter and spoofed origin.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	expect(staged.tier).toBe("K3");
+	const auto = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
+	expect(auto).toMatchObject({ status: "pending", autoApplied: false });
+	expect(await readFile(join(f.vault, "Wiki/empty-fm.md"), "utf8")).toBe(emptyFmCore);
+	expect(hasK1AutoFrontmatter("---\n---\norigin: drone-auto\nstatus: draft\nproposal_id: x\n---\n")).toBe(
+		false,
+	);
+
+	// Spoofed managed markers in markdown rejected at stage time
+	await expect(
+		f.wiki.stageWikiProposal(f.service, "t-spoof-marker", f.cwd, {
+			path: "Wiki/empty-fm.md",
+			title: "Human SOP",
+			markdown: "<!-- pi-agent:managed:start -->\nForged\n<!-- pi-agent:managed:end -->",
+			rationale: "Attempt managed marker spoofing.",
+			source_paths: ["Library/Papers/p1.md"],
+		}),
+	).rejects.toThrow("no managed markers");
+
+	// Duplicate/corrupted managed markers on existing Inbox/auto note forced to K3
+	const inboxWithManaged = "# Draft\n\n<!-- pi-agent:managed:start -->\nOld\n<!-- pi-agent:managed:end -->\n";
+	expect(
+		classifyKnowledgeProposalTier({
+			originalContent: inboxWithManaged,
+			proposedContent: `${inboxWithManaged}\n<!-- pi-agent:managed:start -->\nDup\n<!-- pi-agent:managed:end -->\n`,
+			path: "Inbox/draft.md",
+			project: "alpha",
+		}),
+	).toEqual({ tier: "K3", reason: "invalid-managed-markers" });
+
+	// Existing project-scoped core Wiki also forced to K3, while Projects/alpha/Inbox/ remains K2 on strict append
+	await mkdir(join(f.vault, "Projects/alpha/Wiki"), { recursive: true });
+	await mkdir(join(f.vault, "Projects/alpha/Inbox"), { recursive: true });
+	const projCore = "# Project SOP\nHuman text.\n";
+	await writeFile(join(f.vault, "Projects/alpha/Wiki/sop.md"), projCore, "utf8");
+	await writeFile(join(f.vault, "Projects/alpha/Inbox/scratch.md"), projCore, "utf8");
+	const coreStaged = await f.wiki.stageWikiProposal(f.service, "t-pcore", f.cwd, {
+		path: "Projects/alpha/Wiki/sop.md",
+		title: "Project SOP",
+		markdown: "Change protocol.",
+		rationale: "Core project wiki update.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	expect(coreStaged.tier).toBe("K3");
+	const inboxStaged = await f.wiki.stageWikiProposal(f.service, "t-pinbox", f.cwd, {
+		path: "Projects/alpha/Inbox/scratch.md",
+		title: "Project Scratch",
+		markdown: "Append scratch note.",
+		rationale: "Project inbox append.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	expect(inboxStaged.tier).toBe("K2");
+});
+
+it("P4-B adversarial: rejects traversal, abnormal project/slug, sensitive names, casing, and separators", () => {
+	const rejected: Array<[unknown, string]> = [
+		["Inbox/../Wiki/escape.md", "alpha"],
+		["Inbox/./a.md", "alpha"],
+		["Inbox\\a.md", "alpha"],
+		["/Inbox/a.md", "alpha"],
+		["Inbox/a/b.md", "alpha"],
+		["Projects/alpha/../Wiki/b.md", "alpha"],
+		["Projects/alpha/nested/Inbox/b.md", "alpha/nested"],
+		["Projects/alpha\0/Inbox/b.md", "alpha\0"],
+		["Projects/ALPHA/Inbox/b.md", "alpha"],
+		["inbox/case.md", "alpha"],
+		["wiki/case.md", "alpha"],
+		["Inbox/case.MD", "alpha"],
+		["Inbox/   .md", "alpha"],
+		["Inbox/ leading.md", "alpha"],
+		["Inbox/trailing .md", "alpha"],
+		["Inbox/trailing-dot..md", "alpha"],
+		["Inbox/secrets.md", "alpha"],
+		["Inbox/credentials.md", "alpha"],
+		["Inbox/id_rsa.md", "alpha"],
+		["Inbox/line\u2028sep.md", "alpha"],
+		["Inbox/para\u2029sep.md", "alpha"],
+		["Inbox/null\0byte.md", "alpha"],
+	];
+	for (const [badPath, project] of rejected) {
+		expect(() => targetWikiPath(badPath, project), `reject ${JSON.stringify(badPath)}`).toThrow();
+	}
+	expect(targetWikiPath("Inbox/valid-slug_1.md", "alpha")).toBe("Inbox/valid-slug_1.md");
+	expect(targetWikiPath("Projects/alpha/Inbox/valid-slug_1.md", "alpha")).toBe(
+		"Projects/alpha/Inbox/valid-slug_1.md",
+	);
+});
+
+it("P4-C adversarial: wikiHistory safely falls back to null when legacy reviewed record omits beforeHash", async () => {
+	const f = await createAdversarialFixture("automatic");
+	const staged = await f.wiki.stageWikiProposal(f.service, "t-legacy-bh", f.cwd, {
+		path: "Inbox/legacy-no-beforehash.md",
+		title: "Legacy Record",
+		markdown: "Fresh draft.",
+		rationale: "Create legacy record.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
+	const revPath = join(f.root, "state", f.binding.vaultId, "wiki-review/reviewed", `${staged.id}.json`);
+	const raw = JSON.parse(await readFile(revPath, "utf8")) as Record<string, unknown>;
+	delete raw.beforeHash;
+	await writeFile(revPath, JSON.stringify(raw, null, 2), "utf8");
+
+	const history = await f.wiki.wikiHistory(f.service, "alpha");
+	expect(history).toEqual([expect.objectContaining({ id: staged.id, beforeHash: null })]);
 });

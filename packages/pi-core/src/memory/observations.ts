@@ -5,8 +5,13 @@ import { CHRONOLOGY_EXTRACTION_RULES } from "./chronology.js";
 import { requestMemoryIdentity } from "./context.js";
 import { resolveSummaryTimeoutMs } from "./endpoint-timeout.js";
 import {
+	buildObservationConflictEvent,
+	buildObservationProposalData,
+	isReportableMemoryConflict,
 	MEMORY_ACTIVITY_TOPIC,
+	MEMORY_CONFLICT_TOPIC,
 	type MemoryAutoActivityEvent,
+	type MemoryConflictEvent,
 	routeAndApplyObservationDraft,
 } from "./observation-apply.js";
 import { cleanObservationText, normalizeProposalText, parseProposalDraft } from "./proposal-meta.js";
@@ -22,7 +27,12 @@ import {
 } from "./proposals.js";
 import type { MemoryPolicyMode } from "./risk-router.js";
 
-export { MEMORY_ACTIVITY_TOPIC, type MemoryAutoActivityEvent };
+export {
+	MEMORY_ACTIVITY_TOPIC,
+	MEMORY_CONFLICT_TOPIC,
+	type MemoryAutoActivityEvent,
+	type MemoryConflictEvent,
+};
 
 export interface RegisterObservationsOptions {
 	readonly onAutoApplied?: (event: MemoryAutoActivityEvent) => void;
@@ -270,7 +280,7 @@ async function runProposalPipeline(
 		options?.onAutoApplied?.(routed.activity);
 		return;
 	}
-	const { decision } = routed;
+	const { decision, conflict } = routed;
 	const existing = listPendingMemoryProposals(ctx.sessionManager.getBranch());
 	const titleKey = normalizeProposalText(draft.suggestedTitle);
 	const bodyKey = normalizeProposalText(draft.suggestedContent);
@@ -281,22 +291,16 @@ async function runProposalPipeline(
 	) {
 		return;
 	}
-	pi.appendEntry(MEMORY_PROPOSAL_ENTRY, {
-		v: 1,
-		traceId: randomUUID(),
-		gateTraceId,
-		suggestedTitle: draft.suggestedTitle,
-		suggestedContent: draft.suggestedContent,
-		suggestedType: draft.suggestedType,
-		suggestedLayer: draft.suggestedLayer,
-		resolutionKey: draft.resolutionKey,
-		basis: "user-stated",
-		userQuote: draft.userQuote,
-		sourceSessionId: snapshot.sessionId,
-		sourceProjectCwd: snapshot.cwd,
-		riskReason: decision.reason,
-		...(decision.conflictWithId ? { conflictWithId: decision.conflictWithId } : {}),
-	});
+	const traceId = randomUUID();
+	const meta = { traceId, gateTraceId, draft, sessionId: snapshot.sessionId, projectCwd: snapshot.cwd };
+	pi.appendEntry(MEMORY_PROPOSAL_ENTRY, buildObservationProposalData({ ...meta, decision }));
+	if (isReportableMemoryConflict(conflict)) {
+		try {
+			pi.events.emit(MEMORY_CONFLICT_TOPIC, buildObservationConflictEvent({ ...meta, conflict }));
+		} catch {
+			// Optional host subscriber error must not disrupt observation persistence.
+		}
+	}
 }
 
 async function pickProposal(

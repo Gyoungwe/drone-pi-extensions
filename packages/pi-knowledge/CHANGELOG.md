@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.1] - 2026-12-27
+
+- Enforced `K3` (`core-wiki-modify`) on existing non-`Inbox/`, non-`origin: drone-auto` core Wiki pages so managed-block appends cannot bypass human approval, and returned `autoApplied: false` on pending auto-apply attempts (Item #650).
+- Updated `knowledge_wiki` tool schema, `path` description, and target-path guidance to explicitly list `Inbox/<slug>.md` and `Projects/<project>/Inbox/<slug>.md` alongside `Wiki/` paths (Item #650).
+- Exposed `beforeHash` in `wikiHistory` summaries for update proposals (Item #650).
+
 ## [1.6.0] - 2026-12-27
 
 - Added K1/K2/K3 Wiki proposal tiering with safe `workspace_sources` K1 pure-new auto-write (#220).

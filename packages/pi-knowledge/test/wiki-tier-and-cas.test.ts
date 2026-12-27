@@ -110,9 +110,26 @@ it("classifies K1 pure-new notes (including safe workspace_sources) and K2 stric
 			project: "alpha",
 		}),
 	).toEqual({ tier: "K1", reason: "pure-new-note" });
-	const original = "# DESeq2 Batch\n\nExisting user prose.\n";
+	const original = "# DESeq2 Batch\n\nExisting draft prose.\n";
 	const appended = `${original}\n## 补充记录\n- [[Library/Papers/paper-1]]\n`;
 	expect(isStrictAppendOnly(original, appended)).toBe(true);
+	expect(
+		classifyKnowledgeProposalTier({
+			originalContent: original,
+			proposedContent: appended,
+			path: "Inbox/deseq2.md",
+			project: "alpha",
+		}),
+	).toEqual({ tier: "K2", reason: "strict-append-only" });
+	const autoOriginal = "---\norigin: drone-auto\nstatus: draft\n---\n\n# Auto Note\n";
+	expect(
+		classifyKnowledgeProposalTier({
+			originalContent: autoOriginal,
+			proposedContent: `${autoOriginal}\n## Appended\n- item\n`,
+			path: "Wiki/deseq2-auto.md",
+			project: "alpha",
+		}),
+	).toEqual({ tier: "K2", reason: "strict-append-only" });
 	expect(
 		classifyKnowledgeProposalTier({
 			originalContent: original,
@@ -120,7 +137,7 @@ it("classifies K1 pure-new notes (including safe workspace_sources) and K2 stric
 			path: "Wiki/deseq2.md",
 			project: "alpha",
 		}),
-	).toEqual({ tier: "K2", reason: "strict-append-only" });
+	).toEqual({ tier: "K3", reason: "core-wiki-modify" });
 });
 
 it("upgrades 1-char edits, inline appends, strict mode, multiFile, existing workspace_sources, and secrets to K3", () => {
@@ -237,6 +254,7 @@ it("auto-applies K1 pure-new note in Inbox/ with workspace_sources and deletes c
 	expect(first).toMatchObject({
 		id: staged.id,
 		path: "Inbox/batch-script-card.md",
+		beforeHash: null,
 		tier: "K1",
 		autoApplied: true,
 	});
@@ -286,22 +304,31 @@ it("fails closed on K1 concurrent file creation race (atomic exclusive create)",
 	expect(await readFile(join(f.vault, "Inbox/race-target.md"), "utf8")).toBe("# Concurrent User Note\n");
 });
 
-it("auto-applies K2 strict append-only with pre-write snapshot and restores byte-identical before on CAS undo", async () => {
+it("auto-applies K2 strict append-only on Inbox/drone-auto drafts, exposes beforeHash in wikiHistory, and restores byte-identical before on CAS undo", async () => {
 	const f = await createTierFixture("automatic");
-	const before = "# User Research Note\n\nCarefully written human prose.\n";
-	await writeFile(join(f.vault, "Wiki/human-note.md"), before, "utf8");
+	const before = "# User Draft Note\n\nCarefully written draft prose.\n";
+	await writeFile(join(f.vault, "Inbox/draft-note.md"), before, "utf8");
 	const staged = await f.wiki.stageWikiProposal(f.service, "t-k2", f.cwd, {
-		path: "Wiki/human-note.md",
-		title: "Human Note",
+		path: "Inbox/draft-note.md",
+		title: "User Draft Note",
 		markdown: "Appended literature link and summary.",
-		rationale: "Append new evidence to end of existing note.",
+		rationale: "Append new evidence to end of existing Inbox draft.",
 		source_paths: ["Library/Papers/paper-1.md"],
 	});
 	expect(staged.tier).toBe("K2");
 	const applied = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
 	expect(applied).toMatchObject({ status: "applied", tier: "K2", autoApplied: true, vaultWritten: true });
-	const afterWrite = await readFile(join(f.vault, "Wiki/human-note.md"), "utf8");
+	const afterWrite = await readFile(join(f.vault, "Inbox/draft-note.md"), "utf8");
 	expect(afterWrite.startsWith(before.trimEnd())).toBe(true);
+	const history = await f.wiki.wikiHistory(f.service, "alpha");
+	expect(history[0]).toMatchObject({
+		id: staged.id,
+		path: "Inbox/draft-note.md",
+		beforeHash: sha256(before),
+		afterHash: sha256(afterWrite),
+		tier: "K2",
+		autoApplied: true,
+	});
 	const reviewed = JSON.parse(
 		await readFile(
 			join(f.root, "state", f.binding.vaultId, "wiki-review/reviewed", `${staged.id}.json`),
@@ -310,8 +337,8 @@ it("auto-applies K2 strict append-only with pre-write snapshot and restores byte
 	);
 	expect(reviewed).toMatchObject({ tier: "K2", autoApplied: true, before, beforeHash: sha256(before) });
 	const undone = await f.wiki.undoWikiUpdate(f.service, "alpha", staged.id, reviewed.afterHash);
-	expect(undone).toEqual({ status: "reverted", path: "Wiki/human-note.md" });
-	expect(await readFile(join(f.vault, "Wiki/human-note.md"), "utf8")).toBe(before);
+	expect(undone).toEqual({ status: "reverted", path: "Inbox/draft-note.md" });
+	expect(await readFile(join(f.vault, "Inbox/draft-note.md"), "utf8")).toBe(before);
 });
 
 it("forces K3 pending with batchId when modifying existing prose or managed block, and blocks symlink parent", async () => {

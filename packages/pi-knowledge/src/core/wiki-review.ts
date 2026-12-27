@@ -142,7 +142,7 @@ export function createKnowledgeWikiReview(
 						"Pending Wiki candidate expired; review or replace it before accumulating more rounds",
 					);
 				const target = await currentNote(service, p.path);
-				if ((target?.hash ?? null) !== p.beforeHash)
+				if ((target?.hash ?? null) !== (p.beforeHash ?? null))
 					throw new Error("Wiki changed since the pending candidate was created");
 				await verifySources(service, p);
 				const updated = drafts.mergeWikiDraft(p, newSources, markdown, rationale, readReviewMode());
@@ -248,12 +248,12 @@ export function createKnowledgeWikiReview(
 						assertAutoApplyAllowed(readReviewMode(), liveTier, p.after, recovered, Boolean(current));
 					}
 					if (!recovered) {
-						if ((current?.hash ?? null) !== p.beforeHash)
+						if ((current?.hash ?? null) !== (p.beforeHash ?? null))
 							throw new Error("Wiki changed after preview; no user edits were overwritten");
 						await verifySources(service, p);
 						const snapshotK2 = liveTier.tier === "K2" && review.actor === "automatic";
 						await writeWithK2Snapshot(io, rootFor(service), p, snapshotK2, review, () =>
-							io.files.write(service.binding, p.path, p.after, p.beforeHash, async () => {
+							io.files.write(service.binding, p.path, p.after, p.beforeHash ?? null, async () => {
 								await withKnowledgeBinding(service.binding, async () => {});
 								await verifySources(service, p);
 							}),
@@ -300,7 +300,8 @@ export function createKnowledgeWikiReview(
 		project: string,
 		expectedHash: string,
 	) {
-		if (readReviewMode() !== "automatic") return { id, status: "pending", reason: "strict-review" };
+		if (readReviewMode() !== "automatic")
+			return { id, status: "pending", autoApplied: false, reason: "strict-review" };
 		try {
 			return await decideWikiProposal(service, id, project, expectedHash, "apply", {
 				actor: "automatic",
@@ -310,6 +311,7 @@ export function createKnowledgeWikiReview(
 			return {
 				id,
 				status: "pending",
+				autoApplied: false,
 				reason: String((error as { message?: unknown } | null)?.message || error).slice(0, 300),
 			};
 		}
@@ -336,6 +338,8 @@ export function createKnowledgeWikiReview(
 				items.push({
 					id: p.id,
 					path: p.path,
+					beforeHash:
+						typeof p.beforeHash === "string" && /^[0-9a-f]{64}$/.test(p.beforeHash) ? p.beforeHash : null,
 					afterHash: p.afterHash,
 					reviewedAt: p.reviewedAt,
 					reviewMethod: p.reviewMethod,

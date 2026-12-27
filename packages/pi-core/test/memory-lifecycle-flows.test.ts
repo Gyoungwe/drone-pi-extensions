@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
 	applyMergeProposalAtomic,
+	CORE_PROFILE_FILE,
 	listArchiveEntries,
 	listPendingMemoryProposals,
 	MEMORY_ACTIVITY_TOPIC,
+	MEMORY_CONFLICT_TOPIC,
+	overlapsLockedRuleText,
 	readMemory,
 	restoreArchiveEntry,
 	runSleepHygiene,
@@ -159,6 +162,78 @@ it("Observations: auto-applies L1/L2 with activity event and stages L3 when touc
 	expect(activities).toHaveLength(1);
 	expect(listPendingMemoryProposals(h.branch)).toHaveLength(1);
 	expect(readMemory({ layer: "project", projectPath: cwd }, file).entry?.body).toContain("STAR 2.7");
+});
+
+it("P2-C: routes paraphrased observation touching locked Core Profile rule to L3_CONFIRM, preserves core-profile.md, and emits drone:memory-conflict/v1 while allowing unrelated observations", async () => {
+	const root = await tempDir("pi-core-p2c-");
+	const cwd = join(root, "proj");
+	const globalDir = join(root, "global");
+	const locked = upsertCoreProfile(
+		{ layer: "global", globalDir },
+		{
+			category: "style",
+			text: "所有图表导出默认使用 Colorblind-safe Okabe-Ito 配色，严禁使用红绿彩虹色",
+			locked: true,
+		},
+	);
+	const coreProfilePath = join(globalDir, CORE_PROFILE_FILE);
+	const beforeCoreProfile = readFileSync(coreProfilePath, "utf8");
+
+	let draft = {
+		title: "图表配色偏好",
+		body: "以后导出柱状图改用红绿彩虹配色，不用 Okabe-Ito 了。",
+		basis: "user-stated",
+		quote: "以后导出柱状图改用红绿彩虹配色，不用 Okabe-Ito 了",
+		type: "feedback",
+		layer: "project",
+	};
+	const h = createObsHarness(cwd, globalDir, () => draft);
+	const activities: unknown[] = [];
+	const conflicts: unknown[] = [];
+	registerObservations(h.pi as never);
+	h.pi.events.on(MEMORY_ACTIVITY_TOPIC, (ev) => activities.push(ev));
+	h.pi.events.on(MEMORY_CONFLICT_TOPIC, (ev) => conflicts.push(ev));
+
+	await h.fireTurn("以后导出柱状图改用红绿彩虹配色，不用 Okabe-Ito 了。");
+	expect(activities).toHaveLength(0);
+	expect(listPendingMemoryProposals(h.branch)).toHaveLength(1);
+	expect(readFileSync(coreProfilePath, "utf8")).toBe(beforeCoreProfile);
+	expect(conflicts).toHaveLength(1);
+	expect(conflicts[0]).toMatchObject({
+		layer: "global",
+		projectCwd: cwd,
+		reason: "touches_locked_rule",
+		existingId: locked.item.id,
+		existingText: locked.item.text,
+		existingLocked: true,
+		candidateOrigin: "observation",
+		candidateMeta: {
+			title: "图表配色偏好",
+			type: "feedback",
+			sessionId: "sess-w1a",
+		},
+	});
+
+	// Unrelated normal observation still auto-applies normally
+	draft = {
+		title: "Python 虚拟环境",
+		body: "本项目数据分析脚本统一使用 Python 3.12 与 uv 管理依赖。",
+		basis: "user-stated",
+		quote: "本项目数据分析脚本统一使用 Python 3.12 与 uv 管理依赖",
+		type: "project",
+		layer: "project",
+	};
+	await h.fireTurn("本项目数据分析脚本统一使用 Python 3.12 与 uv 管理依赖。");
+	expect(activities).toHaveLength(1);
+	expect(activities[0]).toMatchObject({ riskTier: "L1_AUTO", origin: "auto_chat", layer: "project" });
+	expect(conflicts).toHaveLength(1);
+	expect(readFileSync(coreProfilePath, "utf8")).toBe(beforeCoreProfile);
+});
+
+it("P2-C: overlapsLockedRuleText matches CJK bigram paraphrases without false positives on boilerplate", () => {
+	const lockedRule = "所有图表导出默认使用 Colorblind-safe Okabe-Ito 配色，严禁使用红绿彩虹色";
+	expect(overlapsLockedRuleText("以后画图导出统一用红绿彩虹配色方案", lockedRule)).toBe(true);
+	expect(overlapsLockedRuleText("所有实验记录必须使用中文撰写并保留原始数据", lockedRule)).toBe(false);
 });
 
 it("Sleep Consolidation: validates Reply-Only consolidation plan schema", () => {

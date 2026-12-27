@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stripBom } from "@gyoungwe/node-runtime/json-guard";
+import { allowedSegment } from "./files.js";
 
 export const MANAGED_START = "<!-- pi-agent:managed:start -->";
 export const MANAGED_END = "<!-- pi-agent:managed:end -->";
@@ -82,7 +83,7 @@ export function validateWikiSourcePaths(paths: unknown): asserts paths is string
 }
 
 const PROTECTED_NAV_NAMES_RE = /^_?(?:index|home|moc|context|readme)\.md$/i;
-const UNSAFE_TARGET_CHARS_RE = /[[\]#|:]|[\p{Cc}\p{Cf}\u{E0000}-\u{E007F}]/u;
+const UNSAFE_TARGET_CHARS_RE = /[[\]#|:]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u{E0000}-\u{E007F}]/u;
 const ALLOWED_CATEGORIZED_PREFIXES = [
 	"Library/Papers/",
 	"Library/Methods/",
@@ -91,8 +92,21 @@ const ALLOWED_CATEGORIZED_PREFIXES = [
 	"Library/Concepts/",
 ] as const;
 
+function isSafeTargetSegment(segment: string): boolean {
+	return (
+		Boolean(segment) &&
+		segment === segment.trim() &&
+		segment !== "." &&
+		segment !== ".." &&
+		!segment.includes("/") &&
+		!segment.includes("\\") &&
+		allowedSegment(segment) &&
+		!UNSAFE_TARGET_CHARS_RE.test(segment)
+	);
+}
+
 function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
-	const example = `Wiki/<slug>.md, Inbox/<slug>.md, or Projects/${project}/Wiki/<slug>.md (for example Wiki/nature-volcano.md)`;
+	const example = `Inbox/<slug>.md, Projects/${project}/Inbox/<slug>.md, Wiki/<slug>.md, or Projects/${project}/Wiki/<slug>.md (for example Inbox/pilot-notes.md or Wiki/nature-volcano.md)`;
 	const message = nestedSubdir
 		? `Target must be a flat shared or current-project Wiki/Inbox page, not navigation or a nested subdirectory. Use ${example}.`
 		: `Target must be a shared or current-project Wiki/Inbox page, not navigation. Use ${example}.`;
@@ -104,13 +118,10 @@ function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
 }
 
 function matchTargetTail(path: string, project: string): string | null {
-	const allowedPrefixes = [
-		"Wiki/",
-		"Inbox/",
-		`Projects/${project}/Wiki/`,
-		`Projects/${project}/Inbox/`,
-		...ALLOWED_CATEGORIZED_PREFIXES,
-	];
+	const projectPrefixes = isSafeTargetSegment(project)
+		? [`Projects/${project}/Wiki/`, `Projects/${project}/Inbox/`]
+		: [];
+	const allowedPrefixes = ["Wiki/", "Inbox/", ...projectPrefixes, ...ALLOWED_CATEGORIZED_PREFIXES];
 	for (const prefix of allowedPrefixes) {
 		if (path.startsWith(prefix)) return path.slice(prefix.length);
 	}
@@ -124,13 +135,14 @@ export function targetWikiPath(path: unknown, project: string): string {
 		!path.endsWith(".md") ||
 		path.startsWith("/") ||
 		path.includes("\\") ||
-		parts.some((part) => !part || part === "." || part === ".." || part.startsWith("."))
+		parts.some((part) => !isSafeTargetSegment(part))
 	)
 		throw invalidWikiTargetError(project);
 	const tail = matchTargetTail(path, project);
 	if (!tail) throw invalidWikiTargetError(project);
 	if (tail.includes("/")) throw invalidWikiTargetError(project, true);
-	if (PROTECTED_NAV_NAMES_RE.test(tail) || UNSAFE_TARGET_CHARS_RE.test(tail))
+	const stem = tail.slice(0, -3);
+	if (!stem || stem.trim() !== stem || stem.endsWith(".") || PROTECTED_NAV_NAMES_RE.test(tail))
 		throw invalidWikiTargetError(project);
 	return path;
 }
