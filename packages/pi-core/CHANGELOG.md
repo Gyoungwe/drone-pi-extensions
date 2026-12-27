@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.0] - 2026-12-27
+
+- Added 4-layer memory storage with Core Profile `<=30` capacity cap and Layer 2 `.archive.jsonl` cold archive (#220).
+- Added L1–L3 risk router with `locked` decoupling and strict session Prefix freeze semantics (#220).
+- Added Reply-Only sleep consolidation lifecycle (#220).
+
 ## [1.6.1] - 2026-12-26
 
 - Relaxed memory observation summary timeout to 90s for local/LAN/EasyTier/CGNAT endpoints and enforced `[1000, 600000]` ms bounds validation (#213).

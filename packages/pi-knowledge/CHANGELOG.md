@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.0] - 2026-12-27
+
+- Added K1/K2/K3 Wiki proposal tiering with safe `workspace_sources` K1 pure-new auto-write (#220).
+- Enforced `Inbox/` whitelist routing for auto-written Wiki entries and hardened CAS undo `CONFLICT` handling (#220).
+
 ## [1.5.0] - 2026-12-25
 
 - Enabled zero-configuration `__local__` hybrid recall, temporal arm (`semantic_chunks.mtime`), and pre-fusion per-arm `cap_per_source` capping (#209).
