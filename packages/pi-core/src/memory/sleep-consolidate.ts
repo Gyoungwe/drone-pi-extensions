@@ -15,9 +15,9 @@ import {
 	type StrictConsolidationPlan,
 	validateConsolidationPlan,
 } from "./sleep-consolidate-plan.js";
-import { applyMergeProposalAtomic, type MergeVectorWriter } from "./sleep-merge.js";
+import { applyMergeProposalAtomic, type MergeVectorWriter, SleepMergeError } from "./sleep-merge.js";
 import { makeSleepMergeProposal, type SleepMergeProposal } from "./sleep-schedule.js";
-import { supersedeMemoryEntry, USER_AUTHOR } from "./store.js";
+import { SLEEP_HYGIENE_AUTHOR, supersedeMemoryEntry } from "./store.js";
 
 export {
 	type ConsolidationConflict,
@@ -56,7 +56,7 @@ function buildProposalFromMerge(
 	members: readonly MemoryFile[],
 	location: MemoryLocation,
 ): SleepMergeProposal {
-	const sim = merge.similarity ?? 0.96;
+	const sim = merge.similarity ?? 0;
 	const base = makeSleepMergeProposal(
 		"layer3",
 		location.layer,
@@ -104,12 +104,26 @@ async function applyMergeProposals(
 			});
 			continue;
 		}
-		const applied = await applyMergeProposalAtomic({
-			location: opts.location,
-			proposal,
-			undoGroupId: opts.undoGroupId,
-			vectorWriter: opts.vectorWriter,
-		});
+		let applied: Awaited<ReturnType<typeof applyMergeProposalAtomic>>;
+		try {
+			applied = await applyMergeProposalAtomic({
+				location: opts.location,
+				proposal,
+				undoGroupId: opts.undoGroupId,
+				vectorWriter: opts.vectorWriter,
+			});
+		} catch (error) {
+			if (error instanceof SleepMergeError && error.code === "LOCKED_SOURCE") {
+				conflicts.push({
+					files,
+					reason: proposal.reason,
+					conflictWithId: proposal.primaryFile,
+					riskReason: "touches_locked_rule",
+				});
+				continue;
+			}
+			throw error;
+		}
 		for (const f of files) consumed.add(f);
 		autoApplied.push({
 			kind: "merge",
@@ -153,13 +167,30 @@ function applySupersedes(
 			});
 			continue;
 		}
-		const res = supersedeMemoryEntry(opts.location, USER_AUTHOR, sup.targetFile, {
-			type: existing.type,
-			name: sup.newName,
-			body: sup.newBody,
-			origin: "sleep_tidy",
-			undoGroupId: opts.undoGroupId,
-		});
+		let res: ReturnType<typeof supersedeMemoryEntry>;
+		try {
+			res = supersedeMemoryEntry(opts.location, SLEEP_HYGIENE_AUTHOR, sup.targetFile, {
+				type: existing.type,
+				name: sup.newName,
+				body: sup.newBody,
+				origin: "sleep_tidy",
+				undoGroupId: opts.undoGroupId,
+			});
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			if (/locked by the user|changed by hand/i.test(msg)) {
+				conflicts.push({
+					files: [sup.targetFile],
+					reason: sup.reason,
+					conflictWithId: sup.targetFile,
+					riskReason: /locked by the user/i.test(msg)
+						? "touches_locked_rule"
+						: "contradicts_high_confidence_rule",
+				});
+				continue;
+			}
+			throw error;
+		}
 		consumed.add(sup.targetFile);
 		autoApplied.push({
 			kind: "supersede",

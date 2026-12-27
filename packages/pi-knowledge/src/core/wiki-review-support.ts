@@ -5,6 +5,7 @@ import type { KnowledgeService } from "./service.js";
 import type { WikiReviewPorts } from "./wiki-review-ports.js";
 import {
 	classifyKnowledgeProposalTier,
+	hasK1AutoFrontmatter,
 	hasWikiContentRisk,
 	type KnowledgeProposalTier,
 	type KnowledgeProposalTierResult,
@@ -88,6 +89,8 @@ export function assertAutoApplyAllowed(
 	}
 	if (liveTier.tier === "K1" && !recovered && hasCurrent)
 		throw new Error("Existing page cannot be auto-written as K1; confirmation required");
+	if (liveTier.tier === "K1" && !recovered && !hasK1AutoFrontmatter(afterText))
+		throw new Error("K1 auto-apply requires drone-auto draft frontmatter; human review required");
 }
 
 export async function writeWithK2Snapshot(

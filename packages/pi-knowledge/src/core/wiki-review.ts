@@ -157,6 +157,8 @@ export function createKnowledgeWikiReview(
 					status: "pending",
 					path: p.path,
 					project,
+					tier: updated.tier,
+					...(updated.batchId ? { batchId: updated.batchId } : {}),
 					proposalHash: updated.proposalHash,
 					sources: updated.sources,
 					merged: true,

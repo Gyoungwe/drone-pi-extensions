@@ -103,13 +103,26 @@ export async function routeAndApplyObservationDraft(params: {
 	const location = { layer, projectPath: params.projectCwd, globalDir: params.globalDir };
 	const store = openMemoryLayer(location);
 	const slug = memorySlug(params.draft.suggestedTitle);
-	const matched = store
+	const expectedFile = `${params.draft.suggestedType}_${slug}.md`;
+	const matches = store
 		.list()
-		.find((e) => e.type === params.draft.suggestedType && memorySlug(e.name) === slug);
+		.filter(
+			(e) =>
+				e.file === expectedFile || (e.type === params.draft.suggestedType && memorySlug(e.name) === slug),
+		);
+	const externallyEdited = matches.find((e) => e.externallyModified);
+	const primaryMatch = matches.find((e) => e.file === expectedFile) ?? matches[0];
 	const decision = classifyMemoryMutationRisk({
-		kind: matched ? "supersede_pref" : "new_fact_or_pref",
+		kind: matches.length > 0 ? "supersede_pref" : "new_fact_or_pref",
 		policyMode: params.policyMode,
-		targets: matched ? [{ file: matched.file, locked: matched.locked }] : [],
+		targets: matches.map((e) => ({ file: e.file, locked: e.locked })),
+		...(externallyEdited
+			? {
+					contradictsHighConfidenceRule: true,
+					hasNewerTemporalPrecedence: false,
+					conflictWithId: externallyEdited.file,
+				}
+			: {}),
 	});
 	if (decision.tier === "L3_CONFIRM") return { outcome: "confirm", decision };
 
@@ -119,7 +132,7 @@ export async function routeAndApplyObservationDraft(params: {
 		store,
 		params.draft,
 		decision.tier,
-		matched?.file,
+		primaryMatch?.file,
 		undoGroupId,
 	);
 	return {

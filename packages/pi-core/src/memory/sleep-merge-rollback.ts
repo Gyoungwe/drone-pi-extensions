@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { contentHash, isEntryFile, MEMORY_INDEX, readMemoryText } from "./entries.js";
+import { contentHash, isEntryFile, MEMORY_INDEX, parseMemory, readMemoryText } from "./entries.js";
 import { assertSafeMemoryDir, assertSafeMemoryFile, atomicWrite, restoreMemoryText } from "./files.js";
 import { withMemoryDirLock } from "./lock.js";
 import { HISTORY_FILE, readRevisions } from "./revisions.js";
@@ -106,6 +106,10 @@ function rollbackEntryFiles(
 			const writtenHash = ctx.writtenHashes.get(file);
 			const origHash = contentHash(original);
 			if (current !== undefined) {
+				if (parseMemory(current)?.locked === true) {
+					warnings.push(`file ${file}: skipped restore to preserve user lock`);
+					continue;
+				}
 				const currHash = contentHash(current);
 				if (currHash === origHash) continue;
 				if (writtenHash !== undefined && currHash !== writtenHash) {

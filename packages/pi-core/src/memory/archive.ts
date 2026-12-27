@@ -7,10 +7,10 @@
 
 import { randomUUID } from "node:crypto";
 import {
-	chmodSync,
 	closeSync,
 	constants,
 	existsSync,
+	fchmodSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
@@ -212,7 +212,7 @@ export function appendArchiveEntry(dir: string, input: AppendArchiveInput): Memo
 		const parsedSnapshot = toCleanEntry(
 			input.entrySnapshot !== undefined ? input.entrySnapshot : parseMemory(input.originalContent),
 		);
-		const entrySnapshot = safeContent.redacted ? redactSnapshot(parsedSnapshot) : parsedSnapshot;
+		const entrySnapshot = redactSnapshot(parsedSnapshot);
 		const row: MemoryArchiveEntry = {
 			v: 1,
 			archiveId: `arc_${randomUUID()}`,
@@ -227,11 +227,11 @@ export function appendArchiveEntry(dir: string, input: AppendArchiveInput): Memo
 		};
 		const fd = openSync(path, APPEND_FLAGS, 0o600);
 		try {
+			fchmodSync(fd, 0o600);
 			writeFileSync(fd, `${JSON.stringify(row)}\n`, "utf8");
 		} finally {
 			closeSync(fd);
 		}
-		chmodSync(path, 0o600);
 		return row;
 	});
 }

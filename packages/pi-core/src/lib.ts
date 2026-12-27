@@ -4,11 +4,12 @@
  * made as the user, who may change every entry. Contract: README "Contract with Drone".
  */
 import type { MemoryChronology } from "./memory/chronology.js";
-import type { MemoryClaim, MemorySource, MemoryType } from "./memory/entries.js";
+import type { MemoryClaim, MemoryOrigin, MemorySource, MemoryType } from "./memory/entries.js";
 import { listMemorySummaryPage, type MemorySummaryPage, type MemorySummaryQuery } from "./memory/list.js";
 import type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 import type { MemoryRevision } from "./memory/revisions.js";
 import {
+	type ForgetOptions,
 	type MemoryChange,
 	type MemoryEntryView,
 	type MemorySourceQuery,
@@ -87,7 +88,13 @@ export {
 	groomPreview,
 	MemoryGroomError,
 } from "./memory/groom.js";
-export { containsCredential } from "./memory/guard.js";
+export {
+	assertSafeMemoryWrite,
+	containsCredential,
+	type MemoryWriteValidationFields,
+	type MemoryWriteValidationResult,
+	validateMemoryWrite,
+} from "./memory/guard.js";
 export { importObservations, type ObservationRow } from "./memory/import.js";
 export {
 	JOURNAL_RECONCILED_TOPIC,
@@ -186,6 +193,9 @@ export interface UserMemoryInput extends MemoryChronology {
 	file?: string;
 	/** `reference` only: SSH host alias; `""` clears it, omitted keeps an edited entry's host. */
 	host?: string;
+	origin?: MemoryOrigin;
+	undoGroupId?: string;
+	supersedesId?: string;
 	locked?: boolean;
 	/** Set true only when completion is explicitly confirmed. */
 	completionConfirmed?: boolean;
@@ -220,8 +230,12 @@ export function listMemorySummaries(
 }
 
 /** null when there is no such entry. */
-export function forgetMemoryAsUser(location: MemoryLocation, file: string): MemoryChange | null {
-	return openMemoryLayer(location).forget(USER_AUTHOR, file);
+export function forgetMemoryAsUser(
+	location: MemoryLocation,
+	file: string,
+	options?: ForgetOptions,
+): MemoryChange | null {
+	return openMemoryLayer(location).forget(USER_AUTHOR, file, options);
 }
 
 export function undoMemoryRevision(location: MemoryLocation, revisionId: number): MemoryChange {

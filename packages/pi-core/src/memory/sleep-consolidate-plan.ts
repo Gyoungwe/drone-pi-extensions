@@ -76,8 +76,8 @@ const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v
 const isValidFile = (v: unknown, files: ReadonlySet<string>): v is string =>
 	isNonEmptyString(v) && files.has(v);
 
-function assertValidWrite(name: string, body: string): void {
-	const check = validateMemoryWrite({ name, body });
+function assertValidWrite(name: string, body: string, description?: string): void {
+	const check = validateMemoryWrite({ name, body, ...(description ? { description } : {}) });
 	if (!check.ok) throw new Error(check.reason);
 }
 
@@ -99,6 +99,7 @@ function validateMerges(raw: unknown, files: ReadonlySet<string>): Consolidation
 			!isValidFile(m.primaryFile, files) ||
 			!Array.isArray(m.secondaryFiles) ||
 			m.secondaryFiles.length === 0 ||
+			new Set(m.secondaryFiles).size !== m.secondaryFiles.length ||
 			!m.secondaryFiles.every((f) => isValidFile(f, files) && f !== m.primaryFile) ||
 			!isNonEmptyString(m.mergedName) ||
 			!isNonEmptyString(m.mergedBody) ||
@@ -106,15 +107,22 @@ function validateMerges(raw: unknown, files: ReadonlySet<string>): Consolidation
 		) {
 			throw new Error("Invalid merge action fields or unknown file reference");
 		}
-		assertValidWrite(m.mergedName, m.mergedBody);
+		if (
+			m.similarity !== undefined &&
+			(typeof m.similarity !== "number" ||
+				!Number.isFinite(m.similarity) ||
+				m.similarity < 0 ||
+				m.similarity > 1)
+		) {
+			throw new Error("Invalid merge action similarity score");
+		}
+		assertValidWrite(m.mergedName, m.mergedBody, m.reason);
 		return {
 			primaryFile: m.primaryFile,
 			secondaryFiles: m.secondaryFiles as string[],
 			mergedName: m.mergedName.trim(),
 			mergedBody: m.mergedBody.trim(),
-			...(typeof m.similarity === "number" && Number.isFinite(m.similarity)
-				? { similarity: m.similarity }
-				: {}),
+			...(typeof m.similarity === "number" ? { similarity: m.similarity } : {}),
 			reason: m.reason.trim(),
 		};
 	});
@@ -131,7 +139,7 @@ function validateSupersedes(raw: unknown, files: ReadonlySet<string>): Consolida
 		) {
 			throw new Error("Invalid supersede action fields or unknown file reference");
 		}
-		assertValidWrite(s.newName, s.newBody);
+		assertValidWrite(s.newName, s.newBody, s.reason);
 		return {
 			targetFile: s.targetFile,
 			newName: s.newName.trim(),
@@ -155,6 +163,7 @@ function validateConflicts(raw: unknown, files: ReadonlySet<string>): Consolidat
 		) {
 			throw new Error("Invalid conflict item fields");
 		}
+		assertValidWrite("conflict", c.reason);
 		return {
 			files: c.files as string[],
 			reason: c.reason.trim(),

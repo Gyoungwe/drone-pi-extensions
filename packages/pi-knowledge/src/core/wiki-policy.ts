@@ -81,7 +81,8 @@ export function validateWikiSourcePaths(paths: unknown): asserts paths is string
 	});
 }
 
-const PROTECTED_NAV_NAMES_RE = /^(?:_?index|home|moc|context|readme)\.md$/i;
+const PROTECTED_NAV_NAMES_RE = /^_?(?:index|home|moc|context|readme)\.md$/i;
+const UNSAFE_TARGET_CHARS_RE = /[[\]#|:]|[\p{Cc}\p{Cf}\u{E0000}-\u{E007F}]/u;
 const ALLOWED_CATEGORIZED_PREFIXES = [
 	"Library/Papers/",
 	"Library/Methods/",
@@ -129,7 +130,8 @@ export function targetWikiPath(path: unknown, project: string): string {
 	const tail = matchTargetTail(path, project);
 	if (!tail) throw invalidWikiTargetError(project);
 	if (tail.includes("/")) throw invalidWikiTargetError(project, true);
-	if (PROTECTED_NAV_NAMES_RE.test(tail) || /[[\]#|\r\n]/.test(tail)) throw invalidWikiTargetError(project);
+	if (PROTECTED_NAV_NAMES_RE.test(tail) || UNSAFE_TARGET_CHARS_RE.test(tail))
+		throw invalidWikiTargetError(project);
 	return path;
 }
 

@@ -38,11 +38,14 @@ import {
 export const USER_AUTHOR = "user";
 /** Explicit non-empty pseudo-author for main-session writes (replaces ambiguous `null`). */
 export const MAIN_SESSION_AUTHOR = "session:main";
+/** Non-user system actor for autonomous sleep-hygiene consolidation (enforces lock & hand-edit guards). */
+export const SLEEP_HYGIENE_AUTHOR = "system:sleep-hygiene";
 export type MemoryActor = string | null;
 
 export function canModify(actor: MemoryActor, author: string | null, edited = false): boolean {
 	if (actor === USER_AUTHOR) return true;
 	if (edited || actor === null) return false;
+	if (actor === SLEEP_HYGIENE_AUTHOR) return true;
 	if (author === null) return actor === MAIN_SESSION_AUTHOR;
 	return actor === author;
 }

@@ -26,11 +26,12 @@ import {
 	rollbackMergeTransaction,
 	snapshotMemoryDirSafe,
 } from "./sleep-merge-rollback.js";
-import { openMemoryLayer, USER_AUTHOR } from "./store.js";
+import { openMemoryLayer, SLEEP_HYGIENE_AUTHOR } from "./store.js";
 
 export type SleepMergeErrorCode =
 	| "SOURCE_MISSING"
 	| "BASELINE_MISMATCH"
+	| "LOCKED_SOURCE"
 	| "VECTOR_VALIDATION_FAILED"
 	| "WRITE_FAILED"
 	| "INDEX_WRITE_FAILED"
@@ -88,6 +89,7 @@ export interface ApplyMergeProposalResult {
 }
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const isLockError = (err: unknown) => /is locked by the user/i.test(errMessage(err));
 const makeError = (code: SleepMergeErrorCode, message: string) => new SleepMergeError(code, message);
 function fail(code: SleepMergeErrorCode, message: string): never {
 	throw new SleepMergeError(code, message);
@@ -135,6 +137,7 @@ function verifySourcesAndBuildEntry(dir: string, proposal: SleepMergeProposal) {
 		const entry = allEntries.get(file);
 		const raw = snapshots.get(file);
 		if (!entry || raw === undefined) fail("SOURCE_MISSING", `source memory not found: ${file}`);
+		if (entry.locked === true) fail("LOCKED_SOURCE", `source memory ${file} is locked by the user`);
 		const expectedHash = proposal.baselineHashes[file];
 		if (!expectedHash || contentHash(raw) !== expectedHash)
 			fail("BASELINE_MISMATCH", `source memory ${file} changed or missing baseline hash`);
@@ -190,7 +193,7 @@ function writeMergedLocked(
 		try {
 			result = input.writeMergedEntry
 				? input.writeMergedEntry(canonicalMerged, input.proposal.primaryFile)
-				: store.save(USER_AUTHOR, {
+				: store.save(SLEEP_HYGIENE_AUTHOR, {
 						file: input.proposal.primaryFile,
 						...canonicalMerged,
 						origin: canonicalMerged.origin ?? "sleep_tidy",
@@ -262,7 +265,7 @@ async function writeMergedAndIndex(
 			[input.proposal.primaryFile, ...writtenFiles],
 			vectorWriteAttempted ? writtenFiles : [],
 			error,
-			"WRITE_FAILED",
+			isLockError(error) ? "LOCKED_SOURCE" : "WRITE_FAILED",
 			makeError,
 		);
 	}
@@ -283,7 +286,7 @@ async function archiveMergedSources(
 	try {
 		for (const source of toArchive) {
 			assertBaselinesUnchanged(store.dir, [source], snapshots, makeError);
-			const change = store.forget(USER_AUTHOR, source, {
+			const change = store.forget(SLEEP_HYGIENE_AUTHOR, source, {
 				reason: "consolidated",
 				replacedBy: writtenFiles[0],
 				...(undoGroupId ? { undoGroupId } : {}),
@@ -301,7 +304,7 @@ async function archiveMergedSources(
 			[...archivedFiles, ...writtenFiles],
 			vectorWritten ? writtenFiles : [],
 			error,
-			"ARCHIVE_FAILED",
+			isLockError(error) ? "LOCKED_SOURCE" : "ARCHIVE_FAILED",
 			makeError,
 		);
 	}

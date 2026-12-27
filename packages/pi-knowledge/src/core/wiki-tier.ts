@@ -19,7 +19,8 @@ export interface KnowledgeProposalTierResult {
 	reason: string;
 }
 
-const BIDI_OR_INVISIBLE_RE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+const BIDI_OR_INVISIBLE_RE =
+	/[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
 const ACTIVE_INJECTION_RE = /<(?:script|iframe|object|embed)\b|javascript\s*:/iu;
 const FRONTMATTER_RE = /^---[ \t]*(\r?\n)([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/u;
 const EMPTY_FRONTMATTER_RE = /^---[ \t]*(\r?\n)---[ \t]*(\r?\n|$)/u;
@@ -152,4 +153,16 @@ export function decorateK1AutoNote(content: string, proposalId: string): string 
 		if (!seen.has(key)) updated.push(`${key}: ${value}`);
 	}
 	return `---${nl}${updated.join(nl)}${nl}---${tailNewline}${rest}`;
+}
+
+/** Verifies K1 auto-write frontmatter carries origin: drone-auto, status: draft, and proposal_id. */
+export function hasK1AutoFrontmatter(content: string): boolean {
+	const match = content.match(FRONTMATTER_RE);
+	if (!match) return false;
+	const yaml = match[2] ?? "";
+	return (
+		/^origin:\s*drone-auto[ \t]*$/mu.test(yaml) &&
+		/^status:\s*draft[ \t]*$/mu.test(yaml) &&
+		/^proposal_id:\s*\S+[ \t]*$/mu.test(yaml)
+	);
 }

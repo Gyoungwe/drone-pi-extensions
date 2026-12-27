@@ -264,13 +264,12 @@ export function upsertCoreProfile(
 			updatedAt: toDateStamp(input.updatedAt),
 			text,
 		};
-		let demoted: DemotedCoreItem | undefined;
+		let victim: CoreProfileItem | undefined;
 		if (existingIdx >= 0) {
 			items[existingIdx] = item;
 		} else {
 			if (items.length >= maxItems || totalTokens([...items, item]) > CORE_PROFILE_MAX_TOKENS) {
-				const victim = pickDemotionVictim(items, options.accessStats);
-				demoted = demoteItemToLayer1(dir, victim, actor, options.undoGroupId);
+				victim = pickDemotionVictim(items, options.accessStats);
 				items.splice(items.indexOf(victim), 1);
 			}
 			items.push(item);
@@ -281,6 +280,7 @@ export function upsertCoreProfile(
 				`Core profile exceeds ${CORE_PROFILE_MAX_TOKENS} tokens.`,
 			);
 		}
+		const demoted = victim ? demoteItemToLayer1(dir, victim, actor, options.undoGroupId) : undefined;
 		const updated: CoreProfileDocument = {
 			v: 1,
 			kind: "core-profile",
