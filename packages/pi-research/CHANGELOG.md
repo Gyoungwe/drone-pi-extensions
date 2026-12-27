@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4 (2026-12-27)
+
+- Bundled synced `node-runtime/scrub-secrets` rules covering single- and double-quoted `Bearer` and `Authorization` header values (Item #656).
+
 ## 1.1.5 (2026-12-08)
 
 - Hardened visual PDF CLI render fallback and contract validation, pruned dead evidence helpers, and consolidated `node-runtime` helpers in source-archive and research-loop modules (T891, #158, #159).

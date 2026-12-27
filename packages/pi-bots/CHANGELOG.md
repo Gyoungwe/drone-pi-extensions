@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (2026-12-27)
+
+- Bundled synced `node-runtime/scrub-secrets` rules covering single- and double-quoted `Bearer` and `Authorization` header values (Item #656).
+
 ## 0.5.0 (2026-12-26)
 
 - Added four structured scientific audit fields (`scientificVerdict`, `independentUnit`, `nullComparison`, `testsExaminedCount`) to `bot_report` / `HandoffRecord` (#642, #218).
