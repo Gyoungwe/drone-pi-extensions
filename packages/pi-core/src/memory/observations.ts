@@ -7,6 +7,7 @@ import { resolveSummaryTimeoutMs } from "./endpoint-timeout.js";
 import {
 	buildObservationConflictEvent,
 	buildObservationProposalData,
+	isReportableMemoryConflict,
 	MEMORY_ACTIVITY_TOPIC,
 	MEMORY_CONFLICT_TOPIC,
 	type MemoryAutoActivityEvent,
@@ -293,7 +294,13 @@ async function runProposalPipeline(
 	const traceId = randomUUID();
 	const meta = { traceId, gateTraceId, draft, sessionId: snapshot.sessionId, projectCwd: snapshot.cwd };
 	pi.appendEntry(MEMORY_PROPOSAL_ENTRY, buildObservationProposalData({ ...meta, decision }));
-	pi.events.emit(MEMORY_CONFLICT_TOPIC, buildObservationConflictEvent({ ...meta, conflict }));
+	if (isReportableMemoryConflict(conflict)) {
+		try {
+			pi.events.emit(MEMORY_CONFLICT_TOPIC, buildObservationConflictEvent({ ...meta, conflict }));
+		} catch {
+			// Optional host subscriber error must not disrupt observation persistence.
+		}
+	}
 }
 
 async function pickProposal(

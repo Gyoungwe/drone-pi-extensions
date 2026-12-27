@@ -1,5 +1,5 @@
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
-import { targetWikiPath } from "./wiki-policy.js";
+import { managedParts, targetWikiPath } from "./wiki-policy.js";
 
 export type KnowledgeProposalTier = "K1" | "K2" | "K3";
 
@@ -64,10 +64,28 @@ function isInboxTargetPath(path: string, project: string): boolean {
 	return path.startsWith("Inbox/") || path.startsWith(`Projects/${project}/Inbox/`);
 }
 
-function hasDroneAutoOrigin(content: string): boolean {
+function extractFrontmatter(content: string): string | null {
+	if (EMPTY_FRONTMATTER_RE.test(content)) return null;
 	const match = content.match(FRONTMATTER_RE);
-	if (!match) return false;
-	return /^origin:\s*drone-auto[ \t]*$/mu.test(match[2] ?? "");
+	if (!match) return null;
+	const yaml = match[2] ?? "";
+	if (/^---[ \t]*$/mu.test(yaml)) return null;
+	return yaml;
+}
+
+function hasDroneAutoOrigin(content: string): boolean {
+	const yaml = extractFrontmatter(content);
+	if (yaml === null) return false;
+	return /^origin:[ \t]*drone-auto[ \t]*$/mu.test(yaml);
+}
+
+function hasValidManagedMarkers(content: string): boolean {
+	try {
+		managedParts(content);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function isValidTarget(path: string, project: string): boolean {
@@ -87,6 +105,8 @@ export function classifyKnowledgeProposalTier(
 	if (input.multiFile === true) return { tier: "K3", reason: "multi-file-refactor" };
 	if (!isValidTarget(input.path, input.project)) return { tier: "K3", reason: "invalid-target-path" };
 	if (hasWikiContentRisk(input.proposedContent)) return { tier: "K3", reason: "content-safety-risk" };
+	if (!hasValidManagedMarkers(input.proposedContent))
+		return { tier: "K3", reason: "invalid-managed-markers" };
 
 	if (input.originalContent === null) {
 		return { tier: "K1", reason: "pure-new-note" };
@@ -170,12 +190,11 @@ export function decorateK1AutoNote(content: string, proposalId: string): string 
 
 /** Verifies K1 auto-write frontmatter carries origin: drone-auto, status: draft, and proposal_id. */
 export function hasK1AutoFrontmatter(content: string): boolean {
-	const match = content.match(FRONTMATTER_RE);
-	if (!match) return false;
-	const yaml = match[2] ?? "";
+	const yaml = extractFrontmatter(content);
+	if (yaml === null) return false;
 	return (
-		/^origin:\s*drone-auto[ \t]*$/mu.test(yaml) &&
-		/^status:\s*draft[ \t]*$/mu.test(yaml) &&
-		/^proposal_id:\s*\S+[ \t]*$/mu.test(yaml)
+		/^origin:[ \t]*drone-auto[ \t]*$/mu.test(yaml) &&
+		/^status:[ \t]*draft[ \t]*$/mu.test(yaml) &&
+		/^proposal_id:[ \t]*\S+[ \t]*$/mu.test(yaml)
 	);
 }

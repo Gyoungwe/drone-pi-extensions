@@ -30,10 +30,15 @@ export function createWikiReviewReader(
 		if (!Array.isArray(p.sources) || p.sources.length === 0 || p.sources.length > MAX_WORKSPACE_SOURCES)
 			throw new Error("Invalid Wiki proposal sources");
 		wikiPolicy.targetWikiPath(p.path, project);
+		const beforeValid =
+			p.before === null
+				? p.beforeHash === null || p.beforeHash === undefined
+				: typeof p.before === "string" && wikiPolicy.wikiContentHash(p.before) === p.beforeHash;
 		if (
 			wikiPolicy.immutableWikiProposalHash(p) !== p.proposalHash ||
+			typeof p.after !== "string" ||
 			wikiPolicy.wikiContentHash(p.after) !== p.afterHash ||
-			(p.before === null ? p.beforeHash !== null : wikiPolicy.wikiContentHash(p.before) !== p.beforeHash)
+			!beforeValid
 		)
 			throw new Error("Wiki proposal content changed");
 		return p;
@@ -68,7 +73,7 @@ export function createWikiReviewReader(
 			});
 		}
 		const expired = now > p.createdAt + wikiPolicy.WIKI_PROPOSAL_MAX_AGE,
-			targetChanged = (target?.hash ?? null) !== p.beforeHash && target?.hash !== p.afterHash;
+			targetChanged = (target?.hash ?? null) !== (p.beforeHash ?? null) && target?.hash !== p.afterHash;
 		const protectedText =
 			p.before === null
 				? ""

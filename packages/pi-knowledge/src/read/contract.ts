@@ -305,6 +305,7 @@ export interface KnowledgeReviewHistoryResult {
 	items: {
 		id: string;
 		path: string;
+		beforeHash: string | null;
 		afterHash: string;
 		reviewedAt: number;
 		reviewMethod: string;
