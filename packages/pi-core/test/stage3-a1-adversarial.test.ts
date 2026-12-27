@@ -10,6 +10,7 @@ import {
 	readMemory,
 	toggleMemoryLock,
 	upsertCoreProfile,
+	validateMemoryWrite,
 } from "../src/lib.js";
 import { commitDemotion, stageDemotedLayer1 } from "../src/memory/core-profile-demote.js";
 import {
@@ -175,4 +176,25 @@ it("P1-1/P1-12 adversarial: rejects unsafe filenames and handles NFD entries acr
 	expect(readMemory(loc, `user_${nfcName}.md`).entry?.locked).toBe(true);
 	expect(forgetMemoryAsUser(loc, `user_${nfdName}.md`)?.file).toBe(`user_${nfcName}.md`);
 	expect(listMemoryDir(dir)).toHaveLength(0);
+});
+
+it("scrub-secrets sync regression: validateMemoryWrite allows benign Basic phrases while rejecting Basic/Bearer credentials", () => {
+	expect(
+		validateMemoryWrite({ name: "Basic visualization defaults", body: "Use clean sans-serif labels." }),
+	).toEqual({
+		ok: true,
+	});
+	expect(
+		validateMemoryWrite({ name: "Basic Visualization Defaults", body: "Prefer 300 dpi SVG figures." }),
+	).toEqual({
+		ok: true,
+	});
+	for (const secret of [
+		"Basic dXNlcjpwYXNzMTIzNA==",
+		"Authorization: Basic abc123",
+		"Bearer token.sk_secret_123456",
+	]) {
+		const res = validateMemoryWrite({ name: "Auth note", body: secret });
+		expect(res.ok, `expected reject for ${secret}`).toBe(false);
+	}
 });

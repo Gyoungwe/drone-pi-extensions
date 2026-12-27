@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.7.3] - 2026-12-27
+
+- Synced tightened `Basic`/`Bearer` credential redaction rules in `node-runtime/scrub-secrets` from `Drone` so benign technical and scientific rules (such as `"Basic visualization defaults"`) are allowed by `validateMemoryWrite()` while real Base64/Authorization/Bearer credentials remain strictly blocked.
+
 ## [1.7.2] - 2026-12-27
 
 - Fixed `drone:memory-conflict/v1` contract (`v: 1`, `layer: "core_profile"` for locked Core Profile conflicts, `existingFile` for Layer 1 conflicts) and exported `demoteCoreProfileItem` with write-first compensation, YAML scalar quoting, and lock preservation (Item #656).
