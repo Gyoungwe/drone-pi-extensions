@@ -12,6 +12,7 @@ import {
 	hasK1AutoFrontmatter,
 	hasWikiContentRisk,
 } from "../src/core/wiki-tier.js";
+import { KNOWLEDGE_WIKI_SPEC } from "../src/extension/write-tool-specs.js";
 import { settingsConfig } from "./helpers/settings-config.js";
 
 const roots: string[] = [];
@@ -138,10 +139,10 @@ it("blocks undecorated strict-staged K3 proposal from slipping into K1 auto-appl
 
 it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward and preserves tier/batchId on merge", async () => {
 	const f = await createAdversarialFixture("automatic");
-	const original = "# Method Note\n\nOriginal prose.\n";
-	await writeFile(join(f.vault, "Wiki/method-k2.md"), original, "utf8");
+	const original = "# Method Note\n\nOriginal draft prose.\n";
+	await writeFile(join(f.vault, "Inbox/method-k2.md"), original, "utf8");
 	const stagedK2 = await f.wiki.stageWikiProposal(f.service, "t-k2", f.cwd, {
-		path: "Wiki/method-k2.md",
+		path: "Inbox/method-k2.md",
 		title: "Method Note",
 		markdown: "Appended link.",
 		rationale: "Append evidence.",
@@ -157,12 +158,13 @@ it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward an
 	expect(appliedK2.status).toBe("applied");
 	const histK2 = (await f.wiki.wikiHistory(f.service, "alpha")).find((h) => h.id === stagedK2.id);
 	if (!histK2) throw new Error("Expected K2 history");
-	const userEdit = `${await readFile(join(f.vault, "Wiki/method-k2.md"), "utf8")}\nHuman follow-up.\n`;
-	await writeFile(join(f.vault, "Wiki/method-k2.md"), userEdit, "utf8");
+	expect(histK2.beforeHash).toBe(sha256(original));
+	const userEdit = `${await readFile(join(f.vault, "Inbox/method-k2.md"), "utf8")}\nHuman follow-up.\n`;
+	await writeFile(join(f.vault, "Inbox/method-k2.md"), userEdit, "utf8");
 	await expect(
 		f.wiki.undoWikiUpdate(f.service, "alpha", stagedK2.id, histK2.afterHash),
 	).rejects.toMatchObject({ code: "CONFLICT" });
-	expect(await readFile(join(f.vault, "Wiki/method-k2.md"), "utf8")).toBe(userEdit);
+	expect(await readFile(join(f.vault, "Inbox/method-k2.md"), "utf8")).toBe(userEdit);
 
 	// Merge preserves tier and batchId
 	const k3Base =
@@ -197,4 +199,50 @@ it("throws CONFLICT on K2 and K3 CAS undo when user edited the note afterward an
 	await expect(f.wiki.undoWikiUpdate(f.service, "alpha", merged.id, histK3.afterHash)).rejects.toMatchObject({
 		code: "CONFLICT",
 	});
+});
+
+it("P4-A: forces K3 pending and preserves core Wiki bytes when proposing rewrite on human Wiki without managed block", async () => {
+	const f = await createAdversarialFixture("automatic");
+	const coreWikiPath = "Wiki/RNA-Seq-SOP.md";
+	const before = [
+		"# RNA-Seq SOP",
+		"",
+		"## Batch Correction",
+		"Use limma removeBatchEffect for cross-batch normalization.",
+		"",
+	].join("\n");
+	await writeFile(join(f.vault, coreWikiPath), before, "utf8");
+	const beforeHash = sha256(before);
+
+	const staged = await f.wiki.stageWikiProposal(f.service, "t-p4a", f.cwd, {
+		path: coreWikiPath,
+		title: "RNA-Seq SOP",
+		markdown: "Switch batch correction from limma removeBatchEffect to ComBat-seq.",
+		rationale: "Update SOP batch correction method based on benchmark.",
+		source_paths: ["Library/Papers/p1.md"],
+	});
+	expect(staged.tier).toBe("K3");
+	expect(staged.status).toBe("pending");
+
+	const auto = await f.wiki.autoApplyWikiProposal(f.service, staged.id, "alpha", staged.proposalHash);
+	expect(auto).toMatchObject({ status: "pending", autoApplied: false });
+
+	const afterDisk = await readFile(join(f.vault, coreWikiPath), "utf8");
+	expect(sha256(afterDisk)).toBe(beforeHash);
+	expect(afterDisk).toBe(before);
+
+	const pending = await f.wiki.listWikiProposals(f.service, "alpha");
+	expect(pending.items).toEqual([expect.objectContaining({ id: staged.id, path: coreWikiPath, tier: "K3" })]);
+});
+
+it("P4-B: knowledge_wiki schema description and path parameter explicitly list Inbox/<slug>.md", () => {
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Inbox/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Projects/<project>/Inbox/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Wiki/<slug>.md");
+	expect(KNOWLEDGE_WIKI_SPEC.description).toContain("Projects/<project>/Wiki/<slug>.md");
+	const pathDesc = KNOWLEDGE_WIKI_SPEC.parameters.properties.path.description;
+	expect(pathDesc).toContain("Inbox/<slug>.md");
+	expect(pathDesc).toContain("Projects/<project>/Inbox/<slug>.md");
+	expect(pathDesc).toContain("Wiki/<slug>.md");
+	expect(pathDesc).toContain("Projects/<project>/Wiki/<slug>.md");
 });

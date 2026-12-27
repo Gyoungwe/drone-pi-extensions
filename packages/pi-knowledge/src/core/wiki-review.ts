@@ -300,7 +300,8 @@ export function createKnowledgeWikiReview(
 		project: string,
 		expectedHash: string,
 	) {
-		if (readReviewMode() !== "automatic") return { id, status: "pending", reason: "strict-review" };
+		if (readReviewMode() !== "automatic")
+			return { id, status: "pending", autoApplied: false, reason: "strict-review" };
 		try {
 			return await decideWikiProposal(service, id, project, expectedHash, "apply", {
 				actor: "automatic",
@@ -310,6 +311,7 @@ export function createKnowledgeWikiReview(
 			return {
 				id,
 				status: "pending",
+				autoApplied: false,
 				reason: String((error as { message?: unknown } | null)?.message || error).slice(0, 300),
 			};
 		}
@@ -336,6 +338,7 @@ export function createKnowledgeWikiReview(
 				items.push({
 					id: p.id,
 					path: p.path,
+					beforeHash: p.beforeHash ?? null,
 					afterHash: p.afterHash,
 					reviewedAt: p.reviewedAt,
 					reviewMethod: p.reviewMethod,

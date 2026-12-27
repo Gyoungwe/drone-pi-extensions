@@ -60,6 +60,16 @@ function hasWorkspaceSourceInput(input: KnowledgeProposalTierInput): boolean {
 	return input.sources.some((source) => source?.kind === "workspace");
 }
 
+function isInboxTargetPath(path: string, project: string): boolean {
+	return path.startsWith("Inbox/") || path.startsWith(`Projects/${project}/Inbox/`);
+}
+
+function hasDroneAutoOrigin(content: string): boolean {
+	const match = content.match(FRONTMATTER_RE);
+	if (!match) return false;
+	return /^origin:\s*drone-auto[ \t]*$/mu.test(match[2] ?? "");
+}
+
 function isValidTarget(path: string, project: string): boolean {
 	try {
 		targetWikiPath(path, project);
@@ -87,6 +97,9 @@ export function classifyKnowledgeProposalTier(
 	}
 
 	if (isStrictAppendOnly(input.originalContent, input.proposedContent)) {
+		if (!isInboxTargetPath(input.path, input.project) && !hasDroneAutoOrigin(input.originalContent)) {
+			return { tier: "K3", reason: "core-wiki-modify" };
+		}
 		return { tier: "K2", reason: "strict-append-only" };
 	}
 

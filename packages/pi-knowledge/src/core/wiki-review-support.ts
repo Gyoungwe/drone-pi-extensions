@@ -39,6 +39,7 @@ export const errorMessage = (error: unknown) => (error as Error).message; // rea
 export interface WikiHistoryItem {
 	id: string;
 	path: string;
+	beforeHash: string | null;
 	afterHash: string;
 	reviewedAt: number;
 	reviewMethod: string;
@@ -84,7 +85,9 @@ export function assertAutoApplyAllowed(
 		throw new Error(
 			liveTier.reason === "workspace-source-existing-note"
 				? "Workspace-sourced updates to existing Wiki pages require human review"
-				: "Existing prose rewrite or multi-file change requires confirmation",
+				: liveTier.reason === "core-wiki-modify"
+					? "Modifying an existing core Wiki page requires human review"
+					: "Existing prose rewrite or multi-file change requires confirmation",
 		);
 	}
 	if (liveTier.tier === "K1" && !recovered && hasCurrent)

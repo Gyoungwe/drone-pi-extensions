@@ -271,7 +271,9 @@ it("lists and undoes a legacy model-applied record without touching its leftover
 	await writeFile(join(f.vault, path), f.proposal.after);
 
 	const items = await f.wiki.wikiHistory(f.service, "alpha");
-	expect(items).toEqual([{ id, path, afterHash, reviewedAt: legacy.reviewedAt, reviewMethod: "model" }]);
+	expect(items).toEqual([
+		{ id, path, beforeHash: null, afterHash, reviewedAt: legacy.reviewedAt, reviewMethod: "model" },
+	]);
 	expect((await f.wiki.listWikiProposals(f.service, "alpha")).items).toEqual([]);
 	await expect(f.wiki.undoWikiUpdate(f.service, "alpha", id, afterHash)).resolves.toEqual({
 		status: "reverted",

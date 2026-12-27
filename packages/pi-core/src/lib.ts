@@ -114,7 +114,13 @@ export {
 export type { MemoryLayer, MemoryLocation } from "./memory/locations.js";
 export { MEMORY_LOCK_FILE, type MemoryLockOptions, withMemoryDirLock } from "./memory/lock.js";
 export { GROOM_PREVIEW_TOPIC, GROOM_SUGGESTED_TOPIC } from "./memory/maintenance.js";
-export { MEMORY_ACTIVITY_TOPIC, type MemoryAutoActivityEvent } from "./memory/observation-apply.js";
+export {
+	MEMORY_ACTIVITY_TOPIC,
+	MEMORY_CONFLICT_TOPIC,
+	type MemoryAutoActivityEvent,
+	type MemoryConflictEvent,
+	overlapsLockedRuleText,
+} from "./memory/observation-apply.js";
 export { buildMemoryProposalData, type MemoryProposalDraftInput } from "./memory/proposal-build.js";
 export {
 	buildProposalResolutionKey,

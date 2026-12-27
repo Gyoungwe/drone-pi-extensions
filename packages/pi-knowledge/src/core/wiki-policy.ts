@@ -92,7 +92,7 @@ const ALLOWED_CATEGORIZED_PREFIXES = [
 ] as const;
 
 function invalidWikiTargetError(project: string, nestedSubdir = false): Error {
-	const example = `Wiki/<slug>.md, Inbox/<slug>.md, or Projects/${project}/Wiki/<slug>.md (for example Wiki/nature-volcano.md)`;
+	const example = `Inbox/<slug>.md, Projects/${project}/Inbox/<slug>.md, Wiki/<slug>.md, or Projects/${project}/Wiki/<slug>.md (for example Inbox/pilot-notes.md or Wiki/nature-volcano.md)`;
 	const message = nestedSubdir
 		? `Target must be a flat shared or current-project Wiki/Inbox page, not navigation or a nested subdirectory. Use ${example}.`
 		: `Target must be a shared or current-project Wiki/Inbox page, not navigation. Use ${example}.`;
