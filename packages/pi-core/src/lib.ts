@@ -46,7 +46,9 @@ export {
 	CoreProfileError,
 	type CoreProfileErrorCode,
 	type CoreProfileItem,
+	type DemoteCoreProfileOptions,
 	type DemotedCoreItem,
+	demoteCoreProfileItem,
 	estimateProfileTokens,
 	formatCoreProfileLine,
 	maxItemsForLocation,
@@ -119,6 +121,7 @@ export {
 	MEMORY_CONFLICT_TOPIC,
 	type MemoryAutoActivityEvent,
 	type MemoryConflictEvent,
+	type MemoryConflictLayer,
 	overlapsLockedRuleText,
 } from "./memory/observation-apply.js";
 export { buildMemoryProposalData, type MemoryProposalDraftInput } from "./memory/proposal-build.js";

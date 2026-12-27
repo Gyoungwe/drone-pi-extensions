@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
+import { splitFrontmatterBlock } from "../src/frontmatter.js";
 import { parseYamlFrontmatter } from "../src/frontmatter-yaml.js";
 import { assertSafeHttpsUrl, followRedirects, parseHttpsUrl } from "../src/https-download.js";
 import { parseJson, parseJsonObject, stripBom } from "../src/json-guard.js";
@@ -115,6 +116,25 @@ describe("scrub-secrets synced Drone rules", () => {
 		const largeOut = redactSecrets(large, undefined, REDACTED, { highEntropy: false });
 		expect(performance.now() - start).toBeLessThan(500);
 		expect(largeOut).toBe(REDACTED);
+	});
+
+	it("redacts double- and single-quoted Bearer and Authorization header values", () => {
+		const quoted = [
+			'Authorization: Bearer "tok_double_quoted_123"',
+			"Authorization: Bearer 'tok_single_quoted_456'",
+			'Authorization: "raw_double_quoted_789"',
+			"Authorization: 'raw_single_quoted_012'",
+		].join("\n");
+		const scrubbed = redactSecrets(quoted, undefined, REDACTED, { highEntropy: false });
+		for (const leaked of [
+			"tok_double_quoted_123",
+			"tok_single_quoted_456",
+			"raw_double_quoted_789",
+			"raw_single_quoted_012",
+		]) {
+			expect(scrubbed).not.toContain(leaked);
+		}
+		expect(scrubbed).toContain("Bearer [REDACTED]");
 	});
 });
 
@@ -255,5 +275,11 @@ describe("path-safety native root and yaml frontmatter", () => {
 			metadata: { license: "MIT" },
 		});
 		expect(parsed.body).toBe("# Body");
+
+		const withBomAndQuadDash = "\uFEFF---\ntitle: Demo\nnote: |\n----\nstill frontmatter\n---\n# Real Body\n";
+		const split = splitFrontmatterBlock(withBomAndQuadDash);
+		expect(split.hasFrontmatter).toBe(true);
+		expect(split.frontmatter).toContain("----\nstill frontmatter");
+		expect(split.body).toBe("# Real Body");
 	});
 });

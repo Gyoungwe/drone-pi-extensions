@@ -364,3 +364,27 @@ it("P4-C adversarial: wikiHistory safely falls back to null when legacy reviewed
 	const history = await f.wiki.wikiHistory(f.service, "alpha");
 	expect(history).toEqual([expect.objectContaining({ id: staged.id, beforeHash: null })]);
 });
+
+it("P1-5: recognizes quoted origin: \"drone-auto\" and 'drone-auto' without weakening K3 core wiki guards", () => {
+	for (const originLine of ['origin: "drone-auto"', "origin: 'drone-auto'"]) {
+		const original = `---\n${originLine}\nstatus: "draft"\nproposal_id: prop-1\n---\n# Draft\nBody.\n`;
+		expect(hasK1AutoFrontmatter(original)).toBe(true);
+		expect(
+			classifyKnowledgeProposalTier({
+				originalContent: original,
+				proposedContent: `${original}\nAppended note.\n`,
+				path: "Wiki/auto-draft.md",
+				project: "alpha",
+			}),
+		).toEqual({ tier: "K2", reason: "strict-append-only" });
+	}
+	const mismatched = "---\norigin: \"drone-auto'\n---\n# Human\nBody.\n";
+	expect(
+		classifyKnowledgeProposalTier({
+			originalContent: mismatched,
+			proposedContent: `${mismatched}\nAppended.\n`,
+			path: "Wiki/human.md",
+			project: "alpha",
+		}),
+	).toEqual({ tier: "K3", reason: "core-wiki-modify" });
+});

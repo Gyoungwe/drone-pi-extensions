@@ -133,6 +133,7 @@ export function atomicWrite(path: string, text: string): void {
 	writeFileAtomicSync(path, text, {
 		verify: true,
 		verifyError: `memory write did not read back: ${path}`,
+		windowsRetry: true,
 	});
 }
 

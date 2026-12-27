@@ -154,7 +154,7 @@ it("P2-C adversarial: handles multiple locked/unlocked rules, userQuote catch, s
 	expect(strictHit.decision.reason).toBe("touches_locked_rule");
 	expect(strictHit.decision.conflictWithId).toBe(locked.item.id);
 	expect(strictHit.conflict).toMatchObject({
-		layer: "global",
+		layer: "core_profile",
 		reason: "touches_locked_rule",
 		existingId: locked.item.id,
 		existingLocked: true,
@@ -177,6 +177,7 @@ it("P2-C adversarial: handles multiple locked/unlocked rules, userQuote catch, s
 			layer: "project",
 			reason: "contradicts_high_confidence_rule",
 			existingId: saved.file,
+			existingFile: saved.file,
 			existingText: hugeSecretBody,
 			existingLocked: false,
 		},
@@ -190,8 +191,85 @@ it("P2-C adversarial: handles multiple locked/unlocked rules, userQuote catch, s
 			suggestedLayer: "project",
 		},
 	});
+	expect(event.v).toBe(1);
+	expect(event.existingFile).toBe(saved.file);
 	expect(event.existingText).not.toContain("eyJhbGciOiJIUzI1NiJ9");
 	expect((event.existingText ?? "").length).toBeLessThanOrEqual(500);
+});
+
+it("P0-1 regression: emits v:1 and core_profile layer for locked core conflicts", async () => {
+	const root = await tempDir("pi-core-p0-1-core-");
+	const cwd = join(root, "proj");
+	const globalDir = join(root, "global");
+	const locked = upsertCoreProfile(
+		{ layer: "global", globalDir },
+		{ category: "stats", text: "统计显著性阈值采用 FDR < 0.05", locked: true },
+	);
+	const draft = {
+		suggestedTitle: "显著性门槛",
+		suggestedContent: "FDR 放宽到 0.1",
+		suggestedType: "project" as const,
+		suggestedLayer: "project" as const,
+	};
+	const coreHit = await routeAndApplyObservationDraft({
+		draft,
+		writableLayers: ["project", "global"],
+		projectCwd: cwd,
+		globalDir,
+		sessionId: "sess-p01",
+		policyMode: "auto_reversible",
+	});
+	expect(coreHit.outcome).toBe("confirm");
+	if (coreHit.outcome !== "confirm") throw new Error("Expected core confirm");
+	const coreEvent = buildObservationConflictEvent({
+		conflict: coreHit.conflict,
+		projectCwd: cwd,
+		sessionId: "sess-p01",
+		traceId: "tr-core",
+		draft,
+	});
+	expect(coreEvent).toMatchObject({ v: 1, layer: "core_profile", existingId: locked.item.id });
+});
+
+it("P0-1 regression: emits v:1 and existingFile for Layer 1 conflicts", async () => {
+	const root = await tempDir("pi-core-p0-1-l1-");
+	const cwd = join(root, "proj");
+	const globalDir = join(root, "global");
+	const store = openMemoryLayer({ layer: "project", projectPath: cwd });
+	const saved = store.save("user", {
+		type: "project",
+		name: "Cluster Host",
+		body: "Submit jobs to slurm-gpu.",
+	});
+	writeFileSync(
+		join(store.dir, saved.file),
+		`${readFileSync(join(store.dir, saved.file), "utf8")}\nEdited.\n`,
+	);
+	const draft = {
+		suggestedTitle: "Cluster Host",
+		suggestedContent: "Use local CPU",
+		suggestedType: "project" as const,
+		suggestedLayer: "project" as const,
+	};
+	const layer1Hit = await routeAndApplyObservationDraft({
+		draft,
+		writableLayers: ["project", "global"],
+		projectCwd: cwd,
+		globalDir,
+		sessionId: "sess-p01",
+		policyMode: "auto_reversible",
+	});
+	expect(layer1Hit.outcome).toBe("confirm");
+	if (layer1Hit.outcome !== "confirm") throw new Error("Expected Layer 1 confirm");
+	expect(layer1Hit.conflict.existingFile).toBe(saved.file);
+	const layer1Event = buildObservationConflictEvent({
+		conflict: layer1Hit.conflict,
+		projectCwd: cwd,
+		sessionId: "sess-p01",
+		traceId: "tr-l1",
+		draft,
+	});
+	expect(layer1Event).toMatchObject({ v: 1, layer: "project", existingFile: saved.file });
 });
 
 it("P2-C adversarial: isolates throwing conflict subscriber and suppresses conflict event on non-conflicting strict_approval proposals", async () => {
@@ -227,6 +305,7 @@ it("P2-C adversarial: isolates throwing conflict subscriber and suppresses confl
 
 	await h.fireTurn("以后改输出 SVG 为 PNG。");
 	expect(seenConflicts).toHaveLength(1);
+	expect(seenConflicts[0]).toMatchObject({ v: 1, layer: "core_profile", existingLocked: true });
 	expect(listPendingMemoryProposals(h.branch)).toHaveLength(1);
 	expect(readFileSync(corePath, "utf8")).toBe(beforeCore);
 

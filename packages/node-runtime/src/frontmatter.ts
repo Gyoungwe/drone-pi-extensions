@@ -6,17 +6,18 @@ export interface SplitFrontmatterResult {
 
 /** Split leading `---` YAML frontmatter block from markdown body. */
 export function splitFrontmatterBlock(raw: string): SplitFrontmatterResult {
-	const normalized = raw.replaceAll(/\r\n?/gu, "\n");
+	const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+	const normalized = withoutBom.replaceAll(/\r\n?/gu, "\n");
 	if (!normalized.startsWith("---\n")) {
 		return { hasFrontmatter: false, frontmatter: "", body: normalized.trim() };
 	}
-	const closingIdx = normalized.indexOf("\n---", 4);
-	if (closingIdx < 0) {
+	const closingMatch = /\n---(?:\n|$)/u.exec(normalized.slice(3));
+	if (!closingMatch) {
 		return { hasFrontmatter: false, frontmatter: "", body: normalized.trim() };
 	}
+	const closingIdx = 3 + closingMatch.index;
 	const frontmatter = normalized.slice(4, closingIdx);
-	const afterClose = normalized.slice(closingIdx + 4);
-	const body = afterClose.startsWith("\n") ? afterClose.slice(1).trim() : afterClose.trim();
+	const body = normalized.slice(closingIdx + closingMatch[0].length).trim();
 	return { hasFrontmatter: true, frontmatter, body };
 }
 

@@ -25,6 +25,8 @@ export interface MemorySource {
 }
 export const MEMORY_INDEX = "MEMORY.md";
 export const CORE_PROFILE_FILE = "core-profile.md";
+const MEMORY_INDEX_LOWER = MEMORY_INDEX.toLowerCase();
+const CORE_PROFILE_FILE_LOWER = CORE_PROFILE_FILE.toLowerCase();
 const MAX_MEMORY_SOURCES = 16;
 const SOURCE_KIND_SET = new Set<string>(MEMORY_SOURCE_KINDS);
 const hasControlChars = (s: string) => {
@@ -102,11 +104,20 @@ export type MemoryFile = MemoryEntry & { file: string; text: string };
 
 export const isClaim = (value: unknown): value is MemoryClaim => value === "fact" || value === "judgment";
 export const contentHash = (text: string) => sha256Hex(text);
-export const isEntryFile = (file: string) =>
-	!file.startsWith(".") && /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX && file !== CORE_PROFILE_FILE;
+export const isEntryFile = (file: string): boolean => {
+	const normalized = file.normalize("NFC");
+	const lower = normalized.toLowerCase();
+	return (
+		!normalized.startsWith(".") &&
+		/^[^\\/]+\.md$/u.test(normalized) &&
+		lower !== MEMORY_INDEX_LOWER &&
+		lower !== CORE_PROFILE_FILE_LOWER
+	);
+};
 
 export function memorySlug(name: string): string {
 	const slug = name
+		.normalize("NFC")
 		.trim()
 		.toLowerCase()
 		.replaceAll(/[^\p{L}\p{N}]+/gu, "-")
@@ -116,6 +127,27 @@ export function memorySlug(name: string): string {
 }
 
 const oneLine = (s: string) => s.replaceAll(/\s+/g, " ").trim();
+const YAML_NEEDS_QUOTE_RE = /(?:^[-?]\s|[:#"'\\[\]{},&*!|>%@`])/u;
+const yamlScalar = (s: string) => {
+	const clean = oneLine(s);
+	return YAML_NEEDS_QUOTE_RE.test(clean) ? JSON.stringify(clean) : clean;
+};
+
+function decodeYamlScalar(raw: string): string {
+	const trimmed = raw.trim();
+	if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+		try {
+			const parsed = JSON.parse(trimmed);
+			if (typeof parsed === "string") return parsed;
+		} catch {
+			return trimmed.slice(1, -1);
+		}
+	}
+	if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+		return trimmed.slice(1, -1).replaceAll("''", "'");
+	}
+	return trimmed;
+}
 
 /** Author, claim and sources are written only when set, so an older entry rewritten stays byte-identical. */
 export function serializeMemory(entry: MemoryEntry): string {
@@ -132,7 +164,7 @@ export function serializeMemory(entry: MemoryEntry): string {
 		...(sources.length ? [`sources: ${JSON.stringify(sources)}\n`] : []),
 		...serializeChronologyLines(entry),
 	];
-	return `---\nname: ${oneLine(entry.name)}\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
+	return `---\nname: ${yamlScalar(entry.name)}\ndescription: ${yamlScalar(entry.description)}\ntype: ${entry.type}\n${extra.join("")}---\n\n${entry.body.trim()}\n`;
 }
 
 function parseSourcesField(raw: string | undefined): MemorySource[] {
@@ -153,12 +185,13 @@ export function parseMemory(text: string): MemoryEntry | null {
 		if (i > 0) fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
 	}
 	const type = fields.type as MemoryType;
-	if (!fields.name || !MEMORY_TYPES.includes(type)) return null;
+	const name = fields.name ? decodeYamlScalar(fields.name) : "";
+	if (!name || !MEMORY_TYPES.includes(type)) return null;
 	const sources = parseSourcesField(fields.sources);
 	const chronology = parseChronologyFields(fields);
 	return {
-		name: fields.name,
-		description: fields.description ?? "",
+		name,
+		description: fields.description ? decodeYamlScalar(fields.description) : "",
 		type,
 		body,
 		...(fields.author ? { author: fields.author } : {}),
@@ -213,8 +246,12 @@ export function listMemoryDir(dir: string): MemoryFile[] {
 	if (!existsSync(dir)) return [];
 	const realDir = realpathSync(dir);
 	const out: MemoryFile[] = [];
-	for (const file of readdirSync(dir).filter(isEntryFile).sort()) {
-		const target = safeEntryPath(dir, realDir, file);
+	const entries = readdirSync(dir)
+		.map((rawFile) => ({ rawFile, file: rawFile.normalize("NFC") }))
+		.filter(({ file }) => isEntryFile(file))
+		.sort((a, b) => a.file.localeCompare(b.file));
+	for (const { rawFile, file } of entries) {
+		const target = safeEntryPath(dir, realDir, rawFile);
 		if (!target) continue;
 		const text = readFileSync(target, "utf8");
 		const entry = parseMemory(text);
@@ -225,7 +262,9 @@ export function listMemoryDir(dir: string): MemoryFile[] {
 
 export function readMemoryText(dir: string, file: string): string | undefined {
 	assertDirNotSymlink(dir);
-	if (!isEntryFile(file) || !existsSync(dir)) return undefined;
-	const target = safeEntryPath(dir, realpathSync(dir), file);
+	const normalized = file.normalize("NFC");
+	if (!isEntryFile(normalized) || !existsSync(dir)) return undefined;
+	const realDir = realpathSync(dir);
+	const target = safeEntryPath(dir, realDir, normalized) ?? safeEntryPath(dir, realDir, file);
 	return target ? readFileSync(target, "utf8") : undefined;
 }

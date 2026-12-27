@@ -10,14 +10,16 @@ import { join, resolve } from "node:path";
 import semver from "semver";
 
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"];
-const packagesRoot = resolve(import.meta.dirname, "../packages");
+const repoRoot = resolve(import.meta.dirname, "..");
+const packagesRoot = join(repoRoot, "packages");
 
+const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
 const workspacePackages = readdirSync(packagesRoot, { withFileTypes: true })
 	.filter((entry) => entry.isDirectory() && existsSync(join(packagesRoot, entry.name, "package.json")))
 	.map((entry) => JSON.parse(readFileSync(join(packagesRoot, entry.name, "package.json"), "utf8")));
 const localVersions = new Map(workspacePackages.map((pkg) => [pkg.name, pkg.version]));
 
-const edges = workspacePackages.flatMap((pkg) =>
+const edges = [rootPackage, ...workspacePackages].flatMap((pkg) =>
 	DEPENDENCY_FIELDS.flatMap((field) =>
 		Object.entries(pkg[field] || {})
 			.filter(([name]) => localVersions.has(name))

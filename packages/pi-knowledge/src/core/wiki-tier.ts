@@ -76,7 +76,7 @@ function extractFrontmatter(content: string): string | null {
 function hasDroneAutoOrigin(content: string): boolean {
 	const yaml = extractFrontmatter(content);
 	if (yaml === null) return false;
-	return /^origin:[ \t]*drone-auto[ \t]*$/mu.test(yaml);
+	return /^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(yaml);
 }
 
 function hasValidManagedMarkers(content: string): boolean {
@@ -193,8 +193,8 @@ export function hasK1AutoFrontmatter(content: string): boolean {
 	const yaml = extractFrontmatter(content);
 	if (yaml === null) return false;
 	return (
-		/^origin:[ \t]*drone-auto[ \t]*$/mu.test(yaml) &&
-		/^status:[ \t]*draft[ \t]*$/mu.test(yaml) &&
+		/^origin:[ \t]*(?:drone-auto|"drone-auto"|'drone-auto')[ \t]*$/mu.test(yaml) &&
+		/^status:[ \t]*(?:draft|"draft"|'draft')[ \t]*$/mu.test(yaml) &&
 		/^proposal_id:[ \t]*\S+[ \t]*$/mu.test(yaml)
 	);
 }

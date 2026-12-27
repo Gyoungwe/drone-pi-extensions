@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseYamlFrontmatter } from "@gyoungwe/node-runtime/frontmatter-yaml";
 import { afterEach, expect, it } from "vitest";
 import {
 	ARCHIVE_FILE,
@@ -7,6 +8,7 @@ import {
 	CORE_PROFILE_MAX_GLOBAL,
 	CORE_PROFILE_MAX_PROJECT,
 	classifyMemoryMutationRisk,
+	demoteCoreProfileItem,
 	estimateProfileTokens,
 	forgetMemoryAsUser,
 	groomApply,
@@ -14,6 +16,7 @@ import {
 	listArchiveEntries,
 	listMemories,
 	MAIN_SESSION_AUTHOR,
+	memoryHistory,
 	mergeCoreProfiles,
 	readCoreProfile,
 	readMemory,
@@ -25,7 +28,13 @@ import {
 	toggleMemoryLock,
 	upsertCoreProfile,
 } from "../src/lib.js";
-import { isEntryFile, listMemoryDir } from "../src/memory/entries.js";
+import {
+	isEntryFile,
+	listMemoryDir,
+	MEMORY_INDEX,
+	memorySlug,
+	readMemoryText,
+} from "../src/memory/entries.js";
 import { openMemoryLayer } from "../src/memory/store.js";
 import { makeMemorySaveTool } from "../src/memory/tool.js";
 import { branded, memoryHost, tempDir } from "./memory-helpers.mjs";
@@ -233,4 +242,82 @@ it("Store & Groom: decouples locked from edited: user", async () => {
 	expect(() =>
 		groomApply(loc, { id: lockedSug?.id ?? "", baselineHash: lockedSug?.baselineHash ?? "" }),
 	).toThrow(expect.objectContaining({ code: "USER_PROTECTED" }));
+});
+
+it("Core Profile demoteCoreProfileItem: preserves lock, quotes YAML special chars, allocates unique file, and refreshes index/history/archive", async () => {
+	const h = await makeProjectHost();
+	const loc = { layer: "project" as const, projectPath: h.project };
+	const store = openMemoryLayer(loc);
+	const created = upsertCoreProfile(loc, {
+		category: "style",
+		text: "配色规范: 严禁 #ff0000 红绿色，优先中文标注",
+		locked: true,
+		origin: "user_manual",
+	});
+	const existingName = `user_${memorySlug(`style-${created.item.id}`)}.md`;
+	writeFileSync(
+		join(store.dir, existingName),
+		"---\nname: Preexisting\ndescription: Preexisting\ntype: user\n---\n\nExisting.\n",
+		"utf8",
+	);
+	expect(() => demoteCoreProfileItem(loc, created.item.id, { actor: "bot:worker" })).toThrow(
+		expect.objectContaining({ code: "LOCKED_ITEM" }),
+	);
+	const demoted = demoteCoreProfileItem(loc, created.item.id, {
+		actor: "user",
+		name: "规则: #1 中文偏好",
+		undoGroupId: "ug_demote_1",
+	});
+	expect(demoted).not.toBeNull();
+	expect(demoted?.file).not.toBe(existingName);
+	expect(readCoreProfile(loc).items).toHaveLength(0);
+	const raw = readFileSync(join(store.dir, demoted?.file ?? ""), "utf8");
+	const yamlParsed = parseYamlFrontmatter(raw);
+	expect(yamlParsed.hasFrontmatter).toBe(true);
+	expect(yamlParsed.frontmatter).toMatchObject({
+		name: "规则: #1 中文偏好",
+		description: "配色规范: 严禁 #ff0000 红绿色，优先中文标注",
+		author: "user",
+		locked: true,
+	});
+	const entry = readMemory(loc, demoted?.file ?? "").entry;
+	expect(entry).toMatchObject({
+		name: "规则: #1 中文偏好",
+		description: "配色规范: 严禁 #ff0000 红绿色，优先中文标注",
+		locked: true,
+		author: "user",
+	});
+	expect(readFileSync(join(store.dir, MEMORY_INDEX), "utf8")).toContain(demoted?.file ?? "");
+	expect(memoryHistory(loc, demoted?.file).revisions.some((r) => r.action === "save")).toBe(true);
+	expect(
+		listArchiveEntries(store.dir, { reason: "demoted_core", undoGroupId: "ug_demote_1" }).some(
+			(a) => a.archiveId === demoted?.archiveId && a.replacedBy === demoted?.file,
+		),
+	).toBe(true);
+	expect(demoteCoreProfileItem(loc, "cp_00000000")).toBeNull();
+});
+
+it("Entries: blocks case-insensitive reserved filenames and normalizes NFD filenames/slugs to NFC", async () => {
+	expect(isEntryFile("memory.md")).toBe(false);
+	expect(isEntryFile("MEMORY.md")).toBe(false);
+	expect(isEntryFile("Memory.md")).toBe(false);
+	expect(isEntryFile("core-profile.md")).toBe(false);
+	expect(isEntryFile("CORE-PROFILE.MD")).toBe(false);
+	expect(isEntryFile("Core-Profile.md")).toBe(false);
+	const nfdName = "caf\u0065\u0301";
+	const nfcName = "caf\u00e9";
+	expect(memorySlug(nfdName)).toBe(memorySlug(nfcName));
+	expect(isEntryFile(`user_${nfdName}.md`)).toBe(true);
+
+	const dir = await tempDir("pi-core-nfc-");
+	writeFileSync(
+		join(dir, `user_${nfdName}.md`),
+		"---\nname: Cafe\ndescription: Cafe note\ntype: user\n---\n\nEspresso.\n",
+		"utf8",
+	);
+	const listed = listMemoryDir(dir);
+	expect(listed).toHaveLength(1);
+	expect(listed[0]?.file).toBe(`user_${nfcName}.md`);
+	expect(readMemoryText(dir, `user_${nfcName}.md`)).toContain("Espresso.");
+	expect(readMemoryText(dir, `user_${nfdName}.md`)).toContain("Espresso.");
 });

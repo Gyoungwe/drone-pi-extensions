@@ -84,10 +84,20 @@ export const DEFAULT_GROOM_LIMIT = 20;
 const normLine = (line: string) => line.replaceAll(/\s+/gu, " ").trim().toLowerCase();
 const groupKey = (e: MemoryFile) => `${e.type}\0${e.host?.toLowerCase() ?? ""}`;
 
+const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+
 function tokens(text: string): Set<string> {
-	return new Set(
-		(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}._-]+/gu) ?? []).filter((t) => t.length > 1),
-	);
+	const normalized = text.normalize("NFKC").toLowerCase();
+	const out = new Set<string>();
+	for (const match of normalized.matchAll(CJK_RUN_RE)) {
+		const run = match[0];
+		for (let i = 0; i < run.length - 1; i += 1) out.add(run.slice(i, i + 2));
+	}
+	const nonCjk = normalized.replaceAll(CJK_RUN_RE, " ");
+	for (const token of nonCjk.match(/[\p{L}\p{N}][\p{L}\p{N}._-]+/gu) ?? []) {
+		if (token.length > 1) out.add(token);
+	}
+	return out;
 }
 
 export function jaccard(a: string, b: string): number {

@@ -200,7 +200,8 @@ it("P2-C: routes paraphrased observation touching locked Core Profile rule to L3
 	expect(readFileSync(coreProfilePath, "utf8")).toBe(beforeCoreProfile);
 	expect(conflicts).toHaveLength(1);
 	expect(conflicts[0]).toMatchObject({
-		layer: "global",
+		v: 1,
+		layer: "core_profile",
 		projectCwd: cwd,
 		reason: "touches_locked_rule",
 		existingId: locked.item.id,

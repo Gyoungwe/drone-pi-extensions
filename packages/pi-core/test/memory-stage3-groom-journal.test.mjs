@@ -266,3 +266,24 @@ it("Track 3: session_start offline job booking: session_start hook emits the rec
 	);
 	expect(existsSync(join(outside, journalProjectId(h2.project)))).toBe(false);
 });
+
+it("P1-3: /memory-groom merges overlapping Chinese memories via CJK bigram tokenization", async () => {
+	const h = await memoryHost();
+	const store = openMemoryLayer(project(h));
+	store.save(bot, {
+		type: "project",
+		name: "小鼠肝脏质控参数",
+		body: "小鼠肝脏转录组测序数据使用fastp自动去接头并按质量值20过滤低质量读段",
+	});
+	store.save(bot, {
+		type: "project",
+		name: "小鼠肝脏质控补充",
+		body: "小鼠肝脏转录组测序数据使用fastp自动去接头并按质量值20过滤低质量读段\n保留长度大于36bp的有效读段",
+	});
+	const { suggestions } = groomPreview(project(h));
+	const merge = suggestions.find((s) => s.action === "merge");
+	expect(merge).toBeDefined();
+	expect(merge.result.body).toContain("保留长度大于36bp的有效读段");
+	const applied = groomApply(project(h), { id: merge.id, baselineHash: merge.baselineHash });
+	expect(applied.applied).toBe(true);
+});

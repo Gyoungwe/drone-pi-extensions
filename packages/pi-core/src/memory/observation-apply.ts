@@ -32,19 +32,24 @@ export interface MemoryAutoActivityEvent {
 	readonly revisionIds: readonly number[];
 }
 
+export type MemoryConflictLayer = MemoryLayer | "core_profile";
+
 export interface ObservationConflictInfo {
-	readonly layer: MemoryLayer;
+	readonly layer: MemoryConflictLayer;
 	readonly reason: MemoryRiskDecision["reason"];
 	readonly existingId?: string;
+	readonly existingFile?: string;
 	readonly existingText?: string;
 	readonly existingLocked: boolean;
 }
 
 export interface MemoryConflictEvent {
-	readonly layer: MemoryLayer;
+	readonly v: 1;
+	readonly layer: MemoryConflictLayer;
 	readonly projectCwd: string;
 	readonly reason: MemoryRiskDecision["reason"];
 	readonly existingId?: string;
+	readonly existingFile?: string;
 	readonly existingText?: string;
 	readonly existingLocked: boolean;
 	readonly candidateText: string;
@@ -120,10 +125,12 @@ export function buildObservationConflictEvent(params: {
 		MAX_CONFLICT_TEXT_CHARS,
 	);
 	return {
+		v: 1,
 		layer: conflict.layer,
 		projectCwd: params.projectCwd,
 		reason: conflict.reason,
 		...(conflict.existingId ? { existingId: conflict.existingId } : {}),
+		...(conflict.existingFile ? { existingFile: conflict.existingFile } : {}),
 		...(safeExisting ? { existingText: safeExisting } : {}),
 		existingLocked: conflict.existingLocked,
 		candidateText: safeCandidate,
@@ -225,7 +232,7 @@ function buildLockedCoreConfirm(lockedCore: {
 		outcome: "confirm",
 		decision,
 		conflict: {
-			layer: lockedCore.layer,
+			layer: "core_profile",
 			reason: decision.reason,
 			existingId: lockedCore.item.id,
 			existingText: lockedCore.item.text,
@@ -250,7 +257,7 @@ function buildLayer1Confirm(
 			layer,
 			reason: decision.reason,
 			...(decision.conflictWithId ? { existingId: decision.conflictWithId } : {}),
-			...(conflictTarget ? { existingText: conflictTarget.body } : {}),
+			...(conflictTarget ? { existingFile: conflictTarget.file, existingText: conflictTarget.body } : {}),
 			existingLocked: Boolean(lockedMatch),
 		},
 	};
