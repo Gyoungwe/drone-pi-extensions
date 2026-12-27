@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { CORE_PROFILE_FILE, type CoreProfileItem, readCoreProfile } from "./core-profile.js";
-import { type MemoryType, memorySlug } from "./entries.js";
+import { isEntryFile, type MemoryType, memorySlug } from "./entries.js";
 import { saveMemoryDataBeforeIndex } from "./extraction-state.js";
 import { validateMemoryWrite } from "./guard.js";
 import type { MemoryLayer, MemoryLocation } from "./locations.js";
@@ -32,19 +32,26 @@ export interface MemoryAutoActivityEvent {
 	readonly revisionIds: readonly number[];
 }
 
+export type MemoryConflictLayer = MemoryLayer | "core_profile";
+
 export interface ObservationConflictInfo {
-	readonly layer: MemoryLayer;
+	readonly layer: MemoryConflictLayer;
+	readonly coreLayer?: MemoryLayer;
 	readonly reason: MemoryRiskDecision["reason"];
 	readonly existingId?: string;
+	readonly existingFile?: string;
+	readonly existingCategory?: string;
 	readonly existingText?: string;
 	readonly existingLocked: boolean;
 }
 
 export interface MemoryConflictEvent {
-	readonly layer: MemoryLayer;
-	readonly projectCwd: string;
+	readonly v: 1;
+	readonly layer: MemoryConflictLayer;
+	readonly projectCwd?: string;
 	readonly reason: MemoryRiskDecision["reason"];
 	readonly existingId?: string;
+	readonly existingFile?: string;
 	readonly existingText?: string;
 	readonly existingLocked: boolean;
 	readonly candidateText: string;
@@ -52,6 +59,7 @@ export interface MemoryConflictEvent {
 	readonly candidateMeta: {
 		readonly title: string;
 		readonly type: MemoryType;
+		readonly category?: string;
 		readonly traceId: string;
 		readonly gateTraceId?: string;
 		readonly sessionId: string;
@@ -103,6 +111,12 @@ function findLockedCoreConflict(
 	return undefined;
 }
 
+function sanitizeConflictFile(file: string | undefined): string | undefined {
+	if (!file) return undefined;
+	const normalized = file.normalize("NFC");
+	return isEntryFile(normalized) || normalized === CORE_PROFILE_FILE ? normalized : undefined;
+}
+
 export function buildObservationConflictEvent(params: {
 	readonly conflict: ObservationConflictInfo;
 	readonly projectCwd: string;
@@ -119,11 +133,16 @@ export function buildObservationConflictEvent(params: {
 		0,
 		MAX_CONFLICT_TEXT_CHARS,
 	);
+	const safeExistingFile = sanitizeConflictFile(conflict.existingFile);
+	const includeProjectCwd =
+		conflict.layer === "project" || (conflict.layer === "core_profile" && conflict.coreLayer === "project");
 	return {
+		v: 1,
 		layer: conflict.layer,
-		projectCwd: params.projectCwd,
+		...(includeProjectCwd && params.projectCwd ? { projectCwd: params.projectCwd } : {}),
 		reason: conflict.reason,
 		...(conflict.existingId ? { existingId: conflict.existingId } : {}),
+		...(safeExistingFile ? { existingFile: safeExistingFile } : {}),
 		...(safeExisting ? { existingText: safeExisting } : {}),
 		existingLocked: conflict.existingLocked,
 		candidateText: safeCandidate,
@@ -131,6 +150,7 @@ export function buildObservationConflictEvent(params: {
 		candidateMeta: {
 			title: draft.suggestedTitle,
 			type: draft.suggestedType,
+			...(conflict.existingCategory ? { category: conflict.existingCategory } : {}),
 			traceId: params.traceId,
 			...(params.gateTraceId ? { gateTraceId: params.gateTraceId } : {}),
 			sessionId: params.sessionId,
@@ -225,9 +245,12 @@ function buildLockedCoreConfirm(lockedCore: {
 		outcome: "confirm",
 		decision,
 		conflict: {
-			layer: lockedCore.layer,
+			layer: "core_profile",
+			coreLayer: lockedCore.layer,
 			reason: decision.reason,
 			existingId: lockedCore.item.id,
+			existingFile: CORE_PROFILE_FILE,
+			existingCategory: lockedCore.item.category,
 			existingText: lockedCore.item.text,
 			existingLocked: true,
 		},
@@ -250,7 +273,12 @@ function buildLayer1Confirm(
 			layer,
 			reason: decision.reason,
 			...(decision.conflictWithId ? { existingId: decision.conflictWithId } : {}),
-			...(conflictTarget ? { existingText: conflictTarget.body } : {}),
+			...(conflictTarget
+				? {
+						existingFile: conflictTarget.file,
+						existingText: conflictTarget.body.trim() || conflictTarget.name,
+					}
+				: {}),
 			existingLocked: Boolean(lockedMatch),
 		},
 	};

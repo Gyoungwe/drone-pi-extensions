@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.7.2] - 2026-12-27
+
+- Fixed `drone:memory-conflict/v1` contract (`v: 1`, `layer: "core_profile"` for locked Core Profile conflicts, `existingFile` for Layer 1 conflicts) and exported `demoteCoreProfileItem` with write-first compensation, YAML scalar quoting, and lock preservation (Item #656).
+- Hardened memory storage with case-insensitive reserved filename blocking, NFC normalization, CJK bigram `groom` merging, Windows `fchmodSync`/`windowsRetry` guards, and synced quoted-Bearer `scrub-secrets` redaction (Item #656).
+
 ## [1.7.1] - 2026-12-27
 
 - Checked both global and project `core-profile.md` `locked: true` rules during automatic observation writeback via normalized Latin token, CJK bigram, and bidirectional override-cue matching, routing conflicts to `L3_CONFIRM` (`touches_locked_rule`) without mutating locked rules (Item #650).

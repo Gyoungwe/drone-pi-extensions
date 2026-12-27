@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.6.2] - 2026-12-27
+
+- Accepted quoted `origin: "drone-auto"` / `'drone-auto'` frontmatter in `wiki-tier` while preserving K3 core-wiki adversarial guards, and bundled updated `node-runtime` BOM/boundary frontmatter parsing and quoted-Bearer `scrub-secrets` redaction (Item #656).
+
 ## [1.6.1] - 2026-12-27
 
 - Enforced `K3` (`core-wiki-modify`) on existing non-`Inbox/`, non-`origin: drone-auto` core Wiki pages so managed-block appends cannot bypass human approval, and returned `autoApplied: false` on pending auto-apply attempts (Item #650).

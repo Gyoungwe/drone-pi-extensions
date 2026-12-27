@@ -84,19 +84,32 @@ export const DEFAULT_GROOM_LIMIT = 20;
 const normLine = (line: string) => line.replaceAll(/\s+/gu, " ").trim().toLowerCase();
 const groupKey = (e: MemoryFile) => `${e.type}\0${e.host?.toLowerCase() ?? ""}`;
 
+const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+const CJK_ANY_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+
 function tokens(text: string): Set<string> {
-	return new Set(
-		(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}._-]+/gu) ?? []).filter((t) => t.length > 1),
-	);
+	const normalized = text.normalize("NFKC").toLowerCase();
+	const out = new Set<string>();
+	for (const match of normalized.matchAll(CJK_RUN_RE)) {
+		const run = match[0];
+		for (let i = 0; i < run.length - 1; i += 1) out.add(run.slice(i, i + 2));
+	}
+	const nonCjk = normalized.replaceAll(CJK_ANY_RE, " ");
+	for (const token of nonCjk.match(/[\p{L}\p{N}][\p{L}\p{N}._-]+/gu) ?? []) {
+		if (token.length > 1) out.add(token);
+	}
+	return out;
 }
 
-export function jaccard(a: string, b: string): number {
-	const ta = tokens(a);
-	const tb = tokens(b);
+function jaccardSets(ta: ReadonlySet<string>, tb: ReadonlySet<string>): number {
 	if (ta.size < 3 || tb.size < 3) return 0;
 	let shared = 0;
 	for (const t of ta) if (tb.has(t)) shared += 1;
 	return shared / (ta.size + tb.size - shared);
+}
+
+export function jaccard(a: string, b: string): number {
+	return jaccardSets(tokens(a), tokens(b));
 }
 
 /** Deterministic, meaning-preserving cleanup: trailing spaces, blank-line runs and repeated lines. */
@@ -238,13 +251,16 @@ function supersedeGroups(ctx: Ctx, entries: readonly MemoryFile[], used: Set<str
 
 function mergePairs(ctx: Ctx, entries: readonly MemoryFile[], used: Set<string>): GroomSuggestion[] {
 	const out: GroomSuggestion[] = [];
+	const entryTokens = entries.map((e) => (used.has(e.file) ? null : tokens(`${e.name} ${e.body}`)));
 	for (let i = 0; i < entries.length; i += 1) {
 		const a = entries[i];
-		if (used.has(a.file)) continue;
+		const ta = entryTokens[i];
+		if (used.has(a.file) || !ta) continue;
 		for (let j = i + 1; j < entries.length; j += 1) {
 			const b = entries[j];
-			if (used.has(b.file) || groupKey(a) !== groupKey(b)) continue;
-			const score = jaccard(`${a.name} ${a.body}`, `${b.name} ${b.body}`);
+			const tb = entryTokens[j];
+			if (used.has(b.file) || !tb || groupKey(a) !== groupKey(b)) continue;
+			const score = jaccardSets(ta, tb);
 			if (score < MERGE_MIN_SIMILARITY) continue;
 			const body = mergeBodies(a.body, [b.body]);
 			if (body.length > MERGE_MAX_BODY_CHARS) continue;

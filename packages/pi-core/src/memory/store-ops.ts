@@ -29,20 +29,21 @@ export function toggleMemoryLock(
 	readonly updatedAt: string;
 } {
 	const dir = typeof dirOrLocation === "string" ? dirOrLocation : memoryDirs(dirOrLocation).dir;
+	const normalized = file.normalize("NFC");
 	return withMemoryDirLock(dir, () => {
-		const existing = listMemoryDir(dir).find((item) => item.file === file);
+		const existing = listMemoryDir(dir).find((item) => item.file === normalized);
 		if (!existing) throw new Error(`memory entry not found: ${file}`);
 		const next: MemoryEntry = { ...existing, locked: locked ? true : undefined };
 		const after = serializeMemory(next);
-		restoreMemoryText(dir, file, after);
+		restoreMemoryText(dir, existing.file, after);
 		const rev = recordRevision(dir, {
 			actor: USER_AUTHOR,
 			action: "save",
-			file,
+			file: existing.file,
 			before: existing.text,
 			after,
 		});
-		return { file, locked, revisionId: rev.id, updatedAt: rev.at };
+		return { file: existing.file, locked, revisionId: rev.id, updatedAt: rev.at };
 	});
 }
 
@@ -67,19 +68,21 @@ export function supersedeMemoryEntry(
 	nextInput: Omit<SaveInput, "file" | "supersedesId">,
 ): { readonly file: string; readonly archiveId: string; readonly revisionId: number } {
 	const store = openMemoryLayer(location);
+	const normalizedTarget = targetFile.normalize("NFC");
 	return withMemoryDirLock(store.dir, () => {
-		const existing = listMemoryDir(store.dir).find((item) => item.file === targetFile);
+		const existing = listMemoryDir(store.dir).find((item) => item.file === normalizedTarget);
 		if (!existing) throw new Error(`memory entry not found: ${targetFile}`);
+		const canonicalFile = existing.file;
 		if (actor !== USER_AUTHOR) {
 			if (existing.locked === true) {
 				throw new Error(
-					`${targetFile} is locked by the user; only its author or the user can change it. Write a new entry that refers to it instead.`,
+					`${canonicalFile} is locked by the user; only its author or the user can change it. Write a new entry that refers to it instead.`,
 				);
 			}
 			const rows = readRevisions(store.dir);
-			if (externallyModified(store.dir, targetFile, existing.text, rows)) {
+			if (externallyModified(store.dir, canonicalFile, existing.text, rows)) {
 				throw new Error(
-					`${targetFile} was changed by hand outside pi-core; only its author or the user can change it. Write a new entry that refers to it instead.`,
+					`${canonicalFile} was changed by hand outside pi-core; only its author or the user can change it. Write a new entry that refers to it instead.`,
 				);
 			}
 		}
@@ -91,11 +94,11 @@ export function supersedeMemoryEntry(
 			completionConfirmed: nextInput.completionConfirmed,
 		});
 		const archive = appendArchiveEntry(store.dir, {
-			originalFile: targetFile,
+			originalFile: canonicalFile,
 			originalContent: existing.text,
 			entrySnapshot: existing,
 			reason: "superseded",
-			replacedBy: targetFile,
+			replacedBy: canonicalFile,
 			...(nextInput.undoGroupId ? { undoGroupId: nextInput.undoGroupId } : {}),
 		});
 		const edited = actor === USER_AUTHOR || existing.edited === "user" ? ("user" as const) : undefined;
@@ -118,14 +121,14 @@ export function supersedeMemoryEntry(
 			...chronology,
 		};
 		const after = serializeMemory(entry);
-		restoreMemoryText(store.dir, targetFile, after);
+		restoreMemoryText(store.dir, canonicalFile, after);
 		const revision = recordRevision(store.dir, {
 			actor,
 			action: "save",
-			file: targetFile,
+			file: canonicalFile,
 			before: existing.text,
 			after,
 		});
-		return { file: targetFile, archiveId: archive.archiveId, revisionId: revision.id };
+		return { file: canonicalFile, archiveId: archive.archiveId, revisionId: revision.id };
 	});
 }

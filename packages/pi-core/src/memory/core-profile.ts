@@ -10,22 +10,19 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { splitFrontmatterBlock } from "@gyoungwe/node-runtime/frontmatter";
 import type { MemoryAccessStat } from "./access-stats.js";
-import { appendArchiveEntry } from "./archive.js";
 import {
-	CORE_PROFILE_FILE,
-	isMemoryOrigin,
-	type MemoryEntry,
-	type MemoryOrigin,
-	memorySlug,
-	serializeMemory,
-} from "./entries.js";
-import { assertSafeMemoryFile, atomicWrite, chooseFile, restoreMemoryText } from "./files.js";
+	commitDemotion,
+	type DemoteCoreProfileOptions,
+	type DemotedCoreItem,
+	stageDemotedLayer1,
+} from "./core-profile-demote.js";
+import { CORE_PROFILE_FILE, isMemoryOrigin, type MemoryOrigin } from "./entries.js";
+import { assertSafeMemoryFile, atomicWrite } from "./files.js";
 import { assertSafeMemoryWrite } from "./guard.js";
 import { type MemoryLocation, memoryDirs } from "./locations.js";
 import { withMemoryDirLock } from "./lock.js";
-import { recordRevision } from "./revisions.js";
 
-export { CORE_PROFILE_FILE };
+export { CORE_PROFILE_FILE, type DemoteCoreProfileOptions, type DemotedCoreItem };
 export const CORE_PROFILE_MAX_GLOBAL = 30;
 export const CORE_PROFILE_MAX_PROJECT = 10;
 export const CORE_PROFILE_MAX_MERGED = 30;
@@ -80,12 +77,6 @@ export interface UpsertCoreProfileOptions {
 	readonly actor?: string;
 	readonly accessStats?: ReadonlyMap<string, MemoryAccessStat>;
 	readonly undoGroupId?: string;
-}
-
-export interface DemotedCoreItem {
-	readonly item: CoreProfileItem;
-	readonly file: string;
-	readonly archiveId: string;
 }
 
 export interface UpsertCoreProfileResult {
@@ -199,39 +190,6 @@ function pickDemotionVictim(
 	})[0];
 }
 
-function demoteItemToLayer1(
-	dir: string,
-	victim: CoreProfileItem,
-	actor: string,
-	undoGroupId?: string,
-): DemotedCoreItem {
-	const name = `Core profile (${victim.category})`;
-	const entry: MemoryEntry = {
-		type: "user",
-		name,
-		description: victim.text.slice(0, 120),
-		body: victim.text,
-		author: actor,
-		claim: "judgment",
-		origin: victim.origin,
-		...(undoGroupId ? { undoGroupId } : {}),
-		savedAt: new Date().toISOString(),
-	};
-	const file = chooseFile(dir, `user_${memorySlug(`${victim.category}-${victim.id}`)}`, () => false);
-	const serialized = serializeMemory(entry);
-	restoreMemoryText(dir, file, serialized);
-	recordRevision(dir, { actor, action: "save", file, before: null, after: serialized });
-	const archive = appendArchiveEntry(dir, {
-		originalFile: CORE_PROFILE_FILE,
-		originalContent: formatCoreProfileLine(victim),
-		entrySnapshot: entry,
-		replacedBy: file,
-		reason: "demoted_core",
-		...(undoGroupId ? { undoGroupId } : {}),
-	});
-	return { item: victim, file, archiveId: archive.archiveId };
-}
-
 const totalTokens = (arr: readonly CoreProfileItem[]) =>
 	arr.reduce((sum, it) => sum + estimateProfileTokens(it.text), 0);
 
@@ -280,7 +238,6 @@ export function upsertCoreProfile(
 				`Core profile exceeds ${CORE_PROFILE_MAX_TOKENS} tokens.`,
 			);
 		}
-		const demoted = victim ? demoteItemToLayer1(dir, victim, actor, options.undoGroupId) : undefined;
 		const updated: CoreProfileDocument = {
 			v: 1,
 			kind: "core-profile",
@@ -288,7 +245,21 @@ export function upsertCoreProfile(
 			updatedAt: new Date().toISOString(),
 			items,
 		};
-		atomicWrite(assertSafeMemoryFile(dir, CORE_PROFILE_FILE), serializeCoreProfile(updated));
+		let demoted: DemotedCoreItem | undefined;
+		if (victim) {
+			const staged = stageDemotedLayer1(dir, victim, actor, options.undoGroupId);
+			demoted = commitDemotion(
+				dir,
+				serializeCoreProfile(updated),
+				victim,
+				formatCoreProfileLine(victim),
+				staged,
+				actor,
+				options.undoGroupId,
+			);
+		} else {
+			atomicWrite(assertSafeMemoryFile(dir, CORE_PROFILE_FILE), serializeCoreProfile(updated));
+		}
 		return { item, ...(demoted ? { demoted } : {}), document: updated };
 	});
 }
@@ -323,10 +294,46 @@ export function removeCoreProfileItem(
 		if (target.locked && actor !== "user") {
 			throw new CoreProfileError("LOCKED_ITEM", `Core profile item ${id} is locked.`);
 		}
-		const items = doc.items.filter((item) => item.id !== id);
-		const next: CoreProfileDocument = { ...doc, updatedAt: new Date().toISOString(), items };
+		const next: CoreProfileDocument = {
+			...doc,
+			updatedAt: new Date().toISOString(),
+			items: doc.items.filter((item) => item.id !== id),
+		};
 		atomicWrite(assertSafeMemoryFile(dir, CORE_PROFILE_FILE), serializeCoreProfile(next));
 		return target;
+	});
+}
+
+/** Demote a Core Profile item to Layer 1 Markdown under directory lock (write-first + compensation). */
+export function demoteCoreProfileItem(
+	location: MemoryLocation,
+	id: string,
+	options: DemoteCoreProfileOptions = {},
+): DemotedCoreItem | null {
+	const actor = options.actor ?? "user";
+	const { dir } = memoryDirs(location);
+	return withMemoryDirLock(dir, () => {
+		const doc = readCoreProfileFromDir(dir, maxItemsForLocation(location));
+		const target = doc.items.find((item) => item.id === id);
+		if (!target) return null;
+		if (target.locked && actor !== "user") {
+			throw new CoreProfileError("LOCKED_ITEM", `Core profile item ${id} is locked.`);
+		}
+		const staged = stageDemotedLayer1(dir, target, actor, options.undoGroupId, options.name);
+		const next: CoreProfileDocument = {
+			...doc,
+			updatedAt: new Date().toISOString(),
+			items: doc.items.filter((item) => item.id !== id),
+		};
+		return commitDemotion(
+			dir,
+			serializeCoreProfile(next),
+			target,
+			formatCoreProfileLine(target),
+			staged,
+			actor,
+			options.undoGroupId,
+		);
 	});
 }
 

@@ -47,11 +47,14 @@ const TOKENS = [
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["privateKey", PRIVATE_KEY_RE],
-	["authHeader", /\b((?:bearer|basic)\s+)[^\s,;"']+/gi],
+	[
+		"authHeader",
+		new RegExp(`\\b((?:bearer|basic)\\s+)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s,;"']+)`, "gi"),
+	],
 	[
 		"authHeader",
 		new RegExp(
-			`\\b(Authorization[ \\t]*:[ \\t]*(?!(?:Bearer|Basic)[ \\t])(?:(?:${AUTH_HEADER_SCHEMES})[ \\t]+)?)[^\\s"']+`,
+			`\\b(Authorization[ \\t]*:[ \\t]*(?!(?:Bearer|Basic)[ \\t])(?:(?:${AUTH_HEADER_SCHEMES})[ \\t]+)?)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"']+)`,
 			"gi",
 		),
 	],

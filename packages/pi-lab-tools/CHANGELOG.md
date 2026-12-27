@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.6 (2026-12-27)
+
+- Bundled synced `node-runtime/scrub-secrets` rules covering quoted `Bearer`/`Authorization` headers and replaced bare sleep with deterministic task-exit polling in `background-tasks-security.test.ts` (Item #656).
+
 ## 0.5.4 (2026-12-20)
 
 - Treated a Linux process group whose remaining members are all zombies as dead in `isProcessGroupAlive`, so finished background tasks no longer report as running (#548).

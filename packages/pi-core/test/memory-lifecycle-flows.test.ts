@@ -200,19 +200,22 @@ it("P2-C: routes paraphrased observation touching locked Core Profile rule to L3
 	expect(readFileSync(coreProfilePath, "utf8")).toBe(beforeCoreProfile);
 	expect(conflicts).toHaveLength(1);
 	expect(conflicts[0]).toMatchObject({
-		layer: "global",
-		projectCwd: cwd,
+		v: 1,
+		layer: "core_profile",
 		reason: "touches_locked_rule",
 		existingId: locked.item.id,
+		existingFile: CORE_PROFILE_FILE,
 		existingText: locked.item.text,
 		existingLocked: true,
 		candidateOrigin: "observation",
 		candidateMeta: {
 			title: "图表配色偏好",
 			type: "feedback",
+			category: "style",
 			sessionId: "sess-w1a",
 		},
 	});
+	expect((conflicts[0] as { projectCwd?: string }).projectCwd).toBeUndefined();
 
 	// Unrelated normal observation still auto-applies normally
 	draft = {

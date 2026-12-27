@@ -266,3 +266,71 @@ it("Track 3: session_start offline job booking: session_start hook emits the rec
 	);
 	expect(existsSync(join(outside, journalProjectId(h2.project)))).toBe(false);
 });
+
+it("P1-3: /memory-groom merges overlapping Chinese and mixed CJK+English memories without short-note or batch false-merge explosions", async () => {
+	const h = await memoryHost();
+	const store = openMemoryLayer(project(h));
+	store.save(bot, {
+		type: "project",
+		name: "小鼠肝脏质控参数",
+		body: "小鼠肝脏转录组测序数据使用fastp自动去接头并按质量值20过滤低质量读段",
+	});
+	store.save(bot, {
+		type: "project",
+		name: "小鼠肝脏质控补充",
+		body: "小鼠肝脏转录组测序数据使用fastp自动去接头并按质量值20过滤低质量读段\n保留长度大于36bp的有效读段",
+	});
+	// Single-CJK-char boundary around ASCII identifiers must not glue ASCII tokens
+	store.save(bot, {
+		type: "feedback",
+		name: "差异分析工具",
+		body: "用DESeq2做差异表达分析并用ggrepel标注显著基因",
+	});
+	store.save(bot, {
+		type: "feedback",
+		name: "差异分析习惯",
+		body: "使用DESeq2进行差异表达分析并用ggrepel标注显著基因",
+	});
+	// Very short 1-2 char Chinese notes must not trigger false merges
+	store.save(bot, { type: "user", name: "图", body: "高清" });
+	store.save(bot, { type: "user", name: "表", body: "高清" });
+
+	const { suggestions } = groomPreview(project(h));
+	const merges = suggestions.filter((s) => s.action === "merge");
+	expect(merges.some((m) => m.result.body.includes("保留长度大于36bp的有效读段"))).toBe(true);
+	expect(merges.some((m) => m.result.body.includes("DESeq2"))).toBe(true);
+	expect(merges.some((m) => m.type === "user")).toBe(false);
+	const zhMerge = merges.find((m) => m.result.body.includes("保留长度大于36bp的有效读段"));
+	const applied = groomApply(project(h), { id: zhMerge.id, baselineHash: zhMerge.baselineHash });
+	expect(applied.applied).toBe(true);
+
+	// Unrelated large batch should neither false-merge nor degrade performance
+	const hBatch = await memoryHost();
+	const batchStore = openMemoryLayer(project(hBatch));
+	const topics = [
+		"基因组组装",
+		"蛋白质谱",
+		"单细胞聚类",
+		"甲基化测序",
+		"冷冻电镜",
+		"代谢通路",
+		"荧光成像",
+		"流式分选",
+		"晶体衍射",
+		"空间转录",
+	];
+	const organs = ["海马体", "心肌细胞", "骨髓造血", "视网膜", "胰岛贝塔", "肾小管"];
+	for (let i = 0; i < 60; i += 1) {
+		const t = topics[i % topics.length];
+		const o = organs[Math.floor(i / topics.length)];
+		batchStore.save(bot, {
+			type: "project",
+			name: `${o}${t}记录${i}`,
+			body: `${o}组织${t}流程编号R${i}工具T${i * 7 + 3}参数P${i * 11 + 5}指标M${i * 13 + 9}`,
+		});
+	}
+	const t0 = performance.now();
+	const batchPreview = groomPreview(project(hBatch));
+	expect(performance.now() - t0).toBeLessThan(1_000);
+	expect(batchPreview.suggestions.filter((s) => s.action === "merge")).toHaveLength(0);
+});

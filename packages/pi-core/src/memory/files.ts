@@ -12,6 +12,7 @@ import {
 import { join, relative, resolve, sep } from "node:path";
 import { writeFileAtomicSync } from "@gyoungwe/node-runtime/fs-atomic";
 import {
+	findExistingEntryDiskName,
 	indexLine,
 	isEntryFile,
 	listMemoryDir,
@@ -133,6 +134,7 @@ export function atomicWrite(path: string, text: string): void {
 	writeFileAtomicSync(path, text, {
 		verify: true,
 		verifyError: `memory write did not read back: ${path}`,
+		windowsRetry: true,
 	});
 }
 
@@ -145,12 +147,28 @@ export function rebuildMemoryIndex(dir: string): void {
 
 /** Put an entry's text back (`null` deletes it) and rebuild the index. */
 export function restoreMemoryText(dir: string, file: string, text: string | null): void {
-	if (!isEntryFile(file)) throw new Error(`invalid memory file name: ${file}`);
+	const normalized = file.normalize("NFC");
+	if (!isEntryFile(normalized)) throw new Error(`invalid memory file name: ${file}`);
 	assertSafeMemoryDir(dir);
 	mkdirSync(dir, { recursive: true });
-	const target = assertSafeMemoryFile(dir, file);
-	if (text === null) rmSync(target, { force: true });
-	else atomicWrite(target, text);
+	const existingDiskName = findExistingEntryDiskName(dir, file);
+	const target = assertSafeMemoryFile(dir, normalized);
+	if (text === null) {
+		if (existingDiskName && existingDiskName !== normalized) {
+			rmSync(assertSafeMemoryFile(dir, existingDiskName), { force: true });
+		}
+		rmSync(target, { force: true });
+	} else {
+		atomicWrite(target, text);
+		if (existingDiskName && existingDiskName !== normalized) {
+			const oldPath = assertSafeMemoryFile(dir, existingDiskName);
+			const oldSt = lstatSync(oldPath, { throwIfNoEntry: false });
+			const newSt = lstatSync(target, { throwIfNoEntry: false });
+			if (oldSt && newSt && (oldSt.dev !== newSt.dev || oldSt.ino !== newSt.ino)) {
+				rmSync(oldPath, { force: true });
+			}
+		}
+	}
 	rebuildMemoryIndex(dir);
 }
 

@@ -227,7 +227,7 @@ export function appendArchiveEntry(dir: string, input: AppendArchiveInput): Memo
 		};
 		const fd = openSync(path, APPEND_FLAGS, 0o600);
 		try {
-			fchmodSync(fd, 0o600);
+			if (process.platform !== "win32") fchmodSync(fd, 0o600);
 			writeFileSync(fd, `${JSON.stringify(row)}\n`, "utf8");
 		} finally {
 			closeSync(fd);
