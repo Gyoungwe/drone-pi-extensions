@@ -38,7 +38,7 @@ try {
 			type: "module",
 			dependencies: {
 				"@gyoungwe/research-suite": `file:${tarball}`,
-				"@earendil-works/pi-coding-agent": "1.10.0",
+				"@earendil-works/pi-coding-agent": "1.12.0",
 			},
 			overrides,
 		}),

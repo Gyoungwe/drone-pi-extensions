@@ -59,7 +59,7 @@ try {
 				type: "module",
 				dependencies: {
 					[packageJson.name]: `file:${tarball}`,
-					...Object.fromEntries(sdkFamily.map((name) => [`@earendil-works/${name}`, "1.10.0"])),
+					...Object.fromEntries(sdkFamily.map((name) => [`@earendil-works/${name}`, "1.12.0"])),
 				},
 			},
 			null,
