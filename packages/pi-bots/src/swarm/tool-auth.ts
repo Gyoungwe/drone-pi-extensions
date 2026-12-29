@@ -367,19 +367,27 @@ export function parseShiftHandoverToolParams(
 
 export function buildEventFreezeBridge(pi: ExtensionAPI): FreezePlanBridge {
 	return async (card, context) => {
-		const reply = await requestSingle<FreezePlanLinkInput>(pi.events, PLAN_FREEZE_EVENT_TOPIC, {
-			planId: context.planId,
-			ticketId: context.ticketId,
-			approvedBy: context.approvedBy,
-			card,
-		});
-		if (reply.claimed && reply.value) return reply.value;
-		const { digestJson } = await import("@gyoungwe/node-runtime/digest");
-		return {
-			planId: context.planId,
-			planPath: `.pi/plans/${card.studyId}/${card.cardId}.frozen.json`,
-			planSha256: digestJson({ ...context, card }),
-			plan: { studyId: card.studyId },
-		};
+		const reply = await requestSingle<FreezePlanLinkInput | { readonly ok: false; readonly error?: string }>(
+			pi.events,
+			PLAN_FREEZE_EVENT_TOPIC,
+			{
+				planId: context.planId,
+				ticketId: context.ticketId,
+				approvedBy: context.approvedBy,
+				card,
+			},
+		);
+		if (!reply.claimed || !reply.value) {
+			throw new Error(
+				`Plan freeze failed: no listener claimed "${PLAN_FREEZE_EVENT_TOPIC}" to persist the frozen analysis plan to disk.`,
+			);
+		}
+		if ("ok" in reply.value && reply.value.ok === false) {
+			throw new Error(reply.value.error || "Plan freeze listener rejected the freeze request.");
+		}
+		if (!("planPath" in reply.value) || typeof reply.value.planPath !== "string") {
+			throw new Error(`Plan freeze listener on "${PLAN_FREEZE_EVENT_TOPIC}" returned an invalid payload.`);
+		}
+		return reply.value;
 	};
 }

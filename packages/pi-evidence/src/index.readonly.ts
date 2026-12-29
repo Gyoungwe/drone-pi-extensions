@@ -50,6 +50,26 @@ function resolveCwd(ctx: unknown): string {
 	return typeof record?.cwd === "string" && record.cwd.trim() ? record.cwd : process.cwd();
 }
 
+function untrustedWorkspaceReadResult(
+	input: Record<string, unknown>,
+	pathKeys: readonly string[],
+	ctx: unknown,
+) {
+	const hasPathInput = pathKeys.some((key) => typeof input[key] === "string" && input[key].trim().length > 0);
+	if (!hasPathInput) return null;
+	const record = ctx as { isProjectTrusted?: unknown } | undefined;
+	if (typeof record?.isProjectTrusted === "function" && !record.isProjectTrusted()) {
+		return result({
+			ok: false,
+			untrustedWorkspace: true,
+			code: "WORKSPACE_UNTRUSTED",
+			guidance:
+				"This workspace is not trusted yet. Trust this workspace in your host UI to read and validate workspace evidence files.",
+		});
+	}
+	return null;
+}
+
 const tools: readonly ToolDefinition[] = [
 	{
 		...shared,
@@ -67,6 +87,8 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
+			const blocked = untrustedWorkspaceReadResult(input, ["planPath"], ctx);
+			if (blocked) return blocked;
 			return result(await validateAnalysisPlanFromInput(input, resolveCwd(ctx)));
 		},
 	},
@@ -87,6 +109,8 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
+			const blocked = untrustedWorkspaceReadResult(input, ["manifestPath", "runDir"], ctx);
+			if (blocked) return blocked;
 			return result(await validateManifestFromInput(input, resolveCwd(ctx)));
 		},
 	},
@@ -106,6 +130,8 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
+			const blocked = untrustedWorkspaceReadResult(input, ["capsulePath"], ctx);
+			if (blocked) return blocked;
 			return result(await validateCapsuleFromInput(input, resolveCwd(ctx)));
 		},
 	},
@@ -127,6 +153,8 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
+			const blocked = untrustedWorkspaceReadResult(input, ["checkpointPath", "replayDir"], ctx);
+			if (blocked) return blocked;
 			return result(await verifyReplayFromInput(input, resolveCwd(ctx)));
 		},
 	},

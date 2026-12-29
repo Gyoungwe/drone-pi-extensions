@@ -50,7 +50,7 @@ export async function testSemanticProviderForService(
 	const result = await embedTexts(input, ["drone semantic provider test"], {
 		...options,
 		role: "query",
-		localEmbedder: service.localEmbedder,
+		localEmbedder: service.localEmbedder ?? deps.runtime.resolveLocalEmbedder(),
 	});
 	await assertCurrentBinding(deps.config, service.binding);
 	return { ok: true, provider: result.provider, model: result.model, dimension: result.dimension };
@@ -112,7 +112,11 @@ export async function rebuildSemanticIndexForService(
 		embedded = await embedTexts(
 			providerConfig(settings),
 			batch.items.map((item) => item.text),
-			{ signal, role: "passage", localEmbedder: service.localEmbedder },
+			{
+				signal,
+				role: "passage",
+				localEmbedder: service.localEmbedder ?? deps.runtime.resolveLocalEmbedder(),
+			},
 		);
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);

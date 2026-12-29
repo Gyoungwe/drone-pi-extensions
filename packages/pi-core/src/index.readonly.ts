@@ -9,6 +9,9 @@ import { toolMeta, versioned } from "./tools/shared.js";
 import { makeStatusTool } from "./tools/status.js";
 import { readWorkbench } from "./workbench.js";
 
+const UNTRUSTED_WORKBENCH_GUIDANCE =
+	"This workspace is not trusted yet. Trust this workspace in your host UI to enable durable project memory and ledger access.";
+
 const workbenchStatus: ToolDefinition = {
 	name: "workbench_status",
 	label: "Workbench · status",
@@ -17,8 +20,18 @@ const workbenchStatus: ToolDefinition = {
 	parameters: { type: "object", properties: {}, additionalProperties: false },
 	...toolMeta(true),
 	exposure: "deferred",
-	execute: async (_id, _params, _signal, _update, ctx) =>
-		versioned(readWorkbench(ctx.sessionManager.getBranch())),
+	execute: async (_id, _params, _signal, _update, ctx) => {
+		const data = readWorkbench(ctx.sessionManager.getBranch());
+		if (!ctx.isProjectTrusted()) {
+			return versioned({
+				...data,
+				untrustedWorkspace: true,
+				code: "WORKSPACE_UNTRUSTED",
+				guidance: UNTRUSTED_WORKBENCH_GUIDANCE,
+			});
+		}
+		return versioned(data);
+	},
 };
 
 /**

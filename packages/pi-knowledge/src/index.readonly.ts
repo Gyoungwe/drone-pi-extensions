@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createKnowledgeConfigApi } from "./core/config.js";
 import { createKnowledgeRuntime } from "./core/knowledge-runtime.js";
 import { createKnowledgeRuntimeHost } from "./core/runtime-host.js";
+import { resolveHostLocalEmbedder } from "./core/semantic-provider.js";
 import { defaultAgentDirectory, knowledgeDataDirectory } from "./core/settings.js";
 import {
 	configureWorker,
@@ -27,7 +28,11 @@ export default function piKnowledgeReadOnly(pi: ExtensionAPI): void {
 		settings: () => pi.getSettings(),
 	});
 	const writer = createWriterSlot();
-	const owner = createKnowledgeRuntime(config, createKnowledgeRuntimeHost(), writer);
+	const runtimeHost = createKnowledgeRuntimeHost();
+	runtimeHost.configureKnowledgeRuntime({
+		resolveLocalEmbedder: () => resolveHostLocalEmbedder(pi.events),
+	});
+	const owner = createKnowledgeRuntime(config, runtimeHost, writer);
 	configureWorker(owner);
 	const session = createNativeSession(owner);
 	session.extension(readOnlyPi(pi));

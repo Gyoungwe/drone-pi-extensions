@@ -27,6 +27,19 @@ export type LocalEmbeddingExecutor = (
 	options: { model: string; role: LocalEmbeddingRole; signal?: AbortSignal },
 ) => Promise<{ vectors: number[][]; dimension?: number; model?: string }>;
 
+/** Versioned `pi.events` channel used to query a host-managed local embedding executor. */
+export const LOCAL_EMBED_EVENT_TOPIC = "pi-knowledge:local-embed/v1" as const;
+
+/** Query the host's local embedder over `pi.events`; returns `null` when standalone or unavailable. */
+export function resolveHostLocalEmbedder(
+	events?: { emit(channel: string, data: unknown): void } | null,
+): LocalEmbeddingExecutor | null {
+	if (!events || typeof events.emit !== "function") return null;
+	const req: { v: 1; embedder?: unknown } = { v: 1 };
+	events.emit(LOCAL_EMBED_EVENT_TOPIC, req);
+	return typeof req.embedder === "function" ? (req.embedder as LocalEmbeddingExecutor) : null;
+}
+
 export interface EmbedTextsOptions {
 	signal?: AbortSignal;
 	lookup?: DnsLookupFn;

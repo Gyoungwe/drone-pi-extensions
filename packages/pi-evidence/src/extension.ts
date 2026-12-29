@@ -2,6 +2,9 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { captureEvidence, type EvidenceCaptureResult } from "./capture.js";
 import { type FreezeAnalysisPlanResult, freezeAnalysisPlanToWorkspace } from "./freeze-plan.js";
 import { EVIDENCE_DETAILS_VERSION } from "./index.readonly.js";
+import { PLAN_FREEZE_BRIDGE_TOPIC, registerPlanFreezeBridge } from "./plan-freeze-bridge.js";
+
+export { PLAN_FREEZE_BRIDGE_TOPIC };
 
 /** Tools registered by the full (write-capable) Pi extension entry. */
 export const EVIDENCE_CAPTURE_TOOLS = ["evidence_capture", "evidence_freeze_plan"] as const;
@@ -168,6 +171,7 @@ export function registerPiEvidenceCapture(pi: ExtensionAPI): void {
 	pi.registerTool(captureTool);
 	pi.registerTool(freezePlanTool);
 	pi.events?.on?.(EVIDENCE_CAPTURE_TOPIC, handleCaptureEvent);
+	registerPlanFreezeBridge(pi);
 }
 
 export default registerPiEvidenceCapture;

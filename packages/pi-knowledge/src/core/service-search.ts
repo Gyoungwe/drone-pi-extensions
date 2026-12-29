@@ -56,7 +56,7 @@ async function fetchIndexSemanticCandidates(
 		embedTexts(providerConfig(settings), [semanticQuery], {
 			signal: controller.signal,
 			role: "query",
-			localEmbedder: service.localEmbedder,
+			localEmbedder: service.localEmbedder ?? deps.runtime.resolveLocalEmbedder(),
 		}),
 		controller,
 	);

@@ -20,14 +20,13 @@ const VALID_BRIEF: HandoffBrief = {
 
 const KNOWLEDGE_WRITE_TOOLS = [
 	"knowledge_cloud_sync",
-	"knowledge_tidy_plan",
-	"research_archive_explainer",
-	"research_archive_topic",
-	"research_delegate_knowledge",
+	"knowledge_delegate",
+	"knowledge_explainer",
+	"knowledge_maintain",
+	"knowledge_manage_categories",
+	"knowledge_topic",
+	"knowledge_wiki",
 	"research_loop",
-	"research_maintain_knowledge",
-	"research_propose_wiki_update",
-	"research_update_topic",
 ] as const;
 
 const envState = {

@@ -23,6 +23,19 @@ export const DEFAULT_BOT_RUN_MAX_TOKENS = DEFAULT_RUN_BUDGET.maxTokens;
 export const DEFAULT_BOT_RUN_MAX_TURNS = DEFAULT_MAX_TURNS;
 export const DEFAULT_BOT_RUN_MAX_STALL = DEFAULT_STALL_ABORT_THRESHOLD;
 
+const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
+	"capability_load",
+	"tool_search",
+	"codemode",
+	"subagent",
+	"bot_roster",
+	"ask_user",
+	"deliver_files",
+	"todo",
+	"memory_save",
+	"drone_calendar",
+];
+
 function buildMinimalBrief(
 	bot: BotDefinition,
 	prompt: string,
@@ -49,6 +62,7 @@ function notifyOrLog(
 
 async function applyBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext, bot: BotDefinition): Promise<void> {
 	const sessionId = ctx.sessionManager.getSessionId();
+	const previousIdentity = getRuntimeState().sessionIdentities.get(sessionId);
 	getRuntimeState().sessionIdentities.set(sessionId, { botId: bot.id, bot, isChild: false });
 
 	const entry: BotIdentityEntry = {
@@ -62,6 +76,13 @@ async function applyBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext, bot: Bo
 	const allTools = pi.getAllTools().map((t) => t.name);
 	if (allTools.length > 0 && !bot.tools.includes("*")) {
 		const allowedSet = new Set(bot.tools.map((t) => t.toLowerCase()));
+		if (bot.id === "main") {
+			for (const coreTool of MAIN_CORE_HARNESS_TOOLS) allowedSet.add(coreTool.toLowerCase());
+			const wasMainOrUnset = !previousIdentity || previousIdentity.botId === "main";
+			if (wasMainOrUnset && typeof pi.getActiveTools === "function") {
+				for (const activeTool of pi.getActiveTools()) allowedSet.add(activeTool.toLowerCase());
+			}
+		}
 		const filtered = allTools.filter((name) => allowedSet.has(name.toLowerCase()));
 		pi.setActiveTools(filtered);
 	}

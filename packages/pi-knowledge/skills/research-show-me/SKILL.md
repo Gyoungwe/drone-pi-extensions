@@ -1,6 +1,8 @@
 ---
 name: research-show-me
 description: First-party portable Show Me fallback for evidence-based paper and software explainers. Prefer a user-installed show-me skill when present.
+metadata:
+  domain: figures-presentation
 ---
 # Research Show Me
 
