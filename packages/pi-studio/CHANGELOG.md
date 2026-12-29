@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 (2026-12-29)
+
+- Aligned `studio-create` skill `metadata.domain` from `studio` to `lab-engineering` (Item #690 Stage 1B, #227).
+- Bundled synced `node-runtime` `fs-atomic` and `scrub-secrets` hardening updates (#212, #223).
+
 ## 0.2.3 (2026-12-08)
 
 - Hardened `distill-skill` rollback and `check` verification, consolidated `node-runtime` helpers in `capsule-verify` and `distill-skill`, and aligned CI/README coverage (T891, #158, #159).

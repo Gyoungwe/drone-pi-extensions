@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.3] - 2026-12-29
+
+- Added the `pi-knowledge:local-embed/v1` host event bridge in `semantic-provider` and `runtime-host`, aligned `research-show-me` skill domain metadata to `figures-presentation`, and hardened read-only/untrusted guidance (Item #690 Stage 1B, #227).
+- Bundled tightened `node-runtime/scrub-secrets` `Basic`/`Bearer` rules synced from Drone (Item #656, #224).
+
 ## [1.6.2] - 2026-12-27
 
 - Accepted quoted `origin: "drone-auto"` / `'drone-auto'` frontmatter in `wiki-tier` while preserving K3 core-wiki adversarial guards, and bundled updated `node-runtime` BOM/boundary frontmatter parsing and quoted-Bearer `scrub-secrets` redaction (Item #656).

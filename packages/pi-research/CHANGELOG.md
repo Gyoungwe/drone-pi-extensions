@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.5 (2026-12-29)
+
+- Added optional host credential lookup (`host-credentials.ts`) for OpenAlex, NCBI, and Semantic Scholar with zero-leak credential redaction (`credential-redaction.ts`) and cross-origin redirect credential stripping in `public-http.ts` (Item #694 P0-B, #228).
+- Bundled tightened `node-runtime/scrub-secrets` `Basic`/`Bearer` rules synced from Drone (Item #656, #224).
+
 ## 1.2.4 (2026-12-27)
 
 - Bundled synced `node-runtime/scrub-secrets` rules covering single- and double-quoted `Bearer` and `Authorization` header values (Item #656).

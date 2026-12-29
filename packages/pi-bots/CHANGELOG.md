@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (2026-12-29)
+
+- Aligned `/bot use main` active tool filtering with core harness tools while excluding `bot_report`, removed stale write-tool names from `definition.ts`, and made `buildEventFreezeBridge` fail closed when no `plan.freeze` listener claims or returns a valid payload (Item #690 Stage 1B, #227).
+- Bundled tightened `node-runtime/scrub-secrets` `Basic`/`Bearer` rules synced from Drone (Item #656, #224).
+
 ## 0.5.1 (2026-12-27)
 
 - Bundled synced `node-runtime/scrub-secrets` rules covering single- and double-quoted `Bearer` and `Authorization` header values (Item #656).

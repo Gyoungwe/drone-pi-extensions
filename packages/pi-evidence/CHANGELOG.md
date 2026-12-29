@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3 (2026-12-29)
+
+- Added the `plan-freeze-bridge` event listener (`pi-evidence:plan.freeze/v1`) to persist frozen analysis plans to disk and registered read-only guidance updates (Item #690 Stage 1B, #227).
+- Bundled hardened `node-runtime` `fs-atomic` explicit `chmod` permissions (#212).
+
 ## 1.2.2 (2026-12-08)
 
 - Rebuilt with hardened shared `node-runtime` path-safety and home-expansion helpers (T891, #159).
