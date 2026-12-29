@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.7 (2026-12-29)
+
+- Recorded explicit `executionMode` (`local`, `host_managed`, `direct_ssh`) across background task contracts, runner, store summaries, and `task_start` outputs (Item #690 Stage 1B, #227).
+- Bundled tightened `node-runtime/scrub-secrets` `Basic`/`Bearer` rules synced from Drone (Item #656, #224).
+
 ## 0.5.6 (2026-12-27)
 
 - Bundled synced `node-runtime/scrub-secrets` rules covering quoted `Bearer`/`Authorization` headers and replaced bare sleep with deterministic task-exit polling in `background-tasks-security.test.ts` (Item #656).

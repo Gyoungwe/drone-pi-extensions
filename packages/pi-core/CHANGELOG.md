@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.7.4] - 2026-12-29
+
+- Added structured `WORKSPACE_UNTRUSTED` guidance to `workbench_status` and durable `memory_save` read/write paths when running in an untrusted workspace (Item #690 Stage 1B, #227).
+
 ## [1.7.3] - 2026-12-27
 
 - Synced tightened `Basic`/`Bearer` credential redaction rules in `node-runtime/scrub-secrets` from `Drone` so benign technical and scientific rules (such as `"Basic visualization defaults"`) are allowed by `validateMemoryWrite()` while real Base64/Authorization/Bearer credentials remain strictly blocked.
