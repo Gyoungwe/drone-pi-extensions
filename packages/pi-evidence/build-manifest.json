@@ -1,10 +1,10 @@
 {
 	"version": 1,
 	"generator": "packages/pi-evidence/scripts/build.mjs",
-	"inputsSha256": "794e4ce77253b20e07535e5a43a7021e75ce76ab8f382a769ae40ac2b8993c7b",
+	"inputsSha256": "659a5c0195b3a6fdf6590ff30e9734845d7af3dc6d880d107cc9290c5b698eca",
 	"outputs": {
 		"dist/index.mjs": "d9fdd28977f08a51febd230d3a64716c79c1f323183168949691c3a6e653738d",
-		"dist/index.readonly.mjs": "e8b6971f32c161b628106b600c5aa0f5c0c947e6721256462803aab9003dc98d",
-		"dist/extension.mjs": "18a0f23907456239c442cd3a9b34b289c64a4900b42a5694aefa5a03df10ba92"
+		"dist/index.readonly.mjs": "a80c2b80a945c3a26b69cc2b37b9ada933cb6b93b1444245b8636710589273a4",
+		"dist/extension.mjs": "a246c282d620859709d918267657cec8453da411ca9e08fc5382e412a48082e0"
 	}
 }
