@@ -5,6 +5,8 @@ import {
 	scanMetadataTablePaths,
 } from "./research-ledger-freshness.js";
 import {
+	isPlainObject,
+	ownProp,
 	validateBoundedText,
 	validateOptionalBoundedText,
 	validateRelativePathList,
@@ -82,9 +84,8 @@ export async function setResearchScope(
 	const explicitPaths = validateRelativePathList(input.manifestPaths, "manifestPaths") ?? [];
 	const discoveredPaths = await scanMetadataTablePaths(cwd, MAX_MANIFEST_FILES);
 	const explicitSet = new Set(explicitPaths);
-	const mergedPaths = [...new Set([...explicitPaths, ...discoveredPaths])]
-		.sort((a, b) => a.localeCompare(b))
-		.slice(0, MAX_MANIFEST_FILES);
+	const prioritized = [...new Set([...explicitPaths, ...discoveredPaths])].slice(0, MAX_MANIFEST_FILES);
+	const mergedPaths = prioritized.sort((a, b) => a.localeCompare(b));
 
 	const now = input.now ?? new Date().toISOString();
 	const manifestFiles: TrackedFileDigest[] = [];
@@ -126,12 +127,22 @@ export async function applyHumanReview(
 	current: ResearchLedger,
 	input: ApplyHumanReviewInput,
 ): Promise<{ readonly ledger: ResearchLedger; readonly finding: ResearchFinding }> {
-	const findingId = validateBoundedText(input.findingId, "findingId", 32);
+	if (!isPlainObject(input)) throw new Error("Human review input must be an object");
+	const findingId = validateBoundedText(ownProp(input, "findingId"), "findingId", 32);
 	const idx = current.findings.findIndex((f) => f.id === findingId);
 	if (idx < 0) throw new Error(`Finding not found: ${findingId}`);
 	const existing = current.findings[idx] as ResearchFinding;
-	const note = validateOptionalBoundedText(input.note, "note", MAX_REASON_CHARS);
-	const now = input.now ?? new Date().toISOString();
+	const rawDataVerified = ownProp(input, "dataVerified");
+	if (rawDataVerified !== undefined && typeof rawDataVerified !== "boolean") {
+		throw new Error("dataVerified must be a boolean");
+	}
+	const rawEndorsed = ownProp(input, "interpretationEndorsed");
+	if (rawEndorsed !== undefined && typeof rawEndorsed !== "boolean") {
+		throw new Error("interpretationEndorsed must be a boolean");
+	}
+	const note = validateOptionalBoundedText(ownProp(input, "note"), "note", MAX_REASON_CHARS);
+	const rawNow = ownProp(input, "now");
+	const now = typeof rawNow === "string" && rawNow.trim() ? rawNow : new Date().toISOString();
 
 	const liveDigests: TrackedFileDigest[] = [];
 	for (const tf of existing.trackedFiles ?? []) {
@@ -139,18 +150,17 @@ export async function applyHumanReview(
 		if (currentDigest) liveDigests.push(currentDigest);
 	}
 	const prev = existing.humanReview;
-	const nextDataVerified = input.dataVerified !== undefined ? input.dataVerified : prev?.dataVerified;
-	const nextEndorsed =
-		input.interpretationEndorsed !== undefined ? input.interpretationEndorsed : prev?.interpretationEndorsed;
+	const nextDataVerified = rawDataVerified !== undefined ? rawDataVerified : prev?.dataVerified;
+	const nextEndorsed = rawEndorsed !== undefined ? rawEndorsed : prev?.interpretationEndorsed;
 	const humanReview: FindingHumanReview = {
 		...(nextDataVerified !== undefined ? { dataVerified: nextDataVerified } : {}),
-		...(input.dataVerified === true
+		...(rawDataVerified === true
 			? { dataVerifiedAt: now }
 			: prev?.dataVerifiedAt && nextDataVerified !== false
 				? { dataVerifiedAt: prev.dataVerifiedAt }
 				: {}),
 		...(nextEndorsed !== undefined ? { interpretationEndorsed: nextEndorsed } : {}),
-		...(input.interpretationEndorsed === true
+		...(rawEndorsed === true
 			? { interpretationEndorsedAt: now }
 			: prev?.interpretationEndorsedAt && nextEndorsed !== false
 				? { interpretationEndorsedAt: prev.interpretationEndorsedAt }
@@ -177,15 +187,18 @@ export function applyScopeWaiver(
 	current: ResearchLedger,
 	input: ApplyScopeWaiverInput,
 ): { readonly ledger: ResearchLedger; readonly finding: ResearchFinding } {
-	const findingId = validateBoundedText(input.findingId, "findingId", 32);
-	const reason = validateBoundedText(input.reason, "reason", MAX_REASON_CHARS);
+	if (!isPlainObject(input)) throw new Error("Scope waiver input must be an object");
+	const findingId = validateBoundedText(ownProp(input, "findingId"), "findingId", 32);
+	const reason = validateBoundedText(ownProp(input, "reason"), "reason", MAX_REASON_CHARS);
 	const idx = current.findings.findIndex((f) => f.id === findingId);
 	if (idx < 0) throw new Error(`Finding not found: ${findingId}`);
-	const targetVersion = input.forScopeVersion ?? current.activeScope?.scopeVersion;
-	if (!targetVersion || !Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+	const rawVer = ownProp(input, "forScopeVersion");
+	const targetVersion = rawVer !== undefined ? rawVer : current.activeScope?.scopeVersion;
+	if (typeof targetVersion !== "number" || !Number.isSafeInteger(targetVersion) || targetVersion < 1) {
 		throw new Error("Cannot waive scope drift without an active scopeVersion");
 	}
-	const now = input.now ?? new Date().toISOString();
+	const rawNow = ownProp(input, "now");
+	const now = typeof rawNow === "string" && rawNow.trim() ? rawNow : new Date().toISOString();
 	const scopeWaiver: FindingScopeWaiver = {
 		forScopeVersion: targetVersion,
 		reason,

@@ -1,8 +1,10 @@
 import {
 	computeManifestHash,
 	computeTrackedFileDigest,
+	MAX_MANIFEST_FILES,
 	scanMetadataTablePaths,
 } from "./research-ledger-digest.js";
+import { isPlainObject, ownProp } from "./research-ledger-schema.js";
 import type {
 	ActiveResearchScope,
 	FileFreshnessStatus,
@@ -31,8 +33,11 @@ async function detectPendingScopeChange(
 	activeScope: ActiveResearchScope | undefined,
 ): Promise<PendingScopeChange | null> {
 	if (!activeScope) return null;
-	const diskPaths = await scanMetadataTablePaths(cwd);
 	const prevByPath = new Map(activeScope.manifestFiles.map((f) => [f.path, f]));
+	const allDiskPaths = await scanMetadataTablePaths(cwd, MAX_MANIFEST_FILES);
+	const diskPathSet = new Set(allDiskPaths);
+	const nonDiscoveredPrevCount = activeScope.manifestFiles.filter((f) => !diskPathSet.has(f.path)).length;
+	const diskPaths = allDiskPaths.slice(0, Math.max(0, MAX_MANIFEST_FILES - nonDiscoveredPrevCount));
 	const changedFiles: string[] = [];
 	const addedFiles: string[] = [];
 	const removedFiles: string[] = [];
@@ -69,34 +74,38 @@ function evaluateScopeAxis(
 	pendingScope: PendingScopeChange | null,
 ): { readonly scopeStatus: ScopeAlignmentStatus; readonly scopeDiffSummary?: string } {
 	if (!activeScope) return { scopeStatus: "unscoped" };
-	const stamp = finding.scopeStamp;
-	if (!stamp) {
+	const diskChanged = pendingScope !== null;
+	const fObj = finding as unknown as Record<string, unknown>;
+	const rawStamp = ownProp(fObj, "scopeStamp");
+	const stamp = isPlainObject(rawStamp) ? rawStamp : undefined;
+	const stampVer = stamp ? ownProp(stamp, "scopeVersion") : undefined;
+	const stampHash = stamp ? ownProp(stamp, "manifestHash") : undefined;
+	const stampLabel = stamp ? ownProp(stamp, "cohortLabel") : undefined;
+	if (stampVer === activeScope.scopeVersion && stampHash === activeScope.manifestHash && !diskChanged) {
+		return { scopeStatus: "aligned" };
+	}
+	const rawWaiver = ownProp(fObj, "scopeWaiver");
+	const waiver = isPlainObject(rawWaiver) ? rawWaiver : undefined;
+	if (
+		waiver &&
+		ownProp(waiver, "waivedBy") === "human" &&
+		ownProp(waiver, "forScopeVersion") === activeScope.scopeVersion &&
+		!diskChanged
+	) {
+		return { scopeStatus: "waived" };
+	}
+	if (!stamp || typeof stampVer !== "number") {
 		return {
 			scopeStatus: "scope_drift",
 			scopeDiffSummary: `unscoped -> v${activeScope.scopeVersion} (${activeScope.cohortLabel})`,
 		};
-	}
-	const diskChanged = pendingScope !== null;
-	if (
-		stamp.scopeVersion === activeScope.scopeVersion &&
-		stamp.manifestHash === activeScope.manifestHash &&
-		!diskChanged
-	) {
-		return { scopeStatus: "aligned" };
-	}
-	if (
-		finding.scopeWaiver?.waivedBy === "human" &&
-		finding.scopeWaiver.forScopeVersion === activeScope.scopeVersion &&
-		!diskChanged
-	) {
-		return { scopeStatus: "waived" };
 	}
 	const diskNote = diskChanged
 		? `, disk changed: ${[...pendingScope.changedFiles, ...pendingScope.addedFiles, ...pendingScope.removedFiles].slice(0, 3).join(", ")}`
 		: "";
 	return {
 		scopeStatus: "scope_drift",
-		scopeDiffSummary: `v${stamp.scopeVersion} (${stamp.cohortLabel}) -> v${activeScope.scopeVersion} (${activeScope.cohortLabel}${diskNote})`,
+		scopeDiffSummary: `v${stampVer} (${String(stampLabel ?? "")}) -> v${activeScope.scopeVersion} (${activeScope.cohortLabel}${diskNote})`,
 	};
 }
 
@@ -106,17 +115,22 @@ function evaluateHumanReviewValidity(
 	currentFileHash: string,
 	activeScope: ActiveResearchScope | undefined,
 ): HumanReviewValidity {
-	const review = finding.humanReview;
-	if (!review || (!review.dataVerified && !review.interpretationEndorsed)) return "current";
+	const rawReview = ownProp(finding as unknown as Record<string, unknown>, "humanReview");
+	const review = isPlainObject(rawReview) ? rawReview : undefined;
+	const dataVerified = review ? ownProp(review, "dataVerified") === true : false;
+	const endorsed = review ? ownProp(review, "interpretationEndorsed") === true : false;
+	if (!review || (!dataVerified && !endorsed)) return "current";
+	const reviewedHash = ownProp(review, "reviewedAtFileHash");
+	const reviewedScopeVer = ownProp(review, "reviewedAtScopeVersion");
 	const fileChanged =
 		freshness.fileFreshness === "stale_file" ||
 		freshness.fileFreshness === "missing_file" ||
-		Boolean(review.reviewedAtFileHash && review.reviewedAtFileHash !== currentFileHash);
+		(typeof reviewedHash === "string" && reviewedHash.length > 0 && reviewedHash !== currentFileHash);
 	const scopeChanged =
 		freshness.scopeStatus === "scope_drift" ||
 		(activeScope !== undefined &&
-			review.reviewedAtScopeVersion !== undefined &&
-			review.reviewedAtScopeVersion !== activeScope.scopeVersion &&
+			typeof reviewedScopeVer === "number" &&
+			reviewedScopeVer !== activeScope.scopeVersion &&
 			freshness.scopeStatus !== "waived");
 	if (fileChanged && scopeChanged) return "needs_recheck_both";
 	if (fileChanged) return "needs_recheck_file";

@@ -28,38 +28,47 @@ export function sanitizeAgentFindingFactsInput(
 	hasPassedNullCheck: boolean,
 ): AgentFindingSanitizeResult {
 	const privilegeWarnings: string[] = [];
-	if ("humanReview" in params && params.humanReview !== undefined) {
+	if (Object.hasOwn(params, "humanReview") && params.humanReview !== undefined) {
 		privilegeWarnings.push("Ignored privileged field 'humanReview' (human RPC only)");
 	}
-	if ("scopeWaiver" in params && params.scopeWaiver !== undefined) {
+	if (Object.hasOwn(params, "scopeWaiver") && params.scopeWaiver !== undefined) {
 		privilegeWarnings.push("Ignored privileged field 'scopeWaiver' (human RPC only)");
 	}
-	const rawFacts = isPlainObject(params.facts) ? params.facts : undefined;
+	const rawFacts = Object.hasOwn(params, "facts") && isPlainObject(params.facts) ? params.facts : undefined;
 	if (rawFacts) {
-		if ("artifact" in rawFacts && rawFacts.artifact !== undefined) {
+		if (Object.hasOwn(rawFacts, "artifact") && rawFacts.artifact !== undefined) {
 			privilegeWarnings.push(
 				`Ignored agent-supplied facts.artifact="${String(rawFacts.artifact)}" (derived from filesystem only)`,
 			);
 		}
-		if ("execution" in rawFacts && rawFacts.execution === "passed") {
+		if (Object.hasOwn(rawFacts, "execution") && rawFacts.execution === "passed") {
 			privilegeWarnings.push(
 				'Ignored agent-supplied facts.execution="passed" (requires verified turn execution evidence)',
 			);
 		}
-		if (rawFacts.domainCheck === "signal" && !hasPassedNullCheck) {
+		if (Object.hasOwn(rawFacts, "domainCheck") && rawFacts.domainCheck === "signal" && !hasPassedNullCheck) {
 			privilegeWarnings.push('Ignored agent-supplied facts.domainCheck="signal" without a passed null check');
 		}
 	}
-	if (params.artifact !== undefined) {
+	if (Object.hasOwn(params, "artifact") && params.artifact !== undefined) {
 		privilegeWarnings.push(
 			`Ignored agent-supplied artifact="${String(params.artifact)}" (derived from filesystem only)`,
 		);
 	}
-	if (params.domainCheck === "signal" && !hasPassedNullCheck) {
+	if (Object.hasOwn(params, "execution") && params.execution === "passed") {
+		privilegeWarnings.push(
+			'Ignored agent-supplied execution="passed" (requires verified turn execution evidence)',
+		);
+	}
+	if (Object.hasOwn(params, "domainCheck") && params.domainCheck === "signal" && !hasPassedNullCheck) {
 		privilegeWarnings.push('Ignored agent-supplied domainCheck="signal" without a passed null check');
 	}
 
-	const rawExplanation = params.explanation ?? rawFacts?.explanation;
+	const rawExplanation = Object.hasOwn(params, "explanation")
+		? params.explanation
+		: rawFacts && Object.hasOwn(rawFacts, "explanation")
+			? rawFacts.explanation
+			: undefined;
 	let explanation: ExplanationFactStatus = "draft";
 	if (rawExplanation !== undefined) {
 		if (typeof rawExplanation === "string" && EXPLANATION_SET.has(rawExplanation)) {

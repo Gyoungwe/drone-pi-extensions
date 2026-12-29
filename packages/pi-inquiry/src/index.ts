@@ -6,10 +6,11 @@ import { createNativeWrites } from "./native-writes.js";
 import { phase4WriteTools } from "./phase4-write-tools.js";
 import { answerRecordRequests } from "./record-topic.js";
 import { computeRerunExecutor } from "./rerun-tool.js";
-import { ResearchLedgerAutoCapture } from "./research-ledger-auto-capture.js";
+import { isTrustedProjectWorkspace, ResearchLedgerAutoCapture } from "./research-ledger-auto-capture.js";
 import { evaluateLedgerFreshness } from "./research-ledger-freshness.js";
 import {
 	BOT_HANDOFF_RECORDED_TOPIC,
+	BOT_RECEIPT_TOPIC,
 	FILES_DELIVERED_TOPIC,
 	RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE,
 	RESEARCH_LEDGER_SUMMARY_TOPIC,
@@ -43,7 +44,7 @@ function ingestToolResultToCache(
 	}
 }
 
-function answerLedgerSummaryRequests(pi: ExtensionAPI, cwd: string): () => void {
+function answerLedgerSummaryRequests(pi: ExtensionAPI, cwd: string, ctx?: ExtensionToolContext): () => void {
 	return pi.events.on(RESEARCH_LEDGER_SUMMARY_TOPIC, (raw) => {
 		if (!raw || typeof raw !== "object") return;
 		const req = raw as { v?: unknown; maxChars?: unknown; reply?: unknown };
@@ -53,6 +54,10 @@ function answerLedgerSummaryRequests(pi: ExtensionAPI, cwd: string): () => void 
 				? req.maxChars
 				: 1200;
 		const reply = req.reply as (result: Promise<unknown>) => void;
+		if (!isTrustedProjectWorkspace(cwd, ctx)) {
+			reply(Promise.resolve({ v: 1 as const, summary: null, ledger: null, freshness: undefined }));
+			return;
+		}
 		reply(
 			readResearchLedger(cwd).then(async (ledger) => {
 				const freshness = await evaluateLedgerFreshness(cwd, ledger).catch(() => undefined);
@@ -84,9 +89,6 @@ function registerResearchLedgerHooks(
 
 	pi.on("context", async (event, ctx) => {
 		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
-		const ledger = await readResearchLedger(cwd).catch(() => null);
-		const freshness = ledger ? await evaluateLedgerFreshness(cwd, ledger).catch(() => undefined) : undefined;
-		const summary = formatResearchLedgerContext(ledger, 1200, freshness);
 		const filtered = event.messages.filter(
 			(msg) =>
 				!(
@@ -96,6 +98,12 @@ function registerResearchLedgerHooks(
 					(msg as { customType?: unknown }).customType === RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE
 				),
 		);
+		if (!isTrustedProjectWorkspace(cwd, ctx as ExtensionToolContext | undefined)) {
+			return filtered.length !== event.messages.length ? { messages: filtered } : undefined;
+		}
+		const ledger = await readResearchLedger(cwd).catch(() => null);
+		const freshness = ledger ? await evaluateLedgerFreshness(cwd, ledger).catch(() => undefined) : undefined;
+		const summary = formatResearchLedgerContext(ledger, 1200, freshness);
 		if (!summary) {
 			return filtered.length !== event.messages.length ? { messages: filtered } : undefined;
 		}
@@ -155,18 +163,23 @@ export default async function inquiryExtension(
 	// `/reload` drops bus listeners; subscribe again on every session start.
 	pi.on("session_start", (_event, ctx) => {
 		for (const stop of subscriptions.splice(0)) stop();
+		autoCapture.reset();
+		sessionCache.clear();
 		hostEvents.subscribe(pi.events);
 		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
 		subscriptions.push(
 			() => hostEvents.dispose(),
 			answerRecordRequests(pi.events, runtime, host, ctx),
-			answerLedgerSummaryRequests(pi, cwd),
+			answerLedgerSummaryRequests(pi, cwd, ctx as ExtensionToolContext | undefined),
 			pi.events.on(FILES_DELIVERED_TOPIC, (payload) => autoCapture.recordFilesDelivered(payload)),
 			pi.events.on(BOT_HANDOFF_RECORDED_TOPIC, (payload) => autoCapture.recordBotHandoff(payload)),
+			pi.events.on(BOT_RECEIPT_TOPIC, (payload) => autoCapture.recordBotReceipt(payload)),
 		);
 	});
 	pi.on("session_shutdown", async () => {
 		for (const stop of subscriptions.splice(0)) stop();
+		autoCapture.reset();
+		sessionCache.clear();
 		await host.close("Native Inquiry session closed");
 		await runtime.dispose();
 		await writes.dispose();

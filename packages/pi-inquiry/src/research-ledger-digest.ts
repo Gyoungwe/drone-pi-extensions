@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { createReadStream, type Dirent, constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
-import { assertNoSymlinkSegments } from "@gyoungwe/node-runtime/path-safety";
+import { type Dirent, constants as fsConstants, type Stats } from "node:fs";
+import { type FileHandle, lstat, open, readdir, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { assertNoSymlinkSegments, isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import { validateLedgerRelativePath } from "./research-ledger-schema.js";
 import type {
 	FileDigestMode,
@@ -21,36 +21,91 @@ const METADATA_FILE_RE =
 const SKIP_DIR_NAMES = new Set([".git", ".pi", "node_modules"]);
 const SKIP_RESULTS_TMP_RE = /^results\/tmp/i;
 
-function isInsideRoot(canonicalRoot: string, target: string): boolean {
-	const rel = relative(canonicalRoot, target);
-	return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep);
+async function readSlice(handle: FileHandle, length: number, position: number): Promise<Buffer> {
+	const buf = Buffer.allocUnsafe(length);
+	let offset = 0;
+	while (offset < length) {
+		const { bytesRead } = await handle.read(buf, offset, length - offset, position + offset);
+		if (bytesRead === 0) break;
+		offset += bytesRead;
+	}
+	return buf.subarray(0, offset);
 }
 
-async function hashFileStreaming(absPath: string): Promise<string> {
-	return new Promise((resolveHash, rejectHash) => {
-		const hash = createHash("sha256");
-		const stream = createReadStream(absPath);
-		stream.on("data", (chunk) => hash.update(chunk));
-		stream.on("error", rejectHash);
-		stream.on("end", () => resolveHash(hash.digest("hex")));
-	});
+/** Hash at most `maxBytes` bytes from handle; returns null if file grew past `maxBytes`. */
+async function hashHandleFull(handle: FileHandle, maxBytes: number): Promise<string | null> {
+	const hash = createHash("sha256");
+	const chunk = Buffer.allocUnsafe(BOUNDED_SLICE_BYTES);
+	let position = 0;
+	while (position < maxBytes) {
+		const toRead = Math.min(chunk.length, maxBytes - position);
+		const { bytesRead } = await handle.read(chunk, 0, toRead, position);
+		if (bytesRead === 0) break;
+		position += bytesRead;
+		hash.update(chunk.subarray(0, bytesRead));
+	}
+	const postInfo = await handle.stat();
+	if (postInfo.size > maxBytes) return null;
+	return hash.digest("hex");
 }
 
-async function hashFileBounded(absPath: string, sizeBytes: number): Promise<string> {
-	const handle = await open(absPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+async function hashHandleBounded(handle: FileHandle, sizeBytes: number): Promise<string> {
+	const sliceLen = Math.min(BOUNDED_SLICE_BYTES, sizeBytes);
+	const head = await readSlice(handle, sliceLen, 0);
+	const tail = await readSlice(handle, sliceLen, Math.max(0, sizeBytes - sliceLen));
+	const hash = createHash("sha256");
+	hash.update(`bounded-v1\0${sizeBytes}\0`);
+	hash.update(head);
+	hash.update(tail);
+	return hash.digest("hex");
+}
+
+async function verifyNoSymlinkPathAndGetLeafStat(canonicalRoot: string, relPath: string): Promise<Stats> {
+	let current = canonicalRoot;
+	let leafStat: Stats | undefined;
+	for (const seg of relPath.split("/")) {
+		current = join(current, seg);
+		if (!isPathWithin(current, canonicalRoot) || current === canonicalRoot) {
+			throw new Error(`Tracked file resolves outside workspace root: ${relPath}`);
+		}
+		const st = await lstat(current);
+		if (st.isSymbolicLink()) {
+			throw new Error(`Tracked file path contains symlink segment: ${relPath}`);
+		}
+		leafStat = st;
+	}
+	if (!leafStat) throw new Error(`Tracked file path is empty: ${relPath}`);
+	return leafStat;
+}
+
+async function openVerifiedRegularHandle(
+	canonicalRoot: string,
+	absPath: string,
+	relPath: string,
+): Promise<{ readonly handle: FileHandle; readonly info: Stats } | null> {
+	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+	let handle: FileHandle;
 	try {
-		const sliceLen = Math.min(BOUNDED_SLICE_BYTES, sizeBytes);
-		const headBuf = Buffer.allocUnsafe(sliceLen);
-		const tailBuf = Buffer.allocUnsafe(sliceLen);
-		const headRead = await handle.read(headBuf, 0, sliceLen, 0);
-		const tailRead = await handle.read(tailBuf, 0, sliceLen, Math.max(0, sizeBytes - sliceLen));
-		const hash = createHash("sha256");
-		hash.update(`bounded-v1\0${sizeBytes}\0`);
-		hash.update(headBuf.subarray(0, headRead.bytesRead));
-		hash.update(tailBuf.subarray(0, tailRead.bytesRead));
-		return hash.digest("hex");
-	} finally {
+		handle = await open(absPath, flags);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return null;
+		throw error;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) {
+			await handle.close();
+			return null;
+		}
+		const pathStat = await verifyNoSymlinkPathAndGetLeafStat(canonicalRoot, relPath);
+		if (!pathStat.isFile() || info.dev !== pathStat.dev || info.ino !== pathStat.ino) {
+			throw new Error(`Tracked file identity changed during open: ${relPath}`);
+		}
+		return { handle, info };
+	} catch (error) {
 		await handle.close();
+		throw error;
 	}
 }
 
@@ -65,28 +120,31 @@ export async function computeTrackedFileDigest(
 	await assertNoSymlinkSegments(cwd, relPath, "tracked file");
 	const canonicalRoot = await realpath(cwd);
 	const absPath = resolve(canonicalRoot, relPath);
-	if (!isInsideRoot(canonicalRoot, absPath)) {
+	if (!isPathWithin(absPath, canonicalRoot) || absPath === canonicalRoot) {
 		throw new Error(`Tracked file escapes workspace root: ${relPath}`);
 	}
-	let info: Awaited<ReturnType<typeof lstat>>;
+	const opened = await openVerifiedRegularHandle(canonicalRoot, absPath, relPath);
+	if (!opened) return null;
+	const { handle, info } = opened;
 	try {
-		info = await lstat(absPath);
-	} catch {
-		return null;
+		const mode: FileDigestMode = info.size <= FULL_SHA256_MAX_BYTES ? "full_sha256" : "bounded_header";
+		const digest =
+			mode === "full_sha256"
+				? await hashHandleFull(handle, FULL_SHA256_MAX_BYTES)
+				: await hashHandleBounded(handle, info.size);
+		if (digest === null) return null;
+		return {
+			path: relPath,
+			role,
+			mode,
+			digest,
+			sizeBytes: info.size,
+			mtimeMs: Math.trunc(info.mtimeMs),
+			capturedAt: now,
+		};
+	} finally {
+		await handle.close();
 	}
-	if (info.isSymbolicLink() || !info.isFile()) return null;
-	const mode: FileDigestMode = info.size <= FULL_SHA256_MAX_BYTES ? "full_sha256" : "bounded_header";
-	const digest =
-		mode === "full_sha256" ? await hashFileStreaming(absPath) : await hashFileBounded(absPath, info.size);
-	return {
-		path: relPath,
-		role,
-		mode,
-		digest,
-		sizeBytes: info.size,
-		mtimeMs: Math.trunc(info.mtimeMs),
-		capturedAt: now,
-	};
 }
 
 /** Collect bounded digests for a list of workspace-relative file entries. */
@@ -136,6 +194,7 @@ async function scanDirDepth(
 	} catch {
 		return;
 	}
+	entries.sort((a, b) => a.name.localeCompare(b.name));
 	for (const entry of entries) {
 		if (found.size >= maxFiles) return;
 		if (entry.isSymbolicLink()) continue;

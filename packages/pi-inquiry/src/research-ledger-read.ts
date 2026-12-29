@@ -126,7 +126,8 @@ function buildDriftTags(
 	if (evalInfo.scopeStatus === "scope_drift") {
 		const fromV = finding.scopeStamp ? `v${finding.scopeStamp.scopeVersion}` : "unscoped";
 		const toV = activeVersion ? `v${activeVersion}` : "v?";
-		tags.push(`SCOPE_DRIFT ${fromV}->${toV}`);
+		const suffix = fromV === toV ? `${fromV}->disk_changed` : `${fromV}->${toV}`;
+		tags.push(`SCOPE_DRIFT ${suffix}`);
 	}
 	if (evalInfo.fileFreshness === "stale_file") {
 		tags.push(`STALE_FILE: ${evalInfo.changedFiles.slice(0, 2).join(", ")}`);

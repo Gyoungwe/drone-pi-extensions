@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { isPathWithin } from "@gyoungwe/node-runtime/path-safety";
 import type { SessionLiteratureCache } from "./citation-grounding.js";
 import {
 	enrichExplicitFinding,
+	parseBotSignalPayload,
 	type TurnCaptureState,
 	upsertAutoDraftFinding,
 } from "./research-ledger-auto-capture-merge.js";
@@ -12,6 +15,7 @@ import { collectTrackedDigests } from "./research-ledger-freshness.js";
 import {
 	type ExecutionFactStatus,
 	isPlainObject,
+	ownProp,
 	RESEARCH_LEDGER_UPDATED_TOPIC,
 	type ResearchLedger,
 	type TrackedFileRole,
@@ -20,8 +24,8 @@ import {
 import { mutateResearchLedger } from "./research-ledger-store.js";
 import type { TurnExecutionBridge } from "./research-ledger-tool.js";
 
-const DELIVERABLE_KINDS = new Set(["figure", "table", "report", "data"]);
-const SCRIPT_EXT_RE = /\.(?:r|py|qmd|ipynb)$/i;
+const DELIVERABLE_KINDS = new Set(["figure", "table", "report", "data", "script", "notebook"]);
+const SCRIPT_EXT_RE = /\.(?:r|py|qmd|rmd|ipynb)$/i;
 const FIGURE_EXT_RE = /\.(?:png|svg|pdf|jpg|jpeg|tiff|tif)$/i;
 const TABLE_EXT_RE = /\.(?:csv|tsv|xlsx|xls|parquet)$/i;
 const REPORT_EXT_RE = /\.(?:html|md|docx|qmd)$/i;
@@ -32,6 +36,9 @@ const ANALYSIS_TOOLS = new Set(["analysis_run", "discovery_execute_kernel", "evi
 const SUBAGENT_TOOLS = new Set(["subagent", "bot_report"]);
 const PATH_TOKEN_RE =
 	/(?:^|[\s"'`(])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.(?:R|r|py|qmd|ipynb|csv|tsv|xlsx|png|svg|pdf|html))/g;
+const MACOS_TEMP_ROOT_RE = /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/T$/;
+const MAX_CAPTURED_FILES = 32;
+const MAX_CAPTURED_METRICS = 16;
 
 const emptyState = (): TurnCaptureState => ({
 	hasSignal: false,
@@ -69,12 +76,78 @@ function extractText(content: unknown): string {
 		.join("\n");
 }
 
+function tryRealpath(dir: string): string {
+	try {
+		return realpathSync(dir);
+	} catch {
+		return resolve(dir);
+	}
+}
+
+function collectSystemTempRoots(): readonly string[] {
+	const roots = new Set<string>(["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]);
+	for (const raw of [tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP]) {
+		if (!raw?.trim()) continue;
+		const res = resolve(raw);
+		roots.add(res);
+		roots.add(tryRealpath(res));
+	}
+	return [...roots];
+}
+
+function isExactTempRoot(candidate: string, tempRoots: readonly string[]): boolean {
+	return tempRoots.includes(candidate) || MACOS_TEMP_ROOT_RE.test(candidate);
+}
+
+function isInsideTempRoot(candidate: string, tempRoots: readonly string[]): boolean {
+	if (tempRoots.some((root) => isPathWithin(candidate, root))) return true;
+	return /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/T(?:\/|$)/.test(candidate);
+}
+
 export function isTrustedProjectWorkspace(cwd: string | undefined, context?: ExtensionToolContext): boolean {
 	if (!cwd?.trim()) return false;
-	const resolved = resolve(cwd);
-	if (resolved === resolve(tmpdir()) || resolved === "/tmp" || resolved === "/private/tmp") return false;
 	const trustChecker = (context as { isProjectTrusted?: () => boolean } | undefined)?.isProjectTrusted;
-	return typeof trustChecker === "function" ? trustChecker() === true : true;
+	const hasExplicitTrust = typeof trustChecker === "function";
+	if (hasExplicitTrust && trustChecker() !== true) return false;
+	const resolved = resolve(cwd);
+	const canonical = tryRealpath(resolved);
+	const tempRoots = collectSystemTempRoots();
+	if (isExactTempRoot(resolved, tempRoots) || isExactTempRoot(canonical, tempRoots)) return false;
+	if (
+		!hasExplicitTrust &&
+		(isInsideTempRoot(resolved, tempRoots) || isInsideTempRoot(canonical, tempRoots))
+	) {
+		return false;
+	}
+	return true;
+}
+
+function extractInputScriptPaths(input: unknown): readonly string[] {
+	if (!isPlainObject(input)) return [];
+	const out: string[] = [];
+	const cmd = ownProp(input, "command");
+	if (typeof cmd === "string") {
+		for (const match of cmd.matchAll(PATH_TOKEN_RE)) {
+			const rel = safeRelPath(match[1]);
+			if (rel && classifyPathRole(rel) === "script") out.push(rel);
+		}
+	}
+	for (const key of ["scriptPath", "path"]) {
+		const rel = safeRelPath(ownProp(input, key));
+		if (rel && classifyPathRole(rel) === "script") out.push(rel);
+	}
+	const list = ownProp(input, "scriptPaths");
+	if (Array.isArray(list)) {
+		for (const item of list) {
+			const rel = safeRelPath(item);
+			if (rel && classifyPathRole(rel) === "script") out.push(rel);
+		}
+	}
+	return out;
+}
+
+function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+	if (map.has(key) || map.size < limit) map.set(key, value);
 }
 
 export class ResearchLedgerAutoCapture implements TurnExecutionBridge {
@@ -86,12 +159,20 @@ export class ResearchLedgerAutoCapture implements TurnExecutionBridge {
 		private readonly sessionCache: SessionLiteratureCache,
 	) {}
 
+	reset(): void {
+		this.state = emptyState();
+		this.turnIndex = 0;
+	}
+
 	getVerifiedExecutionStatus(scriptPaths?: readonly string[]): ExecutionFactStatus | undefined {
-		for (const p of scriptPaths ?? []) {
+		if (!scriptPaths || scriptPaths.length === 0) return undefined;
+		let sawPassed = false;
+		for (const p of scriptPaths) {
 			const st = this.state.scripts.get(p);
-			if (st) return st;
+			if (st === "failed") return "failed";
+			if (st === "passed") sawPassed = true;
 		}
-		return this.state.executionStatus ?? undefined;
+		return sawPassed ? "passed" : undefined;
 	}
 
 	markExplicitFindingRecorded(findingId: string): void {
@@ -100,40 +181,44 @@ export class ResearchLedgerAutoCapture implements TurnExecutionBridge {
 
 	recordFilesDelivered(payload: unknown): void {
 		if (!isPlainObject(payload)) return;
-		const files = Array.isArray(payload.files)
-			? payload.files
-			: Array.isArray(payload.artifacts)
-				? payload.artifacts
-				: [];
+		const rawFiles = ownProp(payload, "files");
+		const rawArtifacts = ownProp(payload, "artifacts");
+		const files = Array.isArray(rawFiles) ? rawFiles : Array.isArray(rawArtifacts) ? rawArtifacts : [];
 		for (const item of files) {
-			const relPath = safeRelPath(
-				typeof item === "string" ? item : isPlainObject(item) ? item.path : undefined,
-			);
-			const kind = isPlainObject(item) && typeof item.kind === "string" ? item.kind : undefined;
+			const rawPath =
+				typeof item === "string"
+					? item
+					: isPlainObject(item)
+						? (ownProp(item, "relativePath") ?? ownProp(item, "path"))
+						: undefined;
+			const relPath = safeRelPath(rawPath);
+			const rawKind = isPlainObject(item) ? ownProp(item, "kind") : undefined;
+			const kind = typeof rawKind === "string" ? rawKind : undefined;
 			if (!relPath) continue;
 			const role = classifyPathRole(relPath, kind);
-			if (role && ((kind !== undefined && DELIVERABLE_KINDS.has(kind)) || SCRIPT_EXT_RE.test(relPath))) {
-				this.state.outputs.set(relPath, role);
+			const allowedKind = kind === undefined || DELIVERABLE_KINDS.has(kind) || SCRIPT_EXT_RE.test(relPath);
+			if (role && allowedKind) {
+				boundedSet(this.state.outputs, relPath, role, MAX_CAPTURED_FILES);
 				this.state.hasSignal = true;
 			}
 		}
 	}
 
+	recordBotReceipt(payload: unknown): void {
+		if (!isPlainObject(payload) || ownProp(payload, "v") !== 2) return;
+		const parsed = parseBotSignalPayload(payload, true);
+		if (!parsed) return;
+		this.state.subagent = parsed.signal;
+		this.recordFilesDelivered({ artifacts: parsed.artifacts });
+		this.state.hasSignal = true;
+	}
+
 	recordBotHandoff(payload: unknown): void {
 		if (!isPlainObject(payload)) return;
-		const v = payload.scientificVerdict;
-		if (v !== "signal_detected" && v !== "no_signal_detected" && v !== "not_tested") return;
-		const nc = isPlainObject(payload.nullComparison) ? payload.nullComparison : undefined;
-		this.state.subagent = {
-			scientificVerdict: v,
-			...(typeof nc?.passed === "boolean" ? { nullPassed: nc.passed } : {}),
-			...(typeof nc?.permutations === "number" ? { permutations: nc.permutations } : {}),
-			...(typeof nc?.empiricalP === "number" ? { empiricalP: nc.empiricalP } : {}),
-			...(typeof nc?.independentUnit === "string" ? { independentUnit: nc.independentUnit } : {}),
-			...(typeof nc?.method === "string" ? { method: nc.method } : {}),
-			...(typeof payload.summary === "string" ? { summary: payload.summary } : {}),
-		};
-		this.recordFilesDelivered({ artifacts: payload.artifacts });
+		const parsed = parseBotSignalPayload(payload, false);
+		if (!parsed) return;
+		this.state.subagent = parsed.signal;
+		this.recordFilesDelivered({ artifacts: parsed.artifacts });
 		this.state.hasSignal = true;
 	}
 
@@ -162,23 +247,34 @@ export class ResearchLedgerAutoCapture implements TurnExecutionBridge {
 				isPlainObject(input) ? input.path : isPlainObject(details) ? details.path : undefined,
 			);
 			const role = relPath ? classifyPathRole(relPath) : null;
-			if (relPath && role) this.state.outputs.set(relPath, role);
+			if (relPath && (role === "figure" || role === "table_output")) {
+				boundedSet(this.state.outputs, relPath, role, MAX_CAPTURED_FILES);
+			}
 			return;
 		}
 		if (toolName !== "bash" && !ANALYSIS_TOOLS.has(toolName)) return;
 		const text = extractText(content);
-		const cmd = isPlainObject(input) && typeof input.command === "string" ? input.command : "";
+		const rawCmd = isPlainObject(input) ? ownProp(input, "command") : undefined;
+		const cmd = typeof rawCmd === "string" ? rawCmd : "";
 		const metrics = text.match(STAT_METRIC_RE) ?? [];
-		for (const m of metrics.slice(0, 4)) this.state.metrics.add(m.trim());
+		for (const m of metrics.slice(0, 4)) {
+			if (this.state.metrics.size < MAX_CAPTURED_METRICS) this.state.metrics.add(m.trim());
+		}
+		for (const scriptRel of extractInputScriptPaths(input)) {
+			const prev = this.state.scripts.get(scriptRel);
+			const next: ExecutionFactStatus = isError || prev === "failed" ? "failed" : "passed";
+			boundedSet(this.state.scripts, scriptRel, next, MAX_CAPTURED_FILES);
+		}
 		for (const match of `${cmd}\n${text}`.matchAll(PATH_TOKEN_RE)) {
 			const rel = safeRelPath(match[1]);
 			const role = rel ? classifyPathRole(rel) : null;
-			if (rel && role === "script") this.state.scripts.set(rel, isError ? "failed" : "passed");
-			else if (rel && role) this.state.outputs.set(rel, role);
+			if (rel && role && role !== "script") {
+				boundedSet(this.state.outputs, rel, role, MAX_CAPTURED_FILES);
+			}
 		}
 		if (isPlainObject(details)) this.recordFilesDelivered(details);
 		if (ANALYSIS_TOOLS.has(toolName) || SCIENTIFIC_RUNNER_RE.test(cmd) || metrics.length > 0) {
-			this.state.executionStatus = isError ? "failed" : "passed";
+			this.state.executionStatus = isError || this.state.executionStatus === "failed" ? "failed" : "passed";
 			if (metrics.length > 0 || this.state.outputs.size > 0 || ANALYSIS_TOOLS.has(toolName)) {
 				this.state.hasSignal = true;
 			}

@@ -188,6 +188,9 @@ it("T1 B3: captures bot handoff scientificVerdict & nullComparison via host bus"
 	fake.hooks.get("session_start")?.[0]?.({}, ctx);
 
 	fake.pi.events.emit(BOT_HANDOFF_RECORDED_TOPIC, {
+		from: "analysis",
+		outcome: "succeeded",
+		verdict: "pass",
 		scientificVerdict: "signal_detected",
 		summary: "Subagent verified permutation signal",
 		nullComparison: {
