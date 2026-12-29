@@ -1,103 +1,41 @@
+import {
+	ARTIFACT_FACT_STATUSES,
+	DOMAIN_CHECK_FACT_STATUSES,
+	EXECUTION_FACT_STATUSES,
+	EXPLANATION_FACT_STATUSES,
+	FINDING_VERDICT_CLASSES,
+	type FindingVerdictClass,
+	HYPOTHESIS_STATUSES,
+	type HypothesisStatus,
+	RESEARCH_LEDGER_VERDICTS,
+	type ResearchFinding,
+	type ResearchLedger,
+	type ResearchLedgerVerdict,
+} from "./research-ledger-types.js";
+
+export * from "./research-ledger-types.js";
+
 export const RESEARCH_LEDGER_REL_PATH = ".pi/drone/inquiry/research-ledger.json";
 export const RESEARCH_LEDGER_MAX_BYTES = 4 * 1024 * 1024;
 export const RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE = "drone:research-ledger-context";
 export const RESEARCH_LEDGER_UPDATED_TOPIC = "pi-inquiry:research-ledger-updated/v1";
 export const RESEARCH_LEDGER_SUMMARY_TOPIC = "pi-inquiry:ledger-summary/v1";
 export const LITERATURE_LOOKUP_TEXT_TOPIC = "drone:literature/lookup-text/v1";
+export const FILES_DELIVERED_TOPIC = "drone:files-delivered/v1";
+export const BOT_HANDOFF_RECORDED_TOPIC = "pi-bots:handoff-recorded/v1";
+export const BOT_RECEIPT_TOPIC = "pi-bots:bot.receipt/v1";
 
 export const MAX_STATEMENT_CHARS = 500;
 export const MAX_CLAIM_CHARS = 800;
 export const MAX_SNIPPET_CHARS = 600;
 
-export const HYPOTHESIS_STATUSES = ["pending", "testing", "supported", "rejected"] as const;
-export type HypothesisStatus = (typeof HYPOTHESIS_STATUSES)[number];
-
-export const FINDING_VERDICT_CLASSES = ["supported", "exploratory"] as const;
-export type FindingVerdictClass = (typeof FINDING_VERDICT_CLASSES)[number];
-
-export const CITATION_VALIDATION_STATUSES = [
-	"verified",
-	"verified_normalized",
-	"mismatch",
-	"unchecked",
-] as const;
-export type CitationValidationStatus = (typeof CITATION_VALIDATION_STATUSES)[number];
-
-export const RESEARCH_LEDGER_VERDICTS = ["signal_detected", "no_signal_detected", "not_tested"] as const;
-export type ResearchLedgerVerdict = (typeof RESEARCH_LEDGER_VERDICTS)[number];
-
-export type CitationMatchedSource = "session_cache" | "literature_vault_abstract" | "literature_vault_pdf";
-
-export interface ResearchHypothesis {
-	readonly id: string;
-	readonly statement: string;
-	readonly status: HypothesisStatus;
-	readonly independentUnit?: string;
-	readonly rejectionReason?: string;
-	readonly planSha256?: string;
-	readonly experimentAttemptIds?: readonly string[];
-	readonly createdAt: string;
-	readonly updatedAt: string;
-}
-
-export interface FindingCitation {
-	readonly refId: string;
-	readonly snippet: string;
-	readonly validationStatus: CitationValidationStatus;
-	readonly matchedSource?: CitationMatchedSource;
-	readonly matchedPage?: number;
-	readonly overlapHint?: number;
-	readonly checkedAt: string;
-}
-
-export interface ResearchFinding {
-	readonly id: string;
-	readonly hypothesisId?: string;
-	readonly claim: string;
-	readonly verdictClass: FindingVerdictClass;
-	readonly statisticalSummary?: string;
-	readonly scriptPaths?: readonly string[];
-	readonly figurePaths?: readonly string[];
-	readonly citations: readonly FindingCitation[];
-	readonly createdAt: string;
-}
-
-export interface NullCheckRecord {
-	readonly id: string;
-	readonly hypothesisId?: string;
-	readonly independentUnit: string;
-	readonly method: string;
-	readonly permutations: number;
-	readonly empiricalP?: number;
-	readonly mdeSummary?: string;
-	readonly passed: boolean;
-	readonly scriptPath?: string;
-	readonly recordedAt: string;
-}
-
-export interface ResearchLedgerAuditMeta {
-	readonly createdAt: string;
-	readonly updatedAt: string;
-	readonly lastSessionId?: string;
-	readonly lastModel?: string;
-	readonly reviewHandoffId?: string;
-}
-
-export interface ResearchLedger {
-	readonly schemaVersion: 1;
-	readonly projectDir: string;
-	readonly currentVerdict: ResearchLedgerVerdict;
-	readonly verdictRationale?: string;
-	readonly linkedPlanId?: string;
-	readonly hypotheses: readonly ResearchHypothesis[];
-	readonly findings: readonly ResearchFinding[];
-	readonly nullChecks: readonly NullCheckRecord[];
-	readonly auditMeta: ResearchLedgerAuditMeta;
-}
-
 const HYP_STATUS_SET = new Set<string>(HYPOTHESIS_STATUSES);
 const VERDICT_CLASS_SET = new Set<string>(FINDING_VERDICT_CLASSES);
 const LEDGER_VERDICT_SET = new Set<string>(RESEARCH_LEDGER_VERDICTS);
+const EXEC_FACT_SET = new Set<string>(EXECUTION_FACT_STATUSES);
+const ART_FACT_SET = new Set<string>(ARTIFACT_FACT_STATUSES);
+const DOMAIN_FACT_SET = new Set<string>(DOMAIN_CHECK_FACT_STATUSES);
+const EXP_FACT_SET = new Set<string>(EXPLANATION_FACT_STATUSES);
 const SHA256_RE = /^[a-f0-9]{64}$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 
@@ -111,6 +49,10 @@ function hasAsciiControlChar(text: string): boolean {
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+export function ownProp(obj: Record<string, unknown>, key: string): unknown {
+	return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
 export function validateBoundedText(raw: unknown, label: string, maxLen: number): string {
@@ -178,22 +120,121 @@ export function validateOptionalSha256(raw: unknown, label: string): string | un
 	return value?.toLowerCase();
 }
 
+function validateActiveScopeShape(raw: unknown): void {
+	if (raw === undefined) return;
+	if (!isPlainObject(raw)) throw new Error("Research ledger activeScope must be an object");
+	const scopeVersion = ownProp(raw, "scopeVersion");
+	if (typeof scopeVersion !== "number" || !Number.isSafeInteger(scopeVersion) || scopeVersion < 1) {
+		throw new Error("Research ledger activeScope.scopeVersion must be a positive integer");
+	}
+	const cohortLabel = ownProp(raw, "cohortLabel");
+	if (typeof cohortLabel !== "string" || !cohortLabel.trim()) {
+		throw new Error("Research ledger activeScope.cohortLabel is required");
+	}
+	if (!Array.isArray(ownProp(raw, "manifestFiles")) || typeof ownProp(raw, "manifestHash") !== "string") {
+		throw new Error("Research ledger activeScope missing manifestFiles or manifestHash");
+	}
+}
+
+function normalizeOwnFinding(raw: unknown, idx: number): ResearchFinding {
+	if (!isPlainObject(raw)) throw new Error(`Research ledger findings[${idx}] must be an object`);
+	const facts = ownProp(raw, "facts");
+	let cleanFacts: Record<string, unknown> | undefined;
+	if (facts !== undefined) {
+		if (!isPlainObject(facts)) throw new Error(`Research ledger findings[${idx}].facts must be an object`);
+		const execution = ownProp(facts, "execution");
+		if (typeof execution !== "string" || !EXEC_FACT_SET.has(execution)) {
+			throw new Error(`Invalid findings[${idx}].facts.execution: ${String(execution)}`);
+		}
+		const artifact = ownProp(facts, "artifact");
+		if (typeof artifact !== "string" || !ART_FACT_SET.has(artifact)) {
+			throw new Error(`Invalid findings[${idx}].facts.artifact: ${String(artifact)}`);
+		}
+		const domainCheck = ownProp(facts, "domainCheck");
+		if (typeof domainCheck !== "string" || !DOMAIN_FACT_SET.has(domainCheck)) {
+			throw new Error(`Invalid findings[${idx}].facts.domainCheck: ${String(domainCheck)}`);
+		}
+		const explanation = ownProp(facts, "explanation");
+		if (typeof explanation !== "string" || !EXP_FACT_SET.has(explanation)) {
+			throw new Error(`Invalid findings[${idx}].facts.explanation: ${String(explanation)}`);
+		}
+		cleanFacts = { execution, artifact, domainCheck, explanation };
+	}
+	const scopeWaiver = ownProp(raw, "scopeWaiver");
+	let cleanWaiver: Record<string, unknown> | undefined;
+	if (scopeWaiver !== undefined) {
+		if (!isPlainObject(scopeWaiver) || ownProp(scopeWaiver, "waivedBy") !== "human") {
+			throw new Error(`Invalid findings[${idx}].scopeWaiver: waivedBy must be "human"`);
+		}
+		const ver = ownProp(scopeWaiver, "forScopeVersion");
+		if (typeof ver !== "number" || !Number.isSafeInteger(ver) || ver < 1) {
+			throw new Error(`Invalid findings[${idx}].scopeWaiver.forScopeVersion`);
+		}
+		cleanWaiver = { ...scopeWaiver };
+	}
+	const humanReview = ownProp(raw, "humanReview");
+	let cleanReview: Record<string, unknown> | undefined;
+	if (humanReview !== undefined) {
+		if (!isPlainObject(humanReview)) {
+			throw new Error(`Invalid findings[${idx}].humanReview: must be an object`);
+		}
+		const dv = ownProp(humanReview, "dataVerified");
+		if (dv !== undefined && typeof dv !== "boolean") {
+			throw new Error(`Invalid findings[${idx}].humanReview.dataVerified`);
+		}
+		const ie = ownProp(humanReview, "interpretationEndorsed");
+		if (ie !== undefined && typeof ie !== "boolean") {
+			throw new Error(`Invalid findings[${idx}].humanReview.interpretationEndorsed`);
+		}
+		cleanReview = { ...humanReview };
+	}
+	const scopeStamp = ownProp(raw, "scopeStamp");
+	const cleanFinding: Record<string, unknown> = { ...raw };
+	if (cleanFacts) cleanFinding.facts = cleanFacts;
+	if (cleanWaiver) cleanFinding.scopeWaiver = cleanWaiver;
+	if (cleanReview) cleanFinding.humanReview = cleanReview;
+	if (isPlainObject(scopeStamp)) cleanFinding.scopeStamp = { ...scopeStamp };
+	return cleanFinding as unknown as ResearchFinding;
+}
+
 export function validateResearchLedger(raw: unknown): ResearchLedger {
 	if (!isPlainObject(raw)) throw new Error("Research ledger must be a JSON object");
-	if (raw.schemaVersion !== 1)
-		throw new Error(`Unsupported research ledger schemaVersion: ${String(raw.schemaVersion)}`);
-	if (typeof raw.projectDir !== "string" || !raw.projectDir.trim())
+	const schemaVersion = ownProp(raw, "schemaVersion");
+	if (schemaVersion !== 1 && schemaVersion !== 2) {
+		throw new Error(`Unsupported research ledger schemaVersion: ${String(schemaVersion)}`);
+	}
+	const projectDir = ownProp(raw, "projectDir");
+	if (typeof projectDir !== "string" || !projectDir.trim()) {
 		throw new Error("Research ledger missing projectDir");
-	validateLedgerVerdict(raw.currentVerdict);
-	if (!Array.isArray(raw.hypotheses) || !Array.isArray(raw.findings) || !Array.isArray(raw.nullChecks)) {
+	}
+	const currentVerdict = validateLedgerVerdict(ownProp(raw, "currentVerdict"));
+	const rawScope = ownProp(raw, "activeScope");
+	validateActiveScopeShape(rawScope);
+	const hypotheses = ownProp(raw, "hypotheses");
+	const findings = ownProp(raw, "findings");
+	const nullChecks = ownProp(raw, "nullChecks");
+	if (!Array.isArray(hypotheses) || !Array.isArray(findings) || !Array.isArray(nullChecks)) {
 		throw new Error("Research ledger missing hypotheses, findings, or nullChecks arrays");
 	}
+	const cleanFindings = findings.map((f, i) => normalizeOwnFinding(f, i));
+	const auditMeta = ownProp(raw, "auditMeta");
 	if (
-		!isPlainObject(raw.auditMeta) ||
-		typeof raw.auditMeta.createdAt !== "string" ||
-		typeof raw.auditMeta.updatedAt !== "string"
+		!isPlainObject(auditMeta) ||
+		typeof ownProp(auditMeta, "createdAt") !== "string" ||
+		typeof ownProp(auditMeta, "updatedAt") !== "string"
 	) {
 		throw new Error("Research ledger missing valid auditMeta");
 	}
-	return raw as unknown as ResearchLedger;
+	const cleanLedger: Record<string, unknown> = {
+		...raw,
+		schemaVersion,
+		projectDir,
+		currentVerdict,
+		hypotheses,
+		findings: cleanFindings,
+		nullChecks,
+		auditMeta: { ...auditMeta },
+	};
+	if (isPlainObject(rawScope)) cleanLedger.activeScope = { ...rawScope };
+	return cleanLedger as unknown as ResearchLedger;
 }

@@ -243,6 +243,11 @@ export class SessionLiteratureCache {
 		return this.entries.size;
 	}
 
+	clear(): void {
+		this.entries.clear();
+		this.totalBytes = 0;
+	}
+
 	ingestToolResult(toolName: string, payload: unknown): void {
 		if (!LITERATURE_TOOL_NAMES.has(toolName) || !isPlainObject(payload)) return;
 		const items: Record<string, unknown>[] = [payload];

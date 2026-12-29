@@ -107,6 +107,15 @@ Inquiry calls it with `ctx.executeTool()`, so Pi's permission checks apply:
 **Library.** The `"."` export is the domain API listed under Entries; its types resolve without
 any unpublished package.
 
+## Research Ledger v2 (`research_ledger` / `research_ledger_read`)
+
+Stored at `<workspace>/.pi/drone/inquiry/research-ledger.json` with lossless `schemaVersion: 1 -> 2` read compatibility:
+
+- **Active scope (`set_scope`) & dual-axis drift**: Monotonically increments `activeScope.scopeVersion`, scans bounded workspace metadata tables (`<= 32` files, depth `<= 2`), and computes bounded hybrid file digests (`<= 8 MiB` full SHA-256; `> 8 MiB` 64 KiB head+tail `bounded_header` with symlink/FIFO confinement). Evaluates `fileFreshness` (`fresh` / `stale_file` / `missing_file` / `untracked`) orthogonally to `scopeStatus` (`aligned` / `scope_drift` / `waived` / `unscoped`), auto-invalidating human review checks on file or scope changes and injecting `[DRIFT_GUARD]` warnings into context summaries.
+- **Privilege-separated `EvidenceFourFacts`**: Independently tracks `execution`, `artifact` (filesystem-derived only), `domainCheck` (requires verified passed null check for `signal`), and `explanation` (`draft` | `caveated` | `deferred`). Agent tool inputs cannot forge `artifact`, `humanReview`, or `scopeWaiver`.
+- **Deterministic zero-LLM auto-capture**: Passively captures `deliver_files` (`drone:files-delivered/v1`), scientific execution runs, and trusted `analysis`/`review` receipts (`pi-bots:bot.receipt/v1`, `pi-bots:handoff-recorded/v1`) into at most one idempotent draft finding per turn in trusted project workspaces, yielding automatically when the model calls `research_ledger(record_finding)`.
+- **Host-only library helpers**: `applyHumanReview` and `applyScopeWaiver` are exported from the `"."` library entry (`dist/lib.mjs`) for host UI RPCs and are unreachable from the agent tool schema.
+
 ## Development
 
 `npm run check` runs the typecheck, build check (hashes plus the read-only import guard), build,

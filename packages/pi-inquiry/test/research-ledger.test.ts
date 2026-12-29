@@ -61,6 +61,7 @@ function createFakePi() {
 function fakeCtx(cwd: string): ExtensionToolContext {
 	return {
 		cwd,
+		isProjectTrusted: () => true,
 		sessionManager: { getSessionId: () => "sess-ledger-1" },
 	} as unknown as ExtensionToolContext;
 }
