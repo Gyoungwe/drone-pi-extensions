@@ -62,7 +62,6 @@ function notifyOrLog(
 
 async function applyBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext, bot: BotDefinition): Promise<void> {
 	const sessionId = ctx.sessionManager.getSessionId();
-	const previousIdentity = getRuntimeState().sessionIdentities.get(sessionId);
 	getRuntimeState().sessionIdentities.set(sessionId, { botId: bot.id, bot, isChild: false });
 
 	const entry: BotIdentityEntry = {
@@ -74,17 +73,19 @@ async function applyBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext, bot: Bo
 	pi.appendEntry(BOT_IDENTITY_ENTRY_TYPE, entry);
 
 	const allTools = pi.getAllTools().map((t) => t.name);
-	if (allTools.length > 0 && !bot.tools.includes("*")) {
-		const allowedSet = new Set(bot.tools.map((t) => t.toLowerCase()));
-		if (bot.id === "main") {
-			for (const coreTool of MAIN_CORE_HARNESS_TOOLS) allowedSet.add(coreTool.toLowerCase());
-			const wasMainOrUnset = !previousIdentity || previousIdentity.botId === "main";
-			if (wasMainOrUnset && typeof pi.getActiveTools === "function") {
-				for (const activeTool of pi.getActiveTools()) allowedSet.add(activeTool.toLowerCase());
+	if (allTools.length > 0) {
+		if (!bot.tools.includes("*")) {
+			const allowedSet = new Set(bot.tools.map((t) => t.toLowerCase()));
+			if (bot.id === "main") {
+				for (const coreTool of MAIN_CORE_HARNESS_TOOLS) allowedSet.add(coreTool.toLowerCase());
+				allowedSet.delete("bot_report");
 			}
+			const filtered = allTools.filter((name) => allowedSet.has(name.toLowerCase()));
+			pi.setActiveTools(filtered);
+		} else if (bot.id === "main") {
+			const filtered = allTools.filter((name) => name.toLowerCase() !== "bot_report");
+			pi.setActiveTools(filtered);
 		}
-		const filtered = allTools.filter((name) => allowedSet.has(name.toLowerCase()));
-		pi.setActiveTools(filtered);
 	}
 	if (bot.model && ctx.modelRegistry) {
 		const parts = bot.model.split("/");

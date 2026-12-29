@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -158,4 +158,181 @@ it("returns structured untrusted guidance when read-only validator receives a wo
 	expect(details.ok).toBe(false);
 	expect(details.untrustedWorkspace).toBe(true);
 	expect(details.code).toBe("WORKSPACE_UNTRUSTED");
+});
+
+it("fails closed on pi-bots:plan.freeze/v1 before session_start and after session_switch to untrusted", async () => {
+	const trustedWs = mkdtempSync(join(tmpdir(), "pi-evidence-trusted-"));
+	const untrustedWs = mkdtempSync(join(tmpdir(), "pi-evidence-switched-untrusted-"));
+	tempDirs.push(trustedWs, untrustedWs);
+	const host = createBusPi();
+	registerPiEvidenceCapture(host.pi);
+
+	const emitFreeze = async (studyId = "study-1", cardId = "card-1") => {
+		const replies: unknown[] = [];
+		host.pi.events.emit(PLAN_FREEZE_BRIDGE_TOPIC, {
+			v: 1,
+			planId: "plan-1",
+			ticketId: "T1",
+			approvedBy: "owner",
+			card: {
+				cardId,
+				studyId,
+				domain: "general",
+				parameters: [{ name: "alpha", selectedValue: 0.05 }],
+			},
+			reply: (value: unknown) => {
+				replies.push(value);
+			},
+		});
+		return replies.length > 0 ? ((await replies[0]) as { ok: boolean; error?: string }) : null;
+	};
+
+	// Before session_start: must fail closed instead of falling back to process.cwd().
+	const beforeStart = await emitFreeze();
+	expect(beforeStart?.ok).toBe(false);
+	expect(beforeStart?.error).toMatch(/untrusted|unavailable/i);
+
+	// Switch from trusted workspace to untrusted workspace: cancelled switch keeps context, completed switch updates it.
+	host.emitHook("session_start", {}, {
+		cwd: trustedWs,
+		isProjectTrusted: () => true,
+	} as unknown as ExtensionContext);
+	host.emitHook("session_before_switch", {}, {});
+	const afterCancelledSwitch = await emitFreeze("study-cancelled", "card-cancelled");
+	expect(afterCancelledSwitch?.ok).toBe(true);
+
+	host.emitHook("session_start", { reason: "resume" }, {
+		cwd: untrustedWs,
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionContext);
+	const afterSwitch = await emitFreeze("study-after", "card-after");
+	expect(afterSwitch?.ok).toBe(false);
+	expect(afterSwitch?.error).toContain("untrusted");
+
+	// On session_shutdown, listener is unsubscribed.
+	host.emitHook("session_shutdown", {}, {});
+	const afterShutdown = await emitFreeze();
+	expect(afterShutdown).toBeNull();
+});
+
+it("preserves exact cwd with trailing space without trimming to a sibling directory", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pi-evidence-space-"));
+	const sibling = join(root, "proj");
+	const trailingSpace = join(root, "proj ");
+	mkdirSync(sibling, { recursive: true });
+	mkdirSync(trailingSpace, { recursive: true });
+	tempDirs.push(root);
+	const host = createBusPi();
+	registerPiEvidenceCapture(host.pi);
+	host.emitHook("session_start", {}, {
+		cwd: trailingSpace,
+		isProjectTrusted: () => true,
+	} as unknown as ExtensionContext);
+
+	const replies: unknown[] = [];
+	host.pi.events.emit(PLAN_FREEZE_BRIDGE_TOPIC, {
+		v: 1,
+		planId: "plan-space",
+		ticketId: "T1",
+		approvedBy: "owner",
+		card: {
+			cardId: "card-space",
+			studyId: "study-space",
+			domain: "general",
+			parameters: [{ name: "alpha", selectedValue: 0.05 }],
+		},
+		reply: (value: unknown) => {
+			replies.push(value);
+		},
+	});
+	const settled = (await replies[0]) as { ok: boolean; planPath?: string };
+	expect(settled.ok).toBe(true);
+	expect(settled.planPath).toContain("proj /");
+	expect(existsSync(join(sibling, ".pi/plans/study-space/card-space.frozen.json"))).toBe(false);
+});
+
+it("rejects path traversal slugs and symlink escape under .pi/plans on pi-bots:plan.freeze/v1", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pi-evidence-traversal-"));
+	const outside = mkdtempSync(join(tmpdir(), "pi-evidence-outside-"));
+	tempDirs.push(workspace, outside);
+	const host = createBusPi();
+	registerPiEvidenceCapture(host.pi);
+	host.emitHook("session_start", {}, {
+		cwd: workspace,
+		isProjectTrusted: () => true,
+	} as unknown as ExtensionContext);
+
+	const emitCard = async (studyId: string, cardId: string) => {
+		const replies: unknown[] = [];
+		host.pi.events.emit(PLAN_FREEZE_BRIDGE_TOPIC, {
+			v: 1,
+			planId: "plan-1",
+			ticketId: "T1",
+			approvedBy: "owner",
+			card: {
+				cardId,
+				studyId,
+				domain: "general",
+				parameters: [{ name: "alpha", selectedValue: 0.05 }],
+			},
+			reply: (value: unknown) => {
+				replies.push(value);
+			},
+		});
+		return (await replies[0]) as { ok: boolean; error?: string };
+	};
+
+	for (const [studyId, cardId] of [
+		["../escape", "card-1"],
+		["study-1", "../../evil"],
+		["..", "card-1"],
+		["study/nested", "card-1"],
+	] as const) {
+		const res = await emitCard(studyId, cardId);
+		expect(res.ok).toBe(false);
+		expect(res.error).toMatch(/traversal|unsafe/i);
+	}
+
+	// Symlink escape: .pi/plans points outside trusted workspace.
+	mkdirSync(join(workspace, ".pi"), { recursive: true });
+	symlinkSync(outside, join(workspace, ".pi", "plans"));
+	const symRes = await emitCard("study-ok", "card-ok");
+	expect(symRes.ok).toBe(false);
+	expect(existsSync(join(outside, "study-ok", "card-ok.frozen.json"))).toBe(false);
+});
+
+it("blocks untrusted disk reads on verifyDiskFiles=true and partial replay outputs", async () => {
+	const host = createBusPi();
+	registerPiEvidence(host.pi);
+	const untrustedCtx = { cwd: process.cwd(), isProjectTrusted: () => false } as unknown as ExtensionContext;
+
+	const manifestTool = host.tools.get("evidence_validate_manifest");
+	if (!manifestTool) throw new Error("missing manifest tool");
+	const manifestRes = await manifestTool.execute(
+		"call-m",
+		{ manifest: { entries: [] }, verifyDiskFiles: true },
+		undefined,
+		undefined,
+		untrustedCtx,
+	);
+	expect(manifestRes.details).toMatchObject({
+		ok: false,
+		untrustedWorkspace: true,
+		code: "WORKSPACE_UNTRUSTED",
+	});
+
+	const replayTool = host.tools.get("evidence_verify_replay");
+	if (!replayTool) throw new Error("missing replay tool");
+	const replayRes = await replayTool.execute(
+		"call-r",
+		{ checkpoint: {}, outputs: [{ path: "secret.txt" }] },
+		undefined,
+		undefined,
+		untrustedCtx,
+	);
+	expect(replayRes.details).toMatchObject({
+		ok: false,
+		untrustedWorkspace: true,
+		code: "WORKSPACE_UNTRUSTED",
+	});
 });

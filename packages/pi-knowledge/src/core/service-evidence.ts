@@ -252,12 +252,15 @@ export function fingerprintFor(settings: SemanticSettings): string {
 }
 
 export function awaitSemanticDeadline<T>(operation: Promise<T> | T, controller: AbortController): Promise<T> {
+	const settled = Promise.resolve(operation);
+	void settled.catch(() => undefined);
+	if (controller.signal.aborted) return Promise.reject(new Error("semantic candidate provider timed out"));
 	let onAbort: (() => void) | undefined;
 	const aborted = new Promise<never>((_resolve, reject) => {
 		onAbort = () => reject(new Error("semantic candidate provider timed out"));
 		controller.signal.addEventListener("abort", onAbort, { once: true });
 	});
-	return Promise.race([Promise.resolve(operation), aborted]).finally(() => {
+	return Promise.race([settled, aborted]).finally(() => {
 		if (onAbort) controller.signal.removeEventListener("abort", onAbort);
 	});
 }

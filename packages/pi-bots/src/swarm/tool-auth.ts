@@ -385,7 +385,13 @@ export function buildEventFreezeBridge(pi: ExtensionAPI): FreezePlanBridge {
 		if ("ok" in reply.value && reply.value.ok === false) {
 			throw new Error(reply.value.error || "Plan freeze listener rejected the freeze request.");
 		}
-		if (!("planPath" in reply.value) || typeof reply.value.planPath !== "string") {
+		if (
+			!("planPath" in reply.value) ||
+			typeof reply.value.planPath !== "string" ||
+			!reply.value.planPath.trim() ||
+			typeof reply.value.planSha256 !== "string" ||
+			!reply.value.planSha256.trim()
+		) {
 			throw new Error(`Plan freeze listener on "${PLAN_FREEZE_EVENT_TOPIC}" returned an invalid payload.`);
 		}
 		return reply.value;

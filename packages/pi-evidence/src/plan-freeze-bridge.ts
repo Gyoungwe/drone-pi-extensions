@@ -42,12 +42,17 @@ export type PlanFreezeBridgeReply =
 	  }
 	| { readonly ok: false; readonly error: string };
 
-function safeSlug(value: string, fallback: string): string {
-	const cleaned = value
-		.trim()
-		.replaceAll(/[^A-Za-z0-9._-]+/gu, "-")
-		.replaceAll(/^-+|-+$/gu, "");
-	return (cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : fallback).slice(0, 96);
+const SAFE_SLUG_RE = /^[A-Za-z0-9._-]{1,128}$/u;
+
+function isSafePathSlug(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		SAFE_SLUG_RE.test(trimmed) &&
+		trimmed !== "." &&
+		trimmed !== ".." &&
+		!trimmed.endsWith(".") &&
+		!trimmed.includes("..")
+	);
 }
 
 function parseParameterCard(raw: unknown): ParameterCardLike | null {
@@ -121,53 +126,77 @@ async function persistFrozenPlanFromEvent(
 	payload: PlanFreezeEventPayload,
 	sessionCtx: ExtensionContext | undefined,
 ): Promise<PlanFreezeBridgeReply> {
-	if (sessionCtx && !sessionCtx.isProjectTrusted()) {
+	if (!sessionCtx || typeof sessionCtx.isProjectTrusted !== "function" || !sessionCtx.isProjectTrusted()) {
 		return {
 			ok: false,
-			error: "Workspace is untrusted. Trust this workspace before freezing an analysis plan to disk.",
+			error:
+				"Workspace is untrusted or session trust context is unavailable. Trust this workspace before freezing an analysis plan to disk.",
+		};
+	}
+	const cwd = typeof sessionCtx.cwd === "string" && sessionCtx.cwd.trim().length > 0 ? sessionCtx.cwd : "";
+	if (!cwd) {
+		return {
+			ok: false,
+			error: "Trusted workspace directory is unavailable for freezing an analysis plan to disk.",
 		};
 	}
 	const card = parseParameterCard(payload.card);
 	if (!card) {
 		return { ok: false, error: "Invalid parameter card payload on pi-bots:plan.freeze/v1." };
 	}
+	const studySlug = card.studyId.trim();
+	const cardSlug = card.cardId.trim();
+	if (!isSafePathSlug(studySlug) || !isSafePathSlug(cardSlug)) {
+		return {
+			ok: false,
+			error: "Unsafe studyId or cardId rejected on pi-bots:plan.freeze/v1 (path traversal not allowed).",
+		};
+	}
 	const planId =
-		typeof payload.planId === "string" && payload.planId.trim() ? payload.planId.trim() : card.studyId.trim();
+		typeof payload.planId === "string" && payload.planId.trim() ? payload.planId.trim() : studySlug;
 	const ticketId = typeof payload.ticketId === "string" ? payload.ticketId.trim() : "";
 	const approvedBy =
 		typeof payload.approvedBy === "string" && payload.approvedBy.trim()
 			? payload.approvedBy.trim()
 			: (card.approvedBy?.trim() ?? "");
-	const cwd = sessionCtx?.cwd?.trim() ? sessionCtx.cwd : process.cwd();
-	const outputPath = join(
-		DEFAULT_PLANS_DIR,
-		safeSlug(card.studyId, "study"),
-		`${safeSlug(card.cardId, "card")}.frozen.json`,
-	);
-	const frozen = await freezeAnalysisPlanToWorkspace(
-		{ outputPath, plan: toStudyPlanPayload(card, planId, ticketId, approvedBy) },
-		cwd,
-	);
-	return {
-		ok: true,
-		planId,
-		path: frozen.planPath,
-		planPath: frozen.planPath,
-		sha256: frozen.planSha256,
-		planSha256: frozen.planSha256,
-		plan: frozen.plan,
-	};
+	const outputPath = join(DEFAULT_PLANS_DIR, studySlug, `${cardSlug}.frozen.json`);
+	try {
+		const frozen = await freezeAnalysisPlanToWorkspace(
+			{ outputPath, plan: toStudyPlanPayload(card, planId, ticketId, approvedBy) },
+			cwd,
+		);
+		return {
+			ok: true,
+			planId,
+			path: frozen.planPath,
+			planPath: frozen.planPath,
+			sha256: frozen.planSha256,
+			planSha256: frozen.planSha256,
+			plan: frozen.plan,
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
 }
 
 export function registerPlanFreezeBridge(pi: ExtensionAPI): void {
 	const state: { ctx?: ExtensionContext } = {};
-	pi.on?.("session_start", (_event, ctx) => {
+	const updateCtx = (_event: unknown, ctx: ExtensionContext) => {
 		state.ctx = ctx;
-	});
-	pi.events?.on?.(PLAN_FREEZE_BRIDGE_TOPIC, (raw: unknown) => {
+	};
+	pi.on?.("session_start", updateCtx);
+	pi.on?.("before_agent_start", updateCtx);
+	const off = pi.events?.on?.(PLAN_FREEZE_BRIDGE_TOPIC, (raw: unknown) => {
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
 		const payload = raw as PlanFreezeEventPayload;
 		if (payload.v !== 1 || typeof payload.reply !== "function") return;
 		payload.reply(persistFrozenPlanFromEvent(payload, state.ctx));
+	});
+	pi.on?.("session_shutdown", () => {
+		state.ctx = undefined;
+		off?.();
 	});
 }

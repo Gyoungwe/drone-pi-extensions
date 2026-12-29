@@ -50,12 +50,20 @@ function resolveCwd(ctx: unknown): string {
 	return typeof record?.cwd === "string" && record.cwd.trim() ? record.cwd : process.cwd();
 }
 
+function isCompleteReplayOutput(item: unknown): boolean {
+	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+	const rec = item as Record<string, unknown>;
+	return typeof rec.sha256 === "string" && typeof rec.bytes === "number";
+}
+
 function untrustedWorkspaceReadResult(
 	input: Record<string, unknown>,
 	pathKeys: readonly string[],
 	ctx: unknown,
+	needsDiskAccess = false,
 ) {
-	const hasPathInput = pathKeys.some((key) => typeof input[key] === "string" && input[key].trim().length > 0);
+	const hasPathInput =
+		needsDiskAccess || pathKeys.some((key) => typeof input[key] === "string" && input[key].trim().length > 0);
 	if (!hasPathInput) return null;
 	const record = ctx as { isProjectTrusted?: unknown } | undefined;
 	if (typeof record?.isProjectTrusted === "function" && !record.isProjectTrusted()) {
@@ -109,7 +117,12 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			const blocked = untrustedWorkspaceReadResult(input, ["manifestPath", "runDir"], ctx);
+			const blocked = untrustedWorkspaceReadResult(
+				input,
+				["manifestPath", "runDir"],
+				ctx,
+				input.verifyDiskFiles === true,
+			);
 			if (blocked) return blocked;
 			return result(await validateManifestFromInput(input, resolveCwd(ctx)));
 		},
@@ -153,7 +166,14 @@ const tools: readonly ToolDefinition[] = [
 		},
 		async execute(_id, params, _signal, _update, ctx) {
 			const input = readObject(params, "params");
-			const blocked = untrustedWorkspaceReadResult(input, ["checkpointPath", "replayDir"], ctx);
+			const hasPartialOutput =
+				Array.isArray(input.outputs) && input.outputs.some((item) => !isCompleteReplayOutput(item));
+			const blocked = untrustedWorkspaceReadResult(
+				input,
+				["checkpointPath", "replayDir"],
+				ctx,
+				hasPartialOutput,
+			);
 			if (blocked) return blocked;
 			return result(await verifyReplayFromInput(input, resolveCwd(ctx)));
 		},

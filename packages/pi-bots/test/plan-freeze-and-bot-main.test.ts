@@ -142,3 +142,119 @@ it("preserves core harness tools (e.g. drone_calendar, capability_load, deliver_
 	expect(activeTools).toContain("capability_load");
 	expect(activeTools).toContain("deliver_files");
 });
+
+it("does not leak unauthorized write tools or child-only bot_report when switching /bot use main", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pi-bots-main-no-leak-"));
+	tempDirs.push(root);
+	const bundledDir = join(root, "bundled");
+	const projectDir = join(root, "project");
+	const { mkdirSync } = await import("node:fs");
+	mkdirSync(bundledDir, { recursive: true });
+	mkdirSync(projectDir, { recursive: true });
+	writeFileSync(
+		join(bundledDir, "main.md"),
+		"---\nid: main\nname: Main\ntools: read, write, bot_report\n---\nMain bot.",
+	);
+
+	const host = createFakeHost({ cwd: projectDir, sessionId: "sess-main-no-leak" });
+	const allToolNames = [
+		"read",
+		"write",
+		"drone_calendar",
+		"capability_load",
+		"deliver_files",
+		"analysis_run",
+		"bot_report",
+	];
+	// Simulate Pi's initial active tool list containing extra write + child-only tools.
+	let activeTools = [...allToolNames];
+	host.pi.getAllTools = () => allToolNames.map((name) => ({ name }));
+	host.pi.getActiveTools = () => [...activeTools];
+	host.pi.setActiveTools = (next: string[]) => {
+		activeTools = [...next];
+	};
+
+	piBots(host.pi);
+	host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+		(p as { reply: (v: unknown) => void }).reply({ dirs: [bundledDir] });
+	});
+
+	const botCmd = host.commands.get("bot");
+	if (!botCmd) throw new Error("missing bot command");
+	await botCmd.handler("use main", host.ctx);
+	expect(activeTools).toContain("drone_calendar");
+	expect(activeTools).toContain("capability_load");
+	expect(activeTools).toContain("deliver_files");
+	expect(activeTools).not.toContain("analysis_run");
+	expect(activeTools).not.toContain("bot_report");
+});
+
+it("fails closed when pi-bots:plan.freeze/v1 listener returns ok:false or incomplete payload", async () => {
+	const rejectingPi = {
+		events: {
+			emit: (topic: string, payload: Record<string, unknown>) => {
+				if (topic === PLAN_FREEZE_EVENT_TOPIC && typeof payload.reply === "function") {
+					payload.reply(Promise.resolve({ ok: false, error: "Workspace is untrusted" }));
+				}
+			},
+			on: () => () => undefined,
+		},
+	} as unknown as ExtensionAPI;
+	await expect(
+		buildEventFreezeBridge(rejectingPi)(SAMPLE_CARD, { planId: "p1", ticketId: "T1", approvedBy: "owner" }),
+	).rejects.toThrow(/Workspace is untrusted/);
+
+	const invalidPi = {
+		events: {
+			emit: (topic: string, payload: Record<string, unknown>) => {
+				if (topic === PLAN_FREEZE_EVENT_TOPIC && typeof payload.reply === "function") {
+					payload.reply(Promise.resolve({ ok: true, planPath: "   ", planSha256: "" }));
+				}
+			},
+			on: () => () => undefined,
+		},
+	} as unknown as ExtensionAPI;
+	await expect(
+		buildEventFreezeBridge(invalidPi)(SAMPLE_CARD, { planId: "p1", ticketId: "T1", approvedBy: "owner" }),
+	).rejects.toThrow(/invalid payload/i);
+});
+
+it("strips child-only bot_report when /bot use main has wildcard tools", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pi-bots-main-wildcard-"));
+	tempDirs.push(root);
+	const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const agentDir = join(root, "agent");
+	const bundledDir = join(root, "bundled");
+	const projectDir = join(root, "project");
+	const { mkdirSync } = await import("node:fs");
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(bundledDir, { recursive: true });
+	mkdirSync(projectDir, { recursive: true });
+	writeFileSync(join(bundledDir, "main.md"), "---\nid: main\nname: Main\ntools: [*]\n---\nMain bot.");
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	try {
+		const host = createFakeHost({ cwd: projectDir, sessionId: "sess-main-wildcard" });
+		const allToolNames = ["read", "write", "drone_calendar", "analysis_run", "bot_report"];
+		let activeTools = [...allToolNames];
+		host.pi.getAllTools = () => allToolNames.map((name) => ({ name }));
+		host.pi.setActiveTools = (next: string[]) => {
+			activeTools = [...next];
+		};
+
+		piBots(host.pi);
+		await host.emitHook("session_start", {});
+		host.pi.events.on(BOT_EVENTS.agentsDirs, (p) => {
+			(p as { reply: (v: unknown) => void }).reply({ dirs: [bundledDir] });
+		});
+
+		const botCmd = host.commands.get("bot");
+		expect(botCmd).toBeDefined();
+		if (!botCmd) throw new Error("missing bot command");
+		await botCmd.handler("use main", host.ctx);
+		expect(activeTools).toEqual(["read", "write", "drone_calendar", "analysis_run"]);
+		expect(activeTools).not.toContain("bot_report");
+	} finally {
+		if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+	}
+});
