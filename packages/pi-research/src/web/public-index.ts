@@ -54,11 +54,13 @@ export const metadataFetch: typeof fetch = async (input, init) => {
 	});
 };
 
-export async function abstracts(client: PublicHttpClient, hits: LiteratureHit[]) {
+export async function abstracts(client: PublicHttpClient, hits: LiteratureHit[], apiKey?: string) {
 	const ids = hits.flatMap((hit) => (hit.pmid && /^\d+$/.test(hit.pmid) ? [hit.pmid] : []));
 	if (!ids.length) return;
 	const url = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi");
-	url.search = new URLSearchParams({ db: "pubmed", retmode: "xml", id: ids.join(",") }).toString();
+	const params = new URLSearchParams({ db: "pubmed", retmode: "xml", id: ids.join(",") });
+	if (apiKey) params.set("api_key", apiKey);
+	url.search = params.toString();
 	const xml = await client.getText(url);
 	for (const article of xml.text.split("<PubmedArticle>").slice(1)) {
 		const id = article.match(/<PMID\b[^>]*>(\d+)<\/PMID>/)?.[1];

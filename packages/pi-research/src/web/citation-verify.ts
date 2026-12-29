@@ -1,4 +1,5 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import { type CredentialEvents, redactSecretsFromText, requestHostApiKey } from "../host-credentials.js";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import {
 	type CanonicalMetadata,
@@ -64,6 +65,8 @@ export interface CitationVerifyPorts {
 	fetch: typeof fetch;
 	endpoints?: Partial<typeof VERIFY_ENDPOINTS>;
 	contactEmail?: string;
+	openalexApiKey?: string;
+	events?: CredentialEvents;
 	assertUrl?: AssertUrl;
 }
 
@@ -98,6 +101,7 @@ async function queryOpenAlex(
 	base: string,
 	doi: string,
 	signal: AbortSignal | undefined,
+	apiKey?: string,
 ): Promise<{
 	checked: boolean;
 	found: boolean;
@@ -108,13 +112,20 @@ async function queryOpenAlex(
 	try {
 		const url = new URL(`/works/https://doi.org/${encodeURIComponent(doi)}`, base);
 		url.searchParams.set("select", "id,doi,title,publication_year,is_retracted,authorships,biblio,type");
+		if (apiKey) url.searchParams.set("api_key", apiKey);
 		const res = await client.getJsonOrNull(url);
 		if (res.status === 404 || !res.data) return { checked: true, found: false, meta: {}, notices: [] };
 		const parsed = parseOpenAlexWork(res.data);
 		return { checked: true, found: true, meta: parsed.meta, notices: parsed.notices };
 	} catch (error) {
 		if (signal?.aborted) throw error;
-		return { checked: false, found: false, meta: {}, notices: [], error: errorMessage(error) };
+		return {
+			checked: false,
+			found: false,
+			meta: {},
+			notices: [],
+			error: redactSecretsFromText(errorMessage(error), [apiKey]),
+		};
 	}
 }
 
@@ -168,6 +179,7 @@ async function queryAllSources(
 	client: PublicHttpClient,
 	endpoints: typeof VERIFY_ENDPOINTS,
 	signal: AbortSignal | undefined,
+	openalexApiKey?: string,
 ) {
 	let doi = initialDoi;
 	const epmcFirst =
@@ -176,7 +188,7 @@ async function queryAllSources(
 	const [cr, oa, epmc] = doi
 		? await Promise.all([
 				queryCrossref(client, endpoints.crossref, doi, signal),
-				queryOpenAlex(client, endpoints.openalex, doi, signal),
+				queryOpenAlex(client, endpoints.openalex, doi, signal, openalexApiKey),
 				epmcFirst
 					? Promise.resolve(epmcFirst)
 					: queryEuropePmc(client, endpoints.europepmc, doi, pmid, signal),
@@ -195,6 +207,7 @@ async function verifyOneCitation(
 	client: PublicHttpClient,
 	endpoints: typeof VERIFY_ENDPOINTS,
 	signal: AbortSignal | undefined,
+	openalexApiKey?: string,
 ): Promise<CitationVerificationResult> {
 	const initialDoi = input.doi ? normalizeBareDoi(input.doi) : undefined;
 	const pmid = input.pmid ? normalizeNumericPmid(input.pmid) : undefined;
@@ -210,7 +223,14 @@ async function verifyOneCitation(
 		};
 	}
 
-	const { doi, cr, oa, epmc } = await queryAllSources(initialDoi, pmid, client, endpoints, signal);
+	const { doi, cr, oa, epmc } = await queryAllSources(
+		initialDoi,
+		pmid,
+		client,
+		endpoints,
+		signal,
+		openalexApiKey,
+	);
 	const sourcesChecked = [
 		...(cr.checked ? ["crossref"] : []),
 		...(oa.checked ? ["openalex"] : []),
@@ -276,8 +296,12 @@ export async function citationVerify(
 		signal,
 		ua,
 	);
+	const openalexApiKey =
+		ports.openalexApiKey?.trim() || (await requestHostApiKey(ports.events, "openalex")).apiKey;
 	const results = await Promise.all(
-		params.citations.map((item, index) => verifyOneCitation(index, item, client, endpoints, signal)),
+		params.citations.map((item, index) =>
+			verifyOneCitation(index, item, client, endpoints, signal, openalexApiKey),
+		),
 	);
 	const summary = {
 		verified: results.filter((r) => r.verdict === "VERIFIED").length,
@@ -319,7 +343,10 @@ const parameters = {
 	additionalProperties: false,
 } as const;
 
-export function registerCitationVerifyTool(pi: { registerTool(tool: object): void }) {
+export function registerCitationVerifyTool(pi: {
+	registerTool(tool: object): void;
+	events?: CredentialEvents;
+}) {
 	pi.registerTool({
 		name: "citation_verify",
 		label: "Citation Verify",
@@ -329,6 +356,6 @@ export function registerCitationVerifyTool(pi: { registerTool(tool: object): voi
 		promptSnippet: "citation_verify({citations: [{doi?, pmid?, title?, firstAuthor?, year?}]})",
 		parameters,
 		execute: (_id: string, params: { citations: CitationInput[] }, signal?: AbortSignal) =>
-			citationVerify(params, signal),
+			citationVerify(params, signal, { ...defaultPorts, events: pi.events }),
 	});
 }

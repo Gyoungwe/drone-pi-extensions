@@ -12,6 +12,7 @@ import {
 	requestPinnedHttpsStream,
 	resolvePinnedAddress,
 } from "@gyoungwe/node-runtime/url-guard";
+import { stripSensitiveQueryParams } from "../host-credentials.js";
 
 /**
  * Shared SSRF-guarded HTTP helpers and identifier normalizers for `literature_search`,
@@ -53,7 +54,7 @@ export function defaultAssertPublicUrl(rawUrl: string): Promise<URL> {
 function makeHttpError(status: number, url: URL): HttpResponseError {
 	const error = new Error(`HTTP ${status} from ${url.host}`) as HttpResponseError;
 	error.status = status;
-	error.url = url.href;
+	error.url = stripSensitiveQueryParams(url);
 	return error;
 }
 
@@ -174,9 +175,9 @@ async function fetchGuarded(
 			? (location, current) => new URL(location, current)
 			: (location, current) => check(new URL(location, current).href),
 		missingLocationError: (current, status) =>
-			new Error(`Redirect without Location from ${current.href} (HTTP ${status})`),
+			new Error(`Redirect without Location from ${stripSensitiveQueryParams(current)} (HTTP ${status})`),
 		tooManyRedirectsError: (startUrl, max) =>
-			new Error(`Too many redirects (max ${max}) from ${startUrl.href}`),
+			new Error(`Too many redirects (max ${max}) from ${stripSensitiveQueryParams(startUrl)}`),
 	});
 	return response as Response;
 }
