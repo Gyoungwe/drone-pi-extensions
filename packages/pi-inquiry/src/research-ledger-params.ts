@@ -1,9 +1,11 @@
 import {
+	EXPLANATION_FACT_STATUSES,
 	FINDING_VERDICT_CLASSES,
 	HYPOTHESIS_STATUSES,
 	RESEARCH_LEDGER_VERDICTS,
 } from "./research-ledger-schema.js";
 
+/** Agent tool schema for `research_ledger`. Intentionally excludes human-only fields (`humanReview`, `scopeWaiver`) and filesystem-derived `artifact`. */
 export const researchLedgerParameters = {
 	type: "object",
 	properties: {
@@ -15,6 +17,7 @@ export const researchLedgerParameters = {
 				"record_finding",
 				"record_null_check",
 				"set_verdict",
+				"set_scope",
 				"list",
 				"summary",
 			],
@@ -32,6 +35,8 @@ export const researchLedgerParameters = {
 		statisticalSummary: { type: "string" },
 		scriptPaths: { type: "array", items: { type: "string" } },
 		figurePaths: { type: "array", items: { type: "string" } },
+		inputPaths: { type: "array", items: { type: "string" } },
+		explanation: { type: "string", enum: [...EXPLANATION_FACT_STATUSES] },
 		citations: {
 			type: "array",
 			items: {
@@ -50,6 +55,11 @@ export const researchLedgerParameters = {
 		verdictRationale: { type: "string" },
 		linkedPlanId: { type: "string" },
 		reviewHandoffId: { type: "string" },
+		cohortLabel: { type: "string" },
+		comparisonSpec: { type: "string" },
+		inclusionCriteria: { type: "string" },
+		manifestPaths: { type: "array", items: { type: "string" } },
+		updatedReason: { type: "string" },
 	},
 	required: ["action"],
 };

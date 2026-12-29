@@ -1,99 +1,27 @@
+import {
+	FINDING_VERDICT_CLASSES,
+	type FindingVerdictClass,
+	HYPOTHESIS_STATUSES,
+	type HypothesisStatus,
+	RESEARCH_LEDGER_VERDICTS,
+	type ResearchLedger,
+	type ResearchLedgerVerdict,
+} from "./research-ledger-types.js";
+
+export * from "./research-ledger-types.js";
+
 export const RESEARCH_LEDGER_REL_PATH = ".pi/drone/inquiry/research-ledger.json";
 export const RESEARCH_LEDGER_MAX_BYTES = 4 * 1024 * 1024;
 export const RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE = "drone:research-ledger-context";
 export const RESEARCH_LEDGER_UPDATED_TOPIC = "pi-inquiry:research-ledger-updated/v1";
 export const RESEARCH_LEDGER_SUMMARY_TOPIC = "pi-inquiry:ledger-summary/v1";
 export const LITERATURE_LOOKUP_TEXT_TOPIC = "drone:literature/lookup-text/v1";
+export const FILES_DELIVERED_TOPIC = "drone:files-delivered/v1";
+export const BOT_HANDOFF_RECORDED_TOPIC = "pi-bots:handoff-recorded/v1";
 
 export const MAX_STATEMENT_CHARS = 500;
 export const MAX_CLAIM_CHARS = 800;
 export const MAX_SNIPPET_CHARS = 600;
-
-export const HYPOTHESIS_STATUSES = ["pending", "testing", "supported", "rejected"] as const;
-export type HypothesisStatus = (typeof HYPOTHESIS_STATUSES)[number];
-
-export const FINDING_VERDICT_CLASSES = ["supported", "exploratory"] as const;
-export type FindingVerdictClass = (typeof FINDING_VERDICT_CLASSES)[number];
-
-export const CITATION_VALIDATION_STATUSES = [
-	"verified",
-	"verified_normalized",
-	"mismatch",
-	"unchecked",
-] as const;
-export type CitationValidationStatus = (typeof CITATION_VALIDATION_STATUSES)[number];
-
-export const RESEARCH_LEDGER_VERDICTS = ["signal_detected", "no_signal_detected", "not_tested"] as const;
-export type ResearchLedgerVerdict = (typeof RESEARCH_LEDGER_VERDICTS)[number];
-
-export type CitationMatchedSource = "session_cache" | "literature_vault_abstract" | "literature_vault_pdf";
-
-export interface ResearchHypothesis {
-	readonly id: string;
-	readonly statement: string;
-	readonly status: HypothesisStatus;
-	readonly independentUnit?: string;
-	readonly rejectionReason?: string;
-	readonly planSha256?: string;
-	readonly experimentAttemptIds?: readonly string[];
-	readonly createdAt: string;
-	readonly updatedAt: string;
-}
-
-export interface FindingCitation {
-	readonly refId: string;
-	readonly snippet: string;
-	readonly validationStatus: CitationValidationStatus;
-	readonly matchedSource?: CitationMatchedSource;
-	readonly matchedPage?: number;
-	readonly overlapHint?: number;
-	readonly checkedAt: string;
-}
-
-export interface ResearchFinding {
-	readonly id: string;
-	readonly hypothesisId?: string;
-	readonly claim: string;
-	readonly verdictClass: FindingVerdictClass;
-	readonly statisticalSummary?: string;
-	readonly scriptPaths?: readonly string[];
-	readonly figurePaths?: readonly string[];
-	readonly citations: readonly FindingCitation[];
-	readonly createdAt: string;
-}
-
-export interface NullCheckRecord {
-	readonly id: string;
-	readonly hypothesisId?: string;
-	readonly independentUnit: string;
-	readonly method: string;
-	readonly permutations: number;
-	readonly empiricalP?: number;
-	readonly mdeSummary?: string;
-	readonly passed: boolean;
-	readonly scriptPath?: string;
-	readonly recordedAt: string;
-}
-
-export interface ResearchLedgerAuditMeta {
-	readonly createdAt: string;
-	readonly updatedAt: string;
-	readonly lastSessionId?: string;
-	readonly lastModel?: string;
-	readonly reviewHandoffId?: string;
-}
-
-export interface ResearchLedger {
-	readonly schemaVersion: 1;
-	readonly projectDir: string;
-	readonly currentVerdict: ResearchLedgerVerdict;
-	readonly verdictRationale?: string;
-	readonly linkedPlanId?: string;
-	readonly hypotheses: readonly ResearchHypothesis[];
-	readonly findings: readonly ResearchFinding[];
-	readonly nullChecks: readonly NullCheckRecord[];
-	readonly auditMeta: ResearchLedgerAuditMeta;
-}
 
 const HYP_STATUS_SET = new Set<string>(HYPOTHESIS_STATUSES);
 const VERDICT_CLASS_SET = new Set<string>(FINDING_VERDICT_CLASSES);
@@ -178,13 +106,34 @@ export function validateOptionalSha256(raw: unknown, label: string): string | un
 	return value?.toLowerCase();
 }
 
+function validateActiveScopeShape(raw: unknown): void {
+	if (raw === undefined) return;
+	if (!isPlainObject(raw)) throw new Error("Research ledger activeScope must be an object");
+	if (
+		typeof raw.scopeVersion !== "number" ||
+		!Number.isSafeInteger(raw.scopeVersion) ||
+		raw.scopeVersion < 1
+	) {
+		throw new Error("Research ledger activeScope.scopeVersion must be a positive integer");
+	}
+	if (typeof raw.cohortLabel !== "string" || !raw.cohortLabel.trim()) {
+		throw new Error("Research ledger activeScope.cohortLabel is required");
+	}
+	if (!Array.isArray(raw.manifestFiles) || typeof raw.manifestHash !== "string") {
+		throw new Error("Research ledger activeScope missing manifestFiles or manifestHash");
+	}
+}
+
 export function validateResearchLedger(raw: unknown): ResearchLedger {
 	if (!isPlainObject(raw)) throw new Error("Research ledger must be a JSON object");
-	if (raw.schemaVersion !== 1)
+	if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2) {
 		throw new Error(`Unsupported research ledger schemaVersion: ${String(raw.schemaVersion)}`);
-	if (typeof raw.projectDir !== "string" || !raw.projectDir.trim())
+	}
+	if (typeof raw.projectDir !== "string" || !raw.projectDir.trim()) {
 		throw new Error("Research ledger missing projectDir");
+	}
 	validateLedgerVerdict(raw.currentVerdict);
+	validateActiveScopeShape(raw.activeScope);
 	if (!Array.isArray(raw.hypotheses) || !Array.isArray(raw.findings) || !Array.isArray(raw.nullChecks)) {
 		throw new Error("Research ledger missing hypotheses, findings, or nullChecks arrays");
 	}

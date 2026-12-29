@@ -1,4 +1,5 @@
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { evaluateLedgerFreshness } from "./research-ledger-freshness.js";
 import {
 	createEmptyResearchLedger,
 	formatResearchLedgerContext,
@@ -25,24 +26,32 @@ function resolveReadCwd(context: ExtensionToolContext | undefined): string {
 export async function executeResearchLedgerRead(action: string, context: ExtensionToolContext | undefined) {
 	const cwd = resolveReadCwd(context);
 	const ledger = await readResearchLedger(cwd);
+	const freshness = await evaluateLedgerFreshness(cwd, ledger);
 	if (action === "list") {
 		return wrapReadResult({
 			action: "list",
 			exists: Boolean(ledger),
 			ledger: ledger ?? createEmptyResearchLedger(cwd),
+			freshnessByFindingId: freshness.freshnessByFindingId,
+			humanReviewValidityByFindingId: freshness.humanReviewValidityByFindingId,
+			pendingScopeChange: freshness.pendingScopeChange,
+			driftWarnings: freshness.driftWarnings,
 		});
 	}
 	return wrapReadResult({
 		action: "summary",
 		exists: Boolean(ledger),
 		currentVerdict: ledger?.currentVerdict ?? "not_tested",
+		activeScope: ledger?.activeScope ?? null,
 		counts: {
 			hypotheses: ledger?.hypotheses.length ?? 0,
 			rejected: ledger?.hypotheses.filter((h) => h.status === "rejected").length ?? 0,
 			findings: ledger?.findings.length ?? 0,
 			nullChecks: ledger?.nullChecks.length ?? 0,
 		},
-		contextSummary: formatResearchLedgerContext(ledger),
+		pendingScopeChange: freshness.pendingScopeChange,
+		driftWarnings: freshness.driftWarnings,
+		contextSummary: formatResearchLedgerContext(ledger, 1200, freshness),
 	});
 }
 

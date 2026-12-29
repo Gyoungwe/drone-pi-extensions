@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { SessionLiteratureCache } from "./citation-grounding.js";
 import { InquiryHostEventBuffer } from "./host-topics.js";
 import { configuredDirectory, createNativeHost, type NativeInquiryOptions } from "./native-root.js";
@@ -6,7 +6,11 @@ import { createNativeWrites } from "./native-writes.js";
 import { phase4WriteTools } from "./phase4-write-tools.js";
 import { answerRecordRequests } from "./record-topic.js";
 import { computeRerunExecutor } from "./rerun-tool.js";
+import { ResearchLedgerAutoCapture } from "./research-ledger-auto-capture.js";
+import { evaluateLedgerFreshness } from "./research-ledger-freshness.js";
 import {
+	BOT_HANDOFF_RECORDED_TOPIC,
+	FILES_DELIVERED_TOPIC,
 	RESEARCH_LEDGER_CONTEXT_CUSTOM_TYPE,
 	RESEARCH_LEDGER_SUMMARY_TOPIC,
 } from "./research-ledger-schema.js";
@@ -17,6 +21,7 @@ import { createInquirySqliteEngine } from "./sqlite-engine.js";
 import { writeTools } from "./tools.js";
 
 export type { NativeInquiryOptions } from "./native-root.js";
+export * from "./research-ledger-types.js";
 
 function ingestToolResultToCache(
 	cache: SessionLiteratureCache,
@@ -49,24 +54,39 @@ function answerLedgerSummaryRequests(pi: ExtensionAPI, cwd: string): () => void 
 				: 1200;
 		const reply = req.reply as (result: Promise<unknown>) => void;
 		reply(
-			readResearchLedger(cwd).then((ledger) => ({
-				v: 1 as const,
-				summary: formatResearchLedgerContext(ledger, maxChars),
-				ledger,
-			})),
+			readResearchLedger(cwd).then(async (ledger) => {
+				const freshness = await evaluateLedgerFreshness(cwd, ledger).catch(() => undefined);
+				return {
+					v: 1 as const,
+					summary: formatResearchLedgerContext(ledger, maxChars, freshness),
+					ledger,
+					freshness,
+				};
+			}),
 		);
 	});
 }
 
-function registerResearchLedgerHooks(pi: ExtensionAPI, sessionCache: SessionLiteratureCache): void {
+function registerResearchLedgerHooks(
+	pi: ExtensionAPI,
+	sessionCache: SessionLiteratureCache,
+	autoCapture: ResearchLedgerAutoCapture,
+): void {
 	pi.on("tool_result", (event) => {
 		if (!event.isError) ingestToolResultToCache(sessionCache, event.toolName, event.details, event.content);
+		autoCapture.observeToolResult(event);
+	});
+
+	pi.on("agent_end", async (_event, ctx) => {
+		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : undefined;
+		await autoCapture.flushTurn(cwd, ctx as ExtensionToolContext | undefined);
 	});
 
 	pi.on("context", async (event, ctx) => {
 		const cwd = typeof ctx?.cwd === "string" && ctx.cwd.trim() ? ctx.cwd : process.cwd();
 		const ledger = await readResearchLedger(cwd).catch(() => null);
-		const summary = formatResearchLedgerContext(ledger, 1200);
+		const freshness = ledger ? await evaluateLedgerFreshness(cwd, ledger).catch(() => undefined) : undefined;
+		const summary = formatResearchLedgerContext(ledger, 1200, freshness);
 		const filtered = event.messages.filter(
 			(msg) =>
 				!(
@@ -111,6 +131,7 @@ export default async function inquiryExtension(
 	);
 	const hostEvents = new InquiryHostEventBuffer();
 	const sessionCache = new SessionLiteratureCache();
+	const autoCapture = new ResearchLedgerAutoCapture(pi, sessionCache);
 	const runtime = await createInquiryRuntimeWithEngine(
 		{
 			signal: host.signal,
@@ -127,8 +148,8 @@ export default async function inquiryExtension(
 	);
 	for (const tool of writeTools(runtime, host.run)) pi.registerTool(tool);
 	for (const tool of phase4WriteTools()) pi.registerTool(tool);
-	pi.registerTool(createResearchLedgerTool({ pi, sessionCache }));
-	registerResearchLedgerHooks(pi, sessionCache);
+	pi.registerTool(createResearchLedgerTool({ pi, sessionCache, turnBridge: autoCapture }));
+	registerResearchLedgerHooks(pi, sessionCache, autoCapture);
 
 	const subscriptions: Array<() => void> = [];
 	// `/reload` drops bus listeners; subscribe again on every session start.
@@ -140,6 +161,8 @@ export default async function inquiryExtension(
 			() => hostEvents.dispose(),
 			answerRecordRequests(pi.events, runtime, host, ctx),
 			answerLedgerSummaryRequests(pi, cwd),
+			pi.events.on(FILES_DELIVERED_TOPIC, (payload) => autoCapture.recordFilesDelivered(payload)),
+			pi.events.on(BOT_HANDOFF_RECORDED_TOPIC, (payload) => autoCapture.recordBotHandoff(payload)),
 		);
 	});
 	pi.on("session_shutdown", async () => {
