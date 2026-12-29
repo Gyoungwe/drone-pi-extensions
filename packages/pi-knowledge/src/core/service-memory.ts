@@ -40,7 +40,7 @@ export async function relatedForMemory(
 					embedTexts(providerConfig(settings), [text], {
 						signal: controller.signal,
 						role: "query",
-						localEmbedder: service.localEmbedder,
+						localEmbedder: service.localEmbedder ?? deps.runtime.resolveLocalEmbedder(),
 					}),
 					controller,
 				);

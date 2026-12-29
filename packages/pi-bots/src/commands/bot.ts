@@ -23,6 +23,19 @@ export const DEFAULT_BOT_RUN_MAX_TOKENS = DEFAULT_RUN_BUDGET.maxTokens;
 export const DEFAULT_BOT_RUN_MAX_TURNS = DEFAULT_MAX_TURNS;
 export const DEFAULT_BOT_RUN_MAX_STALL = DEFAULT_STALL_ABORT_THRESHOLD;
 
+const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
+	"capability_load",
+	"tool_search",
+	"codemode",
+	"subagent",
+	"bot_roster",
+	"ask_user",
+	"deliver_files",
+	"todo",
+	"memory_save",
+	"drone_calendar",
+];
+
 function buildMinimalBrief(
 	bot: BotDefinition,
 	prompt: string,
@@ -60,10 +73,19 @@ async function applyBotIdentity(pi: ExtensionAPI, ctx: ExtensionContext, bot: Bo
 	pi.appendEntry(BOT_IDENTITY_ENTRY_TYPE, entry);
 
 	const allTools = pi.getAllTools().map((t) => t.name);
-	if (allTools.length > 0 && !bot.tools.includes("*")) {
-		const allowedSet = new Set(bot.tools.map((t) => t.toLowerCase()));
-		const filtered = allTools.filter((name) => allowedSet.has(name.toLowerCase()));
-		pi.setActiveTools(filtered);
+	if (allTools.length > 0) {
+		if (!bot.tools.includes("*")) {
+			const allowedSet = new Set(bot.tools.map((t) => t.toLowerCase()));
+			if (bot.id === "main") {
+				for (const coreTool of MAIN_CORE_HARNESS_TOOLS) allowedSet.add(coreTool.toLowerCase());
+				allowedSet.delete("bot_report");
+			}
+			const filtered = allTools.filter((name) => allowedSet.has(name.toLowerCase()));
+			pi.setActiveTools(filtered);
+		} else if (bot.id === "main") {
+			const filtered = allTools.filter((name) => name.toLowerCase() !== "bot_report");
+			pi.setActiveTools(filtered);
+		}
 	}
 	if (bot.model && ctx.modelRegistry) {
 		const parts = bot.model.split("/");

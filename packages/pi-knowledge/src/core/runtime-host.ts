@@ -1,4 +1,5 @@
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+import type { LocalEmbeddingExecutor } from "./semantic-provider.js";
 
 /** Host seams used by knowledge runtime modules.
  *
@@ -100,6 +101,7 @@ export function createKnowledgeRuntimeHost() {
 	let cardBuilderLookup: FlowCardBuilder = () => null;
 	let deliveryLookup: DeliveryContract = () => null;
 	let hostSlotProvider: RuntimeSlotProvider | undefined;
+	let localEmbedderResolver: () => LocalEmbeddingExecutor | null = () => null;
 
 	function configureKnowledgeRuntime(
 		host: {
@@ -109,6 +111,7 @@ export function createKnowledgeRuntimeHost() {
 			flowCardBuilder?: FlowCardBuilder;
 			deliveryContract?: DeliveryContract;
 			runtimeSlot?: RuntimeSlotProvider;
+			resolveLocalEmbedder?: () => LocalEmbeddingExecutor | null;
 		} = {},
 	): void {
 		// Multiple compatibility adapters can load in one process. Merge seams
@@ -120,6 +123,7 @@ export function createKnowledgeRuntimeHost() {
 		if (host.flowCardBuilder) cardBuilderLookup = host.flowCardBuilder;
 		if (host.deliveryContract) deliveryLookup = host.deliveryContract;
 		if (host.runtimeSlot) hostSlotProvider = host.runtimeSlot;
+		if (host.resolveLocalEmbedder) localEmbedderResolver = host.resolveLocalEmbedder;
 	}
 
 	const runRuntimeExclusive: RuntimeExclusive = (namespace, key, work) =>
@@ -302,6 +306,7 @@ export function createKnowledgeRuntimeHost() {
 		researchSetupOptions,
 		requiresPaperEvidence: (query: string) => requiresPaperEvidence(query),
 		hasPaperCitation: (sources: unknown[]) => hasPaperCitation(sources),
+		resolveLocalEmbedder: () => localEmbedderResolver(),
 	};
 }
 

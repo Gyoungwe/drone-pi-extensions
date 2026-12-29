@@ -2,7 +2,7 @@
 name: studio-create
 description: 搜索查重、导入或新建纯 Pi Skill、Pi Extension、MCP Server、Hook 与多 Bot 编排剧本等可复用能力资源。Trigger when creating, importing, wrapping, or verifying a skill, tool, extension, MCP, hook, or multi-bot playbook.
 metadata:
-  domain: studio
+  domain: lab-engineering
 ---
 
 # Studio Create — 四步纪律（先查后建，不过不交付）

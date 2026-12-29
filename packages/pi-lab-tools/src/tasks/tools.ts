@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "@gyoungwe/node-runtime/schema";
-import { type BackgroundTaskStatus, DATA_COMPUTE_NAMESPACE } from "../contracts.js";
+import { type BackgroundTaskStatus, DATA_COMPUTE_NAMESPACE, type TaskExecutionMode } from "../contracts.js";
 import { cancelBackgroundTask, startBackgroundTask, type TaskRunnerOptions } from "./runner.js";
 
 const taskStartParams = Type.Object(
@@ -53,6 +53,7 @@ export interface TaskStartDetails {
 	taskId: string;
 	title: string;
 	host: string;
+	executionMode?: TaskExecutionMode;
 	status: BackgroundTaskStatus;
 	startedAt: string;
 }
@@ -98,11 +99,15 @@ export function makeTaskStartTool(
 				},
 				{ ...options, ctx },
 			);
+			const modeTag =
+				record.executionMode && record.executionMode !== "local"
+					? `${record.host}, ${record.executionMode}`
+					: record.host;
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Started background task ${record.taskId} [${record.host}]: ${record.title}`,
+						text: `Started background task ${record.taskId} [${modeTag}]: ${record.title}`,
 					},
 				],
 				details: {
@@ -110,6 +115,7 @@ export function makeTaskStartTool(
 					taskId: record.taskId,
 					title: record.title,
 					host: record.host,
+					...(record.executionMode ? { executionMode: record.executionMode } : {}),
 					status: record.status,
 					startedAt: record.startedAt,
 				},

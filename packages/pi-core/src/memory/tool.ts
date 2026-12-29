@@ -245,6 +245,32 @@ function assertIdentityForWrite(identity: MemoryIdentity | null, p: Params) {
 	);
 }
 
+const UNTRUSTED_MEMORY_GUIDANCE =
+	"This workspace is not trusted yet. Trust this workspace in your host UI to enable durable memory and project ledger access.";
+
+function untrustedMemoryReadResult(p: Params) {
+	const action = p.action ?? "list";
+	const layer: MemoryLayer = p.layer ?? "project";
+	const extra =
+		action === "list"
+			? { entries: [], total: 0, nextCursor: null }
+			: action === "by_source"
+				? { sourceRef: p.sourceRef?.trim() ?? "", matches: [] }
+				: { file: p.file ?? "", entry: null };
+	return versioned(
+		{
+			action,
+			target: "durable",
+			layer,
+			untrustedWorkspace: true,
+			code: "WORKSPACE_UNTRUSTED",
+			guidance: UNTRUSTED_MEMORY_GUIDANCE,
+			...extra,
+		},
+		`Workspace is untrusted: cannot ${action} durable memory. ${UNTRUSTED_MEMORY_GUIDANCE}`,
+	);
+}
+
 /**
  * Long-term memory in two layers (project, global) plus the session Workbench note (0.x
  * `workbench_memory_save`). The author is the session identity from `pi-core:memory.context`,
@@ -262,7 +288,13 @@ export function makeMemorySaveTool(
 		parameters: params,
 		...toolMeta(false),
 		execute: async (_id, p, _signal, _update, ctx) => {
-			if (!ctx.isProjectTrusted()) throw new Error("memory_save is only available in trusted projects");
+			if (!ctx.isProjectTrusted()) {
+				const isReadAction =
+					p.target !== "workbench" &&
+					(p.action === "read" || p.action === "list" || p.action === "by_source");
+				if (isReadAction) return untrustedMemoryReadResult(p);
+				throw new Error(`memory_save is only available in trusted projects. ${UNTRUSTED_MEMORY_GUIDANCE}`);
+			}
 			const asked = writesNeedIdentity || p.target !== "workbench";
 			const identity = asked
 				? await requestMemoryIdentity(pi.events, {

@@ -8,7 +8,7 @@ import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
 import { isSensitivePath } from "@gyoungwe/node-runtime/sensitive-path";
 import { hasControlChar } from "@gyoungwe/node-runtime/text-safety";
 import { boundedUtf8 } from "@gyoungwe/node-runtime/utf8";
-import type { BackgroundTaskStatus, BackgroundTaskSummary } from "../contracts.js";
+import type { BackgroundTaskStatus, BackgroundTaskSummary, TaskExecutionMode } from "../contracts.js";
 
 export interface PersistedTaskRecord {
 	v: 1;
@@ -17,6 +17,7 @@ export interface PersistedTaskRecord {
 	host: string;
 	command: string;
 	cwd: string;
+	executionMode?: TaskExecutionMode;
 	sessionId?: string;
 	pid?: number;
 	status: BackgroundTaskStatus;
@@ -105,6 +106,7 @@ export function toTaskSummary(record: PersistedTaskRecord): BackgroundTaskSummar
 		host: record.host,
 		command: sanitizeTaskTitle(record.command, 300),
 		cwd: sanitizeTaskTitle(record.cwd, 512),
+		...(record.executionMode ? { executionMode: record.executionMode } : {}),
 		status: record.status,
 		startedAt: record.startedAt,
 		...(record.finishedAt ? { finishedAt: record.finishedAt } : {}),

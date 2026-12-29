@@ -27,6 +27,39 @@ export type LocalEmbeddingExecutor = (
 	options: { model: string; role: LocalEmbeddingRole; signal?: AbortSignal },
 ) => Promise<{ vectors: number[][]; dimension?: number; model?: string }>;
 
+/** Versioned `pi.events` channel used to query a host-managed local embedding executor. */
+export const LOCAL_EMBED_EVENT_TOPIC = "pi-knowledge:local-embed/v1" as const;
+
+/** Query the host's local embedder over `pi.events`; returns `null` when standalone or unavailable. */
+export function resolveHostLocalEmbedder(
+	events?: { emit(channel: string, data: unknown): void } | null,
+): LocalEmbeddingExecutor | null {
+	if (!events || typeof events.emit !== "function") return null;
+	const req: { v: 1; embedder?: unknown } = { v: 1 };
+	try {
+		events.emit(LOCAL_EMBED_EVENT_TOPIC, req);
+	} catch {
+		return null;
+	}
+	return typeof req.embedder === "function" ? (req.embedder as LocalEmbeddingExecutor) : null;
+}
+
+function raceWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) {
+		void operation.catch(() => undefined);
+		return Promise.reject(abortError(signal));
+	}
+	let onAbort: (() => void) | undefined;
+	const aborted = new Promise<never>((_resolve, reject) => {
+		onAbort = () => reject(abortError(signal));
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	void operation.catch(() => undefined);
+	return Promise.race([operation, aborted]).finally(() => {
+		if (onAbort) signal.removeEventListener("abort", onAbort);
+	});
+}
+
 export interface EmbedTextsOptions {
 	signal?: AbortSignal;
 	lookup?: DnsLookupFn;
@@ -309,11 +342,17 @@ export async function embedTexts(
 	}
 	try {
 		if (config.provider === "local" && localEmbedder) {
-			const res = await localEmbedder(texts, {
-				model: config.model,
-				role,
-				signal: controller.signal,
-			});
+			if (controller.signal.aborted) throw abortError(controller.signal);
+			const res = await raceWithAbort(
+				Promise.resolve(
+					localEmbedder(texts, {
+						model: config.model,
+						role,
+						signal: controller.signal,
+					}),
+				),
+				controller.signal,
+			);
 			const validated = vectors(res?.vectors, texts.length);
 			if (config.dimension !== undefined && validated.dimension !== config.dimension) {
 				throw new Error(

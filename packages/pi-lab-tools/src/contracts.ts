@@ -243,12 +243,16 @@ export interface EnvRegistry {
 
 export type BackgroundTaskStatus = "running" | "completed" | "failed" | "cancelled";
 
+/** Execution transport for a background task: local shell, host-managed connector (`pi-lab-tools:task.remote/v1`), or direct SSH fallback. */
+export type TaskExecutionMode = "local" | "host_managed" | "direct_ssh";
+
 export interface BackgroundTaskSummary {
 	taskId: string;
 	title: string;
 	host: string;
 	command: string;
 	cwd: string;
+	executionMode?: TaskExecutionMode;
 	status: BackgroundTaskStatus;
 	startedAt: string;
 	finishedAt?: string;
@@ -262,6 +266,7 @@ export interface BackgroundTaskEvent {
 	taskId: string;
 	title: string;
 	host: string;
+	executionMode?: TaskExecutionMode;
 	status: BackgroundTaskStatus;
 	startedAt: string;
 	finishedAt?: string;
@@ -279,6 +284,12 @@ export interface TaskRemoteStartHandle {
 	}>;
 }
 
+/**
+ * Event payload emitted on `pi-lab-tools:task.remote/v1` when `task_start` targets a non-local host.
+ * A host connector claims synchronously via `claim()` and resolves a `TaskRemoteStartHandle` via
+ * `reply(handle)` (`executionMode: "host_managed"`). When unclaimed, `pi-lab-tools` falls back to
+ * spawning `ssh` directly and records `executionMode: "direct_ssh"` in task metadata and events.
+ */
 export interface TaskRemoteStartRequest {
 	v: 1;
 	taskId: string;

@@ -92,6 +92,7 @@ function emitTaskEvent(
 		taskId: record.taskId,
 		title: record.title,
 		host: record.host,
+		...(record.executionMode ? { executionMode: record.executionMode } : {}),
 		status: record.status,
 		startedAt: record.startedAt,
 		...(record.finishedAt ? { finishedAt: record.finishedAt } : {}),
@@ -264,10 +265,11 @@ export async function startBackgroundTask(
 		const isWin = process.platform === "win32";
 		const bin = isWin ? "cmd.exe" : "/bin/sh";
 		const args = isWin ? ["/d", "/s", "/c", rawCommand] : ["-c", rawCommand];
-		const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
+		const localRecord: PersistedTaskRecord = { ...record, executionMode: "local" };
+		const entry = persistAndRegisterLiveEntry(localRecord, options, input.timeoutSeconds, home);
 		attachChildLifecycle(
 			entry,
-			spawn(bin, args, { cwd: record.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] }),
+			spawn(bin, args, { cwd: localRecord.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] }),
 			home,
 		);
 		return entry.record;
@@ -275,7 +277,8 @@ export async function startBackgroundTask(
 
 	const remoteHandle = await tryRemoteConnector(options.events, record, rawCommand, input.timeoutSeconds);
 	if (remoteHandle) {
-		const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
+		const hostRecord: PersistedTaskRecord = { ...record, executionMode: "host_managed" };
+		const entry = persistAndRegisterLiveEntry(hostRecord, options, input.timeoutSeconds, home);
 		entry.remoteCancel = remoteHandle.cancel;
 		remoteHandle.done?.then(
 			(res) => {
@@ -299,7 +302,8 @@ export async function startBackgroundTask(
 	}
 
 	const { bin, args } = await buildRemoteSshSpawn(record.host, rawCommand, options);
-	const entry = persistAndRegisterLiveEntry(record, options, input.timeoutSeconds, home);
+	const sshRecord: PersistedTaskRecord = { ...record, executionMode: "direct_ssh" };
+	const entry = persistAndRegisterLiveEntry(sshRecord, options, input.timeoutSeconds, home);
 	attachChildLifecycle(entry, spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] }), home);
 	return entry.record;
 }
