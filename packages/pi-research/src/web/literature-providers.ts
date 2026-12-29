@@ -92,6 +92,8 @@ export interface ProviderClient {
 
 export interface SearcherContext {
 	biorxivApiBase: string;
+	openalexApiKey?: string;
+	ncbiApiKey?: string;
 	s2ApiKey?: string;
 }
 
@@ -108,7 +110,12 @@ const year = (value: unknown): number | undefined => {
 const bareDoi = (value: unknown) => text(value)?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//iu, "");
 const MAX_AUTHORS = 10;
 
-async function openalex(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
+async function openalex(
+	get: GetJson,
+	base: string,
+	q: LiteratureQuery,
+	apiKey?: string,
+): Promise<ProviderAnswer> {
 	const url = new URL("/works", base);
 	url.searchParams.set("search", q.query);
 	url.searchParams.set("per-page", String(q.limit));
@@ -118,6 +125,7 @@ async function openalex(get: GetJson, base: string, q: LiteratureQuery): Promise
 		q.to ? `to_publication_date:${q.to}-12-31` : "",
 	].filter(Boolean);
 	if (filters.length) url.searchParams.set("filter", filters.join(","));
+	if (apiKey) url.searchParams.set("api_key", apiKey);
 	const body = record(await get(url));
 	const hits = list(body.results).map((item): LiteratureHit => {
 		const work = record(item);
@@ -175,7 +183,12 @@ async function crossref(get: GetJson, base: string, q: LiteratureQuery): Promise
 }
 
 /** PubMed E-utilities: esearch for the PMIDs, then esummary for their records. */
-async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<ProviderAnswer> {
+async function pubmed(
+	get: GetJson,
+	base: string,
+	q: LiteratureQuery,
+	apiKey?: string,
+): Promise<ProviderAnswer> {
 	const search = new URL("/entrez/eutils/esearch.fcgi", base);
 	for (const [key, value] of [
 		["db", "pubmed"],
@@ -189,6 +202,7 @@ async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<P
 		search.searchParams.set("mindate", String(q.from ?? 1800));
 		search.searchParams.set("maxdate", String(q.to ?? 3000));
 	}
+	if (apiKey) search.searchParams.set("api_key", apiKey);
 	const found = record(record(await get(search)).esearchresult);
 	const ids = list(found.idlist)
 		.flatMap((id) => text(id) ?? [])
@@ -202,6 +216,7 @@ async function pubmed(get: GetJson, base: string, q: LiteratureQuery): Promise<P
 		["retmode", "json"],
 	])
 		summary.searchParams.set(key, value);
+	if (apiKey) summary.searchParams.set("api_key", apiKey);
 	const result = record(record(await get(summary)).result);
 	const hits = ids.map((pmid): LiteratureHit => {
 		const doc = record(result[pmid]);
@@ -250,9 +265,9 @@ const medrxiv = createPreprintSearcher("medrxiv");
 const preprint = createPreprintSearcher("preprint");
 
 export const SEARCHERS: Readonly<Record<LiteratureProvider, ProviderSearcher>> = Object.freeze({
-	openalex: (client, base, q) => openalex(client.getJson, base, q),
+	openalex: (client, base, q, ctx) => openalex(client.getJson, base, q, ctx.openalexApiKey),
 	crossref: (client, base, q) => crossref(client.getJson, base, q),
-	pubmed: (client, base, q) => pubmed(client.getJson, base, q),
+	pubmed: (client, base, q, ctx) => pubmed(client.getJson, base, q, ctx.ncbiApiKey),
 	europepmc: (client, base, q) => searchEuropePmc(client, base, q),
 	biorxiv: (client, base, q, ctx) => biorxiv(client, base, q, ctx.biorxivApiBase),
 	medrxiv: (client, base, q, ctx) => medrxiv(client, base, q, ctx.biorxivApiBase),

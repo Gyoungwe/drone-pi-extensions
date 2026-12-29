@@ -1,4 +1,12 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
+import {
+	type CredentialEvents,
+	redactPayloadSecrets,
+	redactSecretsFromText,
+	requestHostApiKey,
+	sanitizeApiKey,
+	sanitizeError,
+} from "../host-credentials.js";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import { fetchIciteMetrics } from "./literature-icite.js";
 import {
@@ -50,7 +58,10 @@ export interface LiteratureSearchPorts {
 	fetch: typeof fetch;
 	endpoints?: Partial<Readonly<Record<LiteratureProvider, string>>>;
 	biorxivApiEndpoint?: string;
+	openalexApiKey?: string;
+	ncbiApiKey?: string;
 	s2ApiKey?: string;
+	events?: CredentialEvents;
 	assertUrl?: AssertUrl;
 	now(): Date;
 }
@@ -89,6 +100,53 @@ function searchClient(ports: LiteratureSearchPorts, signal?: AbortSignal) {
 	);
 }
 
+async function resolveSearchCredentials(
+	providers: readonly LiteratureProvider[],
+	ports: LiteratureSearchPorts,
+) {
+	const openalexApiKey =
+		sanitizeApiKey(ports.openalexApiKey) ??
+		(providers.includes("openalex") ? (await requestHostApiKey(ports.events, "openalex")).apiKey : undefined);
+	const ncbiApiKey =
+		sanitizeApiKey(ports.ncbiApiKey) ??
+		(providers.includes("pubmed") ? (await requestHostApiKey(ports.events, "ncbi")).apiKey : undefined);
+	const s2ApiKey =
+		sanitizeApiKey(ports.s2ApiKey) ??
+		(providers.includes("semanticscholar")
+			? (await requestHostApiKey(ports.events, "semantic-scholar")).apiKey
+			: undefined) ??
+		sanitizeApiKey(process.env.S2_API_KEY);
+	const secrets = [openalexApiKey, ncbiApiKey, s2ApiKey];
+	return { openalexApiKey, ncbiApiKey, s2ApiKey, secrets };
+}
+
+async function enrichHitsWithIcite(
+	client: ReturnType<typeof searchClient>,
+	endpoint: string,
+	hits: LiteratureHit[],
+	signal: AbortSignal | undefined,
+	secrets: readonly (string | undefined)[],
+) {
+	const pmids = hits.flatMap((hit) => (hit.pmid && !hit.icite ? [hit.pmid] : []));
+	if (!pmids.length)
+		return { iciteEnriched: 0 as number | undefined, iciteError: undefined as string | undefined };
+	try {
+		const metrics = await fetchIciteMetrics(client, endpoint, pmids);
+		let count = 0;
+		for (const hit of hits) {
+			const found = hit.pmid ? metrics.get(hit.pmid) : undefined;
+			if (found) {
+				hit.icite = found.metrics;
+				count++;
+			}
+		}
+		return { iciteEnriched: count, iciteError: undefined };
+	} catch (error) {
+		if (signal?.aborted) throw sanitizeError(error, secrets);
+		return { iciteEnriched: undefined, iciteError: redactSecretsFromText(errorMessage(error), secrets) };
+	}
+}
+
 export async function literatureSearch(
 	params: LiteratureSearchParams,
 	signal?: AbortSignal,
@@ -97,9 +155,12 @@ export async function literatureSearch(
 	const { providers, enrichIcite, ...q } = normalize(params);
 	const endpoints = { ...LITERATURE_ENDPOINTS, ...ports.endpoints };
 	const client = searchClient(ports, signal);
+	const { openalexApiKey, ncbiApiKey, s2ApiKey, secrets } = await resolveSearchCredentials(providers, ports);
 	const ctx = {
 		biorxivApiBase: ports.biorxivApiEndpoint ?? BIORXIV_API_ENDPOINT,
-		s2ApiKey: ports.s2ApiKey ?? process.env.S2_API_KEY,
+		openalexApiKey,
+		ncbiApiKey,
+		s2ApiKey,
 	};
 	const years = q.from || q.to ? { from: q.from, to: q.to } : undefined;
 	const runs = await Promise.all(
@@ -107,7 +168,8 @@ export async function literatureSearch(
 			const base = { provider, query: q.query, years, limit: q.limit };
 			try {
 				const answer = await SEARCHERS[provider](client, endpoints[provider], q, ctx);
-				if (provider === "pubmed" && ports.fetch === metadataFetch) await abstracts(client, answer.hits);
+				if (provider === "pubmed" && ports.fetch === metadataFetch)
+					await abstracts(client, answer.hits, ncbiApiKey);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "ok",
@@ -118,13 +180,13 @@ export async function literatureSearch(
 				return { receipt, hits: answer.hits };
 			} catch (error) {
 				// One provider failing leaves the others usable; its receipt records the failure.
-				if (signal?.aborted) throw error;
+				if (signal?.aborted) throw sanitizeError(error, secrets);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "error",
 					returned: 0,
 					retrievedAt: ports.now().toISOString(),
-					error: errorMessage(error),
+					error: redactSecretsFromText(errorMessage(error), secrets),
 				};
 				return { receipt, hits: [] as LiteratureHit[] };
 			}
@@ -133,39 +195,24 @@ export async function literatureSearch(
 	const receipts = runs.map((run) => run.receipt);
 	if (receipts.every((receipt) => receipt.status === "error"))
 		throw new Error(
-			`literature_search: every provider failed: ${receipts.map((item) => `${item.provider}: ${item.error}`).join("; ")}`,
+			redactSecretsFromText(
+				`literature_search: every provider failed: ${receipts.map((item) => `${item.provider}: ${item.error}`).join("; ")}`,
+				secrets,
+			),
 		);
-	const hits = runs.flatMap((run) => run.hits);
-	let iciteEnriched: number | undefined;
-	let iciteError: string | undefined;
-	if (enrichIcite) {
-		const pmids = hits.flatMap((hit) => (hit.pmid && !hit.icite ? [hit.pmid] : []));
-		if (pmids.length) {
-			try {
-				const metrics = await fetchIciteMetrics(client, endpoints.icite, pmids);
-				let count = 0;
-				for (const hit of hits) {
-					const found = hit.pmid ? metrics.get(hit.pmid) : undefined;
-					if (found) {
-						hit.icite = found.metrics;
-						count++;
-					}
-				}
-				iciteEnriched = count;
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				iciteError = errorMessage(error);
-			}
-		} else {
-			iciteEnriched = 0;
-		}
-	}
+	const hits = redactPayloadSecrets(
+		runs.flatMap((run) => run.hits),
+		secrets,
+	);
+	const icite = enrichIcite
+		? await enrichHitsWithIcite(client, endpoints.icite, hits, signal, secrets)
+		: { iciteEnriched: undefined, iciteError: undefined };
 	return versionedResult({
 		query: q.query,
 		receipts,
 		hits,
-		...(iciteEnriched !== undefined ? { iciteEnriched } : {}),
-		...(iciteError ? { iciteError } : {}),
+		...(icite.iciteEnriched !== undefined ? { iciteEnriched: icite.iciteEnriched } : {}),
+		...(icite.iciteError ? { iciteError: icite.iciteError } : {}),
 	});
 }
 
@@ -203,7 +250,10 @@ const parameters = {
 	additionalProperties: false,
 } as const;
 
-export function registerLiteratureSearchTool(pi: { registerTool(tool: object): void }) {
+export function registerLiteratureSearchTool(pi: {
+	registerTool(tool: object): void;
+	events?: CredentialEvents;
+}) {
 	pi.registerTool({
 		name: "literature_search",
 		label: "Literature Search",
@@ -226,6 +276,7 @@ export function registerLiteratureSearchTool(pi: { registerTool(tool: object): v
 			return literatureSearch({ query, providers, years: params.years, limit: params.limit }, signal, {
 				...defaultPorts,
 				fetch: metadataFetch,
+				events: pi.events,
 			});
 		},
 	});

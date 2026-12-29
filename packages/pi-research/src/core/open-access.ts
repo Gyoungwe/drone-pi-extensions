@@ -2,23 +2,12 @@ import {
 	normalizePmcid as runtimeNormalizePmcid,
 	normalizePmid as runtimeNormalizePmid,
 } from "@gyoungwe/node-runtime/identifiers";
+import * as creds from "../host-credentials.js";
 import { normalizeDoi } from "./literature-receipt.js";
 
 /**
- * 合法开放获取（OA）全文定位：只查询公开、许可明确的元数据服务，按可信度排序给出 PDF 候选。
- *
- * 来源（全部是公开 API / 出版者或存储库自己提供的文件，不接触任何影子图书馆）：
- *   1. Europe PMC   — DOI/PMID → PMCID、OA 标记、许可（身份补全）
- *   2. PMC Cloud    — PMC 文章数据集（AWS S3 公开桶 pmc-oa-opendata，2026-08 起替代已下线的 oa.fcgi）：
- *                     metadata/PMC{id}.{v}.json 给出许可与 pdf_url，PDF 直接由 https 读取，无验证码
- *   3. Europe PMC   — OA 文章的渲染 PDF（站点有 Cloudflare 校验，桌面环境可用时才成功）
- *   4. Unpaywall    — 出版者 / 机构库 / 预印本的合法 OA 位置（需要联系邮箱）
- *   5. OpenAlex     — 同上，含 arXiv / bioRxiv / medRxiv 等仓储位置
- *   6. Semantic Scholar — openAccessPdf、arXiv
- *   7. Crossref     — 出版者登记的全文链接（可能受订阅限制；失败即失败，不绕过）
- *
- * 这里只产生候选与查询记录，不下载正文；下载、校验（必须是 PDF 字节）与归档在 source-archive.mjs。
- * 找不到 OA 版本时如实返回 not-found：闭源文献只能由用户用自己的访问权限下载后以 local_file 导入。
+ * 合法开放获取（OA）全文定位：仅查询公开元数据服务（Europe PMC / PMC Cloud / Unpaywall /
+ * OpenAlex / Semantic Scholar / Crossref），按可信度排序给出 PDF 候选，不下载正文。
  */
 export const OA_SOURCES = Object.freeze([
 	"europepmc",
@@ -72,6 +61,9 @@ export interface OpenAccessOptions {
 	sources?: readonly string[];
 	maxCandidates?: number;
 	env?: Record<string, string | undefined>;
+	events?: creds.CredentialEvents;
+	openalexApiKey?: string;
+	s2ApiKey?: string;
 }
 
 type FetchImpl = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -111,24 +103,25 @@ export const pmcCloudHttps = (value: unknown): string | null => {
 	return text.startsWith(`${PMC_CLOUD_BASE}/`) ? text : null;
 };
 
-async function fetchJson(
-	fetchImpl: FetchImpl,
-	url: string,
-	{
-		timeoutMs,
-		signal,
-		accept = "application/json",
-	}: { timeoutMs: number; signal?: AbortSignal; accept?: string },
-): Promise<JsonResponse> {
+type FetchOpts = {
+	timeoutMs: number;
+	signal?: AbortSignal;
+	accept?: string;
+	headers?: Record<string, string>;
+	secrets?: readonly (string | undefined)[];
+};
+
+async function fetchJson(fetchImpl: FetchImpl, url: string, opts: FetchOpts): Promise<JsonResponse> {
+	const { timeoutMs, signal, accept = "application/json", headers, secrets = [] } = opts;
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	const onAbort = () => controller.abort();
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		const response = await fetchImpl(url, {
+		const response = await creds.fetchWithSafeRedirects(fetchImpl, url, {
 			signal: controller.signal,
-			headers: { accept },
-			redirect: "follow",
+			headers: { accept, ...headers },
+			maxRedirects: 5,
 		});
 		const text = await response.text();
 		if (!response.ok) return { ok: false, status: response.status, detail: `HTTP ${response.status}` };
@@ -141,12 +134,10 @@ async function fetchJson(
 		}
 		return { ok: true, status: response.status, body: text };
 	} catch (error: unknown) {
-		const detail = error instanceof Error ? error.message : "fetch failed";
-		return {
-			ok: false,
-			status: 0,
-			detail: error instanceof Error && error.name === "AbortError" ? "timeout" : detail,
-		};
+		const raw = error instanceof Error ? error.message : "fetch failed";
+		const isAbort = error instanceof Error && error.name === "AbortError";
+		const detail = isAbort ? "timeout" : creds.redactSecretsFromText(raw, secrets);
+		return { ok: false, status: 0, detail };
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", onAbort);
@@ -194,6 +185,9 @@ export async function resolveOpenAccess({
 	sources = OA_SOURCES,
 	maxCandidates = OA_MAX_CANDIDATES,
 	env = process.env,
+	events,
+	openalexApiKey,
+	s2ApiKey,
 }: OpenAccessOptions = {}): Promise<OpenAccessResolution> {
 	if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
 	const identity = { doi: normalizeDoi(doi), pmcid: normalizePmcid(pmcid), pmid: normalizePmid(pmid) };
@@ -203,6 +197,7 @@ export async function resolveOpenAccess({
 	const mail = contactEmail(email, env);
 	const collector = makeCollector(maxCandidates);
 	const queried: OpenAccessQuery[] = [];
+	const activeSecrets: string[] = [];
 	const meta = { oaStatus: null, license: null, title: null };
 	const note = (source: string, status: OpenAccessQuery["status"], detail?: string) =>
 		queried.push({ source, status, detail: detail || null });
@@ -355,8 +350,14 @@ export async function resolveOpenAccess({
 
 	// 5. OpenAlex
 	if (enabled.has("openalex") && identity.doi) {
-		const url = `https://api.openalex.org/works/doi:${encodeURIComponent(identity.doi)}${mail ? `?mailto=${encodeURIComponent(mail)}` : ""}`;
-		const result = await fetchJson(fetchImpl, url, opts);
+		const oaKey = await creds.resolveHostApiKey(openalexApiKey, events, "openalex");
+		if (oaKey) activeSecrets.push(oaKey);
+		const qs = new URLSearchParams([
+			...(mail ? [["mailto", mail]] : []),
+			...(oaKey ? [["api_key", oaKey]] : []),
+		]).toString();
+		const url = `https://api.openalex.org/works/doi:${encodeURIComponent(identity.doi)}${qs ? `?${qs}` : ""}`;
+		const result = await fetchJson(fetchImpl, url, { ...opts, secrets: [oaKey] });
 		if (!result.ok) note("openalex", result.status === 404 ? "ok" : "error", result.detail);
 		else {
 			const work = result.body || {};
@@ -387,8 +388,11 @@ export async function resolveOpenAccess({
 
 	// 6. Semantic Scholar
 	if (enabled.has("semanticscholar") && identity.doi) {
+		const s2Key = await creds.resolveHostApiKey(s2ApiKey, events, "semantic-scholar");
+		if (s2Key) activeSecrets.push(s2Key);
 		const url = `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(identity.doi)}?fields=openAccessPdf,externalIds,isOpenAccess`;
-		const result = await fetchJson(fetchImpl, url, opts);
+		const headers = s2Key ? { "x-api-key": s2Key } : undefined;
+		const result = await fetchJson(fetchImpl, url, { ...opts, headers, secrets: [s2Key] });
 		if (!result.ok) note("semanticscholar", result.status === 404 ? "ok" : "error", result.detail);
 		else {
 			const paper = result.body || {};
@@ -445,14 +449,10 @@ export async function resolveOpenAccess({
 	// 聚合器补出了 PMCID（Europe PMC 没查到时）：再查一次官方数据集
 	await pmcCloud();
 
-	return {
-		...identity,
-		title: meta.title,
-		oaStatus: meta.oaStatus,
-		license: meta.license,
-		candidates: collector.candidates,
-		queried,
-	};
+	return creds.redactPayloadSecrets(
+		{ ...identity, ...meta, candidates: collector.candidates, queried },
+		activeSecrets,
+	);
 }
 
 export default { resolveOpenAccess, contactEmail, normalizePmcid, normalizePmid, pmcCloudHttps, OA_SOURCES };

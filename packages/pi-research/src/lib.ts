@@ -287,6 +287,15 @@ export {
 	resolveExtraSourceDirs,
 } from "./extra-source-dirs.js";
 export {
+	type ApiKeyCredentialReply,
+	type ApiKeyCredentialRequest,
+	type CredentialEvents,
+	type HostApiCredentialService,
+	redactSecretsFromText,
+	requestHostApiKey,
+	stripSensitiveQueryParams,
+} from "./host-credentials.js";
+export {
 	PDF_RENDER_BRAND,
 	PDF_RENDER_LIMITS,
 	PDF_RENDER_TOPIC,
