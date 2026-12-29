@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 (2026-12-29)
+
+- Upgraded the workspace research ledger to `schemaVersion: 2` (lossless v1 read compatibility) with `set_scope`, bounded hybrid SHA-256 / `bounded_header` file digests, orthogonal file-freshness vs. scope-drift evaluation, and `[DRIFT_GUARD]` context warnings (Item #688).
+- Added privilege-separated `EvidenceFourFacts` (`execution`, `artifact`, `domainCheck`, `explanation`) and host-only library helpers `applyHumanReview` and `applyScopeWaiver` with automatic review invalidation on file or scope drift (Item #688).
+- Added deterministic zero-LLM auto-capture (`research-ledger-auto-capture.ts`) for delivered artifacts, scientific runs, and verified `analysis`/`review` bot receipts with trusted-workspace confinement and per-turn yield/dedup (Item #688).
+
 ## 1.3.0 (2026-12-26)
 
 - Added the `research_ledger` and `research_ledger_read` tools for structured hypothesis, finding, and verbatim citation-grounding ledger tracking in pure Pi sessions (#642, #218).
