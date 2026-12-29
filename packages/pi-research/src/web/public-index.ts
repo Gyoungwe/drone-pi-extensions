@@ -1,4 +1,5 @@
 import { redactSecrets } from "@gyoungwe/node-runtime/scrub-secrets";
+import { sanitizeApiKey } from "../host-credentials.js";
 import type { LiteratureHit } from "./literature-providers.js";
 import type { PublicHttpClient } from "./public-http.js";
 
@@ -59,7 +60,8 @@ export async function abstracts(client: PublicHttpClient, hits: LiteratureHit[],
 	if (!ids.length) return;
 	const url = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi");
 	const params = new URLSearchParams({ db: "pubmed", retmode: "xml", id: ids.join(",") });
-	if (apiKey) params.set("api_key", apiKey);
+	const cleanKey = sanitizeApiKey(apiKey);
+	if (cleanKey) params.set("api_key", cleanKey);
 	url.search = params.toString();
 	const xml = await client.getText(url);
 	for (const article of xml.text.split("<PubmedArticle>").slice(1)) {

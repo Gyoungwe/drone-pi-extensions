@@ -2,7 +2,7 @@ import {
 	normalizePmcid as runtimeNormalizePmcid,
 	normalizePmid as runtimeNormalizePmid,
 } from "@gyoungwe/node-runtime/identifiers";
-import { type CredentialEvents, redactSecretsFromText, requestHostApiKey } from "../host-credentials.js";
+import * as creds from "../host-credentials.js";
 import { normalizeDoi } from "./literature-receipt.js";
 
 /**
@@ -61,7 +61,7 @@ export interface OpenAccessOptions {
 	sources?: readonly string[];
 	maxCandidates?: number;
 	env?: Record<string, string | undefined>;
-	events?: CredentialEvents;
+	events?: creds.CredentialEvents;
 	openalexApiKey?: string;
 	s2ApiKey?: string;
 }
@@ -110,6 +110,7 @@ type FetchOpts = {
 	headers?: Record<string, string>;
 	secrets?: readonly (string | undefined)[];
 };
+
 async function fetchJson(fetchImpl: FetchImpl, url: string, opts: FetchOpts): Promise<JsonResponse> {
 	const { timeoutMs, signal, accept = "application/json", headers, secrets = [] } = opts;
 	const controller = new AbortController();
@@ -117,10 +118,10 @@ async function fetchJson(fetchImpl: FetchImpl, url: string, opts: FetchOpts): Pr
 	const onAbort = () => controller.abort();
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		const response = await fetchImpl(url, {
+		const response = await creds.fetchWithSafeRedirects(fetchImpl, url, {
 			signal: controller.signal,
 			headers: { accept, ...headers },
-			redirect: "follow",
+			maxRedirects: 5,
 		});
 		const text = await response.text();
 		if (!response.ok) return { ok: false, status: response.status, detail: `HTTP ${response.status}` };
@@ -134,8 +135,8 @@ async function fetchJson(fetchImpl: FetchImpl, url: string, opts: FetchOpts): Pr
 		return { ok: true, status: response.status, body: text };
 	} catch (error: unknown) {
 		const raw = error instanceof Error ? error.message : "fetch failed";
-		const detail =
-			error instanceof Error && error.name === "AbortError" ? "timeout" : redactSecretsFromText(raw, secrets);
+		const isAbort = error instanceof Error && error.name === "AbortError";
+		const detail = isAbort ? "timeout" : creds.redactSecretsFromText(raw, secrets);
 		return { ok: false, status: 0, detail };
 	} finally {
 		clearTimeout(timer);
@@ -196,6 +197,7 @@ export async function resolveOpenAccess({
 	const mail = contactEmail(email, env);
 	const collector = makeCollector(maxCandidates);
 	const queried: OpenAccessQuery[] = [];
+	const activeSecrets: string[] = [];
 	const meta = { oaStatus: null, license: null, title: null };
 	const note = (source: string, status: OpenAccessQuery["status"], detail?: string) =>
 		queried.push({ source, status, detail: detail || null });
@@ -348,7 +350,8 @@ export async function resolveOpenAccess({
 
 	// 5. OpenAlex
 	if (enabled.has("openalex") && identity.doi) {
-		const oaKey = openalexApiKey?.trim() || (await requestHostApiKey(events, "openalex")).apiKey;
+		const oaKey = await creds.resolveHostApiKey(openalexApiKey, events, "openalex");
+		if (oaKey) activeSecrets.push(oaKey);
 		const qs = new URLSearchParams([
 			...(mail ? [["mailto", mail]] : []),
 			...(oaKey ? [["api_key", oaKey]] : []),
@@ -385,7 +388,8 @@ export async function resolveOpenAccess({
 
 	// 6. Semantic Scholar
 	if (enabled.has("semanticscholar") && identity.doi) {
-		const s2Key = s2ApiKey?.trim() || (await requestHostApiKey(events, "semantic-scholar")).apiKey;
+		const s2Key = await creds.resolveHostApiKey(s2ApiKey, events, "semantic-scholar");
+		if (s2Key) activeSecrets.push(s2Key);
 		const url = `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(identity.doi)}?fields=openAccessPdf,externalIds,isOpenAccess`;
 		const headers = s2Key ? { "x-api-key": s2Key } : undefined;
 		const result = await fetchJson(fetchImpl, url, { ...opts, headers, secrets: [s2Key] });
@@ -445,14 +449,10 @@ export async function resolveOpenAccess({
 	// 聚合器补出了 PMCID（Europe PMC 没查到时）：再查一次官方数据集
 	await pmcCloud();
 
-	return {
-		...identity,
-		title: meta.title,
-		oaStatus: meta.oaStatus,
-		license: meta.license,
-		candidates: collector.candidates,
-		queried,
-	};
+	return creds.redactPayloadSecrets(
+		{ ...identity, ...meta, candidates: collector.candidates, queried },
+		activeSecrets,
+	);
 }
 
 export default { resolveOpenAccess, contactEmail, normalizePmcid, normalizePmid, pmcCloudHttps, OA_SOURCES };

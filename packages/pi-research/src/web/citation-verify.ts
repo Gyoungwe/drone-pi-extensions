@@ -1,5 +1,11 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
-import { type CredentialEvents, redactSecretsFromText, requestHostApiKey } from "../host-credentials.js";
+import {
+	type CredentialEvents,
+	redactSecretsFromText,
+	requestHostApiKey,
+	sanitizeApiKey,
+	sanitizeError,
+} from "../host-credentials.js";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import {
 	type CanonicalMetadata,
@@ -91,7 +97,7 @@ async function queryCrossref(
 		const parsed = parseCrossrefWork(res.data, doi);
 		return { checked: true, found: true, meta: parsed.meta, notices: parsed.notices };
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (signal?.aborted) throw sanitizeError(error);
 		return { checked: false, meta: {}, notices: [], error: errorMessage(error) };
 	}
 }
@@ -118,7 +124,7 @@ async function queryOpenAlex(
 		const parsed = parseOpenAlexWork(res.data);
 		return { checked: true, found: true, meta: parsed.meta, notices: parsed.notices };
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (signal?.aborted) throw sanitizeError(error, [apiKey]);
 		return {
 			checked: false,
 			found: false,
@@ -151,7 +157,7 @@ async function queryEuropePmc(
 		const parsed = parseEuropePmcWork(await client.getJson(url));
 		return { checked: true, ...parsed };
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (signal?.aborted) throw sanitizeError(error);
 		return { checked: false, found: false, meta: {}, notices: [], error: errorMessage(error) };
 	}
 }
@@ -297,7 +303,7 @@ export async function citationVerify(
 		ua,
 	);
 	const openalexApiKey =
-		ports.openalexApiKey?.trim() || (await requestHostApiKey(ports.events, "openalex")).apiKey;
+		sanitizeApiKey(ports.openalexApiKey) ?? (await requestHostApiKey(ports.events, "openalex")).apiKey;
 	const results = await Promise.all(
 		params.citations.map((item, index) =>
 			verifyOneCitation(index, item, client, endpoints, signal, openalexApiKey),

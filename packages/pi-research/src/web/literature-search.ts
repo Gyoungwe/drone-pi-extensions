@@ -1,5 +1,12 @@
 import { errorMessage } from "@gyoungwe/node-runtime/error-message";
-import { type CredentialEvents, redactSecretsFromText, requestHostApiKey } from "../host-credentials.js";
+import {
+	type CredentialEvents,
+	redactPayloadSecrets,
+	redactSecretsFromText,
+	requestHostApiKey,
+	sanitizeApiKey,
+	sanitizeError,
+} from "../host-credentials.js";
 import { versionedResult, WEB_READ } from "../tool-meta.js";
 import { fetchIciteMetrics } from "./literature-icite.js";
 import {
@@ -98,18 +105,17 @@ async function resolveSearchCredentials(
 	ports: LiteratureSearchPorts,
 ) {
 	const openalexApiKey =
-		ports.openalexApiKey?.trim() ||
+		sanitizeApiKey(ports.openalexApiKey) ??
 		(providers.includes("openalex") ? (await requestHostApiKey(ports.events, "openalex")).apiKey : undefined);
 	const ncbiApiKey =
-		ports.ncbiApiKey?.trim() ||
+		sanitizeApiKey(ports.ncbiApiKey) ??
 		(providers.includes("pubmed") ? (await requestHostApiKey(ports.events, "ncbi")).apiKey : undefined);
 	const s2ApiKey =
-		ports.s2ApiKey?.trim() ||
+		sanitizeApiKey(ports.s2ApiKey) ??
 		(providers.includes("semanticscholar")
 			? (await requestHostApiKey(ports.events, "semantic-scholar")).apiKey
-			: undefined) ||
-		process.env.S2_API_KEY?.trim() ||
-		undefined;
+			: undefined) ??
+		sanitizeApiKey(process.env.S2_API_KEY);
 	const secrets = [openalexApiKey, ncbiApiKey, s2ApiKey];
 	return { openalexApiKey, ncbiApiKey, s2ApiKey, secrets };
 }
@@ -136,7 +142,7 @@ async function enrichHitsWithIcite(
 		}
 		return { iciteEnriched: count, iciteError: undefined };
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (signal?.aborted) throw sanitizeError(error, secrets);
 		return { iciteEnriched: undefined, iciteError: redactSecretsFromText(errorMessage(error), secrets) };
 	}
 }
@@ -174,7 +180,7 @@ export async function literatureSearch(
 				return { receipt, hits: answer.hits };
 			} catch (error) {
 				// One provider failing leaves the others usable; its receipt records the failure.
-				if (signal?.aborted) throw error;
+				if (signal?.aborted) throw sanitizeError(error, secrets);
 				const receipt: LiteratureReceipt = {
 					...base,
 					status: "error",
@@ -194,7 +200,10 @@ export async function literatureSearch(
 				secrets,
 			),
 		);
-	const hits = runs.flatMap((run) => run.hits);
+	const hits = redactPayloadSecrets(
+		runs.flatMap((run) => run.hits),
+		secrets,
+	);
 	const icite = enrichIcite
 		? await enrichHitsWithIcite(client, endpoints.icite, hits, signal, secrets)
 		: { iciteEnriched: undefined, iciteError: undefined };

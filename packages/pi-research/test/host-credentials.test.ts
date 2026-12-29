@@ -38,7 +38,12 @@ function hostBus(keys: Partial<Record<HostApiCredentialService, string | null>>)
 					req.reply(Promise.resolve(null));
 					return;
 				}
-				const reply: ApiKeyCredentialReply = { v: 1, [CREDENTIAL_BRAND]: true, apiKey: val };
+				const reply: ApiKeyCredentialReply = {
+					v: 1,
+					[CREDENTIAL_BRAND]: true,
+					service: req.service,
+					apiKey: val,
+				};
 				req.reply(Promise.resolve(reply));
 			},
 		},
@@ -136,7 +141,12 @@ it("requestHostApiKey accepts a single branded v1 reply and rejects unbranded or
 
 	const emptyBranded: CredentialEvents = {
 		emit(_ch, data) {
-			(data as ApiKeyCredentialRequest).reply({ v: 1, [CREDENTIAL_BRAND]: true, apiKey: "   " });
+			(data as ApiKeyCredentialRequest).reply({
+				v: 1,
+				[CREDENTIAL_BRAND]: true,
+				service: "openalex",
+				apiKey: "   ",
+			});
 		},
 	};
 	expect(await requestHostApiKey(emptyBranded, "openalex")).toEqual({ answer: "accepted" });
@@ -151,8 +161,8 @@ it("requestHostApiKey accepts a single branded v1 reply and rejects unbranded or
 	const duplicate: CredentialEvents = {
 		emit(_ch, data) {
 			const req = data as ApiKeyCredentialRequest;
-			req.reply({ v: 1, [CREDENTIAL_BRAND]: true, apiKey: OA_KEY });
-			req.reply({ v: 1, [CREDENTIAL_BRAND]: true, apiKey: "other-key" });
+			req.reply({ v: 1, [CREDENTIAL_BRAND]: true, service: "openalex", apiKey: OA_KEY });
+			req.reply({ v: 1, [CREDENTIAL_BRAND]: true, service: "openalex", apiKey: "other-key" });
 		},
 	};
 	expect(await requestHostApiKey(duplicate, "openalex")).toEqual({ answer: "refused" });

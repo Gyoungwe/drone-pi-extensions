@@ -12,7 +12,14 @@ import {
 	requestPinnedHttpsStream,
 	resolvePinnedAddress,
 } from "@gyoungwe/node-runtime/url-guard";
-import { stripSensitiveQueryParams } from "../host-credentials.js";
+import {
+	assertSafeCrossOriginUrl,
+	extractRequestSecrets,
+	redactSecretsFromText,
+	safeCancelBody,
+	sanitizeError,
+	stripSensitiveQueryParams,
+} from "../host-credentials.js";
 
 /**
  * Shared SSRF-guarded HTTP helpers and identifier normalizers for `literature_search`,
@@ -159,31 +166,68 @@ async function fetchGuarded(
 	headers: Record<string, string>,
 	signal: AbortSignal | undefined,
 ): Promise<Response> {
+	const secrets = extractRequestSecrets(url, headers);
 	const usePinned = ports.fetch === globalThis.fetch && !ports.assertUrl;
 	const check = ports.assertUrl ?? defaultAssertPublicUrl;
 	const timeout = AbortSignal.timeout(ports.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
 	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	const start = usePinned ? new URL(url.href) : await check(url.href);
-	const { response } = await followRedirects(start, {
-		fetcher: usePinned
-			? (href, init) => fetchPinned(href, init)
-			: (href, init) => ports.fetch(new URL(href), init),
-		headers,
-		signal: combined,
-		maxRedirects: MAX_REDIRECTS,
-		validateRedirect: usePinned
-			? (location, current) => new URL(location, current)
-			: (location, current) => check(new URL(location, current).href),
-		missingLocationError: (current, status) =>
-			new Error(`Redirect without Location from ${stripSensitiveQueryParams(current)} (HTTP ${status})`),
-		tooManyRedirectsError: (startUrl, max) =>
-			new Error(`Too many redirects (max ${max}) from ${stripSensitiveQueryParams(startUrl)}`),
-	});
-	return response as Response;
+	try {
+		const start = usePinned ? new URL(url.href) : await check(url.href);
+		const visited = new Set<string>([start.href]);
+		let crossedOrigin = false;
+		const { response } = await followRedirects(start, {
+			fetcher: usePinned
+				? (href, init) => fetchPinned(href, init)
+				: (href, init) => ports.fetch(new URL(href), init),
+			headers,
+			signal: combined,
+			maxRedirects: MAX_REDIRECTS,
+			validateRedirect: async (location, current) => {
+				let candidate = new URL(location, current);
+				if (candidate.origin !== start.origin || candidate.origin !== current.origin || crossedOrigin) {
+					crossedOrigin = true;
+					candidate = assertSafeCrossOriginUrl(candidate, secrets);
+				}
+				const next = usePinned ? candidate : await check(candidate.href);
+				if (current.protocol === "https:" && next.protocol === "http:") {
+					throw new Error(
+						`Refused HTTPS to HTTP redirect downgrade from ${stripSensitiveQueryParams(current, secrets)}`,
+					);
+				}
+				if (visited.has(next.href)) {
+					throw new Error(`Redirect loop detected from ${stripSensitiveQueryParams(start, secrets)}`);
+				}
+				visited.add(next.href);
+				return next;
+			},
+			missingLocationError: (current, status) =>
+				new Error(
+					`Redirect without Location from ${stripSensitiveQueryParams(current, secrets)} (HTTP ${status})`,
+				),
+			tooManyRedirectsError: (startUrl, max) =>
+				new Error(`Too many redirects (max ${max}) from ${stripSensitiveQueryParams(startUrl, secrets)}`),
+		});
+		return response as Response;
+	} catch (error) {
+		throw sanitizeError(error, secrets);
+	}
 }
 
 function readBoundedText(response: Response, maxBytes: number, url: URL) {
 	return readLimitedText(response, maxBytes, `Response from ${url.host} exceeded ${maxBytes} bytes limit`);
+}
+
+function parseJsonSafely(rawBody: string, secrets: readonly string[]): unknown {
+	try {
+		return JSON.parse(rawBody);
+	} catch {
+		const safeBody = redactSecretsFromText(rawBody, secrets);
+		try {
+			return JSON.parse(safeBody);
+		} catch (redactedErr) {
+			throw sanitizeError(redactedErr, secrets);
+		}
+	}
 }
 
 export function createPublicHttpClient(
@@ -199,41 +243,56 @@ export function createPublicHttpClient(
 	});
 	return {
 		async getJson(url, headers) {
-			const response = await fetchGuarded(ports, url, baseHeaders("application/json", headers), signal);
+			const reqHeaders = baseHeaders("application/json", headers);
+			const response = await fetchGuarded(ports, url, reqHeaders, signal);
 			if (!response.ok) {
-				await response.body?.cancel();
+				await safeCancelBody(response);
 				throw makeHttpError(response.status, url);
 			}
-			return JSON.parse(await readBoundedText(response, maxBytes, url));
+			const secrets = extractRequestSecrets(url, reqHeaders);
+			try {
+				return parseJsonSafely(await readBoundedText(response, maxBytes, url), secrets);
+			} catch (error) {
+				throw sanitizeError(error, secrets);
+			}
 		},
 		async getJsonOrNull(url, headers) {
-			const response = await fetchGuarded(ports, url, baseHeaders("application/json", headers), signal);
+			const reqHeaders = baseHeaders("application/json", headers);
+			const response = await fetchGuarded(ports, url, reqHeaders, signal);
 			if (response.status === 404) {
-				await response.body?.cancel();
+				await safeCancelBody(response);
 				return { status: 404, data: null };
 			}
 			if (!response.ok) {
-				await response.body?.cancel();
+				await safeCancelBody(response);
 				throw makeHttpError(response.status, url);
 			}
-			return { status: response.status, data: JSON.parse(await readBoundedText(response, maxBytes, url)) };
+			const secrets = extractRequestSecrets(url, reqHeaders);
+			try {
+				return {
+					status: response.status,
+					data: parseJsonSafely(await readBoundedText(response, maxBytes, url), secrets),
+				};
+			} catch (error) {
+				throw sanitizeError(error, secrets);
+			}
 		},
 		async getText(url, headers) {
-			const response = await fetchGuarded(
-				ports,
-				url,
-				baseHeaders("application/xml, text/xml, text/plain;q=0.8, */*;q=0.5", headers),
-				signal,
-			);
+			const reqHeaders = baseHeaders("application/xml, text/xml, text/plain;q=0.8, */*;q=0.5", headers);
+			const response = await fetchGuarded(ports, url, reqHeaders, signal);
 			if (!response.ok) {
-				await response.body?.cancel();
+				await safeCancelBody(response);
 				throw makeHttpError(response.status, url);
 			}
-			return {
-				text: await readBoundedText(response, maxBytes, url),
-				status: response.status,
-				contentType: response.headers.get("content-type") ?? "",
-			};
+			try {
+				return {
+					text: await readBoundedText(response, maxBytes, url),
+					status: response.status,
+					contentType: response.headers.get("content-type") ?? "",
+				};
+			} catch (error) {
+				throw sanitizeError(error, extractRequestSecrets(url, reqHeaders));
+			}
 		},
 	};
 }

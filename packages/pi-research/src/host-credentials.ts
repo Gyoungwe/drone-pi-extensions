@@ -1,5 +1,17 @@
 import { CREDENTIAL_BRAND, CREDENTIAL_TOPIC, type HarnessAnswer } from "./zotero-credentials.js";
 
+export {
+	assertSafeCrossOriginUrl,
+	extractRequestSecrets,
+	fetchWithSafeRedirects,
+	redactPayloadSecrets,
+	redactSecretsFromText,
+	safeCancelBody,
+	sanitizeError,
+	stripSensitiveHeaders,
+	stripSensitiveQueryParams,
+} from "./credential-redaction.js";
+
 /**
  * Optional host-managed API keys for public literature services (`pi-research:credential`).
  * Follows the same branded single-reply bus contract as Zotero credentials, with graceful
@@ -21,23 +33,57 @@ export interface ApiKeyCredentialRequest {
 export interface ApiKeyCredentialReply {
 	v: 1;
 	readonly [CREDENTIAL_BRAND]: true;
+	service: HostApiCredentialService;
 	apiKey?: string;
 }
 
-const SENSITIVE_QUERY_PARAMS = new Set(["api_key", "apikey", "key", "token", "access_token"]);
-const SENSITIVE_QUERY_RE = /([?&](?:api_key|apikey|key|token|access_token)=)[^&#\s"')>]+/giu;
-
 function isBrandedReply(value: unknown): value is ApiKeyCredentialReply {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		(value as Record<symbol, unknown>)[CREDENTIAL_BRAND] === true
-	);
+	try {
+		return (
+			typeof value === "object" &&
+			value !== null &&
+			(value as Record<symbol, unknown>)[CREDENTIAL_BRAND] === true
+		);
+	} catch {
+		return false;
+	}
+}
+
+function suppressRejection(value: unknown): void {
+	try {
+		if (value instanceof Promise) {
+			// Invoke native Promise.prototype.then directly so a shadowed throwing own `.then` getter cannot prevent handling.
+			Promise.prototype.then.call(value, undefined, () => undefined);
+			return;
+		}
+		if (value && typeof (value as PromiseLike<unknown>).then === "function") {
+			Promise.resolve(value).catch(() => undefined);
+		}
+	} catch {
+		// Ignore adversarial throwing `.then` getters when discarding replies.
+	}
+}
+
+/** Rejects control characters (preventing CRLF header injection) before trimming spaces. */
+export function sanitizeApiKey(value: unknown): string | undefined {
+	if (typeof value !== "string" || /\p{Cc}/u.test(value)) return undefined;
+	const trimmed = value.trim();
+	return trimmed || undefined;
+}
+
+/** Returns a sanitized explicit key, or falls back to a host-managed key over `pi-research:credential`. */
+export async function resolveHostApiKey(
+	explicit: unknown,
+	events: CredentialEvents | undefined,
+	service: HostApiCredentialService,
+): Promise<string | undefined> {
+	return sanitizeApiKey(explicit) ?? (await requestHostApiKey(events, service)).apiKey;
 }
 
 /**
  * Requests a single API key from the host harness over `pi-research:credential`.
- * Accepts at most one branded v1 reply; null/undefined or absent listeners fall back to keyless mode.
+ * Accepts at most one synchronous branded v1 reply matching `service`; absent, failing, or
+ * malformed listeners fall back to keyless mode without propagating internal listener errors.
  */
 export async function requestHostApiKey(
 	events: CredentialEvents | undefined,
@@ -45,46 +91,47 @@ export async function requestHostApiKey(
 ): Promise<{ answer: HarnessAnswer; apiKey?: string }> {
 	if (!events) return { answer: "none" };
 	const replies: unknown[] = [];
+	let closed = false;
 	const request: ApiKeyCredentialRequest = Object.freeze({
 		v: 1,
 		service,
 		reply: (result: unknown) => {
+			if (closed) {
+				suppressRejection(result);
+				return;
+			}
 			replies.push(result);
 		},
 	});
-	events.emit(CREDENTIAL_TOPIC, request);
+	try {
+		events.emit(CREDENTIAL_TOPIC, request);
+	} catch {
+		for (const item of replies) suppressRejection(item);
+		return { answer: "none" };
+	} finally {
+		closed = true;
+	}
 	if (!replies.length) return { answer: "none" };
-	const reply = await replies[0];
-	if (replies.length > 1) return { answer: "refused" };
+	if (replies.length > 1) {
+		for (const item of replies) suppressRejection(item);
+		return { answer: "refused" };
+	}
+	let reply: unknown;
+	try {
+		reply = await replies[0];
+	} catch {
+		return { answer: "none" };
+	}
 	if (reply === null || reply === undefined) return { answer: "none" };
 	if (!isBrandedReply(reply)) return { answer: "refused" };
-	if (reply.v !== 1) return { answer: "accepted" };
-	const apiKey = typeof reply.apiKey === "string" && reply.apiKey.trim() ? reply.apiKey.trim() : undefined;
-	return apiKey ? { answer: "accepted", apiKey } : { answer: "accepted" };
-}
-
-/** Removes sensitive credential query parameters (such as `api_key`) from a URL string. */
-export function stripSensitiveQueryParams(rawUrl: string | URL): string {
+	let rawApiKey: unknown;
 	try {
-		const parsed = rawUrl instanceof URL ? new URL(rawUrl.href) : new URL(rawUrl);
-		for (const key of [...parsed.searchParams.keys()]) {
-			if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) parsed.searchParams.delete(key);
-		}
-		return parsed.href;
+		if (reply.v !== 1) return { answer: "accepted" };
+		if (reply.service !== service) return { answer: "refused" };
+		rawApiKey = reply.apiKey;
 	} catch {
-		return String(rawUrl).replace(SENSITIVE_QUERY_RE, "$1[REDACTED]");
+		return { answer: "refused" };
 	}
-}
-
-/** Strips sensitive query params and any known secret values (raw or URL-encoded) from text. */
-export function redactSecretsFromText(text: string, secrets: readonly (string | undefined)[] = []): string {
-	let sanitized = text.replace(SENSITIVE_QUERY_RE, "$1[REDACTED]");
-	for (const raw of secrets) {
-		const secret = raw?.trim();
-		if (!secret) continue;
-		sanitized = sanitized.replaceAll(secret, "[REDACTED]");
-		const encoded = encodeURIComponent(secret);
-		if (encoded !== secret) sanitized = sanitized.replaceAll(encoded, "[REDACTED]");
-	}
-	return sanitized;
+	const apiKey = sanitizeApiKey(rawApiKey);
+	return apiKey ? { answer: "accepted", apiKey } : { answer: "accepted" };
 }
